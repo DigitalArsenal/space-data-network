@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pages = ['docs/marketing.html', 'docs/marketing-modules.html', 'docs/marketing/deployed.html'];
+const pages = ['docs/marketing.html', 'docs/marketing-modules.html', 'docs/marketing-cesium-webgpu.html', 'docs/marketing/deployed.html'];
 const assets = path.join(root, 'docs/marketing');
 const stamp = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 12);
 
