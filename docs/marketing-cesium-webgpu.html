@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <link rel="stylesheet" href="assets/sdn-chrome/sdn-chrome.css">
+  <script src="assets/sdn-chrome/sdn-chrome.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="OrbPro’s 14-week WebGPU-native CesiumJS rewrite roadmap: six structural fixes, three architecture layers, 100% API compatibility, and an Edgesource SBIR Phase II / TACFI / STRATFI execution strategy.">
+  <meta name="theme-color" content="#000000">
+  <title>OrbPro · WebGPU-Native CesiumJS Rewrite Plan</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><defs><linearGradient id='t' gradientUnits='userSpaceOnUse' x1='16' y1='29' x2='16' y2='3'><stop offset='0' stop-color='%23f5a524' stop-opacity='0'/><stop offset='.55' stop-color='%23f5a524' stop-opacity='.55'/><stop offset='1' stop-color='%23f5a524'/></linearGradient></defs><circle cx='16' cy='16' r='13' stroke='%23f5f5f7' stroke-width='1.6' opacity='.3'/><path d='M16 29A13 13 0 0 1 16 3' stroke='url(%23t)' stroke-width='2.2' stroke-linecap='round'/><path d='M16 10.2L10.4 20.1H21.6Z' stroke='%23f5f5f7' stroke-width='1.6' stroke-linejoin='round'/><circle cx='16' cy='10.2' r='2.6' fill='%23f5f5f7'/><circle cx='10.4' cy='20.1' r='2.6' fill='%23f5f5f7'/><circle cx='21.6' cy='20.1' r='2.6' fill='%23f5f5f7'/><circle cx='16' cy='3' r='2.5' fill='%23f5a524'/></svg>">
+  <!-- SDN_CONSUMER_ASSETS_START -->
+<link rel="stylesheet" href="assets/sdn-wallet/sdn-wallet-public-client.css">
+<script defer src="assets/sdn-wallet/sdn-wallet-public-client.js"></script>
+<script defer src="/assets/vendor/sdn-stack-nav/1.2.0/sdn-stack-nav.ba268c55a1551bcacc390ac01347c319335a1660787b55b4b239df00fc3c1a4c.js" integrity="sha384-4BDI84CnpZ83otmTHK/KzA5+4pw8q5l+3LInURbEVJY96/iLGzCZUZsCyxjZ1Kpb" crossorigin="anonymous" data-nav-style-url="/assets/vendor/sdn-stack-nav/1.2.0/sdn-stack-nav.36a36359ce18322185e9ff179f88175bab67d5ad84a14d9c08a54f2ff27267e7.css" data-nav-style-integrity="sha384-c4M8Fg+kYaeOYYtJVr7jJsde24IhSWkWaRyAOHEZU9jozhRck089aw+mnHwxymds"></script>
+<!-- SDN_CONSUMER_ASSETS_END -->
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="marketing/inventory.css?v=e4d78d2fe62c">
+  <link rel="stylesheet" href="marketing/plans.css?v=cfd5fe417292">
+  <style>
+    :root {
+      --sdn-stack-footer-height: 40px;
+      --sdn-stack-header-height: 52px;
+      --sdn-stack-header-brand-size: 15px;
+      --sdn-stack-header-link-size: 14px;
+      --sdn-stack-header-action-size: 13px;
+      --sdn-stack-header-mobile-link-size: 16px;
+    }
+  </style>
+</head>
+<body class="inv">
+  <sdn-stack-nav active="sdn"></sdn-stack-nav>
+
+  <header class="sdn-header">
+    <div class="sdn-header-inner">
+      <a class="sdn-header-brand" href="index.html"><span>Space Data Network</span></a>
+      <nav class="sdn-header-links" aria-label="Site">
+        <a href="onboarding.html">Get started</a>
+        <a href="catalog.html">Catalog</a>
+        <a href="collision-avoidance.html">CA</a>
+        <a href="whitepapers.html">Whitepapers</a>
+        <a href="index.html#download">Download</a>
+        <a href="#stack">Stack</a>
+        <a href="https://github.com/DigitalArsenal/space-data-network" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <div class="sdn-header-actions">
+        <button data-sdn-theme-toggle aria-label="Switch between light and dark theme"></button>
+        <button data-sdn-menu-toggle aria-label="Menu"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mp-main inv-wrap mp-roadmap">
+    <section class="mp-hero" aria-labelledby="roadmap-title">
+      <p class="eyebrow">OrbPro Engine Roadmap &middot; WebGPU-Native CesiumJS Fork</p>
+      <a href="marketing.html">Plans and capabilities</a>
+      <h1 id="roadmap-title">WebGPU-Native CesiumJS Rewrite Plan</h1>
+      <p class="mp-lede">Keep 100% CesiumJS API compatibility while replacing WebGL2 with a native WebGPU engine. OrbPro moves scene state into WASM, computation onto the GPU, and rendering into a single reversed-Z pass to address Cesium&rsquo;s six structural performance bottlenecks&mdash;with existing applications running unmodified.</p>
+      <nav class="mp-nav" aria-label="Roadmap sections">
+        <a class="btn btn-primary" href="#bottlenecks">Bottlenecks &amp; fixes</a>
+        <a class="btn" href="#architecture">Target architecture</a>
+        <a class="btn" href="#execution">14-week execution</a>
+        <a class="btn" href="#acquisition">Funding &amp; transition</a>
+      </nav>
+    </section>
+
+    <section id="bottlenecks" class="mp-section" aria-labelledby="bottlenecks-title">
+      <p class="eyebrow">Engineering rationale</p>
+      <h2 id="bottlenecks-title">The 6 Structural Bottlenecks in CesiumJS &amp; Native WebGPU Fixes</h2>
+      <table class="mp-roadmap-table" role="table">
+        <caption>Target design and performance objectives for the rewrite. Draw-call and CPU replay figures are acceptance targets to validate against the working OrbPro baseline.</caption>
+        <thead role="rowgroup">
+          <tr role="row"><th scope="col" role="columnheader">Structural bottleneck</th><th scope="col" role="columnheader">Native WebGPU fix</th></tr>
+        </thead>
+        <tbody role="rowgroup">
+          <tr role="row">
+            <th scope="row" role="rowheader">1. Multi-Frustum Scene Re-Rendering</th>
+            <td role="cell"><span class="mp-roadmap-label" aria-hidden="true">Native WebGPU fix</span><strong>Single-pass Reversed-Z + Camera-Relative (RTE) coordinates.</strong> Use <code>depth32float</code> with a <code>greater</code> depth compare and camera-relative positions to preserve useful precision across the scene. Target a <strong>2x&ndash;4x draw-call reduction</strong> by eliminating repeated scene submission across frustums.</td>
+          </tr>
+          <tr role="row">
+            <th scope="row" role="rowheader">2. CPU DrawCommand Sorting &amp; Per-Draw Overhead</th>
+            <td role="cell"><span class="mp-roadmap-label" aria-hidden="true">Native WebGPU fix</span><strong><code>GPURenderBundle</code> + <code>drawIndexedIndirect</code>.</strong> Record stable draw sequences once and let GPU-generated indirect arguments drive visibility. Target <strong>~0.05 ms CPU replay for static terrain/3D tiles</strong>, with bundle rebuilds tied to scene changes.</td>
+          </tr>
+          <tr role="row">
+            <th scope="row" role="rowheader">3. JS Entity / Property GC Churn</th>
+            <td role="cell"><span class="mp-roadmap-label" aria-hidden="true">Native WebGPU fix</span><strong>SoA Typed-Array / WASM Linear Memory.</strong> Store scene state in structure-of-arrays <code>PackedEntityBlock</code> memory. Keep <code>Cesium.Entity</code> as a thin <code>uint32</code> handle behind the existing API, avoiding per-frame object graphs and allocation churn.</td>
+          </tr>
+          <tr role="row">
+            <th scope="row" role="rowheader">4. CPU-to-GPU Per-Frame Uploads (No Compute)</th>
+            <td role="cell"><span class="mp-roadmap-label" aria-hidden="true">Native WebGPU fix</span><strong>WGSL <code>@compute</code> pipelines + persistent <code>STORAGE</code> buffers.</strong> Run batch propagation, frustum culling, <code>$SEN</code> sensor-cone detection, and color masking directly on the GPU. Keep intermediate state resident for rendering the entire catalog.</td>
+          </tr>
+          <tr role="row">
+            <th scope="row" role="rowheader">5. Runtime GLSL String Stitching Stalls</th>
+            <td role="cell"><span class="mp-roadmap-label" aria-hidden="true">Native WebGPU fix</span><strong>Pre-baked WGSL uber-pipelines + <code>createRenderPipelineAsync</code> + storage buffer rings.</strong> Prepare shader variants and pipelines asynchronously, then rotate frame data through persistent buffer regions to avoid shader assembly and resource contention in the render loop.</td>
+          </tr>
+          <tr role="row">
+            <th scope="row" role="rowheader">6. Main-Thread Tile &amp; Imagery Work</th>
+            <td role="cell"><span class="mp-roadmap-label" aria-hidden="true">Native WebGPU fix</span><strong>WASM/Worker tile scheduler + <code>copyExternalImageToTexture</code> (<code>ImageBitmap</code>).</strong> Move tile selection, decode, and preparation off the main thread; submit decoded imagery through the native texture-copy path.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="architecture" class="mp-section" aria-labelledby="architecture-title">
+      <p class="eyebrow">Stable public API &middot; New execution core</p>
+      <h2 id="architecture-title">Target 3-Layer Architecture (100% CesiumJS API Compatibility)</h2>
+      <p>The public Cesium contract stays stable while scene storage, scheduling, and rendering move behind it. The same application calls drive the WASM scene core and native WebGPU renderer.</p>
+      <div class="mp-roadmap-layers">
+        <article class="mp-roadmap-layer">
+          <h3>Layer 1: Thin JS/TS Cesium API Facade</h3>
+          <p><code>Viewer</code>, <code>Scene</code>, <code>Camera</code>, <code>Clock</code>, <code>Entity</code>, <code>CustomDataSource</code>, <code>ImageryLayer</code>, <code>TerrainProvider</code>, <code>Cesium3DTileset</code>, <code>PathGraphics</code>, and <code>Sensor</code> retain their application-facing contracts.</p>
+          <p><strong>Compatibility objective:</strong> SpaceAware-UI, the Sandcastle gallery, and DoD/Prime Cesium code run unmodified. The facade forwards handles and commands; the scene core owns state and frame math.</p>
+        </article>
+        <article class="mp-roadmap-layer">
+          <h3>Layer 2: WASM Scene Core</h3>
+          <p><code>SharedArrayBuffer</code> connects workers to shared scene memory. The core owns <code>f64</code> camera and ECI/ECEF/RIC frame math, zero-copy FlatSQL / SDS FlatBuffer reads of <code>$OMM</code>, <code>$OCM</code>, <code>$SEN</code>, and <code>$RFB</code>, and cm-level RIC RTE offsets.</p>
+          <p>Preserve precision in the core before producing camera-relative GPU coordinates. Keep canonical records authoritative and expose packed views through <code>PackedEntityBlock</code>.</p>
+        </article>
+        <article class="mp-roadmap-layer">
+          <h3>Layer 3: Native WebGPU Renderer</h3>
+          <p><code>WebGPUContext</code> replaces <code>Renderer/Context.js</code>. Ordered compute passes prepare shared GPU buffers for one reversed-Z render pass.</p>
+          <div class="mp-roadmap-passes">
+            <div><h4>Compute Pass 1: Physics &amp; Custody</h4><p>Batch propagation and custody state write into a GPU positions storage buffer for the entire catalog.</p></div>
+            <div><h4>Compute Pass 2: $SEN Sensor Volumes &amp; Detection Masking</h4><p>Evaluate sensor volumes against propagated positions and produce detection and color masks in GPU memory.</p></div>
+            <div><h4>Compute Pass 3: Orbits, GPU PathVisualizer Ribbons &amp; Indirect Culling</h4><p>Generate orbit ribbons through <code>PathVisualizer</code>, cull invisible work, and write indirect draw arguments.</p></div>
+            <div>
+              <h4>Single-Pass Reversed-Z Render Pass</h4>
+              <p>Execute the prepared work in this order:</p>
+              <ol class="mp-roadmap-render">
+                <li>Globe/Terrain <code>GPURenderBundle</code></li>
+                <li>3D Tiles <code>GPURenderBundle</code></li>
+                <li>Instanced rendering of the entire catalog</li>
+                <li>GPU orbit ribbons</li>
+                <li>Volumetric sensors/weather/atmosphere</li>
+                <li>MSDF labels &amp; post-processing</li>
+              </ol>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="execution" class="mp-section" aria-labelledby="execution-title">
+      <p class="eyebrow">Incremental replacement &middot; Demonstrable milestones</p>
+      <h2 id="execution-title">4-Phase Strangler-Fig Execution Plan (14 Weeks)</h2>
+      <p>Replace the engine behind the stable Cesium API in four acceptance-driven phases. Each phase expands the native path; the final parity gate retires the legacy multi-frustum WebGL2 path.</p>
+      <div class="mp-roadmap-phases">
+        <article class="mp-roadmap-phase">
+          <p class="eyebrow">Phase 1 &middot; Weeks 1&ndash;3</p>
+          <h3>WebGPUContext &amp; Single-Pass Reversed-Z Globe</h3>
+          <ul>
+            <li>Establish <code>WebGPUContext</code>, camera-relative coordinates, and the single-pass reversed-Z globe.</li>
+            <li>Port sky, atmosphere, and stars to the native renderer.</li>
+            <li>Render the entire catalog through instanced <code>PackedEntityBlock</code> state.</li>
+            <li>Generate GPU <code>PathVisualizer</code> ribbons through the existing <code>PathGraphics</code> API.</li>
+          </ul>
+          <p class="mp-roadmap-gate"><strong>Exit gate:</strong> Demonstrate the globe, the entire catalog, and orbit ribbons through unchanged Cesium application calls.</p>
+        </article>
+        <article class="mp-roadmap-phase">
+          <p class="eyebrow">Phase 2 &middot; Weeks 4&ndash;6</p>
+          <h3>WGSL Compute for SpaceAware / SpaceEdge Differentiators</h3>
+          <ul>
+            <li>Implement <code>Cesium.Sensor</code> <code>$SEN</code> cones, domes, phased arrays, and terrain viewshed.</li>
+            <li>Run real-time sensor-vs-catalog detection masking against the entire catalog.</li>
+            <li>Add GPU SDN-AP/SGP4 batch propagation with persistent positions and detection buffers.</li>
+          </ul>
+          <p class="mp-roadmap-gate"><strong>Exit gate:</strong> Demonstrate propagation, sensor geometry, and detection-driven color masking against the existing physics and Sandcastle reference behavior.</p>
+        </article>
+        <article class="mp-roadmap-phase">
+          <p class="eyebrow">Phase 3 &middot; Weeks 7&ndash;10</p>
+          <h3>Terrain, Imagery, Weather &amp; 3D Tiles</h3>
+          <ul>
+            <li>Record terrain in <code>GPURenderBundle</code> sequences and move tile scheduling and imagery preparation into WASM/workers.</li>
+            <li>Port custom weather/cloud/ocean WGSL shaders.</li>
+            <li>Integrate <code>Cesium3DTileset</code> and glTF 2.0 models with render bundles and indirect draws.</li>
+            <li>Prepare async pipelines and storage buffer rings for streaming scenes.</li>
+          </ul>
+          <p class="mp-roadmap-gate"><strong>Exit gate:</strong> Demonstrate streamed terrain, imagery, weather, and 3D tiles; validate the static-scene bundle replay target.</p>
+        </article>
+        <article class="mp-roadmap-phase">
+          <p class="eyebrow">Phase 4 &middot; Weeks 11&ndash;14</p>
+          <h3>Full Cesium API Parity</h3>
+          <ul>
+            <li>Complete <code>Model</code>, <code>PolylineCollection</code>, MSDF <code>LabelCollection</code>, <code>GroundPrimitive</code>, and <code>PostProcessStage</code>.</li>
+            <li>Verify Sandcastle &amp; SpaceAware-UI visual E2E parity, including interactions and retained state.</li>
+            <li>Retire the legacy multi-frustum WebGL2 path after API and visual acceptance.</li>
+          </ul>
+          <p class="mp-roadmap-gate"><strong>Exit gate:</strong> Deliver the WebGPU-native fork with 100% CesiumJS API compatibility demonstrated by the agreed parity suite.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="acquisition" class="mp-section" aria-labelledby="acquisition-title">
+      <p class="eyebrow">Edgesource &middot; Funded engine modernization</p>
+      <h2 id="acquisition-title">SBIR Phase II / TACFI / STRATFI Execution Strategy for Edgesource</h2>
+      <p>Position the WebGPU-native CesiumJS fork as a funded SBIR Phase II / TACFI / STRATFI deliverable, building on the working OrbPro baseline that already wins Phase I demos. Government funding covers engine modernization through the four milestone packages above, with sponsor-specific acceptance tied to real SpaceAware / SpaceEdge workflows.</p>
+      <p>Structure the program so Edgesource retains its commercial IP and applicable SBIR data rights through Phase III sole-source transition. Establish the background-IP boundary, deliverable licenses, and data-rights assertions in the award, and carry those protections into follow-on contracts.</p>
+      <p>Use Phase II to deliver the native engine and demonstrate compatibility. Scope TACFI / STRATFI around eligible transition work, sponsor integration, and fielding. Package the source baseline, visual parity evidence, and measured engineering results into a reviewable transition deliverable for the government customer and prime partners.</p>
+      <nav class="mp-nav" aria-label="Acquisition actions">
+        <a class="btn btn-primary" href="mailto:tj@edgesource.com?subject=OrbPro%20WebGPU%20Engine%20SBIR%20%2F%20TACFI">Discuss SBIR / TACFI Scope</a>
+        <a class="btn" href="marketing.html">Back to SpaceEdge &amp; Plans</a>
+        <a class="btn" href="marketing-modules.html">Module Reference</a>
+      </nav>
+    </section>
+  </main>
+  <footer class="sdn-footer">
+    <div class="sdn-footer-inner">
+      <a class="sdn-footer-brand" href="index.html">Space Data Network</a>
+      <nav class="sdn-footer-links" aria-label="Footer">
+        <a href="index.html">Home</a>
+        <a href="onboarding.html">Get started</a>
+        <a href="catalog.html">Catalog</a>
+        <a href="collision-avoidance.html">Collision avoidance</a>
+        <a href="whitepapers.html">Whitepapers</a>
+        <a href="style-guide.html">Style guide</a>
+        <a href="onboarding.html#security-review">IT spec sheet</a>
+        <a href="https://github.com/DigitalArsenal/space-data-network">GitHub</a>
+      </nav>
+      <p class="sdn-footer-legal">MIT License &middot; &copy; Edgesource Corporation &middot; <a href="mailto:tj@edgesource.com">tj@edgesource.com</a></p>
+    </div>
+  </footer>
+
+</body>
+</html>
