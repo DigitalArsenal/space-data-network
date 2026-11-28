@@ -64,9 +64,14 @@
 .mp-acq-cta h3 { font-size: 18px; margin: 0 0 6px; }
 .mp-acq-cta p { font-size: 14px; line-height: 1.6; color: var(--text-2); margin: 0; }
 .mp-acq-cta .mp-nav { margin-top: 0; }
-/* A plan priced by contact (SpaceEdge) sits in its own band under the four plans */
+/* Academic access and contact-priced programs sit in separate bands under the four cards. */
+.mp-student:empty { display: none; }
 .mp-edge:empty { display: none; }
 .mp-band { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 40px; align-items: start; margin-top: 16px; padding: 24px 28px; border: 1px solid var(--border-strong); border-top: 3px solid var(--edge); border-radius: 12px; background: var(--panel); }
+.mp-band-student { border-top: 3px solid var(--teal); }
+.mp-band-student > div { min-width: 0; }
+.mp-band-student .eyebrow { color: var(--teal); }
+.mp-band-student .btn { max-width: 100%; white-space: normal; text-align: center; }
 .mp-band > div { display: grid; gap: 12px; justify-items: start; }
 .mp-band h3 { display: flex; align-items: center; gap: 12px; }
 .mp-band h3 .se-wordmark { font-size: 24px; }

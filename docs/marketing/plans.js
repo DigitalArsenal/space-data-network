@@ -1,6 +1,6 @@
 // The marketing overview reads the same plan definitions as the module reference.
-// SpaceEdge pillars and SBIR/TACFI acquisition pathways lead the page; priced plans are cards
-// and SpaceEdge is also rendered as the program escalation band below them.
+// SpaceEdge pillars and SBIR/TACFI acquisition pathways lead the page; commercial plans are cards
+// with Student AI and SpaceEdge rendered as separate bands below them.
 (() => {
   "use strict";
   const $ = (selector) => document.querySelector(selector);
@@ -45,8 +45,9 @@
         <ul>${(acq.deliverables || []).map((d) => `<li>${esc(d)}</li>`).join("")}</ul>
       </article>`).join("");
     }
-    const priced = data.plans.filter((p) => p.monthlyPrice !== null);
-    const contact = data.plans.filter((p) => p.monthlyPrice === null);
+    const priced = data.plans.filter((p) => p.monthlyPrice !== null && !p.band);
+    const student = data.plans.filter((p) => p.band);
+    const contact = data.plans.filter((p) => p.monthlyPrice === null && !p.band);
     $("[data-plans=cards]").innerHTML = priced.map((p) => `<article class="mp-plan" data-plan="${esc(p.id)}">
       <p class="mp-audience">${esc(p.audience)}</p><h3>${title(p, 30)}</h3>
       <p class="mp-price"><strong>${esc(price(p))}</strong>${p.monthlyPrice > 0 ? "<span>/ month</span>" : ""}</p>
@@ -54,6 +55,12 @@
       <ul>${p.includes.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
       ${examples(p)}${note(p)}
       <a class="btn" href="${esc(p.href)}">${esc(p.cta)}</a></article>`).join("");
+    $("[data-plans=student]").innerHTML = student.map((p) => `<article class="mp-band mp-band-student" data-plan="${esc(p.id)}">
+      <div><p class="eyebrow">Student &amp; Academic AI</p><p class="mp-audience">${esc(p.audience)}</p><h3>${title(p, 34)}</h3>
+        <p class="mp-price"><strong>${esc(price(p))}</strong><span>/ month</span></p>
+        <p class="mp-summary">${esc(p.summary)}</p>${examples(p)}${note(p)}
+        <a class="btn btn-primary" href="${esc(p.href)}">${esc(p.cta)}</a></div>
+      <ul>${p.includes.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></article>`).join("");
     $("[data-plans=edge]").innerHTML = contact.map((p) => `<article class="mp-band" data-plan="${esc(p.id)}">
       <div><p class="mp-audience">${esc(p.audience)}</p><h3>${title(p, 34)}</h3><p class="mp-price"><strong>${esc(price(p))}</strong></p><p class="mp-summary">${esc(p.summary)}</p>
         <a class="btn btn-primary" href="${esc(p.href)}">${esc(p.cta)}</a></div>

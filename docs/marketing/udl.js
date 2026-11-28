@@ -25,7 +25,7 @@
     const p = PLANS.find((x) => x.id === id);
     return p?.inherits ? planVal(r, p.inherits) : "—";
   };
-  const openTiers = ["free", "plus", "analysis", "ai"];
+  const openTiers = ["free", "plus", "analysis", "ai", "student-ai"];
   const edgeOnly = (r) => openTiers.every((t) => planVal(r, t) === "—");
   const publicEquivalent = (r) => r.plans.free !== "—";
   const gap = (r) => !r.sds.length;

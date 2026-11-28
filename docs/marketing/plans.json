@@ -181,6 +181,25 @@
       "href": "marketing-modules.html#plan=ai"
     },
     {
+      "id": "student-ai",
+      "name": "Student AI",
+      "band": true,
+      "monthlyPrice": 9,
+      "audience": "Verified .edu, Faculty & Cadets (Non-Commercial)",
+      "inherits": "ai",
+      "summary": "Full Analysis modules and deterministic AI scenario orchestration for students, university labs, ROTC and service academies—replacing legacy desktop seat licenses in the classroom.",
+      "includes": [
+        "Everything in Analysis and AI: deterministic WASM modules plus AI scenario orchestration",
+        "Verified .edu students, faculty, ROTC, USAFA / USNA / AFIT and military academy eligibility",
+        "Non-commercial coursework, thesis research and SDN-AP truth-orbit validation",
+        "Zero desktop install—runs in any browser on lab machines or personal laptops"
+      ],
+      "example": "Learn astrodynamics, sensor coverage, RIC rendezvous and RF link budgets on the same deterministic engine used in SpaceEdge.",
+      "note": "Non-commercial academic use only; requires .edu or military academy verification.",
+      "cta": "Get Student AI ($9/mo)",
+      "href": "mailto:tj@edgesource.com?subject=SpaceAware%20Student%20AI%20(%249%2Fmo)"
+    },
+    {
       "id": "spaceedge",
       "name": "SpaceEdge",
       "mark": { "dark": "marketing/spaceedge-mark-dark.svg", "light": "marketing/spaceedge-mark-light.svg" },
@@ -259,6 +278,10 @@
     {
       "title": "Keep public data free as our zero-friction evaluation funnel",
       "text": "Any TPOC, evaluator or prime engineer can open spaceaware.io in three seconds without signing in. Paid plans and SpaceEdge contracts sell deterministic processing, UDL integration, air-gapped deployment and program execution—never public datasets."
+    },
+    {
+      "title": "Build university and academy adoption into the SpaceEdge pipeline",
+      "text": "Student AI brings the academic-seat adoption model of Ansys STK into a $9/month browser workspace for verified students, faculty, ROTC and service academies. Train future Space Force officers and prime engineers on SpaceAware's deterministic engine during coursework and thesis research, then carry those skills into SpaceEdge programs. Academic access is non-commercial and requires .edu or military academy verification."
     },
     {
       "title": "Use the right product name",
