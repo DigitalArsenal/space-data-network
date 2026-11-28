@@ -81,9 +81,10 @@ try {
       const fill = async (selector, text) => { await click(selector); await evaluate(`document.querySelector(${JSON.stringify(selector)}).select()`); await cdp.send('Input.insertText', { text }); };
       const screenshot = async (name) => {
         const { cssContentSize: size } = await cdp.send('Page.getLayoutMetrics');
-        const full = name.startsWith('overview');
+        const band = name.startsWith('student-') ? await evaluate('(() => { const r = document.querySelector(".mp-band-student").getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height, scale: 1 }; })()') : null;
+        const full = name.startsWith('overview') || !!band;
         // Full-page captures stop at the headless renderer's 8192 px surface limit (the phone overview runs longer).
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, ...(full ? { clip: { x: 0, y: 0, width: size.width, height: Math.min(size.height, 8192), scale: 1 } } : {}) });
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, ...(full ? { clip: band || { x: 0, y: 0, width: size.width, height: Math.min(size.height, 8192), scale: 1 } } : {}) });
         fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(shot.data, 'base64'));
       };
       const navigate = async (url, ready) => { await cdp.send('Page.navigate', { url: origin + url }); await waitFor(ready); };
@@ -95,12 +96,15 @@ try {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
       await navigate('/marketing.html', 'document.querySelectorAll(".mp-plan").length === 4 && document.querySelectorAll(".mp-pillar").length === 4 && document.querySelectorAll(".mp-acq-card").length === 4');
       console.log('Marketing overview loaded');
-      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".mp-plan, .mp-band"), e=>[e.dataset.plan,e.querySelector(".mp-price strong").textContent])'), [['free', '$0'], ['plus', '$5'], ['analysis', '$29'], ['ai', '$79'], ['spaceedge', 'Contact us']]);
+      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".mp-plan, .mp-band"), e=>[e.dataset.plan,e.querySelector(".mp-price strong").textContent])'), [['free', '$0'], ['plus', '$5'], ['analysis', '$29'], ['ai', '$79'], ['student-ai', '$9'], ['spaceedge', 'Contact us']]);
+      assert(await evaluate('!!document.querySelector("[data-plans=cards] + [data-plans=student]:has(.mp-band-student[data-plan=student-ai]) + [data-plans=edge]")'), 'Student AI sits between the commercial cards and SpaceEdge');
+      assert.match(await evaluate('document.querySelector("[data-plan=student-ai] .mp-note").textContent'), /Non-commercial academic use only; requires .edu or military academy verification/);
+      assert.deepEqual(await evaluate('(() => { const a = document.querySelector("[data-plan=student-ai] a.btn"); return [a.textContent, a.getAttribute("href")]; })()'), ['Get Student AI ($9/mo)', 'mailto:tj@edgesource.com?subject=SpaceAware%20Student%20AI%20(%249%2Fmo)']);
       assert.equal(await evaluate('document.querySelectorAll(".mp-pillar").length'), 4, 'Four SpaceEdge program pillars rendered');
       assert.equal(await evaluate('document.querySelectorAll(".mp-acq-card").length'), 4, 'Four SBIR/TACFI/Acquisition cards rendered');
       assert.equal(await evaluate('document.querySelectorAll("[data-inv]").length'), 0, 'Overview must not contain inventory controls');
       // High-definition weather clouds are in Plus; only the 4K clouds are Free.
-      assert.deepEqual(await evaluate(`['free', 'plus', 'analysis', 'ai', 'spaceedge'].map((p) => Array.from(document.querySelectorAll('[data-plan="' + p + '"] li'), (e) => e.textContent).filter((s) => /clouds/i.test(s)))`), [['Weather with 4K clouds and space weather, from free sources'], ['High-definition weather clouds'], [], [], []], 'Free lists the 4K clouds and Plus the high-definition weather clouds');
+      assert.deepEqual(await evaluate(`['free', 'plus', 'analysis', 'ai', 'student-ai', 'spaceedge'].map((p) => Array.from(document.querySelectorAll('[data-plan="' + p + '"] li'), (e) => e.textContent).filter((s) => /clouds/i.test(s)))`), [['Weather with 4K clouds and space weather, from free sources'], ['High-definition weather clouds'], [], [], [], []], 'Free lists the 4K clouds and Plus the high-definition weather clouds');
       assert.match(await evaluate('document.querySelector("[data-plans=data-rule]").textContent'), /without a subscription or sign-in/);
       assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".mp-rights-group"), e=>e.dataset.rights)'), ['general', 'results'], 'Populated rights groups rendered');
       const inGroup = (group, id) => evaluate(`!!document.querySelector('[data-rights="${group}"] [data-source="${id}"]')`);
@@ -119,14 +123,17 @@ try {
       assert.equal(await evaluate('location.hash'), '#plans');
       await evaluate('scrollTo(0,0)');
       await noOverflow(); await localLinks(); await screenshot('overview-desktop');
+      await screenshot('student-desktop');
       await click('[data-sdn-theme-toggle]');
       assert.deepEqual(await drawn('.mp-hero .mp-brand img'), ['edgesource-space-light.svg'], 'Hero logo follows the light theme');
       assert.deepEqual(await drawn('.mp-flagship-mark img'), ['spaceedge-mark-light.svg'], 'Flagship SpaceEdge mark follows the light theme');
       assert.deepEqual(await drawn('[data-plan="spaceedge"] h3 img'), ['spaceedge-mark-light.svg'], 'SpaceEdge mark follows the light theme');
       await screenshot('overview-alternate-theme');
+      await noOverflow(); await screenshot('student-alternate-theme');
       await click('[data-sdn-theme-toggle]');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       await evaluate('scrollTo(0,0)'); await noOverflow(); await screenshot('overview-mobile');
+      await screenshot('student-mobile');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
       await click('[data-plan="analysis"] a');
       await waitFor('document.querySelector("[data-key=plan]")?.value === "analysis"');
@@ -171,12 +178,12 @@ try {
       assert.equal(await evaluate('document.querySelectorAll(".inv-detail").length'), 0);
       await click('#reference-details > summary');
       await waitFor('document.querySelectorAll("[data-udl=table] tbody tr").length > 10');
-      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("[data-uplan] option")).slice(1).map(e=>e.value)'), ['free', 'plus', 'analysis', 'ai', 'spaceedge']);
+      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("[data-uplan] option")).slice(1).map(e=>e.value)'), ['free', 'plus', 'analysis', 'ai', 'student-ai', 'spaceedge']);
       assert.deepEqual(await drawn('#spaceedge .pl-edge-mark img'), ['spaceedge-mark-dark.svg'], 'SpaceEdge section shows the SpaceEdge logo');
       assert.equal(await evaluate('document.querySelector("#spaceedge .se-wordmark").textContent'), 'SPACEEDGE');
       await evaluate('document.querySelector("#edge-title").scrollIntoView({block:"center",behavior:"instant"})'); await screenshot('spaceedge-section');
       await fill('[data-uq]', 'Star catalog');
-      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("[data-udl=table] tbody td.ud-t"),e=>e.textContent)'), ['Open', 'Open', 'Open', 'Open', 'UDL']);
+      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("[data-udl=table] tbody td.ud-t"),e=>e.textContent)'), ['Open', 'Open', 'Open', 'Open', 'Open', 'UDL']);
       await click('[data-wording=military]');
       assert.match(await evaluate('document.querySelector("[data-se=warfighting]").textContent'), /Space combat/);
       await click('[data-wording=academic]');
@@ -194,5 +201,5 @@ try {
     } finally { await close(); }
   });
   fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify({ passed: true, origin, errors, failedAssets }, null, 2));
-  console.log(`MARKETING E2E PASS: four tiers, free data, filters, details, CSV, references, navigation and mobile. Screenshots: ${out}`);
+  console.log(`MARKETING E2E PASS: four commercial cards, Student AI and SpaceEdge bands, free data, filters, details, CSV, references, navigation and mobile. Screenshots: ${out}`);
 } finally { server.close(); }
