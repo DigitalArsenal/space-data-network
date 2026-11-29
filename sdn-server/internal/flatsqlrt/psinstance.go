@@ -205,7 +205,7 @@ type PSConfig struct {
 	// MaxThreads caps guest threads (default 24: 8 spare of the 32 the
 	// design reserves; §5.1).
 	MaxThreads     int
-	MaxMemoryPages uint32 // default 32768 (2 GiB, ruling 9)
+	MaxMemoryPages uint32 // default 65536 (4 GiB, the wasm32 maximum the engine declares; stack #1347)
 	InitConfig     []byte // passed to flatsql_ps_init
 	// ControlBudget bounds each control call (A30: an explicit budget, never
 	// a request context). Default 10 s.
@@ -401,7 +401,7 @@ func applyPSDefaults(cfg *PSConfig) {
 		cfg.MaxThreads = 24
 	}
 	if cfg.MaxMemoryPages == 0 {
-		cfg.MaxMemoryPages = 32768
+		cfg.MaxMemoryPages = 65536
 	}
 	if cfg.ControlBudget <= 0 {
 		cfg.ControlBudget = 10 * time.Second
