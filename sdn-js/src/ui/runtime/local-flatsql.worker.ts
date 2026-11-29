@@ -6,7 +6,6 @@ import {
   type LocalFlatSqlQueryOptions,
   type LocalFlatSqlSchema,
   type LocalFlatSqlStandardStats,
-  type LocalFlatSqlStatsOptions,
   type LocalFlatSqlStore,
   type LocalFlatSqlStoreOptions,
   type LocalFlatSqlStreamIngestOptions,
@@ -61,7 +60,7 @@ type WorkerRequest =
   | { id: number; type: 'listSources'; standardId: string }
   | { id: number; type: 'queryEpochRawStream'; standardId: string; request?: EngineEpochQueryRequest | null }
   | { id: number; type: 'queryRawFlatBufferStream'; standardId: string; sql: string; params?: QueryParam[] }
-  | { id: number; type: 'getStats'; options?: LocalFlatSqlStatsOptions }
+  | { id: number; type: 'getStats' }
   | { id: number; type: 'recordPinLedgerEntries'; entries: LocalFlatSqlPinLedgerEntry[] }
   | { id: number; type: 'listPinLedgerEntries'; query?: LocalFlatSqlPinLedgerQuery }
   | { id: number; type: 'getRemoteDataSummary'; backendConfig: WorkerFlatSqlSyncBackendConfig }
@@ -110,11 +109,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         await store?.destroy();
         await syncBackendCache.destroy();
         store = await createLocalFlatSqlStore(request.options);
-        postSuccess(request.id, undefined, await stats({ includeCachedBytes: false }));
+        postSuccess(request.id, undefined, await stats());
         return;
       case 'addStandard':
         await requireStore().addStandard(request.schema);
-        postSuccess(request.id, undefined, await stats({ includeCachedBytes: false }));
+        postSuccess(request.id, undefined, await stats());
         return;
       case 'ingestRecords': {
         const currentStore = requireStore();
@@ -123,7 +122,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.records,
           request.sourceOrOptions as Parameters<LocalFlatSqlStore['ingestRecords']>[2],
         );
-        postSuccess(request.id, ingested, await stats({ includeCachedBytes: false }));
+        postSuccess(request.id, ingested, await stats());
         return;
       }
       case 'ingestFlatBufferStream': {
@@ -133,7 +132,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.streamBytes,
           request.options,
         );
-        postSuccess(request.id, ingested, await stats({ includeCachedBytes: false }));
+        postSuccess(request.id, ingested, await stats());
         return;
       }
       case 'removeRecords':
@@ -143,13 +142,13 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case 'clearStandard': {
         const currentStore = requireStore();
         await currentStore.clearStandard(request.standardId, request.options);
-        postSuccess(request.id, undefined, await stats({ includeCachedBytes: false }));
+        postSuccess(request.id, undefined, await stats());
         return;
       }
       case 'flush': {
         const currentStore = requireStore();
         await currentStore.flush(request.standardId);
-        postSuccess(request.id, undefined, await stats({ includeCachedBytes: true }));
+        postSuccess(request.id, undefined, await stats());
         return;
       }
       case 'query': {
@@ -182,11 +181,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case 'getStats':
-        postSuccess(request.id, await stats(request.options));
+        postSuccess(request.id, await stats());
         return;
       case 'recordPinLedgerEntries':
         await requireStore().recordPinLedgerEntries(request.entries);
-        postSuccess(request.id, undefined, await stats({ includeCachedBytes: true }));
+        postSuccess(request.id, undefined, await stats());
         return;
       case 'listPinLedgerEntries':
         postSuccess(request.id, await requireStore().listPinLedgerEntries(request.query));
@@ -219,8 +218,8 @@ function requireStore(): LocalFlatSqlStore {
   return store;
 }
 
-async function stats(options?: LocalFlatSqlStatsOptions): Promise<LocalFlatSqlStandardStats[]> {
-  return await requireStore().getStats(options);
+async function stats(): Promise<LocalFlatSqlStandardStats[]> {
+  return await requireStore().getStats();
 }
 
 async function getRemoteDataSummary(backendConfig: WorkerFlatSqlSyncBackendConfig): Promise<DataSummary | null> {
@@ -260,13 +259,13 @@ async function queryRemotePage(request: WorkerRemotePageRequest): Promise<Worker
   return {
     scan: scan ?? null,
     records,
-    stats: await currentStore.getStats({ includeCachedBytes: true }),
+    stats: await currentStore.getStats(),
   };
 }
 
 async function syncSchemaInWorker(id: number, request: WorkerSchemaSyncRequest): Promise<{ progress: WorkerSchemaSyncProgress; stats: LocalFlatSqlStandardStats[] }> {
   const currentStore = requireStore();
-  let currentStats = await currentStore.getStats({ includeCachedBytes: false });
+  let currentStats = await currentStore.getStats();
   let offset = localRowsForStandard(currentStats, request.standardId);
   let localRows = offset;
   let cachedBytes = cachedBytesForStandard(currentStats, request.standardId);
@@ -353,7 +352,7 @@ async function syncSchemaInWorker(id: number, request: WorkerSchemaSyncRequest):
     while (localRows < totalRows || totalRows === 0) {
       if (cachedBytes >= request.capBytes && localRows < totalRows) {
         await currentStore.flush(request.standardId);
-        currentStats = await currentStore.getStats({ includeCachedBytes: true });
+        currentStats = await currentStore.getStats();
         progress = progressFor(progress, {
           status: 'capped',
           syncedRows: localRows,
@@ -419,9 +418,9 @@ async function syncSchemaInWorker(id: number, request: WorkerSchemaSyncRequest):
         await currentStore.flush(request.standardId);
         flatSqlMaterializationMs += Math.max(0, Date.now() - materializationStartedAt);
         recordsSincePersist = 0;
-        currentStats = await currentStore.getStats({ includeCachedBytes: true });
+        currentStats = await currentStore.getStats();
       } else {
-        currentStats = await currentStore.getStats({ includeCachedBytes: false });
+        currentStats = await currentStore.getStats();
       }
       localRows = localRowsForStandard(currentStats, request.standardId);
       cachedBytes = cachedBytesForStandard(currentStats, request.standardId);
@@ -463,7 +462,7 @@ async function syncSchemaInWorker(id: number, request: WorkerSchemaSyncRequest):
     const materializationStartedAt = Date.now();
     await currentStore.flush(request.standardId);
     flatSqlMaterializationMs += Math.max(0, Date.now() - materializationStartedAt);
-    currentStats = await currentStore.getStats({ includeCachedBytes: true });
+    currentStats = await currentStore.getStats();
     localRows = localRowsForStandard(currentStats, request.standardId);
     cachedBytes = cachedBytesForStandard(currentStats, request.standardId);
     progress = progressFor(progress, {
@@ -494,7 +493,7 @@ async function syncSchemaInWorker(id: number, request: WorkerSchemaSyncRequest):
     return { progress, stats: currentStats };
   } catch (error) {
     await currentStore.flush(request.standardId).catch(() => undefined);
-    currentStats = await Promise.resolve(currentStore.getStats({ includeCachedBytes: true })).catch(() => currentStats);
+    currentStats = await Promise.resolve(currentStore.getStats()).catch(() => currentStats);
     progress = progressFor(progress, {
       status: 'error',
       error: error instanceof Error ? error.message : 'Schema sync failed',
@@ -610,7 +609,7 @@ async function syncPublishedSegments(options: {
         if (!replacementStore) await options.currentStore.flush(options.request.standardId);
         flatSqlMaterializationMs += Math.max(0, Date.now() - materializationStartedAt);
         unpersistedBytes = 0;
-        currentStats = await options.currentStore.getStats({ includeCachedBytes: true });
+        currentStats = await options.currentStore.getStats();
         cachedBytes = cachedBytesForStandard(currentStats, options.request.standardId);
         progress = progressFor(progress, {
           status: 'capped',
@@ -686,9 +685,9 @@ async function syncPublishedSegments(options: {
         if (!replacementStore) await options.currentStore.flush(options.request.standardId);
         flatSqlMaterializationMs += Math.max(0, Date.now() - materializationStartedAt);
         if (!replacementStore) unpersistedBytes = 0;
-        currentStats = await options.currentStore.getStats({ includeCachedBytes: true });
+        currentStats = await options.currentStore.getStats();
       } else {
-        currentStats = await options.currentStore.getStats({ includeCachedBytes: false });
+        currentStats = await options.currentStore.getStats();
       }
       localRows = localRowsForStandard(currentStats, options.request.standardId);
       cachedBytes = cachedBytesForStandard(currentStats, options.request.standardId);
@@ -738,7 +737,7 @@ async function syncPublishedSegments(options: {
       flatSqlMaterializationMs += Math.max(0, Date.now() - materializationStartedAt);
       unpersistedBytes = 0;
     }
-    currentStats = await options.currentStore.getStats({ includeCachedBytes: true });
+    currentStats = await options.currentStore.getStats();
     localRows = localRowsForStandard(currentStats, options.request.standardId);
     cachedBytes = cachedBytesForStandard(currentStats, options.request.standardId);
     completedRows = completedPublishedRowsForSegments(options.segments, completedSegmentCids);
@@ -771,7 +770,7 @@ async function syncPublishedSegments(options: {
   } catch (error) {
     await replacementStore?.destroy();
     await options.currentStore.flush(options.request.standardId).catch(() => undefined);
-    currentStats = await Promise.resolve(options.currentStore.getStats({ includeCachedBytes: true })).catch(() => currentStats);
+    currentStats = await Promise.resolve(options.currentStore.getStats()).catch(() => currentStats);
     progress = progressFor(progress, {
       status: 'error',
       error: error instanceof Error ? error.message : 'Published shard sync failed',

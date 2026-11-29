@@ -23,6 +23,7 @@ import {
   type LocalFlatSqlPinLedgerQuery,
   type LocalFlatSqlSchema,
   type LocalFlatSqlStore,
+  type LocalFlatSqlRecordStore,
 } from './local-flatsql';
 
 export type EngineQueryParam = null | boolean | number | bigint | string | Uint8Array;
@@ -46,6 +47,8 @@ export interface FlatSQLEngineRecordStoreOptions {
   nowMs?: () => number;
   hashHex?: (data: Uint8Array) => Promise<string>;
   flushOnWrite?: boolean;
+  /** The store's record-byte budget; see {@link LocalFlatSqlStoreOptions.memoryBudgetBytes}. */
+  memoryBudgetBytes?: number | null;
 }
 
 interface RegisteredStandard {
@@ -55,7 +58,7 @@ interface RegisteredStandard {
 }
 
 interface EngineRecordStoreContext {
-  standards: LocalFlatSqlStore | null;
+  standards: LocalFlatSqlRecordStore | null;
   standardIds: Map<string, RegisteredStandard>;
   options: FlatSQLEngineRecordStoreOptions;
   syncEnvelopePersistence?: { store: LocalFlatSqlPersistenceStore; key: string } | null;
@@ -112,7 +115,7 @@ export interface EngineStreamReadOptions {
 }
 
 export class FlatSQLEngineRecordStore {
-  private readonly standards: LocalFlatSqlStore | null;
+  private readonly standards: LocalFlatSqlRecordStore | null;
   private readonly standardIds: Map<string, RegisteredStandard>;
   private readonly syncEnvelopes = new Map<string, SyncEnvelopeRow>();
   private readonly syncEnvelopePersistence: { store: LocalFlatSqlPersistenceStore; key: string } | null;
@@ -141,6 +144,7 @@ export class FlatSQLEngineRecordStore {
       schemas, engine: options.engine, persistenceKey: options.persistenceKey,
       fetch: options.fetch,
       persistenceStore: options.persistenceStore, queryProfiles: options.queryProfiles, nowSeconds: options.nowSeconds,
+      ...(options.memoryBudgetBytes !== undefined ? { memoryBudgetBytes: options.memoryBudgetBytes } : {}),
     });
     const standardIds = new Map<string, RegisteredStandard>();
     for (const schema of schemas) {
@@ -583,7 +587,7 @@ export class FlatSQLEngineRecordStore {
     return standards.queryRawFlatBufferStream(standardId, sql, params);
   }
 
-  private requireStandards(): LocalFlatSqlStore {
+  private requireStandards(): LocalFlatSqlRecordStore {
     if (!this.standards) {
       throw new Error('No per-standard engine databases configured — open the store with `schemas`');
     }
@@ -606,9 +610,10 @@ export class FlatSQLEngineRecordStore {
     const standard = this.requireRegisteredStandard(String(schema));
     const payload = stripSdnFlatBufferSizePrefix(data);
     if (!flatBufferMatchesFileId(payload, standard.fileId)) throw new Error('Record file identifier does not match schema');
-    await this.requireStandards().ingestRecords(standard.standardId, [{ schemaName: `${standard.standardId}.fbs`, cid: '',
-      peerId, timestamp: new Date(this.nowMs()).toISOString(), dataBytes: payload, signature }], { source: this.defaultSource });
-    const result = await this.select(standard, 'WHERE _data = ?1', [payload], 1);
+    const { seq } = await this.requireStandards().storeRecord(standard.standardId, { schemaName: `${standard.standardId}.fbs`, cid: '',
+      peerId, timestamp: new Date(this.nowMs()).toISOString(), dataBytes: payload, signature }, { source: this.defaultSource });
+    // By the receipt's sequence (an indexed lookup), not by the bytes: WHERE _data = ? read the whole table per write.
+    const result = await this.select(standard, 'WHERE _seq = ?1', [seq], 1);
     if (result.rows.length !== 1) throw new Error('Stored record is not queryable');
     if (this.flushOnWrite) await this.flush();
     return String(result.rows[0][0]);

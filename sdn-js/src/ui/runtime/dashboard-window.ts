@@ -32,7 +32,6 @@ import {
   type LocalFlatSqlQueryResult,
   type LocalFlatSqlSchema,
   type LocalFlatSqlStandardStats,
-  type LocalFlatSqlStatsOptions,
   type LocalFlatSqlStreamIngestOptions,
 } from './local-flatsql';
 import type { WorkerSchemaSyncProgress } from './local-flatsql-worker-client';
@@ -146,7 +145,7 @@ export interface WindowStore {
   ingestFlatBufferStream(standardId: string, streamBytes: Uint8Array, options?: LocalFlatSqlStreamIngestOptions | null): Promise<number>;
   clearStandard(standardId: string, options?: LocalFlatSqlClearOptions): Promise<void>;
   query(sql: string, standardId?: string, options?: LocalFlatSqlQueryOptions): LocalFlatSqlQueryResult | Promise<LocalFlatSqlQueryResult>;
-  getStats(options?: LocalFlatSqlStatsOptions): LocalFlatSqlStandardStats[] | Promise<LocalFlatSqlStandardStats[]>;
+  getStats(): LocalFlatSqlStandardStats[] | Promise<LocalFlatSqlStandardStats[]>;
   listSources?(standardId: string): string[] | Promise<string[]>;
   destroy?(): void;
 }
@@ -607,7 +606,7 @@ class DashboardWindow implements DashboardWindowRuntime {
   }
 
   private async registeredStats(standardId: string): Promise<LocalFlatSqlStandardStats | null> {
-    const stats = await this.store.getStats({ includeCachedBytes: false });
+    const stats = await this.store.getStats();
     return stats.find((entry) => normalizeStandardCode(entry.standardId) === standardId) ?? null;
   }
 

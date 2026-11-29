@@ -34,9 +34,35 @@ export interface LocalFlatSqlSchema {
     partitionColumn?: string;
     epochColumn?: string;
   } | null;
+  /**
+   * A retention policy stated on purpose. Absent: every stored record stays
+   * visible (there is no default row bound). `{ newest: N }`: SQL sees only the
+   * newest N records of this standard, by design (a live feed, for example).
+   */
+  retention?: LocalFlatSqlRetention | null;
 }
 
+/** `all`: every stored record is visible. `{ newest: N }`: only the newest N, stated by the store's creator. */
+export type LocalFlatSqlRetention = 'all' | { newest: number };
+
 export const LOCAL_FLATSQL_DEFAULT_SOURCE = 'local';
+
+/**
+ * The record-byte budget of an in-memory store whose creator names none (1 GiB).
+ * A write that would take the store past its budget is refused whole with a
+ * {@link LocalFlatSqlStoreFullError}; nothing already stored is discarded.
+ */
+export const LOCAL_FLATSQL_MEMORY_BUDGET_BYTES = 1024 * 1024 * 1024;
+
+/** A write refused because it would take the store past its memory budget. Nothing of it was applied. */
+export class LocalFlatSqlStoreFullError extends Error {
+  readonly code = 'FLATSQL_STORE_FULL';
+  constructor(readonly standardId: string, readonly budgetBytes: number, readonly heldBytes: number, readonly refusedBytes: number) {
+    super(`The local ${standardId} store is full: its memory budget is ${budgetBytes} bytes of records, it holds ${heldBytes}, ` +
+      `and this write of ${refusedBytes} bytes was refused. Nothing was written and nothing already stored was removed.`);
+    this.name = 'LocalFlatSqlStoreFullError';
+  }
+}
 
 export interface LocalFlatSqlEngineOptions extends FlatSQLOptions {
   wasmPath?: string | null;
@@ -52,6 +78,13 @@ export interface LocalFlatSqlStoreOptions {
   persistenceStore?: LocalFlatSqlPersistenceStore | null;
   queryProfiles?: EngineEpochQueryProfilesConfig | null;
   nowSeconds?: (() => number) | null;
+  /**
+   * The store's budget in record bytes, across its standards. A write that
+   * would pass it is refused whole. Default: {@link LOCAL_FLATSQL_MEMORY_BUDGET_BYTES}
+   * for an in-memory store; none for a persisted store (its device refuses).
+   * `null` states no budget.
+   */
+  memoryBudgetBytes?: number | null;
 }
 
 export interface ClearLocalFlatSqlStoreOptions {
@@ -69,14 +102,29 @@ export interface LocalFlatSqlQueryResult {
   records: Array<Record<string, unknown>>;
 }
 
-export interface LocalFlatSqlQueryOptions extends ReadOnlySqlValidationOptions { parameters?: QueryParam[]; }
+export interface LocalFlatSqlQueryOptions extends ReadOnlySqlValidationOptions {
+  parameters?: QueryParam[];
+  /**
+   * The statement's execution budgets: the bytes it may read and the rows it may examine (FlatSQL's read-only lane
+   * defaults to 256 MiB and 1,000,000). A store that keeps every record can outgrow them; a statement past them fails
+   * with an error, never a short answer, so a caller that scans a whole store states what the scan may read.
+   */
+  maxBytesRead?: number;
+  maxRowsExamined?: number;
+}
 
 export interface LocalFlatSqlStandardStats {
   standardId: string;
   tableName: string;
   recordCount: number;
+  /** Record bytes this standard holds, counted as records are written and removed (no table scan). */
   cachedBytes: number;
   ingestedRecordCount: number;
+  /** The standard's retention policy: `all` unless its creator stated `{ newest: N }`. */
+  retention: LocalFlatSqlRetention;
+  /** The whole store's record-byte budget (null: none) and the record bytes it holds across its standards. */
+  memoryBudgetBytes: number | null;
+  storeBytes: number;
   pinnedRows: number;
   pinnedBytes: number;
   snapshotId: string | null;
@@ -137,9 +185,6 @@ export interface LocalFlatSqlStreamIngestOptions extends LocalFlatSqlIngestOptio
   pinLedgerEntries?: LocalFlatSqlPinLedgerEntry[];
 }
 
-export interface LocalFlatSqlStatsOptions {
-  includeCachedBytes?: boolean;
-}
 
 export interface LocalFlatSqlPinLedgerWriteOptions {
   persist?: boolean;
@@ -170,7 +215,7 @@ export interface LocalFlatSqlStore {
   query(sql: string, standardId?: string, options?: LocalFlatSqlQueryOptions): LocalFlatSqlQueryResult | Promise<LocalFlatSqlQueryResult>;
   queryEpochRawStream?(standardId: string, request?: EngineEpochQueryRequest | null): Uint8Array | Promise<Uint8Array>;
   queryRawFlatBufferStream?(standardId: string, sql: string, params?: QueryParam[]): Uint8Array | Promise<Uint8Array>;
-  getStats(options?: LocalFlatSqlStatsOptions): LocalFlatSqlStandardStats[] | Promise<LocalFlatSqlStandardStats[]>;
+  getStats(): LocalFlatSqlStandardStats[] | Promise<LocalFlatSqlStandardStats[]>;
   removeRecords(standardId: string, records: Uint8Array[]): Promise<void>;
   destroy(): Promise<void>;
 }
@@ -223,6 +268,11 @@ function quoteIdentifier(value: string): string { return '"' + value.replace(/"/
 function rootForKey(key: string): string { return `sdn-flatsql/${encodeURIComponent(key)}`; }
 function persistedPinLedgerKey(key: string): string { return `${key}:pin-ledger`; }
 function normalizeSourceName(source?: string | null): string { return source?.trim() || LOCAL_FLATSQL_DEFAULT_SOURCE; }
+function normalizeRetention(value?: LocalFlatSqlRetention | null): LocalFlatSqlRetention {
+  if (value === undefined || value === null || value === 'all') return 'all';
+  if (typeof value === 'object' && Number.isSafeInteger(value.newest) && value.newest > 0) return { newest: value.newest };
+  throw new RangeError("retention must be 'all' or { newest: <positive integer> }");
+}
 function normalizeIngestOptions(value?: string | LocalFlatSqlIngestOptions | null): LocalFlatSqlIngestOptions {
   return typeof value === 'string' ? { source: value } : value ?? {};
 }
@@ -289,12 +339,16 @@ async function binarySchema(schema: LocalFlatSqlSchema): Promise<Uint8Array> {
   if (!(bytes instanceof Uint8Array)) throw new Error('Compiler did not produce a binary schema');
   return bytes.slice();
 }
-export async function createLocalFlatSqlStore(options: LocalFlatSqlStoreOptions): Promise<LocalFlatSqlStore> {
+export async function createLocalFlatSqlStore(options: LocalFlatSqlStoreOptions): Promise<LocalFlatSqlRecordStore> {
   const persistence = createLocalFlatSqlPersistenceStore(options);
-  const db = await FlatSQL.open(await engineOptions(options));
+  const engine = await engineOptions(options);
+  const budget = options.memoryBudgetBytes !== undefined ? options.memoryBudgetBytes
+    : engine.backend === 'memory' ? LOCAL_FLATSQL_MEMORY_BUDGET_BYTES : null;
+  if (budget !== null && !(Number.isSafeInteger(budget) && budget > 0)) throw new RangeError('memoryBudgetBytes must be a positive integer or null');
+  const db = await FlatSQL.open(engine);
   try {
     const pins = options.persistenceKey ? await readPersistedPinLedgerEntries(persistence, persistedPinLedgerKey(options.persistenceKey)) : new Map<string, LocalFlatSqlPinLedgerEntry>();
-    const store = new WasmLocalFlatSqlStore(db, options, persistence, pins);
+    const store = new WasmLocalFlatSqlStore(db, options, persistence, pins, budget);
     for (const schema of options.schemas) await store.addStandard(schema);
     return store;
   } catch (error) { await db.close(); throw error; }
@@ -321,22 +375,34 @@ export async function clearLocalFlatSqlStore(options: ClearLocalFlatSqlStoreOpti
   if (remaining.length) await writePersistedPinLedgerEntries(persistence, key, remaining);
   else await persistence.deleteKey(key);
 }
-class WasmLocalFlatSqlStore implements LocalFlatSqlStore {
+/** The in-thread store (what {@link createLocalFlatSqlStore} opens), with the single-record write the record store uses. */
+export interface LocalFlatSqlRecordStore extends LocalFlatSqlStore {
+  /** One record in; the sequence (`_seq`) of its row, from the engine's receipt rather than a search of the table. */
+  storeRecord(standardId: string, record: LocalFlatSqlIngestRecord, sourceOrOptions?: string | LocalFlatSqlIngestOptions | null): Promise<{ seq: number; stored: boolean }>;
+}
+class WasmLocalFlatSqlStore implements LocalFlatSqlRecordStore {
   private readonly schemas = new Map<string, LocalFlatSqlSchema>();
   private readonly opening = new Map<string, Promise<void>>();
-  private readonly measuredBytes = new Map<string, number>();
-  private readonly changed = new Set<string>();
+  /** Record bytes each standard holds, kept as records are written and removed: never a table scan per write. */
+  private readonly heldBytes = new Map<string, number>();
+  private storeBytes = 0;
   constructor(private readonly db: FlatSQL, private readonly options: LocalFlatSqlStoreOptions,
     private readonly persistenceStore: LocalFlatSqlPersistenceStore,
-    private readonly pinLedger: Map<string, LocalFlatSqlPinLedgerEntry>) {}
+    private readonly pinLedger: Map<string, LocalFlatSqlPinLedgerEntry>,
+    private readonly budgetBytes: number | null) {}
   async addStandard(schema: LocalFlatSqlSchema): Promise<void> {
     const id = normalizeStandardId(schema.standardId);
     if (this.schemas.has(id)) return;
     if (this.opening.has(id)) return this.opening.get(id);
+    const retention = normalizeRetention(schema.retention);
     const pending = (async () => {
       const bfbs = await binarySchema(schema);
-      await this.db.registerSchema({ name: schema.tableName, fileIdentifier: schema.fileId, bfbs, fullText: true });
-      this.schemas.set(id, { ...schema, standardId: id, bfbs });
+      await this.db.registerSchema({ name: schema.tableName, fileIdentifier: schema.fileId, bfbs, fullText: true,
+        ...(retention === 'all' ? {} : { retainNewest: retention.newest }) });
+      // A persisted store opens with records in it: measured once here, then counted.
+      const { rows } = await this.rows(`SELECT coalesce(sum(length(_data)),0) FROM ${quoteIdentifier(schema.tableName)}`);
+      this.schemas.set(id, { ...schema, standardId: id, bfbs, retention });
+      this.addHeld(id, Number(rows[0][0]));
     })().finally(() => this.opening.delete(id));
     this.opening.set(id, pending); return pending;
   }
@@ -348,34 +414,66 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlStore {
   private async rows(sql: string, parameters: QueryParam[] = []) {
     return decodeFlatSqlResult(await this.db.execute(encodeFlatSqlQuery(sql, parameters)));
   }
+  private addHeld(id: string, bytes: number): void {
+    this.heldBytes.set(id, Math.max(0, (this.heldBytes.get(id) ?? 0) + bytes));
+    this.storeBytes = Math.max(0, this.storeBytes + bytes);
+  }
+  /** Refuses the whole write before any of it reaches the engine when it would pass the store's budget. */
+  private admit(id: string, incomingBytes: number): void {
+    if (this.budgetBytes !== null && this.storeBytes + incomingBytes > this.budgetBytes)
+      throw new LocalFlatSqlStoreFullError(id, this.budgetBytes, this.storeBytes, incomingBytes);
+  }
+  /** Counts the record bytes a PUT receipt stored (new records and copies into another source). */
+  private countStored(id: string, receipt: { rows: unknown[][] }, payloadBytes: (index: number) => number): number {
+    let stored = 0;
+    for (const row of receipt.rows) {
+      const action = Number(row[1]);
+      if (action === 0) throw new Error('FlatSQL rejected an input record');
+      if (action === 1 || action === 2) this.addHeld(id, payloadBytes(Number(row[0])));
+      if (action === 1) stored += 1;
+    }
+    return stored;
+  }
   async ingestRecords(id: string, records: LocalFlatSqlIngestRecord[], sourceOrOptions?: string | LocalFlatSqlIngestOptions | null): Promise<number> {
     const schema = this.schema(id), options = normalizeIngestOptions(sourceOrOptions); let count = 0;
-    this.changed.add(schema.standardId);
+    this.admit(schema.standardId, records.reduce((n, record) => n + (record.dataBytes ? stripSdnFlatBufferSizePrefix(record.dataBytes).length : 0), 0));
     for (const record of records) {
       if (!record.dataBytes) continue;
-      const payload = stripSdnFlatBufferSizePrefix(record.dataBytes);
-      const timestamp = record.timestamp ? Math.floor(Date.parse(record.timestamp) / 1000) : undefined;
-      if (timestamp !== undefined && !Number.isFinite(timestamp)) throw new Error('Invalid record timestamp');
-      const receipt = decodeFlatSqlResult(await this.db.ingest(schema.tableName, frame(payload), {
-        source: normalizeSourceName(options.source ?? record.sourceName), provider: record.providerId ?? undefined,
-        producer: record.peerId ?? undefined, batch: record.batchId ?? undefined, timestamp,
-        signatures: record.signature ? [record.signature] : undefined,
-      }));
-      if (receipt.rows.some(row => row[1] === 0)) throw new Error('FlatSQL rejected an input record');
-      count += receipt.rows.filter(row => row[1] === 1).length;
+      if ((await this.ingestOne(schema, record, options)).action === 1) count += 1;
     }
     return count;
   }
+  async storeRecord(id: string, record: LocalFlatSqlIngestRecord, sourceOrOptions?: string | LocalFlatSqlIngestOptions | null): Promise<{ seq: number; stored: boolean }> {
+    const schema = this.schema(id), options = normalizeIngestOptions(sourceOrOptions);
+    if (!record.dataBytes) throw new Error('A record to store needs its bytes');
+    this.admit(schema.standardId, stripSdnFlatBufferSizePrefix(record.dataBytes).length);
+    const { action, seq } = await this.ingestOne(schema, record, options);
+    return { seq, stored: action === 1 };
+  }
+  /** One record's PUT: its receipt's action and the stored row's sequence (also for a record the store already held). */
+  private async ingestOne(schema: LocalFlatSqlSchema, record: LocalFlatSqlIngestRecord, options: LocalFlatSqlIngestOptions): Promise<{ action: number; seq: number }> {
+    const payload = stripSdnFlatBufferSizePrefix(record.dataBytes!);
+    const timestamp = record.timestamp ? Math.floor(Date.parse(record.timestamp) / 1000) : undefined;
+    if (timestamp !== undefined && !Number.isFinite(timestamp)) throw new Error('Invalid record timestamp');
+    const receipt = decodeFlatSqlResult(await this.db.ingest(schema.tableName, frame(payload), {
+      source: normalizeSourceName(options.source ?? record.sourceName), provider: record.providerId ?? undefined,
+      producer: record.peerId ?? undefined, batch: record.batchId ?? undefined, timestamp,
+      signatures: record.signature ? [record.signature] : undefined,
+    }));
+    this.countStored(schema.standardId, receipt, () => payload.length);
+    return { action: Number(receipt.rows[0]?.[1] ?? 0), seq: Number(receipt.rows[0]?.[2] ?? 0) };
+  }
   async ingestFlatBufferStream(id: string, stream: Uint8Array, options: LocalFlatSqlStreamIngestOptions | null = null): Promise<number> {
     const schema = this.schema(id), info = flatSqlSizePrefixedStreamInfo(stream, options?.skipRecords ?? 0);
-    this.changed.add(schema.standardId);
     if (!info.allFramesHaveDirectFileIdentifier) throw new Error('FlatBuffer file identifier missing');
+    // The frames' payload bytes (each frame is a 4-byte length and its payload).
+    this.admit(schema.standardId, stream.length - info.ingestStartOffset - 4 * info.ingestRecordCount);
     let batch: Uint8Array[] = [], size = 0, count = 0;
     const flush = async () => {
       if (!batch.length) return;
-      const receipt = decodeFlatSqlResult(await this.db.ingest(schema.tableName, joinFrames(batch), { source: normalizeSourceName(options?.source) }));
-      if (receipt.rows.some(row => row[1] === 0)) throw new Error('FlatSQL rejected an input record');
-      count += receipt.rows.filter(row => row[1] === 1).length;
+      const sent = batch;
+      const receipt = decodeFlatSqlResult(await this.db.ingest(schema.tableName, joinFrames(sent), { source: normalizeSourceName(options?.source) }));
+      count += this.countStored(schema.standardId, receipt, index => sent[index]?.length ?? 0);
       batch = []; size = 0;
     };
     for (const payload of iterateFlatSqlSizePrefixedStream(stream.subarray(info.ingestStartOffset))) {
@@ -389,8 +487,11 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlStore {
   }
   async removeRecords(id: string, records: Uint8Array[]): Promise<void> {
     const schema = this.schema(id);
-    this.changed.add(schema.standardId);
-    for (const payload of records) await this.db.remove(schema.tableName, frame(stripSdnFlatBufferSizePrefix(payload)));
+    for (const record of records) {
+      const payload = stripSdnFlatBufferSizePrefix(record);
+      const receipt = decodeFlatSqlResult(await this.db.remove(schema.tableName, frame(payload)));
+      this.addHeld(schema.standardId, -payload.length * Number(receipt.rows[0]?.[0] ?? 0));
+    }
   }
   async clearStandard(id: string, options: LocalFlatSqlClearOptions = {}): Promise<void> {
     const schema = this.schema(id);
@@ -400,7 +501,7 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlStore {
       await this.removeRecords(id, rows.map(row => row[0] as Uint8Array));
     }
     for (const [key, entry] of this.pinLedger) if (entry.standardId === schema.standardId) this.pinLedger.delete(key);
-    this.measuredBytes.set(schema.standardId, 0);
+    this.addHeld(schema.standardId, -(this.heldBytes.get(schema.standardId) ?? 0));
     if (options.persist !== false) await this.persistPinLedger();
   }
   async createStandardReplacementStore(id: string): Promise<LocalFlatSqlStore> {
@@ -456,6 +557,8 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlStore {
     if (!validation.ok) throw new Error(`FlatSQL queries must be read-only: ${validation.diagnostics.join(' ')}`);
     const result = decodeFlatSqlResult(await this.db.execute(encodeFlatSqlQuery(validation.sql, options.parameters), {
       sandbox: true, maxRows: validation.limits!.maxRows, maxResultBytes: validation.limits!.maxBytes, timeoutMs: validation.limits!.timeoutMs,
+      ...(options.maxBytesRead !== undefined ? { maxBytesRead: options.maxBytesRead } : {}),
+      ...(options.maxRowsExamined !== undefined ? { maxRowsExamined: options.maxRowsExamined } : {}),
     }));
     return { ...result, records: result.rows.map(row => rowToRecord(result.columns, row)) };
   }
@@ -471,28 +574,22 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlStore {
     if (!validation.ok) throw new Error(`FlatSQL queries must be read-only: ${validation.diagnostics.join(' ')}`);
     return this.db.execute(encodeFlatSqlQuery(sql, parameters), { records: true, sandbox: true });
   }
-  // includeCachedBytes: false skips the byte scan and reports the figure the
-  // last flush (or full stats call) measured, not zero. A flush measures the
-  // standards changed since they were last measured.
-  async getStats(options: LocalFlatSqlStatsOptions = {}): Promise<LocalFlatSqlStandardStats[]> {
+  // Byte figures are counted as records are written and removed; the record
+  // count is the engine's whole-relation COUNT(*), answered from live metadata.
+  async getStats(): Promise<LocalFlatSqlStandardStats[]> {
     const stats: LocalFlatSqlStandardStats[] = [];
     for (const schema of this.schemas.values()) {
-      const measure = options.includeCachedBytes !== false;
-      const { rows } = await this.rows(`SELECT count(*), ${measure ? 'coalesce(sum(length(_data)),0)' : '0'} FROM ${quoteIdentifier(schema.tableName)}`);
-      if (measure) { this.measuredBytes.set(schema.standardId, Number(rows[0][1])); this.changed.delete(schema.standardId); }
+      const { rows } = await this.rows(`SELECT count(*) FROM ${quoteIdentifier(schema.tableName)}`);
       stats.push({ standardId: schema.standardId, tableName: schema.tableName, recordCount: Number(rows[0][0]),
-        cachedBytes: this.measuredBytes.get(schema.standardId) ?? 0, ingestedRecordCount: Number(rows[0][0]), ...this.pinStatsForStandard(schema.standardId) });
+        cachedBytes: this.heldBytes.get(schema.standardId) ?? 0, ingestedRecordCount: Number(rows[0][0]),
+        retention: schema.retention ?? 'all', memoryBudgetBytes: this.budgetBytes, storeBytes: this.storeBytes,
+        ...this.pinStatsForStandard(schema.standardId) });
     }
     return stats;
   }
   async flush(id?: string): Promise<void> {
+    if (id) this.schema(id);
     await this.persistPinLedger();
-    for (const schema of id ? [this.schema(id)] : this.schemas.values()) {
-      if (!this.changed.has(schema.standardId)) continue;
-      const { rows } = await this.rows(`SELECT coalesce(sum(length(_data)),0) FROM ${quoteIdentifier(schema.tableName)}`);
-      this.measuredBytes.set(schema.standardId, Number(rows[0][0]));
-      this.changed.delete(schema.standardId);
-    }
   }
   private async persistPinLedger(): Promise<void> {
     if (this.options.persistenceKey) await writePersistedPinLedgerEntries(this.persistenceStore, persistedPinLedgerKey(this.options.persistenceKey), [...this.pinLedger.values()]);

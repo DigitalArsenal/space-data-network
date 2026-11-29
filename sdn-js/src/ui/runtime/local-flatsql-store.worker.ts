@@ -26,7 +26,6 @@ import {
   type LocalFlatSqlQueryOptions,
   type LocalFlatSqlSchema,
   type LocalFlatSqlStandardStats,
-  type LocalFlatSqlStatsOptions,
   type LocalFlatSqlStore,
   type LocalFlatSqlStoreOptions,
   type LocalFlatSqlStreamIngestOptions,
@@ -46,7 +45,7 @@ type WorkerRequest =
   | { id: number; type: 'listSources'; standardId: string }
   | { id: number; type: 'queryEpochRawStream'; standardId: string; request?: EngineEpochQueryRequest | null }
   | { id: number; type: 'queryRawFlatBufferStream'; standardId: string; sql: string; params?: QueryParam[] }
-  | { id: number; type: 'getStats'; options?: LocalFlatSqlStatsOptions }
+  | { id: number; type: 'getStats' }
   | { id: number; type: 'recordPinLedgerEntries'; entries: LocalFlatSqlPinLedgerEntry[] }
   | { id: number; type: 'listPinLedgerEntries'; query?: LocalFlatSqlPinLedgerQuery }
   | { id: number; type: 'getRemoteDataSummary' | 'queryRemotePage' | 'syncSchema' }
@@ -77,20 +76,20 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case 'init':
         await store?.destroy();
         store = await createLocalFlatSqlStore(request.options);
-        postSuccess(id, undefined, await stats({ includeCachedBytes: false }));
+        postSuccess(id, undefined, await stats());
         return;
       case 'addStandard':
         await requireStore().addStandard(request.schema);
-        postSuccess(id, undefined, await stats({ includeCachedBytes: false }));
+        postSuccess(id, undefined, await stats());
         return;
       case 'ingestRecords': {
         const ingested = await requireStore().ingestRecords(request.standardId, request.records, request.sourceOrOptions);
-        postSuccess(id, ingested, await stats({ includeCachedBytes: false }));
+        postSuccess(id, ingested, await stats());
         return;
       }
       case 'ingestFlatBufferStream': {
         const ingested = await requireStore().ingestFlatBufferStream(request.standardId, request.streamBytes, request.options);
-        postSuccess(id, ingested, await stats({ includeCachedBytes: false }));
+        postSuccess(id, ingested, await stats());
         return;
       }
       case 'removeRecords':
@@ -99,11 +98,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       case 'clearStandard':
         await requireStore().clearStandard(request.standardId, request.options);
-        postSuccess(id, undefined, await stats({ includeCachedBytes: false }));
+        postSuccess(id, undefined, await stats());
         return;
       case 'flush':
         await requireStore().flush(request.standardId);
-        postSuccess(id, undefined, await stats({ includeCachedBytes: true }));
+        postSuccess(id, undefined, await stats());
         return;
       case 'query':
         postSuccess(id, await requireStore().query(request.sql, request.standardId, request.options));
@@ -133,11 +132,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case 'getStats':
-        postSuccess(id, await stats(request.options));
+        postSuccess(id, await stats());
         return;
       case 'recordPinLedgerEntries':
         await requireStore().recordPinLedgerEntries(request.entries);
-        postSuccess(id, undefined, await stats({ includeCachedBytes: true }));
+        postSuccess(id, undefined, await stats());
         return;
       case 'listPinLedgerEntries':
         postSuccess(id, await requireStore().listPinLedgerEntries(request.query));
@@ -166,8 +165,8 @@ function requireStore(): LocalFlatSqlStore {
   return store;
 }
 
-async function stats(options?: LocalFlatSqlStatsOptions): Promise<LocalFlatSqlStandardStats[]> {
-  return await requireStore().getStats(options);
+async function stats(): Promise<LocalFlatSqlStandardStats[]> {
+  return await requireStore().getStats();
 }
 
 /**

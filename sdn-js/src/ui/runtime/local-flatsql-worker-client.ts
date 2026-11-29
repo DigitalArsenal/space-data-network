@@ -8,7 +8,6 @@ import {
   type LocalFlatSqlQueryResult,
   type LocalFlatSqlSchema,
   type LocalFlatSqlStandardStats,
-  type LocalFlatSqlStatsOptions,
   type LocalFlatSqlStore,
   type LocalFlatSqlStoreOptions,
   type LocalFlatSqlStreamIngestOptions,
@@ -131,7 +130,7 @@ type WorkerRequest =
   | { id: number; type: 'listSources'; standardId: string }
   | { id: number; type: 'queryEpochRawStream'; standardId: string; request?: EngineEpochQueryRequest | null }
   | { id: number; type: 'queryRawFlatBufferStream'; standardId: string; sql: string; params?: QueryParam[] }
-  | { id: number; type: 'getStats'; options?: LocalFlatSqlStatsOptions }
+  | { id: number; type: 'getStats' }
   | { id: number; type: 'recordPinLedgerEntries'; entries: LocalFlatSqlPinLedgerEntry[] }
   | { id: number; type: 'listPinLedgerEntries'; query?: LocalFlatSqlPinLedgerQuery }
   | { id: number; type: 'getRemoteDataSummary'; backendConfig: WorkerFlatSqlSyncBackendConfig }
@@ -164,7 +163,8 @@ export async function createWorkerLocalFlatSqlStore(
   hooks?: WorkerLocalFlatSqlStoreOptions | null,
 ): Promise<WorkerLocalFlatSqlStore> {
   if (typeof Worker === 'undefined' && !hooks?.createWorker) {
-    return await createLocalFlatSqlStore(options) as WorkerLocalFlatSqlStore;
+    const store: LocalFlatSqlStore = await createLocalFlatSqlStore(options);
+    return store as WorkerLocalFlatSqlStore;
   }
 
   const worker = hooks?.createWorker
@@ -286,8 +286,8 @@ class WorkerLocalFlatSqlStoreClient implements WorkerLocalFlatSqlStore {
     return this.request<Uint8Array>({ id: 0, type: 'queryRawFlatBufferStream', standardId, sql, params });
   }
 
-  async getStats(options?: LocalFlatSqlStatsOptions): Promise<LocalFlatSqlStandardStats[]> {
-    const stats = await this.request<LocalFlatSqlStandardStats[]>({ id: 0, type: 'getStats', options });
+  async getStats(): Promise<LocalFlatSqlStandardStats[]> {
+    const stats = await this.request<LocalFlatSqlStandardStats[]>({ id: 0, type: 'getStats' });
     this.statsCache = stats;
     return stats;
   }
