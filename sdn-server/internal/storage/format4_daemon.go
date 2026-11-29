@@ -153,6 +153,41 @@ type format4Engine struct{ format4.API }
 
 func (d *format4Daemon) api() format4.API { return d.engine.Load().API }
 
+// format4WriteReopenWait bounds how long a write the fenced engine refused
+// waits for onFailure's reopen (stack #1347).
+var format4WriteReopenWait = 2 * time.Minute
+
+// putAcrossReopen puts a batch. When the engine refuses it because a trap or
+// hang fenced it (ErrStopped), the write waits for onFailure to swap in the
+// reopened engine and puts once more, so a publication or registry write does
+// not fail for a fence the daemon recovers from on its own. Records are
+// content addressed: one the fenced engine already made durable comes back a
+// DUP, never a second copy. Only writes wait; reads answer at once.
+func (d *format4Daemon) putAcrossReopen(ctx context.Context, batch format4.Batch) ([]format4.Outcome, error) {
+	fenced := d.engine.Load()
+	got, err := fenced.API.Put(ctx, batch)
+	if err == nil || !errors.Is(err, format4.ErrStopped) {
+		return got, err
+	}
+	deadline := time.NewTimer(format4WriteReopenWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return got, err
+		case <-deadline.C:
+			return got, err
+		case <-tick.C:
+			if next := d.engine.Load(); next != fenced {
+				log.Infof("format 5: a %s write the fenced engine refused is retried on the reopened engine", batch.Type)
+				return next.API.Put(ctx, batch)
+			}
+		}
+	}
+}
+
 // format4RefusedByOtherFormats is the format-1 and format-2 guard: a store
 // with format-4 markers never opens as either, and nothing is touched first.
 func format4RefusedByOtherFormats(basePath string) error {
