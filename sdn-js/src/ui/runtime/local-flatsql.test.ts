@@ -151,14 +151,14 @@ describe('local FlatSQL datastore', () => {
     }], { source: 'space-data-network-02', persist: false });
 
     expect((await store.query('SELECT NORAD_CAT_ID FROM OMM LIMIT 1', 'OMM')).records).toEqual([{ NORAD_CAT_ID: 56775 }]);
-    expect((await store.getStats())[0]).toEqual(expect.objectContaining({
-      recordCount: 1,
-      cachedBytes: 0,
-    }));
+    // The record bytes are counted as the record is written (no scan at a flush): the figure is there before it.
+    const counted = (await store.getStats())[0];
+    expect(counted).toEqual(expect.objectContaining({ recordCount: 1, retention: 'all' }));
+    expect(counted?.cachedBytes).toBeGreaterThan(0);
 
     await store.flush('OMM');
 
-    expect((await store.getStats())[0]?.cachedBytes).toBeGreaterThan(0);
+    expect((await store.getStats())[0]?.cachedBytes).toBe(counted?.cachedBytes);
   });
 
   it('ingests native FlatSQL size-prefixed streams without using JSON row objects as the sync boundary', async () => {
