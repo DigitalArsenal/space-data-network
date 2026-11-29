@@ -70,8 +70,9 @@ async function noLossFlow(api,schema,converter,source) {
   assert.equal(stats.recordCount,many);assert.equal(stats.retention,'all');
   assert.equal(stats.cachedBytes,many*payloadBytes);assert.equal(stats.storeBytes,many*payloadBytes);
   assert.equal(stats.memoryBudgetBytes,api.LOCAL_FLATSQL_MEMORY_BUDGET_BYTES);
-  const oldest=(await store.sql("SELECT count(*) FROM GJN WHERE _data = (SELECT _data FROM GJN ORDER BY _rowid LIMIT 1)")).rows[0][0];
-  assert.equal(Number(oldest),1);
+  // The oldest record is still there, found by its content address.
+  const oldest=(await store.sql('SELECT _cid FROM GJN ORDER BY _rowid LIMIT 1')).rows[0][0];
+  assert.deepEqual((await store.get('GJN.fbs',String(oldest)))?.data,frames(0,1).slice(4));
   console.log(`no-loss: ${many} records in ${chunks} chunks through storeStream, all visible, ${loadMs} ms`);
  } finally { await store.close(); }
  const budget=100*payloadBytes;
