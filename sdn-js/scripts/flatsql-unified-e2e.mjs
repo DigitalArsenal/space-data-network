@@ -78,7 +78,7 @@ async function noLossFlow(api,schema,converter,source) {
  store=await api.FlatSQLEngineRecordStore.open({schemas:[schema],memoryBudgetBytes:budget});
  try {
   await store.storeStream(frames(0,90),{source:'budget'});
-  await assert.rejects(store.storeStream(frames(90,20),{source:'budget'}),e=>e instanceof api.LocalFlatSqlStoreFullError&&e.code==='FLATSQL_STORE_FULL'&&e.heldBytes===90*payloadBytes&&e.budgetBytes===budget&&/refused/.test(e.message));
+  await assert.rejects(store.storeStream(frames(90,20),{source:'budget'}),e=>(e instanceof api.LocalFlatSqlStoreFullError) && e.code==='FLATSQL_STORE_FULL' && e.heldBytes===90*payloadBytes && e.budgetBytes===budget && /refused/.test(e.message));
   assert.equal(await store.count('GJN'),90);
   await store.storeStream(frames(90,10),{source:'budget'});
   assert.equal(await store.count('GJN'),100);

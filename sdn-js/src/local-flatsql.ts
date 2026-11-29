@@ -296,7 +296,8 @@ async function engineOptions(options: LocalFlatSqlStoreOptions): Promise<FlatSQL
   if (!options.persistenceKey && !engine.root) engine.backend = 'memory';
   if (wasmPath) {
     if (!publisherKey) throw new Error('The node reported no publisher key for its engine.');
-    const base = wasmPath.replace(/\/+$/, '');
+    let base = wasmPath;
+    while (base.endsWith('/')) base = base.slice(0, -1);
     const response = await (options.fetch ?? fetch)(`${base}/flatsql.wasm`, { credentials: 'same-origin', cache: 'no-cache' });
     if (!response.ok) throw new Error(`Engine download failed (${response.status})`);
     const verified = verifyNodeSignedModule(new Uint8Array(await response.arrayBuffer()), [publisherKey]).module;
