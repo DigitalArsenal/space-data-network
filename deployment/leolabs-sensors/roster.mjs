@@ -3,7 +3,7 @@
 //
 // Source: https://platform.leolabs.space/visualizations/leo  (instrument list, data epoch 2026-11-18T19:01:02Z; the page
 // loaded once as a visitor; no file of the site is kept). Credit: LeoLabs, https://leolabs.space .
-// Nothing here is computed: every number is a value the page, the AMOS 2021 paper or an FCC license states.
+// Nothing here is computed: every number is a value the page, the AMOS 2021 paper, an FCC license or LeoLabs' radars page states.
 //
 // NOT HERE: the field-of-view outlines. They are in leolabs-shapes.mjs, read from the page's data file kept in source/
 // (owner 2026-11-20: LeoLabs' permission, "port them over exactly"). Each outline is cut at a 2000 km altitude ceiling for every
@@ -26,6 +26,9 @@ export const FCC_WI2XJZ = { url: ELS, recordId: "WI2XJZ", source: "United States
 export const FCC_WP2XJW = { url: ELS, recordId: "WP2XJW", source: "United States Federal Communications Commission, experimental license WP2XJW (LeoLabs, Inc.)", license: "United States public record",
   text: "FCC experimental license WP2XJW, file 0021-EX-CN-2025, LeoLabs, Inc., Kihei (Maui), Hawaii, 20 44 31 N, 156 26 15 W, 2930-2980 MHz, effective 2025-02-26, expires 2027-03-01 (look up the call sign in the OET Experimental Licensing System)",
   notes: "An S-band test station at Kihei, Maui, within about 50 m of the position the page gives this radar; matched by position, the license does not name the radar. The license says the devices are retrieved after the experiment." };
+// LeoLabs' radars page: the one published range (Scout-S, "50 - 1000 km slant range"), read 2026-11-29.
+export const RADARS_PAGE = { url: "https://www.leolabs.space/radars/", text: "LeoLabs radars page, Scout-S: \"50 - 1000 km slant range\"", retrievedAt: "2026-11-29T00:00:00.000Z",
+  source: "LeoLabs, Inc., radars page (https://www.leolabs.space/radars/)", recordId: "radars/scout-s" };
 export const VIDEO ={ url: "https://www.youtube.com/watch?v=Loz-rp4kdpw", text: "LeoLabs, \"Introducing LeoLabs Next-Generation UHF Radar: Seeker\" (video description: UHF planar direct radiating array, unveiled 10 December 2024, Arizona)" };
 
 // Sites. `where` is the place words the sources give; `position` is the page's value for the FIRST radar of the site.
@@ -78,8 +81,10 @@ export const SITES = [
 
 // Radars. powerW and freqMHz are the page's `transmitPower` and `transmitFrequency` (one value each, not a band).
 // bandLowMHz / bandHighMHz only where a source PUBLISHES limits (Seeker: FCC WO2XME). az / el: the page's boresight.
+// rangeKm only where LeoLabs PUBLISHES a slant range (Scout: the radars page). kind is the outline's form: a fan (blade),
+// a planar radar's cone, or a cone (PFISR's outline is a cone of about 44 degrees around its boresight, not a fan).
 export const RADARS = [
-  { id: "pfisr", site: "pfisr", name: "Poker Flat Incoherent Scatter Radar", band: "UHF", freqMHz: 450, powerW: 2000000, az: 15, el: 74, kind: "fan" },
+  { id: "pfisr", site: "pfisr", name: "Poker Flat Incoherent Scatter Radar (SRI/NSF, LeoLabs partner)", band: "UHF", freqMHz: 450, powerW: 2000000, az: 15, el: 74, kind: "cone" },
   { id: "msr", site: "msr", name: "Midland Space Radar", band: "UHF", freqMHz: 435, powerW: 65000, az: -18, el: 90, kind: "fan",
     bandLowMHz: 430, bandHighMHz: 449, bandCite: FCC_WI2XJZ },
   { id: "ksr1", site: "ksr", name: "Kiwi Space Radar - North", band: "S", freqMHz: 2950, powerW: 51200, az: -13, el: 70, kind: "fan" },
@@ -93,5 +98,5 @@ export const RADARS = [
   { id: "rasr1", site: "rasr", name: "Arizona Space Radar (Seeker)", band: "UHF", freqMHz: 435, powerW: 128000, az: 0, el: 90, kind: "planar",
     bandLowMHz: 430, bandHighMHz: 449, bandCite: FCC_UHF },
   { id: "hisr1", site: "hisr", name: "SCOUT Hawaii Space Radar", band: "S", freqMHz: 2950, powerW: 102000, az: 0, el: 90, kind: "planar",
-    bandLowMHz: 2930, bandHighMHz: 2980, bandCite: FCC_WP2XJW },
+    bandLowMHz: 2930, bandHighMHz: 2980, bandCite: FCC_WP2XJW, rangeKm: { min: 50, max: 1000, cite: RADARS_PAGE } },
 ];

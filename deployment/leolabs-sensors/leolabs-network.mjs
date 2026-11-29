@@ -8,13 +8,25 @@ const PAGE_CITE = { url: PAGE_URL, text: `LeoLabs public visualization, data epo
 const mhz = (value) => `${value} MHz`;
 const km = (meters) => `${Math.round(meters / 1000).toLocaleString("en-US")} km`;
 
-/** A radar's field of view: LeoLabs' own outline (leolabs-shapes.mjs), with the citation of the data file it was read from. */
+/**
+ * A radar's field of view: LeoLabs' own outline (leolabs-shapes.mjs), with the citation of the data file it was read from.
+ * The range: where LeoLabs publishes a slant range (Scout), that range (the outline's directions cut at it; nothing nearer than
+ * its minimum is detected), stated by LeoLabs; else the longest distance to the outline's edge, which this publisher computes
+ * from the data file (method DERIVED): LeoLabs publishes no range limit for those radars.
+ */
 function shapeOf(radar) {
   const outline = outlineOf(radar.id);
   if (outline.azDeg !== radar.az || outline.elDeg !== radar.el) throw new Error(`${radar.id}: the data file's boresight ${outline.azDeg}/${outline.elDeg} is not the roster's ${radar.az}/${radar.el}`);
+  const stated = radar.rangeKm;
+  const rangeWords = stated
+    ? `MIN_RANGE_M and MAX_RANGE_M are LeoLabs' published slant range, ${stated.min} to ${stated.max} km (${stated.cite.text}, ${stated.cite.url}); the outline's edge is ${km(outline.maxRangeM)} away.`
+    : `MAX_RANGE_M is the longest distance from the radar to the outline (its edge at 2000 km altitude); LeoLabs publishes no range limit for this radar.`;
   return {
     ...outline,
+    outlineEdgeM: outline.maxRangeM,
+    ...(stated ? { minRangeM: stated.min * 1000, maxRangeM: stated.max * 1000 } : {}),
     cite: {
+      method: stated ? "OPERATOR_STATED" : "DERIVED",
       url: SHAPE_SOURCE.url,
       text: `LeoLabs public visualization data file, epoch ${SHAPE_EPOCH}`,
       source: "LeoLabs public visualization (https://platform.leolabs.space/visualizations/leo), its data file static.json.gz",
@@ -24,7 +36,7 @@ function shapeOf(radar) {
       notes:
         `The outline's ${outline.count} points, in LeoLabs' order, each as the vector from the radar to the point in the sensor's axes (meters). ` +
         "The data file gives them in an Earth-fixed frame on a sphere of 6378.16 km on which the radar's latitude and longitude are used, so its local up is the geodetic one; " +
-        "each point is 2000 km above that sphere. MAX_RANGE_M is the longest distance from the radar to the outline.",
+        `each point is 2000 km above that sphere. ${rangeWords}`,
     },
   };
 }
@@ -57,26 +69,35 @@ export const LEOLABS_NETWORK = {
     const kindWords =
       radar.kind === "planar"
         ? "The page marks it as a two-dimensional (planar) radar."
-        : `${PAPER} (${PAPER_URL}) describes the fan radars as one-dimensional fields of view, UHF one fan and S-band two fans per site.`;
+        : radar.kind === "cone"
+          ? "LeoLabs' outline of this radar is a cone around its boresight (about 44 degrees each way), not a fan."
+          : `${PAPER} (${PAPER_URL}) describes the fan radars as one-dimensional fields of view, UHF one fan and S-band two fans per site.`;
     return {
-      id: radar.id, site: radar.site, name: radar.name, type: "UNSPECIFIED", emission: "ACTIVE",
+      // Every LeoLabs instrument is a radar (the page and the radars page): RADAR_PULSE, the standard's general radar kind,
+      // as LeoLabs does not say which phased-array feed it uses (stack #1292: they were UNSPECIFIED, which read as an optical sensor).
+      id: radar.id, site: radar.site, name: radar.name, type: "RADAR_PULSE", emission: "ACTIVE",
       band: {
         name: limits
           ? `${radar.band} band ${radar.bandLowMHz} to ${radar.bandHighMHz} MHz (${radar.bandCite.text}); the page's transmit frequency is ${mhz(radar.freqMHz)}`
           : `${radar.band} band; the page's single transmit frequency is ${mhz(radar.freqMHz)}; band limits not published`,
-        designation: radar.band, lowMHz: radar.bandLowMHz, highMHz: radar.bandHighMHz,
-        cite: limits ? { url: radar.bandCite.url, text: radar.bandCite.text, source: radar.bandCite.source, recordId: radar.bandCite.recordId, license: radar.bandCite.license, notes: radar.bandCite.notes } : undefined,
+        // No published limits: the band is the page's one transmit frequency (low and high the same), never an empty 0 Hz band.
+        designation: radar.band, lowMHz: limits ? radar.bandLowMHz : radar.freqMHz, highMHz: limits ? radar.bandHighMHz : radar.freqMHz, single: !limits,
+        cite: limits
+          ? { url: radar.bandCite.url, text: radar.bandCite.text, source: radar.bandCite.source, recordId: radar.bandCite.recordId, license: radar.bandCite.license, notes: radar.bandCite.notes }
+          : { url: PAGE_URL, text: PAGE_CITE.text, recordId: `instruments/${radar.id}/transmitFrequency`, notes: `The page's transmitFrequency, ${mhz(radar.freqMHz)}, its one frequency for this radar; LeoLabs publishes no band limits.` },
       },
       powerW: radar.powerW, az: radar.az, el: radar.el, cite: PAGE_CITE, shape,
       note:
         `Transmit frequency ${mhz(radar.freqMHz)} and transmit power ${radar.powerW} W are the page's single values (the power is taken as the peak transmit power). ` +
-        `${limits ? `Band limits ${radar.bandLowMHz} to ${radar.bandHighMHz} MHz are from ${radar.bandCite.text}. ` : "Band limits are not published. "}` +
+        `${limits ? `Band limits ${radar.bandLowMHz} to ${radar.bandHighMHz} MHz are from ${radar.bandCite.text}. ` : `Band limits are not published: the band is the transmit frequency, ${mhz(radar.freqMHz)}. `}` +
         `Boresight azimuth ${radar.az}, elevation ${radar.el} degrees (local east-north-up). ` +
-        "Radar type: a phased-array radar per LeoLabs; the page does not say which feed. " +
+        "Radar type: a phased-array radar per LeoLabs; the page does not say which feed, so the type is RADAR_PULSE, the standard's general radar kind. " +
         `Field of view: LeoLabs' outline of this radar's coverage, ${shape.count} points from the page's data file, the directions from the radar to where its coverage reaches 2000 km altitude ` +
         `(elevations ${shape.minElevationDeg.toFixed(1)} to ${shape.maxElevationDeg.toFixed(1)} degrees). ` +
-        `The standard has no altitude ceiling, so the range is the longest distance to that edge, ${km(shape.maxRangeM)}, at the lowest elevation: ` +
-        "a shape cut at that range follows LeoLabs' directions exactly and reaches above 2000 km altitude away from the lowest edge. " +
+        (radar.rangeKm
+          ? `Range: LeoLabs states ${radar.rangeKm.min} to ${radar.rangeKm.max} km slant range (${radar.rangeKm.cite.url}), so the shape is LeoLabs' directions cut at ${radar.rangeKm.max} km and nothing nearer than ${radar.rangeKm.min} km is detected; the outline's edge is ${km(shape.outlineEdgeM)} away. `
+          : `LeoLabs publishes no range limit for this radar. The standard has no altitude ceiling, so the range is the longest distance to that edge, ${km(shape.maxRangeM)}, at the lowest elevation: ` +
+            "a shape cut at that range follows LeoLabs' directions exactly and reaches above 2000 km altitude away from the lowest edge. ") +
         `${kindWords} ` +
         `${peers.length ? `Paired radar at this site: ${peers.map((peer) => `leolabs:${peer.id}`).join(", ")}. ` : ""}` +
         `${radar.id === "rasr1" ? `${VIDEO.text}: ${VIDEO.url}. ` : ""}` +

@@ -28,6 +28,7 @@ const { snrPointingMode } = await lib("SNR/snrPointingMode.js");
 const { scvSensorShapeKind } = await lib("SNR/scvSensorShapeKind.js");
 const { scvSensorRangeBoundaryKind } = await lib("SNR/scvSensorRangeBoundaryKind.js");
 const { scvCoordinateFrame } = await lib("SNR/scvCoordinateFrame.js");
+const { oppDeterminationMethod } = await lib("SNR/oppDeterminationMethod.js");
 
 const frames = (bytes) => {
   const out = [];
@@ -123,6 +124,7 @@ for (const network of NETWORKS) {
       if (row.band.lowMHz !== undefined) {
         assert.equal(band.FREQ_LOW_HZ, row.band.lowMHz * 1e6);
         assert.equal(band.FREQ_HIGH_HZ, row.band.highMHz * 1e6);
+        if (row.band.single) assert.equal(band.FREQ_LOW_HZ, band.FREQ_HIGH_HZ, `${row.id}: a single transmit frequency is both edges`);
         assert(!/allocation/i.test(band.NAME) || /NOT/.test(row.note ?? ""), `${row.id}: a federal allocation is never a sensor's band`);
       } else {
         assert.equal(band.FREQ_LOW_HZ, 0, `${row.id}: no limits are published, none are invented`);
@@ -163,7 +165,11 @@ for (const network of NETWORKS) {
         assert.equal(fov.POLYGON_VERTICES.length, row.shape.count, `${row.id}: every outline point`);
         fov.POLYGON_VERTICES.forEach((v, i) => assert.deepEqual([v.X, v.Y, v.Z], row.shape.vertices[i], `${row.id}: vertex ${i}`));
         // The range is the longest vertex, to a micrometer (the rotation into the sensor's axes rounds the last bit).
-        near(Math.max(...fov.POLYGON_VERTICES.map((v) => Math.hypot(v.X, v.Y, v.Z))), fov.MAX_RANGE_M, 1e-6);
+        // The range is the outline's edge, unless the source states a slant range (then the outline reaches past it).
+        const edge = Math.max(...fov.POLYGON_VERTICES.map((v) => Math.hypot(v.X, v.Y, v.Z)));
+        if (row.shape.outlineEdgeM !== undefined && row.shape.outlineEdgeM !== fov.MAX_RANGE_M) assert(edge > fov.MAX_RANGE_M, `${row.id}: a stated range is inside the outline`);
+        else near(edge, fov.MAX_RANGE_M, 1e-6);
+        assert.equal(rec.FIELD_OF_VIEW_PROVENANCE.METHOD, oppDeterminationMethod[row.shape.cite.method ?? "OPERATOR_STATED"]);
       }
       assert.equal(rec.FIELD_OF_VIEW_PROVENANCE.SOURCE_URL, row.shape.cite.url);
       assert(rec.FIELD_OF_VIEW_PROVENANCE.ATTRIBUTION.includes(network.credit));

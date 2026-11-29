@@ -64,6 +64,9 @@ export const RESENT = {
     { network: "ussf-ssn", schema: "SIT.fbs" },
     { network: "ussf-ssn", schema: "SNR.fbs" },
   ],
+  // Round 5 (2026-11-29, stack #1292, #1313): the LeoLabs radars typed RADAR_PULSE with their transmit frequency as the band,
+  // Scout's published 50 to 1000 km slant range, PFISR named as SRI/NSF's: the LeoLabs sensor lane sent again whole.
+  5: [{ network: "leolabs", schema: "SNR.fbs" }],
 };
 export const providerOf = (network) => `sdn-ssa-${network.slug}`;
 // The source name carries the network, so the console's SOURCES list reads "ussf-ssn-sites · 12" and not nine lanes called "sites".
@@ -137,14 +140,14 @@ const citation = (network, cite, recordId, field = "register:") =>
     RETRIEVED_AT: cite.retrievedAt ?? network.retrievedAt ?? RETRIEVED_AT,
   });
 
-const opp = (network, cite, recordId, notes) =>
+const opp = (network, cite, recordId, notes, method = "OPERATOR_STATED") =>
   Object.assign(new OPPProvenanceT(), {
     SOURCE: cite.source ?? cite.text,
     SOURCE_RECORD_ID: recordId,
     SOURCE_URL: cite.url,
     RETRIEVED_AT: cite.retrievedAt ?? network.retrievedAt ?? RETRIEVED_AT,
     SOURCE_VERSION: cite.version ?? network.version ?? `retrieved ${(cite.retrievedAt ?? network.retrievedAt ?? RETRIEVED_AT).slice(0, 10)}`,
-    METHOD: oppDeterminationMethod.OPERATOR_STATED,
+    METHOD: oppDeterminationMethod[method],
     LICENSE: cite.license ?? network.terms.text,
     ATTRIBUTION: `${network.credit}. ${cite.url}`,
     NOTES: notes,
@@ -265,18 +268,24 @@ function sensorRecord(network, row, siteRow) {
         SHAPE_KIND: scvSensorShapeKind.CUSTOM_POLYGON,
         AXIS_CONVENTION: scvSensorAxisConvention.LOCAL_X_RIGHT_Y_UP_Z_BORESIGHT,
         RANGE_BOUNDARY: scvSensorRangeBoundaryKind.RADIAL_SPHERICAL,
-        MIN_RANGE_M: 0,
+        MIN_RANGE_M: row.shape.minRangeM ?? 0,
         MAX_RANGE_M: row.shape.maxRangeM,
         POLYGON_VERTICES: row.shape.vertices.map(([x, y, z]) => Object.assign(new SCVVec3T(), { X: x, Y: y, Z: z })),
         POLYGON_FRAME: scvCoordinateFrame.SENSOR_LOCAL,
       });
     }
-    record.FIELD_OF_VIEW_PROVENANCE = opp(network, row.shape.cite, row.shape.cite.recordId, row.shape.cite.notes);
+    record.FIELD_OF_VIEW_PROVENANCE = opp(network, row.shape.cite, row.shape.cite.recordId, row.shape.cite.notes, row.shape.cite.method);
   }
   const where = siteRow ? ` at ${siteRow.name}` : row.host ? `, carried by ${row.host} (NORAD ${row.norad})` : "";
   const status = row.status ? ` Status: ${row.status}.` : "";
   const verified = row.verified ? ` Catalog number verified: ${row.verified}.` : "";
-  const limitWords = row.band ? (limits ? ` Band limits ${row.band.lowMHz} to ${row.band.highMHz} MHz are published by the cited source.` : " Band limits are not published; none are invented.") : "";
+  const limitWords = row.band
+    ? row.band.single
+      ? ` Band limits are not published; the band is the source's single transmit frequency, ${row.band.lowMHz} MHz, as both edges.`
+      : limits
+        ? ` Band limits ${row.band.lowMHz} to ${row.band.highMHz} MHz are published by the cited source.`
+        : " Band limits are not published; none are invented."
+    : "";
   record.PROVENANCE = opp(network, row.cite, row.id, row.note ?? "");
   record.NOTES = `${row.name}${where}. Source: ${row.cite.text} (${row.cite.url}); credit ${network.credit}.${limitWords}${status}${verified} ${row.note ?? ""} ${row.shape ? OWNER_DECISION_3 : roundOf(row) === 2 ? OWNER_DECISION_2 : OWNER_DECISION}`.replace(/\s+/g, " ").trim();
   return { id: record.SENSOR_ID, record, bytes: finish(SNR, record) };
