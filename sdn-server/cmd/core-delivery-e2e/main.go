@@ -136,7 +136,7 @@ func writeFixture(ctx context.Context) error {
 	}
 	for _, c := range []string{"ipfs", "protocol_dial", "wallet_sign"} {
 		if _, err := store.Approve(modulert.CapabilityApproval{
-			ModuleHash: modulert.ContentHashHex(raw), Capability: c, PluginID: "licensing",
+			ModuleHash: modulert.ContentHashHex(modulert.StripPublicationTrailer(raw)), Capability: c, PluginID: "licensing",
 			ApprovedBy: "core-delivery-e2e", Note: "fixture",
 		}); err != nil {
 			return err
