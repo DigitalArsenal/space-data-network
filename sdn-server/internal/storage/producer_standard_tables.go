@@ -238,6 +238,9 @@ func (s *FlatSQLStore) mirrorRoutedRecordFromExisting(exec sqlQueryExecer, schem
 // routedProducerID normalization Store applies. It is Store without the engine
 // mirror; a repeat CID in the producer's own table is a no-op.
 func (s *FlatSQLStore) StoreRoutedByProducer(schemaName string, data []byte, peerID string, signature []byte) (string, error) {
+	if err := s.refuseWhenFull(); err != nil {
+		return "", err
+	}
 	if s.rb != nil {
 		return s.rb.StoreRoutedByProducer(schemaName, data, peerID, signature)
 	}

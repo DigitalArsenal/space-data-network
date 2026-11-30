@@ -246,7 +246,7 @@ func newFormat2Store(basePath string, validator *sds.Validator, cfg storeConfig)
 		AOTCacheDir:   format2AOTCacheDir(),
 		CompileOnMiss: format2CompileOnMiss,
 		Topology:      format2Topology(),
-		QuotaBytes:    uint64(max(cfg.quotaBytes, 0)),
+		QuotaBytes:    0, // storage.max_size refuses writes (storage_full.go); the engine never evicts
 		AllowFresh:    !migrated,
 		FileIdentifier: func(schema string) (string, bool) {
 			if validator == nil {

@@ -24,8 +24,8 @@ func (n *Node) StorageLimitBytes() (int64, error) {
 	return config.StorageConfig{MaxSize: n.StorageMaxSize()}.ResolveMaxSizeBytes(n.config.Storage.Path)
 }
 
-// SetStorageMaxSize changes the limit now: the store's engine takes it, and a
-// quota pass runs at once, evicting the oldest records if the store is over.
+// SetStorageMaxSize changes the limit now. A store at the limit refuses the
+// next write with storage.ErrStorageFull; no record is evicted.
 func (n *Node) SetStorageMaxSize(spec string) error {
 	maxBytes, err := config.StorageConfig{MaxSize: spec}.ResolveMaxSizeBytes(n.config.Storage.Path)
 	if err != nil {
@@ -39,6 +39,5 @@ func (n *Node) SetStorageMaxSize(spec string) error {
 	storageLimitMu.Lock()
 	n.config.Storage.MaxSize = spec
 	storageLimitMu.Unlock()
-	go n.enforceStorageQuota()
 	return nil
 }

@@ -92,6 +92,9 @@ func (e *RefusedRecordsError) refuse(cid string, err error) {
 // fetched the records fails and its checkpoint does not move past them, as
 // when it stored record by record (terabyte audit M9 review).
 func (s *FlatSQLStore) StoreIngestBatch(schemaName string, records [][]byte, peerID string, tags *SourceTags) (int, error) {
+	if err := s.refuseWhenFull(); err != nil {
+		return 0, err
+	}
 	if tags == nil {
 		return s.StoreBatch(schemaName, records, peerID, nil)
 	}

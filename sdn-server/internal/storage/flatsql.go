@@ -367,6 +367,14 @@ type FlatSQLStore struct {
 	f2 *format2Daemon
 	// f4 is the format-4 daemon state (format4_daemon.go; nil otherwise).
 	f4 *format4Daemon
+	// quotaLimit is storage.max_size in bytes (0: none): a write is refused
+	// once the store holds that much (storage_full.go). usedBytes/usedAt cache
+	// the measured disk usage for a second; writesRefused is what the last
+	// check found, for the storage status.
+	quotaLimit    atomic.Int64
+	usedBytes     atomic.Int64
+	usedAt        atomic.Int64
+	writesRefused atomic.Bool
 	// rb is the record backend of a partitioned store (record_backend.go):
 	// every record read and write goes to it. Nil on format 1.
 	rb recordBackend
@@ -407,37 +415,19 @@ func (s *FlatSQLStore) BootState() BootStats {
 type StoreOption func(*storeConfig)
 
 type storeConfig struct {
-	// unlimitedSQLVisibility is the operator's setting when
-	// unlimitedSQLVisibilitySet; unset, the store's layout decides (format 5).
-	unlimitedSQLVisibility    bool
-	unlimitedSQLVisibilitySet bool
-	rowCacheBytes             uint64
-	engineHotWindow           int
-	engineGenericHotWindow    int
-	deferBootRebuilds         bool
-	auxReplayChunkBytes       int64
-	quotaBytes                int64
-	privateSchemas            []string
+	// sqlWindows are the newest-N SQL windows stated on purpose, by standard
+	// (storage.sql_windows); every other standard keeps every record visible.
+	sqlWindows             map[string]uint32
+	rowCacheBytes          uint64
+	engineHotWindow        int
+	engineGenericHotWindow int
+	deferBootRebuilds      bool
+	auxReplayChunkBytes    int64
+	quotaBytes             int64
+	privateSchemas         []string
 	// format pins the store format (withStoreFormat); 0 decides it by
 	// storeFormatFor.
 	format int
-}
-
-// WithUnlimitedSQLVisibility sets storage.unlimited_sql_visibility
-// explicitly: true opts into irreversible stream-layout promotion; false
-// keeps bounded visibility and refuses a store already at layout 2.
-func WithUnlimitedSQLVisibility(enabled bool) StoreOption {
-	return func(c *storeConfig) { c.unlimitedSQLVisibility, c.unlimitedSQLVisibilitySet = enabled, true }
-}
-
-// WithUnlimitedSQLVisibilitySetting is the configuration's setting: nil
-// (unset) lets the store's layout decide, so a build whose default is bounded
-// still opens a store a later build (or an explicit setting) promoted.
-func WithUnlimitedSQLVisibilitySetting(setting *bool) StoreOption {
-	if setting == nil {
-		return func(*storeConfig) {}
-	}
-	return WithUnlimitedSQLVisibility(*setting)
 }
 
 // WithRowCacheBytes sets the stream engine's shared cache; zero uses its default.
@@ -451,10 +441,9 @@ func withStoreFormat(n int) StoreOption {
 	return func(c *storeConfig) { c.format = n }
 }
 
-// WithQuotaBytes is the store's cap on on-disk bytes (storage.max_size).
-// Format 2 hands it to the partition store's quota planner at open (§13:
-// eviction in arrival order down to the 0.85 low-water mark). Format 1 keeps
-// its periodic GarbageCollectToQuota and ignores it.
+// WithQuotaBytes is the store's cap on on-disk bytes (storage.max_size). Once
+// the store holds that much, a write is refused with ErrStorageFull; nothing
+// is evicted to make room.
 func WithQuotaBytes(bytes int64) StoreOption {
 	return func(c *storeConfig) {
 		if bytes > 0 {
@@ -544,12 +533,14 @@ func NewFlatSQLStore(basePath string, validator *sds.Validator, opts ...StoreOpt
 		store, err := newFormat4Store(basePath, validator, cfg)
 		if err == nil {
 			store.setPrivateSchemas(cfg.privateSchemas)
+			store.applyLimits(cfg)
 		}
 		return store, err
 	case 2:
 		store, err := newFormat2Store(basePath, validator, cfg)
 		if err == nil {
 			store.setPrivateSchemas(cfg.privateSchemas)
+			store.applyLimits(cfg)
 		}
 		return store, err
 	}
@@ -796,6 +787,7 @@ func NewFlatSQLStore(basePath string, validator *sds.Validator, opts ...StoreOpt
 
 	bootBudget.summary()
 	opened = true
+	store.applyLimits(cfg)
 	return store, nil
 }
 
@@ -2355,7 +2347,14 @@ func (s *FlatSQLStore) Store(schemaName string, data []byte, peerID string, sign
 // storeOne is the single-record write path. tags (optional) only inform the
 // engine-cache partition here; provenance rows are written by the callers'
 // UpsertSourceTags.
-func (s *FlatSQLStore) storeOne(schemaName string, data []byte, peerID string, signature []byte, tags *SourceTags) (string, error) {
+func (s *FlatSQLStore) storeOne(schemaName string, data []byte, peerID string, signature []byte, tags *SourceTags) (cid string, err error) {
+	if err := s.refuseWhenFull(); err != nil {
+		return "", err
+	}
+	return s.storeOneAdmitted(schemaName, data, peerID, signature, tags)
+}
+
+func (s *FlatSQLStore) storeOneAdmitted(schemaName string, data []byte, peerID string, signature []byte, tags *SourceTags) (string, error) {
 	if s.rb != nil {
 		return s.rb.storeOne(schemaName, data, peerID, signature, tags)
 	}
@@ -2759,6 +2758,9 @@ func (s *FlatSQLStore) StoreBatchWithSourceTags(schemaName string, records [][]b
 }
 
 func (s *FlatSQLStore) storeBatch(schemaName string, records [][]byte, peerID string, signature []byte, tags *SourceTags) (int, error) {
+	if err := s.refuseWhenFull(); err != nil {
+		return 0, err
+	}
 	if s.rb != nil {
 		return s.rb.storeBatch(schemaName, records, peerID, signature, tags)
 	}

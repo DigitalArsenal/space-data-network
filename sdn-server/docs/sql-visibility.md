@@ -4,43 +4,26 @@ Complete visibility can make scans, sorts and joins examine more records. Row,
 byte, result, deadline and memory budgets still apply. Exhaustion is an error;
 it does not turn an incomplete query into a successful result.
 
-## Enable complete visibility explicitly
+## Every record is visible
 
-`storage.unlimited_sql_visibility` is unset by default. Unset, the store
-decides:
+The stream store keeps every stored record of every standard visible to SQL.
+There is no record window and no setting for one (stack #1387, after #651):
+`storage.unlimited_sql_visibility` is gone. A store created by an earlier build
+with bounded registrations (the old 10,000-record window, 400,000 for `$OMM`
+and `$TBS`) is promoted to layout 2 the first time this build registers its
+types. The promotion is one way: back the store up before the upgrade, and a
+build older than layout 2 refuses the store afterwards.
 
-- A new store (an empty data directory) is created at layout 2 with unlimited
-  visibility when the embedded engine supports layout 2 (the binary is stamped
-  `MaxStoreLayout` 2). It holds no records a rollback to an older build would
-  need. A binary stamped layout 1 creates it bounded.
-- An existing store that is not promoted keeps bounded registrations (the
-  existing 10,000-row default and 400,000-row OMM/TBS windows). An upgrade never
-  promotes a store by default.
-- A store already at layout 2 (or with a pending promotion) opens with unlimited
-  visibility: a build started on a store that a later build or an explicit
-  setting promoted, for example after the update channel rolled back to it,
-  keeps it running.
+## Storage limit: writes are refused, nothing is evicted
 
-With a supporting engine, `true`
-registers explicit unlimited visibility for every standard (type-spec tag 13,
-uint8 one) and promotes the store. `false` keeps bounded visibility and refuses
-a promoted store. Missing tag 13, including the historical tag 10 value zero,
-keeps bounded behavior.
-
-The embedded FlatSQL 3.12.16 artifact supports this option (it exports
-`flatsql_capabilities` with bit 0 set; the binary is stamped `MaxStoreLayout`
-2). The host checks that export before engine initialization and before creating
-engine or auxiliary database files. A failed standard registration aborts
-startup. Registration updates SQL schema state without a second engine open.
-
-Back up the store before enabling the option. Registration permanently promotes
-the STORE marker to layout 2. Setting it to `false` afterward refuses startup;
-it does not restore a bounded store. Removing the setting keeps the store
-unlimited. The update guard checks store format and
-layout when considering a rollback slot. A binary declaring only layout 1
-cannot reopen layout 2. Layout-1 stores remain compatible with binaries stamped
-for store format 5. Recovery from an interrupted promotion honors the persisted
-intent and preserves the newer layout.
+`storage.max_size` is the store's disk limit. Once the store holds that much,
+every write is refused: a publisher gets HTTP 507 with the limit and the bytes
+held, and `GET /api/v1/storage` reports `"writes_refused": true`. No record is
+evicted to make room. Raise the limit (the dashboard's storage editor or
+`storage.max_size`) or free space to accept writes again. The only records a
+node removes are the ones a publication retention policy states
+(`replace-current` drops superseded batches; `keep-all` and `archive-all` keep
+them).
 
 ## Identify the store
 

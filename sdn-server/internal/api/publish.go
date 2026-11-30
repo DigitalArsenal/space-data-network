@@ -358,6 +358,11 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// the per-(source,batch) progress aggregates on /api/v1/stats; untagged
 	// publishes keep the legacy path.
 	cid, err := h.storeWithOptionalTags(schema, data, peerID, r)
+	if errors.Is(err, storage.ErrStorageFull) {
+		// storage.max_size reached: refused, nothing evicted (stack #1387).
+		writeError(w, http.StatusInsufficientStorage, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store record: "+err.Error())
 		return
@@ -542,6 +547,11 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 		}
 		var some *storage.RefusedRecordsError
 		switch {
+		case errors.Is(err, storage.ErrStorageFull):
+			// storage.max_size reached: the whole batch is refused and no record
+			// is evicted; retrying record by record would meet the same limit.
+			writeError(w, http.StatusInsufficientStorage, err.Error())
+			return
 		case errors.As(err, &some):
 			for cid, why := range some.Refused {
 				refused[cid] = why

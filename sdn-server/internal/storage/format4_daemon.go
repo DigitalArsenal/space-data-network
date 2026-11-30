@@ -330,38 +330,6 @@ func format4CreateMode(basePath string) (format4.CreateMode, error) {
 // engine's capability). Tests set it to exercise a layout-2 build.
 var format4StampedLayout = versioninfo.MaxStoreLayout
 
-// format4UnlimitedVisibility decides the stream store's SQL visibility from
-// storage.unlimited_sql_visibility, the store's markers and whether the store
-// is created now (fresh: an empty data directory). Set, the setting decides:
-// true promotes a layout-1 store; false refuses a store already at layout 2
-// (or with a pending promotion), which cannot be bounded again. Unset, the
-// store decides: a fresh store is created unlimited when the embedded engine
-// supports layout 2 (it holds no records a rollback to an older build would
-// need); a store at layout 2 opens with unlimited visibility (a build whose
-// default is bounded, started on a store a later build or an explicit setting
-// promoted, e.g. after a rollback); any other store stays bounded.
-func format4UnlimitedVisibility(cfg storeConfig, markers marker.Markers, fresh bool) (bool, error) {
-	if markers.RequiredLayout < 2 {
-		if cfg.unlimitedSQLVisibilitySet {
-			return cfg.unlimitedSQLVisibility, nil
-		}
-		if fresh && format4StampedLayout >= 2 {
-			log.Infof("format 5: new store: unlimited SQL visibility (storage.unlimited_sql_visibility unset; a new store is created at layout 2)")
-			return true, nil
-		}
-		return false, nil
-	}
-	if cfg.unlimitedSQLVisibilitySet && !cfg.unlimitedSQLVisibility {
-		return false, fmt.Errorf("format 5: stream format %d layout %d has unlimited SQL visibility and cannot be bounded again; "+
-			"storage.unlimited_sql_visibility is false: remove the setting or set it true", markers.Format, markers.RequiredLayout)
-	}
-	if !cfg.unlimitedSQLVisibilitySet {
-		log.Infof("format 5: stream format %d layout %d: unlimited SQL visibility (storage.unlimited_sql_visibility unset; the store's layout decides)",
-			markers.Format, markers.RequiredLayout)
-	}
-	return true, nil
-}
-
 // newFormat4Store is NewFlatSQLStore on store format 5.
 func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig) (*FlatSQLStore, error) {
 	if err := os.MkdirAll(basePath, 0o700); err != nil {
@@ -384,16 +352,11 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 	if err != nil {
 		return nil, err
 	}
-	// The markers are read under the store lock, after a migration or a
-	// finished activation, and before the engine opens: no other process is
-	// promoting the store while its layout decides the setting.
-	markers, err := marker.Read(basePath)
-	if err != nil {
-		return nil, err
-	}
-	unlimited, err := format4UnlimitedVisibility(cfg, markers, mode == format4.CreateFresh)
-	if err != nil {
-		return nil, err
+	// Every record of every standard is visible to SQL (layout 2): there is no
+	// window. An existing layout-1 store is promoted at its first registration
+	// (one way).
+	if format4StampedLayout < 2 {
+		return nil, fmt.Errorf("format 5: this build's engine supports layout %d; every record visible needs layout 2", format4StampedLayout)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -407,7 +370,7 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 		return nil, fmt.Errorf("format 5: %w", err)
 	}
 	d.opt = format4.Options{
-		UnlimitedVisibility: unlimited,
+		UnlimitedVisibility: true,
 		Tuning:              format4.Tuning{RowCacheBytes: cfg.rowCacheBytes},
 		DataRoot:            dataRoot,
 		Create:              mode,
@@ -535,11 +498,6 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 	if m, err := marker.Read(basePath); err == nil {
 		log.Infof("storage: backend format 5, stream format %d, layout %d", m.Format, m.Layout)
 	}
-	if cfg.quotaBytes > 0 {
-		if err := d.api().SetQuota(cfg.quotaBytes); err != nil {
-			return fail(fmt.Errorf("format 5: set the quota: %w", err))
-		}
-	}
 	format4Backend{s: store, d: d}.warmCounters()
 
 	if err := store.Checkpoint(); err != nil {
@@ -608,7 +566,7 @@ func Format4TypeSpec(schema string, ident func(schema string) (string, bool)) (f
 // format4TypeSpec is Format4TypeSpec with the daemon's validator.
 func (d *format4Daemon) format4TypeSpec(schema string) (format4.TypeSpec, error) {
 	spec, err := Format4TypeSpec(schema, d.ident)
-	spec.UnlimitedVisibility = d.opt.UnlimitedVisibility
+	spec.A18Bound, spec.UnlimitedVisibility = 0, true
 	return spec, err
 }
 

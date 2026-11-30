@@ -32,14 +32,17 @@ type storageDrive struct {
 }
 
 type storageState struct {
-	Path        string         `json:"path"`
-	PendingPath string         `json:"pending_path,omitempty"`
-	MaxSize     string         `json:"max_size"`
-	MaxBytes    int64          `json:"max_bytes"`
-	UsedBytes   int64          `json:"used_bytes"`
-	Drive       storageDrive   `json:"drive"`
-	Drives      []storageDrive `json:"drives"`
-	Editable    bool           `json:"editable"`
+	Path        string `json:"path"`
+	PendingPath string `json:"pending_path,omitempty"`
+	MaxSize     string `json:"max_size"`
+	MaxBytes    int64  `json:"max_bytes"`
+	UsedBytes   int64  `json:"used_bytes"`
+	// WritesRefused: the store holds max_size, so every write is refused
+	// (HTTP 507 to a publisher) until the limit is raised; nothing is evicted.
+	WritesRefused bool           `json:"writes_refused"`
+	Drive         storageDrive   `json:"drive"`
+	Drives        []storageDrive `json:"drives"`
+	Editable      bool           `json:"editable"`
 }
 
 type storageUpdate struct {
@@ -83,6 +86,7 @@ func (s *storageAPI) state() storageState {
 	state.MaxBytes, _ = s.node.StorageLimitBytes()
 	if store := s.node.Store(); store != nil {
 		state.UsedBytes, _ = store.DiskUsageBytes()
+		state.WritesRefused = store.WritesRefused()
 	}
 	state.Drive = driveFor(path, drives)
 	return state

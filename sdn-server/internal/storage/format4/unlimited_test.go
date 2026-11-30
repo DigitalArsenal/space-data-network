@@ -30,22 +30,15 @@ func TestUnlimitedVisibilityEncoding(t *testing.T) {
 	if _, present := visibilityTag(t, (TypeSpec{}).Encode()); present {
 		t.Fatal("missing policy must stay absent")
 	}
+	// Every standard keeps every record visible: no default window (stack #1387).
 	for _, typ := range []string{"OMM", "TBS", "OCM", "CAT", "MPE", "WXF", "IQC"} {
 		spec := typeStorageOptions(typ)
-		if spec.UnlimitedVisibility || spec.A18Bound == 0 {
-			t.Fatalf("%s must default to bounded visibility", typ)
-		}
-		if _, present := visibilityTag(t, spec.Encode()); present {
-			t.Fatal("default must not encode unlimited")
-		}
-		spec.UnlimitedVisibility = true
 		value, present := visibilityTag(t, spec.Encode())
-		if !spec.UnlimitedVisibility || !present || value != 1 {
-			t.Fatalf("%s lacks explicit unlimited policy", typ)
+		if !spec.UnlimitedVisibility || spec.A18Bound != 0 || !present || value != 1 {
+			t.Fatalf("%s must default to unlimited visibility with no window", typ)
 		}
 	}
 	spec := CIDOnlyTypeSpec("OPAQUE", [4]byte{'$', 'O', 'P', 'Q'})
-	spec.UnlimitedVisibility = true
 	if value, present := visibilityTag(t, spec.Encode()); !present || value != 1 {
 		t.Fatal("opaque policy")
 	}

@@ -52,10 +52,10 @@ func (t TypeSpec) Encode() []byte {
 }
 
 // CIDOnlyTypeSpec is format 2's CID-only registration (format2.CIDOnlyTypeSpec,
-// contract C-25) on format 4: 4 KiB pages and the default bounded visibility, no
-// epoch profile, no identity, no full text.
+// contract C-25) on format 4: 4 KiB pages and every record visible, no epoch
+// profile, no identity, no full text.
 func CIDOnlyTypeSpec(typ string, fid [4]byte) TypeSpec {
-	return TypeSpec{TypeSpec: format2.CIDOnlyTypeSpec(typ, fid), PageSize: 4096, A18Bound: a18BoundDefault}
+	return TypeSpec{TypeSpec: format2.CIDOnlyTypeSpec(typ, fid), PageSize: 4096, UnlimitedVisibility: true}
 }
 
 // TypeSpecFor builds the registration of an embedded SDS standard: format
@@ -85,10 +85,8 @@ func TypeSpecFor(schemaName string) (TypeSpec, error) {
 // extraction rules. Changing an optional derived index must not remove the
 // schema, record verification, SQL relation, or provenance indexes.
 func typeStorageOptions(typ string) TypeSpec {
-	spec := TypeSpec{PageSize: 4096, A18Bound: a18BoundDefault, FullText: true}
-	if typ == "OMM" || typ == "TBS" {
-		spec.A18Bound = a18BoundDecorated
-	}
+	// Every record is visible to SQL: there is no window (stack #1387).
+	spec := TypeSpec{PageSize: 4096, UnlimitedVisibility: true, FullText: true}
 	switch typ {
 	case "WXF":
 		// Grid samples are numeric payloads. Reflecting every float into text
@@ -105,11 +103,6 @@ func typeStorageOptions(typ string) TypeSpec {
 	}
 	return spec
 }
-
-const (
-	a18BoundDefault   uint32 = 10_000
-	a18BoundDecorated uint32 = 400_000
-)
 
 func tlvBytes(out []byte, tag uint16, v []byte) []byte {
 	out = binary.LittleEndian.AppendUint16(out, tag)

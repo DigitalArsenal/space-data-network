@@ -687,10 +687,8 @@ two encodings are defined without inventing a fake fb framing:
 with `_source`, shadow tables per provider-source) with columns and
 current visible record counts, plus the effective caps. Opaque and field-sealed
 types have no SQL relation.
-Legacy storage exposes its configured hot window. The stream backend uses
-bounded windows by default; `storage.unlimited_sql_visibility: true` enables
-complete visibility only with a supporting engine and permanently promotes the
-store layout. Execution budgets still apply and can reject expensive scans or
+Legacy storage exposes its configured hot window. The stream backend keeps
+every record visible, with no window. Execution budgets still apply and can reject expensive scans or
 joins. See [SQL visibility and compatibility](sql-visibility.md) for defaults,
 access restrictions, cache configuration and rollback implications.
 

@@ -526,15 +526,13 @@ func (n *Node) init() error {
 		storeOpts := []storage.StoreOption{
 			storage.WithEngineHotWindow(n.config.Storage.EngineHotWindow),
 			storage.WithEngineGenericHotWindow(n.config.Storage.EngineGenericHotWindow),
-			storage.WithUnlimitedSQLVisibilitySetting(n.config.Storage.UnlimitedSQLVisibility),
 			storage.WithRowCacheBytes(n.config.Storage.RowCacheBytes),
 			storage.WithAuxiliaryReplayChunkBytes(n.config.Storage.AuxiliaryReplayChunkBytes),
 			storage.WithPrivateSchemas(n.config.Storage.PrivateSchemas),
 			storage.WithDeferredBootRebuilds(),
 		}
-		// Store format 2 hands storage.max_size to the partition store's
-		// quota planner at open (§13); format 1 ignores the option and keeps
-		// its periodic GarbageCollectToQuota.
+		// storage.max_size: once the store holds that much, a write is
+		// refused (storage.ErrStorageFull); no record is evicted.
 		if maxBytes, qerr := n.config.Storage.ResolveMaxSizeBytes(n.config.Storage.Path); qerr == nil && maxBytes > 0 {
 			storeOpts = append(storeOpts, storage.WithQuotaBytes(maxBytes))
 		}
@@ -2441,15 +2439,6 @@ func (n *Node) Start(ctx context.Context) error {
 		n.tipQueue.StartTTLSweeper(tipQueueTTLSweepInterval)
 	}
 
-	// Storage quota GC loop (Task D3): periodically evicts the oldest
-	// records once the live dataset exceeds storage.max_size (default 90%
-	// of the filesystem holding storage.path). Interval from
-	// storage.gc_interval (default 1h).
-	if n.store != nil {
-		n.wg.Add(1)
-		go n.runStorageQuotaGC()
-	}
-
 	// Bandwidth sparkline sampler (M1 node-status capability, caps/
 	// nodestatus.go): periodically snapshots n.bandwidthCounter into
 	// n.bandwidthHistory so node_status_read.status can serve a short
@@ -3645,94 +3634,6 @@ func (n *Node) buildTipQueue() *sdnpubsub.TipQueue {
 	return tq
 }
 
-// enforceStorageQuota (Task D3) resolves the configured storage.max_size
-// cap against the filesystem holding storage.path and, if the store is
-// over cap, evicts the oldest records via
-// storage.FlatSQLStore.GarbageCollectToQuota. Safe to call frequently: it
-// is a cheap no-op once the store is back under the low-water mark (see
-// quotaLowWaterMarkFraction in internal/storage/flatsql.go).
-//
-// Two callers wire this live: runStorageQuotaGC (a periodic sweep on
-// storage.gc_interval, mirroring the TTL-sweeper/catch-up-loop precedent
-// elsewhere in this file) and materializeDatasetPublicationPNM (right
-// after a trusted peer's publication is accepted, so a trusted peer's
-// flood evicts the store's own oldest records rather than filling the
-// disk — the config context this task was handed off with).
-func (n *Node) enforceStorageQuota() {
-	if n == nil || n.store == nil || n.config == nil {
-		return
-	}
-	maxBytes, err := n.StorageLimitBytes()
-	if err != nil {
-		log.Warnf("Storage quota: resolve storage.max_size: %v", err)
-		return
-	}
-	if maxBytes <= 0 {
-		return
-	}
-	// DiskUsageBytes is an additional trigger signal alongside
-	// LiveRecordBytes (which GarbageCollectToQuota itself measures and
-	// enforces against) — see DiskUsageBytes's doc on why raw on-disk
-	// bytes can exceed the live dataset for an append-only stream store.
-	// Either signal being over cap is reason enough to run a pass.
-	overCap := false
-	if live, err := n.store.LiveRecordBytes(); err == nil && live > maxBytes {
-		overCap = true
-	}
-	if diskUsage, err := n.store.DiskUsageBytes(); err == nil && diskUsage > maxBytes {
-		overCap = true
-	}
-	if !overCap {
-		return
-	}
-	deleted, err := n.store.GarbageCollectToQuota(maxBytes)
-	if err != nil {
-		log.Warnf("Storage quota enforcement failed: %v", err)
-		return
-	}
-	if deleted > 0 {
-		log.Infof("Storage quota enforcement evicted %d oldest record(s) (cap %d bytes)", deleted, maxBytes)
-	}
-}
-
-// runStorageQuotaGC is the periodic storage-quota sweep (Task D3),
-// started from Start() when a store is present. Interval is
-// storage.gc_interval (default 1h via config.ResolveGCInterval). Follows
-// the same ticker/n.ctx-shutdown shape as maintainBootstrapConnections and
-// the dataset-publication catch-up loops elsewhere in this file.
-func (n *Node) runStorageQuotaGC() {
-	interval, err := n.config.Storage.ResolveGCInterval()
-	if err != nil {
-		log.Warnf("Storage quota GC: invalid storage.gc_interval, using default: %v", err)
-		interval = config.DefaultStorageGCInterval
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	n.runStorageQuotaGCWithTicks(ticker.C)
-}
-
-func (n *Node) runStorageQuotaGCWithTicks(ticks <-chan time.Time) {
-	defer n.wg.Done()
-
-	if n.ctx.Err() != nil {
-		return
-	}
-	for {
-		select {
-		case <-n.ctx.Done():
-			return
-		case _, ok := <-ticks:
-			if !ok {
-				return
-			}
-			if n.ctx.Err() != nil {
-				return
-			}
-			n.enforceStorageQuota()
-		}
-	}
-}
-
 // runBandwidthHistorySampler periodically snapshots n.bandwidthCounter's
 // cumulative totals/rates into n.bandwidthHistory (M1 node-status
 // capability, caps/nodestatus.go), so node_status_read.status can serve a
@@ -4379,17 +4280,6 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 			datasetPublicationPins(result.ShardCID, result.IndexCID, result.ManifestCID, pnmCID))
 	}
 
-	// Storage quota enforcement (Task D3): a trusted peer materializing a
-	// large/frequent publication flood should evict this store's own
-	// oldest records rather than filling the disk. Dispatched in the
-	// background (n.wg-tracked, same ad-hoc pattern as
-	// subscribeFullyTrustedPeer's catch-up dispatch above) so quota
-	// bookkeeping never adds latency to the materialization path itself.
-	n.wg.Add(1)
-	go func() {
-		defer n.wg.Done()
-		n.enforceStorageQuota()
-	}()
 	return true, nil
 }
 
