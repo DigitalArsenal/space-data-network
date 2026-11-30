@@ -50,4 +50,3 @@ func (r refusingAPI) ValidateType(spec format4.TypeSpec) error {
 	}
 	return r.API.ValidateType(spec)
 }
-
