@@ -7845,10 +7845,16 @@ type LogIndexRow struct {
 // log inside a single transaction. Per-row UpsertLogIndex auto-commits each
 // statement through the engine, which caps batch PLG appends at per-row
 // transaction cost.
+//
+// It holds the write lock like every other transaction on the control
+// database: the engine's transactions are global (flatsqldrv.Open), so a BEGIN
+// here while a publication's transaction is open failed one of the two with
+// "cannot start a transaction within a transaction" (stack #1381).
 func (s *FlatSQLStore) UpsertLogIndexBatch(publisherPeerID, schemaType string, rows []LogIndexRow) error {
 	if len(rows) == 0 {
 		return nil
 	}
+	defer s.lockWrite("UpsertLogIndexBatch")()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin log index batch: %w", err)
