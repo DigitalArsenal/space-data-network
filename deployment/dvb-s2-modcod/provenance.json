@@ -1,0 +1,32 @@
+{
+  "record": "rfl.sdn",
+  "schema": "RFL.fbs",
+  "rflId": "etsi-en-302-307-1-v1.4.1-table-13",
+  "linkId": "dvb-s2-normal-fecframe",
+  "rowCount": 28,
+  "sha256": "3a5bdecb94b75e423a41a287d4124c5990a9d0b7e44540fdbaf5191c394cc4cd",
+  "bytes": 7444,
+  "recordSha256": "a117bccef15b7b4b47dec91cf5bee11d622085202c944906793cd173c412c2cc",
+  "recordBytes": 7440,
+  "sds": "spacedatastandards.org 1.303.0",
+  "source": {
+    "document": "ETSI EN 302 307-1",
+    "edition": "V1.4.1 (2014-11)",
+    "clause": "6 Error performance",
+    "table": "Table 13: Es/No performance at Quasi Error Free PER = 10-7 (AWGN channel)",
+    "page": 36,
+    "url": "https://www.etsi.org/deliver/etsi_en/302300_302399/30230701/01.04.01_60/en_30230701v010401p.pdf",
+    "retrievedAt": "2026-11-29T23:57:11Z",
+    "pdfSha256": "19077f80420eb17519fcf6f83e2847d7a877940b134c5306814b8c6f60d8475d",
+    "pdfBytes": 499949,
+    "copyright": "(c) European Telecommunications Standards Institute 2014, (c) European Broadcasting Union 2014, all rights reserved; ETSI's notice: no part of the document may be reproduced without ETSI's written permission. This record carries the 28 performance values of Table 13 with their citation; the document is free to download from etsi.org."
+  },
+  "comparedWithStandard": "28 rows equal (mode, spectral efficiency, Es/N0), read from the PDF with pdftotext -layout",
+  "lane": {
+    "schema": "RFL.fbs",
+    "providerId": "sdn-rf-standards",
+    "sourceName": "dvb-s2-modcod",
+    "batchId": "dvb-s2-modcod-1",
+    "file": "rfl.sdn"
+  }
+}
