@@ -407,37 +407,16 @@ func (s *FlatSQLStore) BootState() BootStats {
 type StoreOption func(*storeConfig)
 
 type storeConfig struct {
-	// unlimitedSQLVisibility is the operator's setting when
-	// unlimitedSQLVisibilitySet; unset, the store's layout decides (format 5).
-	unlimitedSQLVisibility    bool
-	unlimitedSQLVisibilitySet bool
-	rowCacheBytes             uint64
-	engineHotWindow           int
-	engineGenericHotWindow    int
-	deferBootRebuilds         bool
-	auxReplayChunkBytes       int64
-	quotaBytes                int64
-	privateSchemas            []string
+	rowCacheBytes          uint64
+	engineHotWindow        int
+	engineGenericHotWindow int
+	deferBootRebuilds      bool
+	auxReplayChunkBytes    int64
+	quotaBytes             int64
+	privateSchemas         []string
 	// format pins the store format (withStoreFormat); 0 decides it by
 	// storeFormatFor.
 	format int
-}
-
-// WithUnlimitedSQLVisibility sets storage.unlimited_sql_visibility
-// explicitly: true opts into irreversible stream-layout promotion; false
-// keeps bounded visibility and refuses a store already at layout 2.
-func WithUnlimitedSQLVisibility(enabled bool) StoreOption {
-	return func(c *storeConfig) { c.unlimitedSQLVisibility, c.unlimitedSQLVisibilitySet = enabled, true }
-}
-
-// WithUnlimitedSQLVisibilitySetting is the configuration's setting: nil
-// (unset) lets the store's layout decide, so a build whose default is bounded
-// still opens a store a later build (or an explicit setting) promoted.
-func WithUnlimitedSQLVisibilitySetting(setting *bool) StoreOption {
-	if setting == nil {
-		return func(*storeConfig) {}
-	}
-	return WithUnlimitedSQLVisibility(*setting)
 }
 
 // WithRowCacheBytes sets the stream engine's shared cache; zero uses its default.

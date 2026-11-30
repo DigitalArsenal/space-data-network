@@ -151,84 +151,6 @@ func openFormat4ForTest(t testing.TB, dir string, opts ...StoreOption) *FlatSQLS
 	return s
 }
 
-func TestFormat4UnlimitedVisibilityOptIn(t *testing.T) {
-	onFormat4Engine(t, func(t *testing.T) {
-		// A build stamped layout 1 (bounded by default): the build a rollback
-		// returns to. TestFormat4UnsetSettingCreatesNewStoreUnlimited covers a
-		// layout-2 build's default.
-		prevStamp := format4StampedLayout
-		format4StampedLayout = 1
-		t.Cleanup(func() { format4StampedLayout = prevStamp })
-		root := t.TempDir()
-		store := openFormat4ForTest(t, root)
-		m, err := marker.Read(root)
-		if err != nil || m.Layout != 1 {
-			t.Fatalf("default layout: %+v %v", m, err)
-		}
-		if err := store.Close(); err != nil {
-			t.Fatal(err)
-		}
-		store = openFormat4ForTest(t, root, WithUnlimitedSQLVisibility(true))
-		m, err = marker.Read(root)
-		if err != nil || m.Layout != 2 {
-			t.Fatalf("opt-in layout: %+v %v", m, err)
-		}
-		if err := store.Close(); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv(format4.FormatEnv, "4")
-		if unexpected, err := NewFlatSQLStore(root, nil, WithUnlimitedSQLVisibility(false)); err == nil || !strings.Contains(err.Error(), "unlimited_sql_visibility") {
-			if unexpected != nil {
-				unexpected.Close()
-			}
-			t.Fatalf("disabled promoted store: %v", err)
-		}
-		// Unset, the promoted store decides (a bounded-default build after a
-		// rollback opens it with unlimited visibility, never refuses it).
-		store = openFormat4ForTest(t, root)
-		if !store.f4.opt.UnlimitedVisibility {
-			t.Fatal("unset setting on a promoted store registered bounded visibility")
-		}
-		if err := store.Close(); err != nil {
-			t.Fatal(err)
-		}
-
-		// Simulate an interrupted layout-2 promotion: valid STORE.unlimited + valid
-		// MIGRATED beside a torn STORE. Reopening with the setting false must
-		// refuse; reopening with opt-in must let the engine recover STORE to layout 2.
-		storePath := filepath.Join(root, marker.Dir, marker.StoreFile)
-		intentPath := filepath.Join(root, marker.Dir, "STORE.unlimited")
-		validStore, err := os.ReadFile(storePath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(intentPath, validStore, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(storePath, validStore[:12], 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if unexpected, err := NewFlatSQLStore(root, nil, WithUnlimitedSQLVisibility(false)); err == nil || !strings.Contains(err.Error(), "unlimited_sql_visibility") {
-			if unexpected != nil {
-				unexpected.Close()
-			}
-			t.Fatalf("disabled torn promoted store: %v", err)
-		}
-		store = openFormat4ForTest(t, root, WithUnlimitedSQLVisibility(true))
-		if err := store.Close(); err != nil {
-			t.Fatal(err)
-		}
-		m, err = marker.Read(root)
-		if err != nil || !m.Activated() || m.Layout != 2 {
-			t.Fatalf("recovered promoted store: %+v %v", m, err)
-		}
-		if _, err := os.Stat(intentPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("promotion intent left behind after recovery: %v", err)
-		}
-	})
-}
-
-// Registration and SQL only: this test creates no identities or signing keys.
 func TestFormat4AllSchemasSQLIsolation(t *testing.T) {
 	ctx := context.Background()
 	v, err := sds.NewValidator(nil)
@@ -308,7 +230,7 @@ func TestFormat4MissingCapabilityLeavesNoStore(t *testing.T) {
 	}
 	t.Setenv(format4.FormatEnv, "4")
 	root := t.TempDir()
-	unexpected, err := NewFlatSQLStore(root, nil, WithUnlimitedSQLVisibility(true))
+	unexpected, err := NewFlatSQLStore(root, nil)
 	if unexpected != nil {
 		unexpected.Close()
 	}

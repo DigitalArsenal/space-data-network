@@ -49,7 +49,7 @@ func TestFormat4UnlimitedStoreOpensThroughAnEngineDecorator(t *testing.T) {
 				return wrap.fn(api), nil
 			}
 			root := t.TempDir()
-			s := openFormat4ForTest(t, root, WithUnlimitedSQLVisibility(true))
+			s := openFormat4ForTest(t, root)
 			unlimited := s.f4.opt.UnlimitedVisibility
 			if err := s.Close(); err != nil {
 				t.Fatal(err)

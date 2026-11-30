@@ -201,7 +201,7 @@ func TestProofSmallFixturePromote(t *testing.T) {
 	if dir == "" {
 		t.Skip("P4PROOF_PROMOTE not set")
 	}
-	s, _, err := OpenArm(ArmS, dir, storage.WithUnlimitedSQLVisibility(true))
+	s, _, err := OpenArm(ArmS, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

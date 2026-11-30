@@ -36,9 +36,8 @@ func TestMigrate4RegistrationKeepsBoundedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spec.UnlimitedVisibility || spec.A18Bound == 0 {
-		t.Fatal("migration must require a separate explicit opt-in")
-	}
+	// The migration keeps the source's layout; the daemon promotes the store
+	// to layout 2 (every record visible) the first time it registers types.
 	m := migrator4{root: root, rep: &migrate4Report{}, opt: migrate4Options{CompileOnMiss: true, AOTCacheDir: visibilityAOTDir(t)},
 		schemas: []string{"OCM.fbs"}, specs: map[string]format4.TypeSpec{"OCM.fbs": spec}}
 	for _, mode := range []format4.CreateMode{format4.CreateFresh, format4.OpenExisting} {
