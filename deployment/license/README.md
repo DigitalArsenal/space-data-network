@@ -109,8 +109,11 @@ version, and the bytes a grant delivers hash to the row's `CONTENT_HASH`. The
 probe below fails a module that breaks either when given `--same-version`.
 
 A new publication of a module retires its earlier versions after
-`retire_superseded_after_seconds` (default and maximum 10 minutes), so a grant
-request must name the version the catalog row currently holds.
+`retire_superseded_after_seconds` (default 10 minutes, maximum 7200, two hours;
+7201 or more refuses the policy file at boot), so a grant request must name the
+version the catalog row currently holds. To keep a page loaded from the previous
+release working for as long as that release's files stay served, set it to
+`7200` in the node's `grant-policy.json` and restart the node.
 
 Check the live state with the stack probe. It proves a fresh anonymous identity
 for the origin, requests each module over the grant lane, checks the delivered

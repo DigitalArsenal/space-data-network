@@ -147,8 +147,9 @@ type GrantPolicyConfig struct {
 
 	// RetireSupersededAfterSeconds is how long a module's older versions stay
 	// grantable after a newer version of the same module is published. Unset
-	// means the default, ten minutes, which is also the maximum: a release
-	// whose key is superseded must stop being handed out soon. Zero retires
+	// means the default, ten minutes. The maximum is two hours, as long as a
+	// page loaded from the previous release can still ask for it; a release
+	// whose key is superseded must still stop being handed out. Zero retires
 	// at once.
 	RetireSupersededAfterSeconds *int `json:"retire_superseded_after_seconds,omitempty"`
 
@@ -169,9 +170,13 @@ type DeliveryLimitsConfig struct {
 	OpenBurst int `json:"open_burst,omitempty"`
 }
 
-// DefaultRetireSupersededAfter is the grace a superseded module version keeps,
-// and the most an operator may give it.
+// DefaultRetireSupersededAfter is the grace a superseded module version keeps
+// when the operator sets none.
 const DefaultRetireSupersededAfter = 10 * time.Minute
+
+// MaxRetireSupersededAfter is the most grace an operator may give a superseded
+// module version.
+const MaxRetireSupersededAfter = 2 * time.Hour
 
 // RetireSupersededAfter is the effective grace for superseded versions.
 func (c *GrantPolicyConfig) RetireSupersededAfter() time.Duration {
@@ -182,8 +187,8 @@ func (c *GrantPolicyConfig) RetireSupersededAfter() time.Duration {
 	if grace < 0 {
 		return 0
 	}
-	if grace > DefaultRetireSupersededAfter {
-		return DefaultRetireSupersededAfter
+	if grace > MaxRetireSupersededAfter {
+		return MaxRetireSupersededAfter
 	}
 	return grace
 }
@@ -282,8 +287,8 @@ func (c *GrantPolicyConfig) Validate() error {
 		}
 	}
 	if grace := c.RetireSupersededAfterSeconds; grace != nil {
-		if *grace < 0 || time.Duration(*grace)*time.Second > DefaultRetireSupersededAfter {
-			return fmt.Errorf("retire_superseded_after_seconds must be between 0 and %d, got %d", int(DefaultRetireSupersededAfter/time.Second), *grace)
+		if maxSeconds := int(MaxRetireSupersededAfter / time.Second); *grace < 0 || *grace > maxSeconds {
+			return fmt.Errorf("retire_superseded_after_seconds must be between 0 and %d (two hours), got %d", maxSeconds, *grace)
 		}
 	}
 	for i, rule := range c.Modules {
