@@ -151,14 +151,14 @@ describe('local FlatSQL datastore', () => {
     }], { source: 'space-data-network-02', persist: false });
 
     expect((await store.query('SELECT NORAD_CAT_ID FROM OMM LIMIT 1', 'OMM')).records).toEqual([{ NORAD_CAT_ID: 56775 }]);
-    expect((await store.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
-      recordCount: 1,
-      cachedBytes: 0,
-    }));
+    // The record bytes are counted as the record is written (no scan at a flush): the figure is there before it.
+    const counted = (await store.getStats())[0];
+    expect(counted).toEqual(expect.objectContaining({ recordCount: 1, retention: 'all' }));
+    expect(counted?.cachedBytes).toBeGreaterThan(0);
 
     await store.flush('OMM');
 
-    expect((await store.getStats({ includeCachedBytes: false }))[0]?.cachedBytes).toBeGreaterThan(0);
+    expect((await store.getStats())[0]?.cachedBytes).toBe(counted?.cachedBytes);
   });
 
   it('ingests native FlatSQL size-prefixed streams without using JSON row objects as the sync boundary', async () => {
@@ -179,7 +179,7 @@ describe('local FlatSQL datastore', () => {
 
     expect(ingested).toBe(1);
     expect((await store.query('SELECT NORAD_CAT_ID FROM OMM LIMIT 1', 'OMM')).records).toEqual([{ NORAD_CAT_ID: 56775 }]);
-    expect((await store.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+    expect((await store.getStats())[0]).toEqual(expect.objectContaining({
       recordCount: 1,
       ingestedRecordCount: 1,
     }));
@@ -429,7 +429,7 @@ describe('local FlatSQL datastore', () => {
     expect((await store.query('SELECT NORAD_CAT_ID FROM OMM WHERE NORAD_CAT_ID = 100002', 'OMM')).records).toEqual([]);
     expect(ingested).toBe(1);
     expect((await store.query('SELECT NORAD_CAT_ID FROM OMM LIMIT 1', 'OMM')).records).toEqual([{ NORAD_CAT_ID: 56775 }]);
-    expect((await store.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+    expect((await store.getStats())[0]).toEqual(expect.objectContaining({
       recordCount: 1,
       ingestedRecordCount: 1,
     }));
@@ -482,7 +482,7 @@ describe('local FlatSQL datastore', () => {
 
       expect((await resumed.query('SELECT NORAD_CAT_ID FROM OMM WHERE NORAD_CAT_ID = 100002', 'OMM')).records).toEqual([]);
       expect(ingested).toBe(1);
-      expect((await resumed.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await resumed.getStats())[0]).toEqual(expect.objectContaining({
         recordCount: 2,
         ingestedRecordCount: 2,
       }));
@@ -547,7 +547,7 @@ describe('local FlatSQL datastore', () => {
         verificationState: 'verified',
       }),
     ]);
-    await expect(Promise.resolve(store.getStats({ includeCachedBytes: false }))).resolves.toEqual([
+    await expect(Promise.resolve(store.getStats())).resolves.toEqual([
       expect.objectContaining({
         standardId: 'OMM',
         pinnedRows: 1,
@@ -609,7 +609,7 @@ describe('local FlatSQL datastore', () => {
       await first.clearStandard('OMM');
 
       expect((await first.query('SELECT NORAD_CAT_ID FROM OMM LIMIT 10', 'OMM')).records).toEqual([]);
-      expect((await first.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await first.getStats())[0]).toEqual(expect.objectContaining({
         recordCount: 0,
         ingestedRecordCount: 0,
         pinnedRows: 0,
@@ -681,7 +681,7 @@ describe('local FlatSQL datastore', () => {
         verifiedAt: '2026-05-12T00:00:00.000Z',
         updatedAt: '2026-05-12T00:00:00.000Z',
       }]);
-      expect((await active.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await active.getStats())[0]).toEqual(expect.objectContaining({
         recordCount: 2,
         pinnedRows: 2,
       }));
@@ -691,7 +691,7 @@ describe('local FlatSQL datastore', () => {
         persist: false,
         recordKeyPrefix: 'published:new',
       });
-      expect((await active.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await active.getStats())[0]).toEqual(expect.objectContaining({
         recordCount: 2,
         pinnedRows: 2,
       }));
@@ -711,7 +711,7 @@ describe('local FlatSQL datastore', () => {
         updatedAt: '2026-05-13T00:00:00.000Z',
       }]);
 
-      expect((await active.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await active.getStats())[0]).toEqual(expect.objectContaining({
         recordCount: 1,
         ingestedRecordCount: 1,
         pinnedRows: 1,
@@ -731,7 +731,7 @@ describe('local FlatSQL datastore', () => {
           ...publishedSchema('OMM'),
         }],
       });
-      expect((await loaded.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await loaded.getStats())[0]).toEqual(expect.objectContaining({
         recordCount: 1,
         pinnedRows: 1,
       }));
@@ -878,7 +878,7 @@ describe('local FlatSQL datastore', () => {
         }],
       });
       expect((await loaded.query('SELECT NORAD_CAT_ID FROM OMM LIMIT 10', 'OMM')).records).toEqual([{ NORAD_CAT_ID: 100000 }, { NORAD_CAT_ID: 100000 }]);
-      expect((await loaded.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await loaded.getStats())[0]).toEqual(expect.objectContaining({
         recordCount: 2,
         ingestedRecordCount: 2,
       }));
@@ -906,7 +906,7 @@ describe('local FlatSQL datastore', () => {
         }],
       });
       expect((await otherTemplate.query('SELECT * FROM PNM LIMIT 0', 'PNM')).columns).not.toContain('NORAD_CAT_ID');
-      expect((await otherTemplate.getStats({ includeCachedBytes: false }))[0]).toEqual(expect.objectContaining({
+      expect((await otherTemplate.getStats())[0]).toEqual(expect.objectContaining({
         standardId: 'PNM',
         recordCount: 0,
       }));

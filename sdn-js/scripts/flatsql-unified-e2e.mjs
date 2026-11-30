@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import { build } from 'esbuild';
 const candidate=process.env.FLATSQL_CANDIDATE, sdk=process.env.SDK_CANDIDATE;
 const engine=candidate?path.join(candidate,'wasm/index.js'):new URL(import.meta.resolve('flatsql')).pathname;
@@ -42,9 +43,56 @@ try {
  await store.close();store=await api.FlatSQLEngineRecordStore.open(options);assert.equal(await store.count(),0);
  await assert.rejects(store.ingestFlatBufferStream('GJN',frame.slice(0,-1)),/truncated/);
  await replacementFlow(api,schema,frame,second,root);
+ await noLossFlow(api,schema,converter,source);
  await browserFlow(schema,frame,root);
  console.log('SDN JS FLATSQL E2E PASS: binary records, signatures, native CID dedupe, source streams, GJN query, deletion and durable reopen');
 }finally{await store?.close();await fs.rm(root,{recursive:true,force:true});}
+
+// Stack #1355: no store drops records. A store without a stated policy keeps
+// every record (past the 400,000 FlatSQL once kept by default); a store at its
+// memory budget refuses the write whole and loses nothing; only a store whose
+// creator states { newest: N } shows fewer records than it took.
+async function noLossFlow(api,schema,converter,source) {
+ const template=converter.generateBinary({entry:'GJN.fbs',files:{'GJN.fbs':source}},JSON.stringify({FEATURES:[{ID:'nocap-0000000',HAS_GEOMETRY:false}]}),{sizePrefix:true,strictJson:true});
+ const digits=Buffer.from(template).indexOf('nocap-0000000')+6,payloadBytes=template.length-4;
+ const frames=(from,n)=>{const out=new Uint8Array(template.length*n);
+  for(let i=0;i<n;i++){out.set(template,i*template.length);const d=String(from+i).padStart(7,'0');for(let j=0;j<7;j++)out[i*template.length+digits+j]=d.charCodeAt(j);}
+  return out;};
+ const many=400001,chunk=8192,chunks=Math.ceil(many/chunk);
+ let store=await api.FlatSQLEngineRecordStore.open({schemas:[schema]});
+ try {
+  const began=performance.now();
+  // persist is left at its default: the per-chunk flush no longer scans the table.
+  for(let at=0;at<many;at+=chunk)assert.equal((await store.storeStream(frames(at,Math.min(chunk,many-at)),{source:'nocap'})).ingested,Math.min(chunk,many-at));
+  const loadMs=Math.round(performance.now()-began);
+  assert.equal(await store.count('GJN'),many);
+  const [stats]=await store.standardsStore.getStats();
+  assert.equal(stats.recordCount,many);assert.equal(stats.retention,'all');
+  assert.equal(stats.cachedBytes,many*payloadBytes);assert.equal(stats.storeBytes,many*payloadBytes);
+  assert.equal(stats.memoryBudgetBytes,api.LOCAL_FLATSQL_MEMORY_BUDGET_BYTES);
+  // The oldest record is still there, found by its content address.
+  const oldest=(await store.sql('SELECT _cid FROM GJN ORDER BY _rowid LIMIT 1')).rows[0][0];
+  assert.deepEqual((await store.get('GJN.fbs',String(oldest)))?.data,frames(0,1).slice(4));
+  console.log(`no-loss: ${many} records in ${chunks} chunks through storeStream, all visible, ${loadMs} ms`);
+ } finally { await store.close(); }
+ const budget=100*payloadBytes;
+ store=await api.FlatSQLEngineRecordStore.open({schemas:[schema],memoryBudgetBytes:budget});
+ try {
+  await store.storeStream(frames(0,90),{source:'budget'});
+  await assert.rejects(store.storeStream(frames(90,20),{source:'budget'}),e=>(e instanceof api.LocalFlatSqlStoreFullError) && e.code==='FLATSQL_STORE_FULL' && e.heldBytes===90*payloadBytes && e.budgetBytes===budget && /refused/.test(e.message));
+  assert.equal(await store.count('GJN'),90);
+  await store.storeStream(frames(90,10),{source:'budget'});
+  assert.equal(await store.count('GJN'),100);
+  await assert.rejects(store.store('GJN.fbs',frames(100,1).slice(4),'peer',new Uint8Array()),api.LocalFlatSqlStoreFullError);
+  assert.equal(await store.count('GJN'),100);
+ } finally { await store.close(); }
+ store=await api.FlatSQLEngineRecordStore.open({schemas:[{...schema,retention:{newest:100}}]});
+ try {
+  await store.storeStream(frames(0,150),{source:'newest'});
+  assert.equal(await store.count('GJN'),100);
+  assert.deepEqual((await store.standardsStore.getStats())[0].retention,{newest:100});
+ } finally { await store.close(); }
+}
 
 async function replacementFlow(api,schema,frame,second,root) {
  const persistenceStore=new api.MemoryFlatSqlPersistenceStore();

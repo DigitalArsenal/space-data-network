@@ -189,6 +189,8 @@ export {
   createDefaultLocalFlatSqlPersistenceStore,
   MemoryFlatSqlPersistenceStore,
   LOCAL_FLATSQL_DEFAULT_SOURCE,
+  LOCAL_FLATSQL_MEMORY_BUDGET_BYTES,
+  LocalFlatSqlStoreFullError,
   // Disk-backed engine surface: where a standard's index + arena live inside a
   // persistence key's namespace, and the router the seven imports are bound to.
   decodeFlatSqlSizePrefixedStream,
@@ -200,8 +202,10 @@ export {
 } from './local-flatsql';
 export type {
   LocalFlatSqlStore,
+  LocalFlatSqlRecordStore,
   LocalFlatSqlStoreOptions,
   LocalFlatSqlSchema,
+  LocalFlatSqlRetention,
   LocalFlatSqlIngestRecord,
   LocalFlatSqlIngestOptions,
   LocalFlatSqlStreamIngestOptions,

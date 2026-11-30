@@ -158,7 +158,7 @@ function withoutAddStandard(store: LocalFlatSqlStore): WindowStore {
     ingestFlatBufferStream: (standardId, bytes, options) => store.ingestFlatBufferStream(standardId, bytes, options),
     clearStandard: (standardId, options) => store.clearStandard(standardId, options),
     query: (sql, standardId, options) => store.query(sql, standardId, options),
-    getStats: (options) => store.getStats(options),
+    getStats: () => store.getStats(),
     listSources: (standardId) => store.listSources?.(standardId) ?? [],
   };
 }
@@ -184,9 +184,9 @@ function createRegistrableStore(): WindowStore & { added: LocalFlatSqlSchema[]; 
     ingestFlatBufferStream: (standardId, bytes, options) => engineFor(standardId).ingestFlatBufferStream(standardId, bytes, options),
     clearStandard: (standardId, options) => engineFor(standardId).clearStandard(standardId, options),
     query: (sql, standardId, options) => engineFor(standardId).query(sql, standardId, options),
-    getStats: async (options) => {
+    getStats: async () => {
       const stats = [];
-      for (const engine of engines.values()) stats.push(...await engine.getStats(options));
+      for (const engine of engines.values()) stats.push(...await engine.getStats());
       return stats;
     },
     listSources: (standardId) => engineFor(standardId).listSources?.(standardId) ?? [],
