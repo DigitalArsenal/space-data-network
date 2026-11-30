@@ -9,7 +9,8 @@
 //     admin's publish lands;
 //   - the open-policy bucket refuses past its burst, one connection is capped
 //     at 32 in-flight handshakes, and a superseded version is served during its
-//     grace and refused after it.
+//     grace and refused after it; the grace a policy file may set is at most
+//     7200 s (two hours).
 //
 // `--prepare` writes the fixture (plugin catalog, grant policy, capability
 // approvals for the licensing WASM, a throwaway mnemonic) before the daemon
@@ -135,7 +136,7 @@ func writeFixture(ctx context.Context) error {
 	}
 	for _, c := range []string{"ipfs", "protocol_dial", "wallet_sign"} {
 		if _, err := store.Approve(modulert.CapabilityApproval{
-			ModuleHash: modulert.ContentHashHex(raw), Capability: c, PluginID: "licensing",
+			ModuleHash: modulert.ContentHashHex(modulert.StripPublicationTrailer(raw)), Capability: c, PluginID: "licensing",
 			ApprovedBy: "core-delivery-e2e", Note: "fixture",
 		}); err != nil {
 			return err
@@ -304,6 +305,25 @@ func run(ctx context.Context) int {
 	add("retire/old-version-refused", !v1After && codeAfter == license.DeliveryRefusedVersionRetired, fmt.Sprintf("v1 %q", codeAfter))
 	add("retire/new-version-served", v2After, fmt.Sprintf("v2=%v", v2After))
 	add("retire/log", logHas("dir=retire module="+retireModule+" version=1.0.0 outcome=scheduled"), "the node scheduled the retirement")
+
+	// The grace an operator may set: unset is 10 minutes, 7200 s (two hours)
+	// is the most, 7201 refuses the policy file the way the node's boot reads it.
+	for _, tc := range []struct {
+		seconds *int
+		ok      bool
+		grace   time.Duration
+	}{{nil, true, 10 * time.Minute}, {intPtr(7200), true, 2 * time.Hour}, {intPtr(7201), false, 0}} {
+		name := "unset"
+		if tc.seconds != nil {
+			name = fmt.Sprint(*tc.seconds)
+		}
+		cfg, err := loadPolicy(license.GrantPolicyConfig{RetireSupersededAfterSeconds: tc.seconds})
+		if tc.ok {
+			add("retire/grace-"+name+"-accepted", err == nil && cfg.RetireSupersededAfter() == tc.grace, fmt.Sprintf("err=%v grace=%v", err, cfg.RetireSupersededAfter()))
+		} else {
+			add("retire/grace-"+name+"-refused", err != nil && strings.Contains(err.Error(), "between 0 and 7200"), fmt.Sprintf("err=%v", err))
+		}
+	}
 
 	hc, _ := getStatus(ctx, base+"/api/v1/health")
 	add("node/alive", hc == http.StatusOK, fmt.Sprintf("health %d", hc))
@@ -587,6 +607,22 @@ func postWith(ctx context.Context, url string, cookie *http.Cookie, hdr map[stri
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	return resp.StatusCode, string(b)
 }
+
+// loadPolicy writes cfg as a grant-policy.json in a scratch plugin root and
+// reads it back through the loader the node's boot uses.
+func loadPolicy(cfg license.GrantPolicyConfig) (*license.GrantPolicyConfig, error) {
+	dir, err := os.MkdirTemp("", "grant-policy-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if err := writeJSON(filepath.Join(dir, license.GrantPolicyFileName), cfg); err != nil {
+		return nil, err
+	}
+	return license.LoadGrantPolicyConfig(dir)
+}
+
+func intPtr(v int) *int { return &v }
 
 func writeJSON(path string, v any) error {
 	raw, err := json.MarshalIndent(v, "", "  ")

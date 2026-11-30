@@ -835,7 +835,7 @@ func publishCatalogAssets(mod *modulert.Module, reg *license.PluginRegistry, ids
 // key server's publication all stayed, and the old version stayed grantable
 // until the node restarted. Now publishing a version schedules the module's
 // other versions for retirement after a grace period (grant-policy.json
-// retire_superseded_after_seconds; default and maximum 10 minutes), so a
+// retire_superseded_after_seconds; default 10 minutes, maximum 2 hours), so a
 // console that loaded the old release a moment ago can still finish its
 // handshake. Retiring a KEY_ID:
 //
