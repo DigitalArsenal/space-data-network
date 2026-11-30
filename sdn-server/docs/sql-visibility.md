@@ -14,16 +14,11 @@ and `$TBS`) is promoted to layout 2 the first time this build registers its
 types. The promotion is one way: back the store up before the upgrade, and a
 build older than layout 2 refuses the store afterwards.
 
-## Storage limit: writes are refused, nothing is evicted
+## Storage limit: the oldest records go first
 
-`storage.max_size` is the store's disk limit. Once the store holds that much,
-every write is refused: a publisher gets HTTP 507 with the limit and the bytes
-held, and `GET /api/v1/storage` reports `"writes_refused": true`. No record is
-evicted to make room. Raise the limit (the dashboard's storage editor or
-`storage.max_size`) or free space to accept writes again. The only records a
-node removes are the ones a publication retention policy states
-(`replace-current` drops superseded batches; `keep-all` and `archive-all` keep
-them).
+The store is a first-in, first-out queue. At `storage.max_size` it evicts the
+oldest records by arrival to make room, and every write is accepted. Visibility
+covers every record the store still holds.
 
 ## Identify the store
 

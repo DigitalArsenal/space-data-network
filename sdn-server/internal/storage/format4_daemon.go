@@ -498,6 +498,11 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 	if m, err := marker.Read(basePath); err == nil {
 		log.Infof("storage: backend format 5, stream format %d, layout %d", m.Format, m.Layout)
 	}
+	if cfg.quotaBytes > 0 {
+		if err := d.api().SetQuota(cfg.quotaBytes); err != nil {
+			return fail(fmt.Errorf("format 5: set the quota: %w", err))
+		}
+	}
 	format4Backend{s: store, d: d}.warmCounters()
 
 	if err := store.Checkpoint(); err != nil {
