@@ -219,12 +219,16 @@ kept" (`keep_publications` in `--json`).
 ### A lane imported from its publications alone
 
 `sync subscribe --publications only` (API `POST /api/v1/sync?publications=only`)
-subscribes to a lane that opens no stream: the node asks the producer nothing
-for it (no statement, no batch list, no page, no record by content address)
-and imports each publication of the lane through the `$PNM` path as it comes,
-at once, with the lane's retention rule applied as under `--publications
-keep`. At start the stored-`$PNM` catch-up imports the newest publication of
-the lane that the node received and had not imported. A publication the node
+subscribes to a lane that opens no stream: the node asks the producer for
+none of its records (no statement, no batch list, no page, no record by
+content address) and imports each publication of the lane through the `$PNM`
+path as it comes, at once, with the lane's retention rule applied as under
+`--publications keep`. It asks the producer one thing: the list of the lane's
+publications, for the completion the producer states (see "The producer's
+completion on a follower" below). At start the stored-`$PNM` catch-up imports
+the newest publications of the lane that the node received and had not
+imported: its newest batch, and its newest publication of the whole lane (a
+snapshot, which names no batch), each with every window. A publication the node
 did not receive (made while it was stopped or out of reach) is not fetched
 afterwards: the lane is current again at the producer's next publication, and
 under a keep-all rule the records only that missed batch carried are not
@@ -257,6 +261,40 @@ current batch, as a new subscription started there does (the publications
 carried the lane meanwhile); the subscription and its counts stay.
 
 A node that has imported a lane's publications also lists them (`list-published`) and serves their files (`read-shard`, `read-index`). Each row is listed `available` while its shard and index are on the node's disk. Lane retention removes the files of the batches it no longer keeps as current. When a file is gone but the node's IPFS repository still holds that content in full, with every block of its DAG local and a shard of the published size, the row is still listed `available`, and both reads serve the bytes from the repository. A Bitswap reader that falls back to the publication before the newest then finds it, for as long as the node holds it, whether that is because of a pin or because the repository collects no garbage. A row that is neither on disk nor fully in the repository is listed `unavailable` (`shard_missing` or `index_missing`). After 24 hours it is retired from the listing.
+
+#### The producer's completion on a follower
+
+A publication's rows carry three completion columns in `list-published`:
+`BATCH_COMPLETION` (`complete`), `BATCH_REVISION` and `BATCH_TOTAL_RECORDS`.
+A reader that takes a snapshot only from a complete revision (the console's
+SDN-AP catalog reader) needs them. A producer fills them from the record it
+writes when a publication finishes. A node that imported the publication
+takes them from the producer:
+
+- What the producer signs is one window at a time. The `$PNM` binds a
+  manifest to a file id, and the manifest binds that window's query, files
+  and record count. Neither names the revision the window belongs to, the
+  revision's total, or its last window, so the completion cannot be read from
+  signed content alone.
+- The producer states it in its own `list-published` reply. The follower
+  asks the producer it follows the lane from for that list, over the
+  connection the two already hold (it does not dial the producer for it).
+- It records a stated revision only when all of this holds: the revision id
+  is the hash of the windows listed under it (their order, record counts and
+  shard, index and manifest CIDs); the follower holds every one of those
+  windows, each imported through its signed `$PNM` and manifest; the windows
+  run from record 0 without a gap; and their records add up to the stated
+  total. A revision of several windows is therefore complete on the follower
+  only when it holds the last of them.
+- Until then the rows are listed without the three columns. The log says
+  once which revision waits and for how many windows ("is not recorded
+  yet"), and once when it is recorded ("Recorded the completion ...").
+
+The follower asks after each publication it imports (at once, then at
+growing waits for 15 minutes), when the producer connects, and with each
+stored-`$PNM` catch-up while a row lacks its completion (every 5 minutes at
+first, then less often, down to once an hour). A row whose revision the
+producer no longer lists stays without a completion.
 
 A node with its DHT off (`peers.enable_dht: false`) has no content routing,
 and Kubo's Bitswap asks for a block only the peers that served it blocks

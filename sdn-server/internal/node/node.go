@@ -19,6 +19,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -168,6 +170,15 @@ type Node struct {
 	// cycle. In memory on purpose: a restart gives each record exactly one
 	// more chance (a key the node learns later may verify it).
 	quarantinedStoredPNMs sync.Map
+	// followCompletions holds, per followed lane (FollowKey), the pace at
+	// which its producer is asked for the completion it states
+	// (follow_completion.go).
+	followCompletions sync.Map
+	// followCompletionConnects holds the producers a connection's ask is
+	// under way for.
+	followCompletionConnects sync.Map
+	// followCompletionAsking is set while the catch-up's ask runs.
+	followCompletionAsking atomic.Bool
 
 	// sourceMetrics is the node's OPERATIONAL retrieval ledger — its own
 	// sqlite file beside (never inside) the record store, holding what the
@@ -3069,6 +3080,11 @@ func (n *Node) runDatasetPublicationPNMCatchup() {
 					log.Infof("Dataset publication PNM catch-up materialized %d update(s)", materialized)
 				}
 			})
+			// A subscribed lane's rows that still lack the producer's
+			// completion (after a restart, or while the producer was not
+			// connected) ask for it again here, beside the catch-up: a
+			// producer slow to answer does not hold the next run back.
+			n.askFollowedCompletionsInBackground()
 			timer.Reset(datasetPublicationCatchupInterval)
 		}
 	}
@@ -4365,6 +4381,9 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 	// for, it is not being rejected now.
 	n.clearPublicationRejected(from.String())
 	n.follows.publicationImported(lane, result.Imported)
+	// The rows this node lists of the publication take the completion the
+	// producer states for it (follow_completion.go).
+	n.followedPublicationHeld(from, result.SchemaName, result.ProviderID, result.SourceName)
 
 	// Materialization fetched these blocks through the local Kubo API, so
 	// they are already in the blockstore but unpinned. The lane's retention
@@ -4437,6 +4456,7 @@ func (n *Node) backfillMaterializedDatasetPublication(ctx context.Context, schem
 	}
 	log.Infof("Registered materialized dataset publication from %s on %s: schema=%s records=%d manifest=%s shard=%s",
 		from.ShortString(), schema, result.SchemaName, result.RecordCount, result.ManifestCID, result.ShardCID)
+	n.followedPublicationHeld(from, result.SchemaName, result.ProviderID, result.SourceName)
 	if n.host == nil || from != n.host.ID() {
 		n.applyLaneRetention(result.SchemaName, result.ProviderID, result.SourceName,
 			storage.RetainCandidate{BatchID: result.BatchID, PublishedAt: result.PublishedAt},
@@ -4487,18 +4507,44 @@ func latestDatasetPublicationPNMBatches(records []*storage.Record) []*storage.Re
 	return latestDatasetPublicationPNMBatchesByLane(records, nil)
 }
 
+// latestDatasetPublicationPNMBatchesByLane keeps, of the stored $PNMs, each
+// lane's newest publications: the catch-up replays what a lane holds now,
+// not its history.
+//
+// A lane carries two kinds of publication, and each kind keeps its newest:
+//
+//   - a publication of a BATCH. Its FILE_ID carries the batch id
+//     ("<dataset>:<schema>:<batch>[:part-N]"), every window of it the same
+//     one: the newest batch is kept, with every window.
+//   - a publication of the WHOLE LANE, with no batch (a snapshot: the SDN-AP
+//     catalog index and its products). Its FILE_ID carries, where a batch id
+//     would be, the time each window was published
+//     (api.datasetUpdateID), so no two of its windows share it: the newest
+//     window is kept with the windows before it down to part 1.
+//
+// Before, the two kinds shared one "newest batch id" of the lane. Whichever
+// was announced last hid the other (a lane subscribed after its snapshot
+// and its daily batch were announced imported one of the two and never the
+// other), and of a snapshot in several windows only the last one survived.
 func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf func(*storage.Record) (string, string)) []*storage.Record {
 	type batchKey struct {
 		dataset    string
 		schema     string
 		providerID string
 		sourceName string
+		wholeLane  bool
 	}
 	type batchChoice struct {
 		batchID string
 		seenAt  time.Time
 	}
+	type window struct {
+		record *storage.Record
+		at     time.Time
+		part   int
+	}
 	latest := map[batchKey]batchChoice{}
+	wholeLane := map[batchKey][]window{}
 	hasFullDataset := map[string]bool{}
 	recordMeta := make(map[*storage.Record]struct {
 		key     batchKey
@@ -4517,6 +4563,10 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 			providerID, sourceName = laneOf(record)
 		}
 		key := batchKey{dataset: dataset, schema: schema, providerID: providerID, sourceName: sourceName}
+		if at, part, ok := wholeLanePublicationWindow(record, batchID); ok {
+			key.wholeLane = true
+			wholeLane[key] = append(wholeLane[key], window{record: record, at: at, part: part})
+		}
 		recordMeta[record] = struct {
 			key     batchKey
 			batchID string
@@ -4528,6 +4578,25 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 	if len(latest) == 0 {
 		return records
 	}
+	// The newest whole-lane publication of each lane: its newest window,
+	// then, going back in time, the newest window of each part before it.
+	// (An unchanged window is announced again with its first $PNM, so a
+	// publication's windows need not be next to each other in time.)
+	keptWholeLane := map[*storage.Record]bool{}
+	for _, windows := range wholeLane {
+		sort.SliceStable(windows, func(i, j int) bool { return windows[i].at.After(windows[j].at) })
+		want := windows[0].part
+		for _, w := range windows {
+			if w.part != want {
+				continue
+			}
+			keptWholeLane[w.record] = true
+			if want <= 1 {
+				break
+			}
+			want--
+		}
+	}
 	filtered := make([]*storage.Record, 0, len(records))
 	for _, record := range records {
 		meta, ok := recordMeta[record]
@@ -4538,11 +4607,39 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 		if hasFullDataset[meta.key.schema] && !strings.Contains(meta.key.dataset, "-full") {
 			continue
 		}
+		if meta.key.wholeLane {
+			if keptWholeLane[record] {
+				filtered = append(filtered, record)
+			}
+			continue
+		}
 		if latest[meta.key].batchID == meta.batchID {
 			filtered = append(filtered, record)
 		}
 	}
 	return filtered
+}
+
+// datasetUpdateIDTimeLayout is the layout api.datasetUpdateID writes where a
+// publication has no batch id.
+const datasetUpdateIDTimeLayout = "20060102T150405.000000000Z"
+
+// wholeLanePublicationWindow reads a stored $PNM whose FILE_ID carries a
+// publication time where a batch id would be: a window of a publication of
+// the whole lane. at is that time and part the window's number (1 for the
+// first; 0 for a publication of one window that numbers none).
+func wholeLanePublicationWindow(record *storage.Record, batchID string) (at time.Time, part int, ok bool) {
+	at, err := time.Parse(datasetUpdateIDTimeLayout, batchID)
+	if err != nil || record == nil || !PNM.SizePrefixedPNMBufferHasIdentifier(record.Data) {
+		return time.Time{}, 0, false
+	}
+	fileID := strings.TrimSpace(string(PNM.GetSizePrefixedRootAsPNM(record.Data, 0).FILE_ID()))
+	if i := strings.LastIndex(fileID, ":part-"); i >= 0 {
+		if n, err := strconv.Atoi(fileID[i+len(":part-"):]); err == nil && n > 0 {
+			part = n
+		}
+	}
+	return at, part, true
 }
 
 func datasetPublicationFileIDParts(fileID string) (dataset string, schema string, batchID string) {
