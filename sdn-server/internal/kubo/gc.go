@@ -260,6 +260,16 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 	}
 	defer n.gcGate.end()
 	waited := time.Since(waitStart)
+	// The imports the collection waited for added their blocks meanwhile: the
+	// bytes freed are counted from the size the collection starts at.
+	if waited >= 100*time.Millisecond {
+		if before, err = n.ipfs.Repo.GetStorageUsage(ctx); err != nil {
+			if ctx.Err() == nil {
+				cfg.Logf("Kubo GC: could not read the repository size: %v", err)
+			}
+			return
+		}
+	}
 
 	// What the node's store still holds is read before Kubo's collection lock
 	// is taken: the store is never asked while that lock is held.
