@@ -137,6 +137,22 @@ const engineStandardCatalogGraph = `
     CREATION_DATE:string;
     ORIGINATOR:string;
   }
+  table AGP {
+    AGP_ID:string;
+    NAME:string;
+    FRAME_DESCRIPTION:string;
+    SOLVER:string;
+    DECK:string;
+    GEOMETRY_REFERENCE:string;
+    SEGMENT_COUNT:uint32;
+    GROUND:byte;
+    GROUND_RELATIVE_PERMITTIVITY:double;
+    GROUND_CONDUCTIVITY_S_PER_M:double;
+    FACILITY:string;
+    MEASUREMENT_REFERENCE:string;
+    COMPUTED_AT:uint64;
+    PRODUCER_ID:string;
+  }
   table AGR {
     KIND:byte;
     SCHEMA_NAME:string;
@@ -514,6 +530,9 @@ const engineStandardCatalogGraph = `
     RELATIVE_VELOCITY_N:double;
     START_SCREEN_PERIOD:string;
     STOP_SCREEN_PERIOD:string;
+  }
+  table CDS {
+    ENVELOPE_KIND:ubyte;
   }
   table CES {
     DATASET_ID:string;
@@ -4300,6 +4319,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"ACT.fbs":  {Table: "ACT", FileID: "$ACT"},
 	"ACW.fbs":  {Table: "ACW", FileID: "$ACW"},
 	"AEM.fbs":  {Table: "AEM", FileID: "$AEM"},
+	"AGP.fbs":  {Table: "AGP", FileID: "$AGP"},
 	"AGR.fbs":  {Table: "AGR", FileID: "$AGR"},
 	"AIS.fbs":  {Table: "AIS", FileID: "$AIS"},
 	"ANI.fbs":  {Table: "ANI", FileID: "$ANI"},
@@ -4325,6 +4345,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"CAT.fbs":  {Table: "CAT", FileID: "$CAT"},
 	"CCT.fbs":  {Table: "CCT", FileID: "$CCT"},
 	"CDM.fbs":  {Table: "CDM", FileID: "$CDM"},
+	"CDS.fbs":  {Table: "CDS", FileID: "$CDS"},
 	"CES.fbs":  {Table: "CES", FileID: "$CES"},
 	"CFP.fbs":  {Table: "CFP", FileID: "$CFP"},
 	"CHN.fbs":  {Table: "CHN", FileID: "$CHN"},

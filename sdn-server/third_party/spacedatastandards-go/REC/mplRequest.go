@@ -243,8 +243,76 @@ func (rcv *mplRequest) MutateSpecificImpulseS(n float64) bool {
 	return rcv.MutateSPECIFIC_IMPULSE_S(n)
 }
 
+func (rcv *mplRequest) RETURN_FLIGHT(obj *mplReturnRequest) *mplReturnRequest {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(22))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(mplReturnRequest)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
+func (rcv *mplRequest) ReturnFlight(obj *mplReturnRequest) *mplReturnRequest {
+	return rcv.RETURN_FLIGHT(obj)
+}
+
+func (rcv *mplRequest) GROUND_PASS(obj *mplGroundPassRequest) *mplGroundPassRequest {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(24))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(mplGroundPassRequest)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
+func (rcv *mplRequest) GroundPass(obj *mplGroundPassRequest) *mplGroundPassRequest {
+	return rcv.GROUND_PASS(obj)
+}
+
+func (rcv *mplRequest) DEORBIT(obj *mplDeorbitRequest) *mplDeorbitRequest {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(26))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(mplDeorbitRequest)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
+func (rcv *mplRequest) Deorbit(obj *mplDeorbitRequest) *mplDeorbitRequest {
+	return rcv.DEORBIT(obj)
+}
+
+func (rcv *mplRequest) DECAY(obj *mplDecayRequest) *mplDecayRequest {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(28))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(mplDecayRequest)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
+func (rcv *mplRequest) Decay(obj *mplDecayRequest) *mplDecayRequest {
+	return rcv.DECAY(obj)
+}
+
 func mplRequestStart(builder *flatbuffers.Builder) {
-	builder.StartObject(9)
+	builder.StartObject(13)
 }
 func mplRequestAddMU_KM3_S2(builder *flatbuffers.Builder, MU_KM3_S2 float64) {
 	builder.PrependFloat64Slot(0, MU_KM3_S2, 0.0)
@@ -299,6 +367,30 @@ func mplRequestAddSPECIFIC_IMPULSE_S(builder *flatbuffers.Builder, SPECIFIC_IMPU
 }
 func mplRequestAddSpecificImpulseS(builder *flatbuffers.Builder, SPECIFIC_IMPULSE_S float64) {
 	mplRequestAddSPECIFIC_IMPULSE_S(builder, SPECIFIC_IMPULSE_S)
+}
+func mplRequestAddRETURN_FLIGHT(builder *flatbuffers.Builder, RETURN_FLIGHT flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(9, flatbuffers.UOffsetT(RETURN_FLIGHT), 0)
+}
+func mplRequestAddReturnFlight(builder *flatbuffers.Builder, RETURN_FLIGHT flatbuffers.UOffsetT) {
+	mplRequestAddRETURN_FLIGHT(builder, RETURN_FLIGHT)
+}
+func mplRequestAddGROUND_PASS(builder *flatbuffers.Builder, GROUND_PASS flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(10, flatbuffers.UOffsetT(GROUND_PASS), 0)
+}
+func mplRequestAddGroundPass(builder *flatbuffers.Builder, GROUND_PASS flatbuffers.UOffsetT) {
+	mplRequestAddGROUND_PASS(builder, GROUND_PASS)
+}
+func mplRequestAddDEORBIT(builder *flatbuffers.Builder, DEORBIT flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(11, flatbuffers.UOffsetT(DEORBIT), 0)
+}
+func mplRequestAddDeorbit(builder *flatbuffers.Builder, DEORBIT flatbuffers.UOffsetT) {
+	mplRequestAddDEORBIT(builder, DEORBIT)
+}
+func mplRequestAddDECAY(builder *flatbuffers.Builder, DECAY flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(12, flatbuffers.UOffsetT(DECAY), 0)
+}
+func mplRequestAddDecay(builder *flatbuffers.Builder, DECAY flatbuffers.UOffsetT) {
+	mplRequestAddDECAY(builder, DECAY)
 }
 func mplRequestEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()
