@@ -11,7 +11,7 @@ import (
 // index a raw block) addressed by the publication's SHARD_CID and INDEX_CID.
 // A follower's lane retention removes the files of the batches it no longer
 // keeps as current, while its IPFS repository may still hold their content
-// (the node does not collect garbage, and an operator may pin it). Bitswap
+// (until its garbage collection removes it, or while an operator pins it). Bitswap
 // readers fetch the content, not the file, so a publication whose content the
 // repository holds in full is servable: it lists as available, and read-shard
 // and read-index serve it from the repository (host-01, 2026-11-21: it listed

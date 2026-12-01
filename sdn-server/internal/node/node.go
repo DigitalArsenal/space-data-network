@@ -886,7 +886,15 @@ func (n *Node) init() error {
 		Bootstrap:   kuboBootstrap(n.config.Network.Bootstrap),
 		APIAddr:     apiAddr,
 		GatewayAddr: gatewayAddr,
-		Logf:        log.Infof,
+		// Kubo's periodic garbage collection (storage.kubo_gc, on unless the
+		// config says false). It keeps the pins and the publications still in
+		// use: those of each lane's current batch, which a follower does not
+		// pin and its readers fetch from this repository.
+		GC: n.config.Storage.KuboGCEnabled(),
+		GCKeep: func() ([]string, error) {
+			return n.store.PublicationContentInUse()
+		},
+		Logf: log.Infof,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to start the node's Kubo: %w", err)
@@ -4245,6 +4253,24 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 	var lane FollowKey
 	deferred := false
 	workDir := filepath.Join(n.config.Storage.Path, datasetPublicationReplayWorkRoot)
+	// The blocks this import fetches land in the local Kubo unpinned. Kubo's
+	// garbage collection does not start until the store has taken the
+	// publication (kubo.Node.HoldGC), and an import waits for a running one.
+	// It waits under the node context, as the import runs: the gossip
+	// handler's ctx ends after 5 seconds, a collection of a large repository
+	// takes longer, and an import that went on without the hold would fetch
+	// blocks under the sweep. Without the hold (the node is stopping) nothing
+	// is fetched; the stored-$PNM catch-up takes the publication up again.
+	holdCtx := n.ctx
+	if holdCtx == nil {
+		holdCtx = context.Background()
+	}
+	releaseGC, held := n.kubo.HoldGC(holdCtx)
+	if !held {
+		n.clearDatasetPNMMaterialized(pnmKey)
+		return false, fmt.Errorf("dataset publication PNM from %s not imported: the node is stopping", from.ShortString())
+	}
+	defer releaseGC()
 	// The 2-minute budget bounds the FETCH only. The import runs under the
 	// node context, like the feed-head path's: a 42K-record shard takes
 	// minutes on host-01, and while the budget also bounded the import every

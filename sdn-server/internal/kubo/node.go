@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	ipfs "github.com/ipfs/kubo"
 	"github.com/ipfs/kubo/commands"
@@ -140,6 +141,15 @@ type Config struct {
 	// default: the gateway serves what the node has. An existing repository
 	// keeps its own Gateway.NoFetch.
 	FetchFromNetwork bool
+	// GC runs the repository's periodic garbage collection, as `ipfs daemon
+	// --enable-gc` does: every Datastore.GCPeriod, when the repository is
+	// above Datastore.StorageGCWatermark percent of Datastore.StorageMax,
+	// every block that is neither pinned nor named by GCKeep is removed.
+	GC bool
+	// GCKeep lists content addresses a collection keeps, with their DAGs,
+	// besides the pins: the publications the node's store names as still in
+	// use. An error skips the collection. Nil keeps the pins alone.
+	GCKeep func() ([]string, error)
 	// Logf receives node events; nil discards them.
 	Logf func(format string, args ...any)
 }
@@ -152,6 +162,11 @@ type Node struct {
 	served     sync.WaitGroup
 	stopOnce   sync.Once
 	stopErr    error
+	// gcGate keeps collections and imports apart (HoldGC); gcStop ends the
+	// collection loop and gcDone closes when it has ended.
+	gcGate *gcGate
+	gcStop context.CancelFunc
+	gcDone chan struct{}
 }
 
 // AgentVersion is the identify agent string for a node whose own agent is
@@ -276,7 +291,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("kubo: node came up as %s, want the node identity %s", node.Identity, id)
 	}
 
-	n := &Node{ipfs: node}
+	n := &Node{ipfs: node, gcGate: newGCGate()}
 	cctx := commands.Context{
 		ConfigRoot: cfg.RepoPath,
 		ReqLog:     &commands.ReqLog{},
@@ -316,6 +331,14 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	cfg.Logf("Kubo %s in process as %s (repo %s, repo version %d): RPC %s, gateway %s",
 		Version(), id, cfg.RepoPath, RepoVersion(), valueOr(n.apiURL, "off"), valueOr(n.gatewayURL, "off"))
+	// The collection loop has its own context: Stop ends it, and waits for a
+	// sweep in flight, before the repository closes under it.
+	gcCtx, gcStop := context.WithCancel(ctx)
+	if n.startGC(gcCtx, cfg, onDisk) {
+		n.gcStop = gcStop
+	} else {
+		gcStop()
+	}
 	return n, nil
 }
 
@@ -493,7 +516,22 @@ func (n *Node) GatewayURL() string { return n.gatewayURL }
 // servers, which end with it.
 func (n *Node) Stop() error {
 	n.stopOnce.Do(func() {
+		if n.gcStop != nil {
+			n.gcStop()
+			// A sweep in flight ends at once. A collection still waiting for
+			// Kubo's collection lock ends only when the add or pin that
+			// holds it does, and an RPC client's request ends when the node
+			// closes: after gcStopWait the node closes, and the collection,
+			// which then takes the lock, reads nothing and returns.
+			select {
+			case <-n.gcDone:
+			case <-time.After(gcStopWait):
+			}
+		}
 		n.stopErr = n.ipfs.Close()
+		if n.gcStop != nil {
+			<-n.gcDone
+		}
 		n.served.Wait()
 	})
 	return n.stopErr
