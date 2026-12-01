@@ -12,6 +12,7 @@ import (
 	bACT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACT"
 	bACW "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACW"
 	bAEM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AEM"
+	bAGP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AGP"
 	bAGR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AGR"
 	bAIS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AIS"
 	bANI "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ANI"
@@ -37,6 +38,7 @@ import (
 	bCAT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CAT"
 	bCCT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CCT"
 	bCDM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CDM"
+	bCDS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CDS"
 	bCES "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CES"
 	bCFP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CFP"
 	bCHN "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CHN"
@@ -326,6 +328,7 @@ var driftGuardedSchemas = []struct {
 	{"ACT.fbs", &bACT.ACT{}},
 	{"ACW.fbs", &bACW.ACW{}},
 	{"AEM.fbs", &bAEM.AEM{}},
+	{"AGP.fbs", &bAGP.AGP{}},
 	{"AGR.fbs", &bAGR.AGR{}},
 	{"AIS.fbs", &bAIS.AIS{}},
 	{"ANI.fbs", &bANI.ANI{}},
@@ -351,6 +354,7 @@ var driftGuardedSchemas = []struct {
 	{"CAT.fbs", &bCAT.CAT{}},
 	{"CCT.fbs", &bCCT.CCT{}},
 	{"CDM.fbs", &bCDM.CDM{}},
+	{"CDS.fbs", &bCDS.CDS{}},
 	{"CES.fbs", &bCES.CES{}},
 	{"CFP.fbs", &bCFP.CFP{}},
 	{"CHN.fbs", &bCHN.CHN{}},

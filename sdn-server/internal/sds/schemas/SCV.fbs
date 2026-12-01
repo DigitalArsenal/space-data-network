@@ -1,5 +1,5 @@
-// Hash: 8fff41e45a7317b40ef1d450073bc0ba35b252add4dc92e159ccb39ae216903f
-// Version: 1.101.8
+// Hash: 627e9233036e4dd141b242dd0f705c341b6c049441b07d78da140e1450598e98
+// Version: 1.101.10
 // -----------------------------------END_HEADER
 /// Sensor Coverage Analytics — canonical request/result/progress ABI for
 /// access, coverage, swath, and coverage-geometry products produced by SDN
@@ -274,6 +274,20 @@ table SCVCoverageGrid {
   ALTITUDE_M:double;
   CELL_COUNT:uint32;
   RESOLUTION_DEG:double;
+  /// SURFACE grids: elevation mask of every cell, degrees. A cell sees a sensor
+  /// only while the sensor is at least this far above the cell's geodetic
+  /// horizon. Zero: the horizon.
+  MIN_ELEVATION_DEG:double;
+}
+
+/// A satellite whose coverage is the reference sensor's, shifted: it sees
+/// cell (lat, lon) at time t when the reference sees (lat, lon - LONGITUDE_SHIFT_DEG)
+/// at t + TIME_SHIFT_SEC. A member carries no state samples of its own.
+table SCVPatternMember {
+  SENSOR_ID:uint32;
+  REFERENCE_SENSOR_ID:uint32;
+  TIME_SHIFT_SEC:double;
+  LONGITUDE_SHIFT_DEG:double;
 }
 
 table SCVCoverageRequest {
@@ -294,6 +308,16 @@ table SCVCoverageRequest {
   WINDOW_BATCH_COUNT:uint32;
   GEOMETRY_ENCODING:scvGeometryEncoding;
   INCLUDE_PACKED_GEOMETRY:bool;
+  /// Satellites whose coverage is a reference sensor's, shifted in time and
+  /// longitude (SCVPatternMember). Under a propagator unchanged by a time shift
+  /// and by a rotation about the polar axis, a satellite whose elements differ
+  /// from the reference's only in RAAN and argument of latitude follows the
+  /// reference's body-fixed track rotated by LONGITUDE_SHIFT_DEG about the
+  /// polar axis and shifted by TIME_SHIFT_SEC. The sender declares members only
+  /// when its propagator is time-shift and polar-rotation invariant for those
+  /// satellites; the reference's STATE_SAMPLES must span the request window
+  /// widened by the members' shifts.
+  PATTERN_MEMBERS:[SCVPatternMember];
 }
 
 table SCVProgress {

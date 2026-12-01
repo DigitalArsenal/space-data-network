@@ -1,0 +1,385 @@
+// Hash: d0b759a73717ef563ca8bd3c82bee5bf9127ab922ae6646f2beceed8a20ba35b
+// Version: 1.312.2
+// -----------------------------------END_HEADER
+include "../OMM/main.fbs";
+// Constellation Design (CDS)
+// Description
+// Request and result for constellation coverage, certified. Circular-orbit
+// patterns (Walker Delta, Walker Star, explicit) are measured by Walker's
+// RMAX,n: the largest Earth-central angle from any point of the goal region to
+// its n-th nearest sub-satellite point, over all times. It decides continuous
+// n-fold coverage of the whole body or of a latitude band, and it does not
+// depend on altitude; the altitude a sensor needs follows from it. Satellites on
+// any orbits (ELLIPTICAL patterns, each satellite's elements an $OMM) are
+// measured by the minimum look angle: the n-th largest elevation of the
+// satellites above the geodetic horizon, at its minimum over the region and
+// over time. EVALUATE answers one pattern; DESIGN searches a space of patterns
+// for each satellite count and reports the best one with the proven lower bound
+// on the satellite count and the gap to it, or searches an elliptical family's
+// inclination, eccentricity and period for the largest minimum look angle.
+
+/// Which entry point a request is for.
+enum cdsEntryPoint : ubyte {
+  /// Evaluate the one pattern in CDSRequest.PATTERN.
+  EVALUATE = 0,
+  /// Search CDSRequest.SEARCH for the best pattern at each satellite count.
+  DESIGN = 1
+}
+
+/// Envelope content.
+enum cdsEnvelopeKind : ubyte {
+  REQUEST = 0,
+  RESULT = 1
+}
+
+/// Region the coverage goal applies to.
+enum cdsRegionKind : ubyte {
+  /// The whole body.
+  GLOBAL = 0,
+  /// Every point with latitude in [MIN_LATITUDE_DEG, MAX_LATITUDE_DEG].
+  LATITUDE_BAND = 1
+}
+
+/// How a pattern places its satellites. In WALKER_DELTA, WALKER_STAR and
+/// EXPLICIT patterns every satellite flies a circular orbit of one radius and
+/// one inclination; in ELLIPTICAL patterns each satellite flies its own orbit.
+enum cdsPatternKind : ubyte {
+  /// Walker Delta T/P/F: P planes with ascending nodes 360/P degrees apart,
+  /// T/P satellites equally spaced in each, and satellites in adjacent planes
+  /// offset in argument of latitude by F * 360 / T degrees.
+  WALKER_DELTA = 0,
+  /// Walker Star T/P/F: as WALKER_DELTA with ascending nodes 180/P degrees
+  /// apart, so the planes span half a circle of node longitude.
+  WALKER_STAR = 1,
+  /// Ascending node and argument of latitude given for each satellite
+  /// (RAAN_DEG and ARGUMENT_OF_LATITUDE_DEG), for any circular pattern of one
+  /// radius and one inclination: polar streets of coverage, uneven plane spacing.
+  EXPLICIT = 2,
+  /// Each satellite's orbit given by its elements (ORBITS), elliptical or
+  /// circular, of any size, shape and orientation. Measured by the minimum look
+  /// angle, not by RMAX,n.
+  ELLIPTICAL = 3
+}
+
+/// How ELLIPTICAL orbits move.
+enum cdsPropagation : ubyte {
+  /// Kepler motion about BODY.GM.
+  TWO_BODY = 0,
+  /// Kepler motion with the first-order secular rates J2 gives the ascending
+  /// node, the argument of perigee and the mean anomaly (BODY.J2, BODY.RADIUS_M).
+  J2_SECULAR = 1
+}
+
+/// Result state.
+enum cdsResultState : ubyte {
+  /// The request was answered.
+  ANSWERED = 0,
+  /// The request was refused; MESSAGE says why.
+  REFUSED = 1
+}
+
+/// Which proven bound gives CDSDesign.BOUND_SATELLITES.
+enum cdsBoundKind : ubyte {
+  /// Single global coverage: N equal caps of angular radius r cover the sphere
+  /// only if r >= arccos(cot(N pi / (6 (N - 2))) / sqrt 3) (Fejes Toth 1943,
+  /// as printed in Schutte 1955, inequality (1)).
+  FEJES_TOTH = 0,
+  /// n-fold coverage or a latitude band: the caps' total area is at least n
+  /// times the region's area, N >= n A_region / (2 pi (1 - cos r)).
+  AREA = 1
+}
+
+/// The central body. The coverage angle is measured on a sphere of RADIUS_M;
+/// the look angle on the ellipsoid of RADIUS_M and POLAR_RADIUS_M.
+table CDSBody {
+  /// Name, for example "Earth".
+  NAME:string;
+  /// Radius of the sphere the coverage is measured on, meters; for an
+  /// ellipsoid, its equatorial semi-axis (the $SCV ellipsoid SEMI_MAJOR_M).
+  /// Required, greater than zero.
+  RADIUS_M:double;
+  /// Gravitational parameter, m^3 s^-2. Zero: no orbit period and no times in
+  /// seconds are reported.
+  GM_M3_S2:double;
+  /// Rotation rate about the inertial +Z axis, rad/s. Used only to give the
+  /// worst point's body-fixed longitude, with the prime meridian at right
+  /// ascension zero at the pattern epoch. Coverage of the whole body or of a
+  /// latitude band does not depend on it.
+  SPIN_RATE_RAD_S:double;
+  /// Polar semi-axis, meters. ELLIPTICAL patterns measure elevation above the
+  /// geodetic horizon of the ellipsoid of RADIUS_M and POLAR_RADIUS_M (the plane
+  /// normal to it at the point). Zero: a sphere of RADIUS_M.
+  POLAR_RADIUS_M:double;
+  /// Unnormalized second zonal harmonic, for PROPAGATION J2_SECULAR (WGS 84:
+  /// 0.00108262998905).
+  J2:double;
+}
+
+/// The coverage goal.
+table CDSGoal {
+  /// n: every point of the region sees at least n satellites at all times.
+  FOLD:uint32 = 1;
+  REGION_KIND:cdsRegionKind;
+  /// LATITUDE_BAND: southern edge, degrees.
+  MIN_LATITUDE_DEG:double = -90;
+  /// LATITUDE_BAND: northern edge, degrees. ELLIPTICAL patterns read both
+  /// edges as geodetic latitudes.
+  MAX_LATITUDE_DEG:double = 90;
+  /// Required minimum look angle, degrees: every point of the region sees at
+  /// least FOLD satellites at or above this elevation above its geodetic
+  /// horizon at all times. ELLIPTICAL patterns are checked against it
+  /// (CDSDesign.MEETS_GOAL). It is a goal, not the sensor's footprint bound
+  /// (CDSSensor.MIN_ELEVATION_DEG).
+  MIN_ELEVATION_DEG:double;
+  HAS_MIN_ELEVATION:bool = false;
+}
+
+/// What a satellite's footprint is bound by. With both, the tighter one binds.
+/// With neither, the footprint is bound by the horizon (elevation zero).
+table CDSSensor {
+  /// Minimum elevation of a satellite seen from the ground, degrees.
+  MIN_ELEVATION_DEG:double;
+  HAS_MIN_ELEVATION:bool;
+  /// Half-angle of the sensor's nadir-pointed cone, degrees.
+  NADIR_HALF_ANGLE_DEG:double;
+  HAS_NADIR_HALF_ANGLE:bool;
+}
+
+/// One pattern. At the pattern epoch satellite 0 is at its ascending node.
+table CDSPattern {
+  KIND:cdsPatternKind;
+  /// Number of satellites T. EXPLICIT: the length of RAAN_DEG.
+  SATELLITES:uint32;
+  /// Walker: number of planes P, a divisor of SATELLITES.
+  PLANES:uint32;
+  /// Walker: phasing F, from 0 to PLANES - 1.
+  PHASING:uint32;
+  /// Inclination, degrees, the same for every satellite.
+  INCLINATION_DEG:double;
+  /// EXPLICIT: right ascension of each satellite's ascending node, degrees.
+  RAAN_DEG:[double];
+  /// EXPLICIT: each satellite's argument of latitude at the pattern epoch,
+  /// degrees, in the same order as RAAN_DEG.
+  ARGUMENT_OF_LATITUDE_DEG:[double];
+  /// ELLIPTICAL: one $OMM per satellite, read as Kepler elements: EPOCH (ISO
+  /// 8601 UTC), SEMI_MAJOR_AXIS (km; zero: from MEAN_MOTION, rev/day, and
+  /// BODY.GM), ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER and
+  /// MEAN_ANOMALY (degrees). Other fields are not read. Time zero is the
+  /// earliest EPOCH.
+  ORBITS:[OMM];
+}
+
+/// The space DESIGN searches. Every satellite count, every pattern kind, every
+/// plane count dividing the satellite count and every phasing in it is
+/// searched; nothing is sampled or capped.
+table CDSSearch {
+  /// Smallest satellite count T searched.
+  MIN_SATELLITES:uint32;
+  /// Largest satellite count T searched.
+  MAX_SATELLITES:uint32;
+  /// Walker kinds searched. Empty: WALKER_DELTA and WALKER_STAR.
+  PATTERN_KINDS:[cdsPatternKind];
+  /// Explicit patterns searched beside the Walker kinds, each at its own
+  /// satellite count, with the inclination searched; their own
+  /// INCLINATION_DEG is ignored.
+  EXPLICIT_PATTERNS:[CDSPattern];
+  /// Inclination range searched, degrees. A pattern at 180 - i covers as the
+  /// same pattern at i flown backward, so 0 to 90 covers every inclination.
+  MIN_INCLINATION_DEG:double = 0;
+  MAX_INCLINATION_DEG:double = 90;
+  /// Altitude range a design may fly at, meters above RADIUS_M. A design whose
+  /// lowest altitude is above MAX_ALTITUDE_M is reported with FEASIBLE false.
+  MIN_ALTITUDE_M:double;
+  MAX_ALTITUDE_M:double;
+  HAS_ALTITUDE_RANGE:bool;
+  /// An ELLIPTICAL pattern whose satellites keep their ascending nodes,
+  /// arguments of perigee and mean anomalies (and their one EPOCH) while one
+  /// inclination (MIN_INCLINATION_DEG to MAX_INCLINATION_DEG), one eccentricity
+  /// and one period, shared by all, are searched for the largest minimum look
+  /// angle. When present, DESIGN searches only this family, two-body, and
+  /// answers with one CDSSatelliteCount.
+  ELLIPTICAL_FAMILY:CDSPattern;
+  /// ELLIPTICAL_FAMILY: eccentricity range searched.
+  MIN_ECCENTRICITY:double;
+  MAX_ECCENTRICITY:double;
+  /// ELLIPTICAL_FAMILY: period range searched, seconds; equal values fix it.
+  MIN_PERIOD_SEC:double;
+  MAX_PERIOD_SEC:double;
+}
+
+/// One worst point: a local extreme of the measure over time and place whose
+/// attained value is within TOLERANCE_DEG of the extreme found. Circular
+/// patterns: a local maximum of the n-th nearest angle. ELLIPTICAL: a local
+/// minimum of the FOLD-th largest elevation.
+table CDSWorstPoint {
+  /// The measure attained here, degrees: the n-th nearest angle (circular
+  /// patterns) or the FOLD-th largest elevation above the geodetic horizon
+  /// (ELLIPTICAL).
+  VALUE_DEG:double;
+  /// Circular patterns: the argument of latitude satellite 0 has moved through
+  /// since the pattern epoch, degrees, within the first REPEAT_SPAN_DEG.
+  PHASE_DEG:double;
+  /// Seconds after the pattern epoch (ELLIPTICAL: after time zero); circular
+  /// patterns: present when GM and an altitude are known.
+  TIME_SEC:double;
+  HAS_TIME:bool;
+  /// Latitude, degrees (ELLIPTICAL: geodetic).
+  LATITUDE_DEG:double;
+  /// Inertial longitude (right ascension), degrees.
+  RIGHT_ASCENSION_DEG:double;
+  /// Body-fixed longitude, degrees; present when HAS_TIME.
+  LONGITUDE_DEG:double;
+  /// Which distinct geometry this point is, from 0 to
+  /// CDSDesign.WORST_GEOMETRIES - 1. Two worst points are one geometry when a
+  /// rotation or reflection of the body carries the point and every satellite
+  /// at its time onto the other point and the satellites at the other's time
+  /// (a Walker Delta pattern's mirror image in the equator at another phase,
+  /// for one); they are copies of each other.
+  GEOMETRY:uint32;
+}
+
+/// One pattern's worst-case coverage geometry.
+table CDSDesign {
+  /// The pattern, inclination included.
+  PATTERN:CDSPattern;
+  FOLD:uint32;
+  /// RMAX,n, degrees: a certified upper bound on the largest angle from any
+  /// point of the region to its n-th nearest sub-satellite point over all
+  /// times. At most TOLERANCE_DEG above RMAX_LOWER_DEG.
+  RMAX_DEG:double;
+  /// The largest angle actually found at one time and place, degrees.
+  RMAX_LOWER_DEG:double;
+  /// The span of the reference satellite's argument of latitude that holds
+  /// every geometry of the pattern, degrees: 360/T for WALKER_DELTA, 360/S for
+  /// patterns with S equally spaced satellites in each plane, else 360.
+  REPEAT_SPAN_DEG:double;
+  /// When the worst point occurs: the argument of latitude satellite 0 has
+  /// moved through since the pattern epoch, degrees. WORST_POINTS lists every
+  /// worst point.
+  WORST_PHASE_DEG:double;
+  /// The same, seconds after the pattern epoch; present when GM and an
+  /// altitude are known.
+  WORST_TIME_SEC:double;
+  HAS_WORST_TIME:bool;
+  /// Where the worst point is: latitude, degrees.
+  WORST_LATITUDE_DEG:double;
+  /// Inertial longitude (right ascension) of the worst point, degrees.
+  WORST_RIGHT_ASCENSION_DEG:double;
+  /// Body-fixed longitude of the worst point, degrees; present when
+  /// HAS_WORST_TIME.
+  WORST_LONGITUDE_DEG:double;
+  /// DMin: the smallest angle between any two satellites over all times,
+  /// degrees, from the closed form of each pair's separation.
+  DMIN_DEG:double;
+  /// DMIN_DEG is below the request's MIN_SEPARATION_DEG.
+  COLLIDING:bool;
+  /// Lowest altitude above RADIUS_M at which the footprint reaches RMAX_DEG
+  /// under the sensor binding, meters: Walker's cos(d + e) / cos e = R / r for
+  /// an elevation mask e, and R sin(eta + d) / sin(eta) = r for a nadir cone
+  /// of half-angle eta. Absent when no altitude reaches it.
+  ALTITUDE_M:double;
+  HAS_ALTITUDE:bool;
+  /// Orbit period at ALTITUDE_M, seconds; present when GM and an altitude are
+  /// known.
+  PERIOD_SEC:double;
+  /// Proven lower bound on the satellite count of any constellation whose
+  /// footprints of angular radius RMAX_DEG meet the goal at one instant.
+  BOUND_SATELLITES:uint32;
+  BOUND_KIND:cdsBoundKind;
+  /// SATELLITES - BOUND_SATELLITES.
+  GAP:int32;
+  /// Number of exact geometry evaluations (one pattern at one time) spent;
+  /// ELLIPTICAL: elevation evaluations at one time and one surface point.
+  EVALUATIONS:uint64;
+  /// ELLIPTICAL: the minimum look angle found, degrees: the FOLD-th largest
+  /// elevation above the geodetic horizon at WORST_TIME_SEC and the worst
+  /// point, an attained value. The true minimum over the region and over time
+  /// lies in [LOOK_ANGLE_LOWER_DEG, LOOK_ANGLE_DEG].
+  LOOK_ANGLE_DEG:double;
+  /// ELLIPTICAL: certified lower bound on the minimum look angle, degrees, at
+  /// most TOLERANCE_DEG below LOOK_ANGLE_DEG.
+  LOOK_ANGLE_LOWER_DEG:double;
+  /// LOOK_ANGLE_DEG and LOOK_ANGLE_LOWER_DEG are set (ELLIPTICAL patterns).
+  HAS_LOOK_ANGLE:bool = false;
+  /// ELLIPTICAL with GOAL.HAS_MIN_ELEVATION: LOOK_ANGLE_LOWER_DEG is at or
+  /// above GOAL.MIN_ELEVATION_DEG.
+  MEETS_GOAL:bool = false;
+  /// Every worst point, not capped: each local extreme of the measure (over
+  /// the first REPEAT_SPAN_DEG for circular patterns, over the span measured
+  /// for ELLIPTICAL ones) whose attained value is within TOLERANCE_DEG of the
+  /// extreme found, copies included, each refined to its local extreme. The
+  /// first is the one nearest the point the WORST_* fields name; the rest
+  /// follow, most extreme first. The search that finds them drops only times
+  /// and places proven to stay more than TOLERANCE_DEG from the extreme found.
+  WORST_POINTS:[CDSWorstPoint];
+  /// The number of distinct geometries among WORST_POINTS: tied points that
+  /// are copies of each other count once.
+  WORST_GEOMETRIES:uint32;
+}
+
+/// DESIGN's answer for one satellite count.
+table CDSSatelliteCount {
+  SATELLITES:uint32;
+  /// The pattern with the smallest RMAX_DEG among those not COLLIDING;
+  /// absent when every pattern collides.
+  BEST:CDSDesign;
+  /// Certified: every pattern of the search space at this satellite count that
+  /// is not COLLIDING has RMAX,n at or above this, degrees. At most
+  /// TOLERANCE_DEG below BEST.RMAX_DEG.
+  SEARCH_LOWER_BOUND_DEG:double;
+  /// Patterns searched (each with its inclination range).
+  PATTERNS_SEARCHED:uint32;
+  /// Patterns excluded because they collide.
+  PATTERNS_COLLIDING:uint32;
+  /// Colliding patterns whose RMAX_DEG is below BEST.RMAX_DEG, each at its
+  /// own best inclination.
+  BETTER_COLLIDING:[CDSDesign];
+  /// BEST's altitude lies in the search's altitude range. ELLIPTICAL_FAMILY:
+  /// BEST meets GOAL.MIN_ELEVATION_DEG (zero when the goal has none).
+  FEASIBLE:bool;
+  /// ELLIPTICAL_FAMILY, certified: no member of the family in the searched
+  /// ranges has a minimum look angle above this, degrees. At most
+  /// TOLERANCE_DEG above BEST.LOOK_ANGLE_LOWER_DEG.
+  SEARCH_UPPER_BOUND_DEG:double;
+}
+
+table CDSRequest {
+  METHOD:cdsEntryPoint;
+  BODY:CDSBody;
+  GOAL:CDSGoal;
+  SENSOR:CDSSensor;
+  /// EVALUATE: the pattern.
+  PATTERN:CDSPattern;
+  /// DESIGN: the space searched.
+  SEARCH:CDSSearch;
+  /// Satellites closer than this at any time collide, degrees of
+  /// Earth-central angle. The default excludes exact collisions only.
+  MIN_SEPARATION_DEG:double = 0.001;
+  /// Certification tolerance on RMAX_DEG over time and on the design search
+  /// over inclination, degrees; ELLIPTICAL: on the minimum look angle over the
+  /// region and over time, and on the family search.
+  TOLERANCE_DEG:double = 0.001;
+  /// ELLIPTICAL: how the orbits move.
+  PROPAGATION:cdsPropagation = TWO_BODY;
+  /// ELLIPTICAL: the span measured from time zero, seconds. Zero: one period,
+  /// when every satellite has one semi-major axis under TWO_BODY.
+  DURATION_SEC:double;
+}
+
+table CDSResult {
+  STATUS:cdsResultState;
+  MESSAGE:string;
+  /// EVALUATE: the pattern's geometry.
+  EVALUATED:CDSDesign;
+  /// DESIGN: one entry per satellite count, in increasing order.
+  COUNTS:[CDSSatelliteCount];
+}
+
+table CDS {
+  ENVELOPE_KIND:cdsEnvelopeKind;
+  REQUEST:CDSRequest;
+  RESULT:CDSResult;
+}
+
+root_type CDS;
+file_identifier "$CDS";
