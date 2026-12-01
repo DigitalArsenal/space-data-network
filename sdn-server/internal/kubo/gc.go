@@ -20,7 +20,7 @@ package kubo
 //
 // A collection never runs while an import is between its first fetch and the
 // store taking the result (HoldGC), and an import that starts while a
-// collection runs waits for it to end.
+// collection runs, or waits to run, waits for it to end.
 
 import (
 	"context"
@@ -85,13 +85,16 @@ func gcPlanFrom(k *config.Config) (gcPlan, error) {
 }
 
 // gcGate keeps collections and imports apart. Any number of holds may be out
-// at once; a collection begins only when none is, and a hold asked for while
-// a collection runs waits for it to end. A hold never waits for a collection
-// that has not begun, so a holder that takes a second hold cannot lock itself
-// out.
+// at once. A collection begins only when none is, and from the moment one is
+// asked for until it has ended, a new hold waits: the collection waits for
+// the imports in flight alone, so imports that overlap cannot keep it from
+// ever starting. A goroutine that has a hold must not ask for a second one.
 type gcGate struct {
-	mu         sync.Mutex
+	mu sync.Mutex
+	// holds is the holds out; waiting a collection that waits for them to
+	// end; collecting one that runs.
 	holds      int
+	waiting    bool
 	collecting bool
 	changed    chan struct{}
 }
@@ -122,12 +125,12 @@ func (g *gcGate) await(ctx context.Context, ready func() bool) bool {
 	}
 }
 
-// hold takes a hold and returns its release, which is safe to call twice.
-// When ctx ends while a collection runs, the hold is not taken and the
-// release does nothing.
-func (g *gcGate) hold(ctx context.Context) func() {
-	if !g.await(ctx, func() bool { return !g.collecting }) {
-		return func() {}
+// hold takes a hold and returns its release, which is safe to call twice. It
+// reports false, with a release that does nothing, when ctx ended before the
+// hold could be taken: the caller is not protected and must not go on.
+func (g *gcGate) hold(ctx context.Context) (func(), bool) {
+	if !g.await(ctx, func() bool { return !g.collecting && !g.waiting }) {
+		return func() {}, false
 	}
 	g.holds++
 	g.mu.Unlock()
@@ -139,16 +142,23 @@ func (g *gcGate) hold(ctx context.Context) func() {
 			g.signal()
 			g.mu.Unlock()
 		})
-	}
+	}, true
 }
 
 // begin waits until no hold is out and marks a collection running; false
 // when ctx ended first.
 func (g *gcGate) begin(ctx context.Context) bool {
+	g.mu.Lock()
+	g.waiting = true
+	g.mu.Unlock()
 	if !g.await(ctx, func() bool { return g.holds == 0 }) {
+		g.mu.Lock()
+		g.waiting = false
+		g.signal()
+		g.mu.Unlock()
 		return false
 	}
-	g.collecting = true
+	g.waiting, g.collecting = false, true
 	g.mu.Unlock()
 	return true
 }
@@ -168,14 +178,16 @@ func (g *gcGate) end() {
 }
 
 // HoldGC keeps garbage collection from starting until the returned release is
-// called, and waits for a collection that is running to end first. An import
-// holds it from its first fetch until the node's store has taken what it
-// fetched: the blocks it fetches are not pinned, and a collection in between
-// would remove them from the repository the node's readers fetch from. The
-// release is safe to call twice. A nil node holds nothing.
-func (n *Node) HoldGC(ctx context.Context) (release func()) {
+// called, and first waits for a collection that is running, or waiting to
+// run, to end. An import holds it from its first fetch until the node's store
+// has taken what it fetched: the blocks it fetches are not pinned, and a
+// collection in between would remove them from the repository the node's
+// readers fetch from. It reports false when ctx ended before the hold was
+// taken: the caller must not fetch. The release is safe to call twice. A nil
+// node has no collection to hold: it reports true.
+func (n *Node) HoldGC(ctx context.Context) (release func(), held bool) {
 	if n == nil || n.gcGate == nil {
-		return func() {}
+		return func() {}, true
 	}
 	return n.gcGate.hold(ctx)
 }
@@ -228,6 +240,10 @@ func percentOf(part, whole uint64) string {
 
 // gcWaitNotice is how long a collection waits for imports before it says so.
 const gcWaitNotice = time.Minute
+
+// gcStopWait is how long Stop waits for a collection to end before it closes
+// the node under one that is still waiting for Kubo's collection lock.
+const gcStopWait = 15 * time.Second
 
 // collectAboveWatermark is one check: above the watermark it collects, and
 // logs the one line of that run.
@@ -283,15 +299,27 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 			return
 		}
 		for _, text := range held {
-			if c, err := cid.Decode(text); err == nil {
-				keep = append(keep, c)
+			c, err := cid.Decode(text)
+			if err != nil {
+				// An address that cannot be kept is content that would be
+				// removed: nothing is collected until the list reads whole.
+				cfg.Logf("Kubo GC: not run, repository at %s: a publication in use has the content address %q, which does not parse: %v", humanize.Bytes(before), text, err)
+				return
 			}
+			keep = append(keep, c)
 		}
 	}
 
 	start := time.Now()
 	removed := 0
-	results := gc.GC(ctx, n.ipfs.Blockstore, n.ipfs.Repo.Datastore(), n.ipfs.Pinning, func(context.Context) ([]cid.Cid, error) {
+	// gc.GC waits here for Kubo's collection lock, which every add and pin in
+	// flight holds and which no context ends. The roots are asked for once
+	// the lock is held: a node that began to stop meanwhile collects nothing
+	// and reads nothing.
+	results := gc.GC(ctx, n.ipfs.Blockstore, n.ipfs.Repo.Datastore(), n.ipfs.Pinning, func(gcCtx context.Context) ([]cid.Cid, error) {
+		if err := gcCtx.Err(); err != nil {
+			return nil, err
+		}
 		roots, err := corerepo.BestEffortRoots(n.ipfs)
 		if err != nil {
 			return nil, err
@@ -299,6 +327,10 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 		return append(roots, keep...), nil
 	})
 	runErr := corerepo.CollectResult(ctx, results, func(cid.Cid) { removed++ })
+	// CollectResult returns when ctx ends, with the sweep still on its way
+	// out. The run is over, and the lock released, when the results close.
+	for range results {
+	}
 	took := time.Since(start)
 
 	sizeCtx := ctx
@@ -325,8 +357,11 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 	if runErr != nil {
 		line += fmt.Sprintf("; ended with: %v", runErr)
 	}
-	if after > plan.storageMax {
+	switch {
+	case after > plan.storageMax:
 		line += "; still above Datastore.StorageMax: what remains is pinned or a publication in use"
+	case after > plan.watermark:
+		line += "; still above the size it collects at, so the next check collects again: what remains is pinned or a publication in use"
 	}
 	cfg.Logf("%s", line)
 }

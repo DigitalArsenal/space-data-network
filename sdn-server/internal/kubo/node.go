@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	ipfs "github.com/ipfs/kubo"
 	"github.com/ipfs/kubo/commands"
@@ -517,9 +518,20 @@ func (n *Node) Stop() error {
 	n.stopOnce.Do(func() {
 		if n.gcStop != nil {
 			n.gcStop()
-			<-n.gcDone
+			// A sweep in flight ends at once. A collection still waiting for
+			// Kubo's collection lock ends only when the add or pin that
+			// holds it does, and an RPC client's request ends when the node
+			// closes: after gcStopWait the node closes, and the collection,
+			// which then takes the lock, reads nothing and returns.
+			select {
+			case <-n.gcDone:
+			case <-time.After(gcStopWait):
+			}
 		}
 		n.stopErr = n.ipfs.Close()
+		if n.gcStop != nil {
+			<-n.gcDone
+		}
 		n.served.Wait()
 	})
 	return n.stopErr
