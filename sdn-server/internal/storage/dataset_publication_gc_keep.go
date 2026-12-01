@@ -189,7 +189,9 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 			}
 		}
 		for _, pub := range rows {
-			if shards[strings.TrimSpace(pub.ShardCID)] || !pub.PublishedAt.Before(newest.PublishedAt) {
+			// By the second: a row's time is stored in whole seconds, and a
+			// producer's own revision is timed to the nanosecond.
+			if shards[strings.TrimSpace(pub.ShardCID)] || pub.PublishedAt.Unix() >= newest.PublishedAt.Unix() {
 				keep(pub)
 			}
 		}

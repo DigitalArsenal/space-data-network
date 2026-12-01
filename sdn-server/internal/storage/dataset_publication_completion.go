@@ -222,10 +222,28 @@ func (s *FlatSQLStore) RecordFollowedDatasetPublicationCompletion(lane DatasetPu
 	if err != nil {
 		return false, err
 	}
+	// The lane's newest complete snapshot (a revision of the whole lane) stays
+	// recorded until a newer one is, whatever the rows say: a newer snapshot
+	// that is still landing may have replaced every one of its rows, and the
+	// node's IPFS repository keeps the newest complete snapshot by this
+	// record (PublicationContentInUse, stack #1539). Recording a batch's
+	// completion, or an older snapshot's, must not remove it.
+	var newestWhole time.Time
+	if batchID == "" {
+		newestWhole = series.PublishedAt
+	}
+	for _, each := range existing {
+		if each.BatchID == "" && !strings.HasPrefix(each.SeriesID, "legacy:") && each.PublishedAt.After(newestWhole) {
+			newestWhole = each.PublishedAt
+		}
+	}
 	var orphaned []string
 	for _, each := range existing {
 		if each.SeriesID == revision {
 			alreadyRecorded = true
+			continue
+		}
+		if each.BatchID == "" && !each.PublishedAt.Before(newestWhole) {
 			continue
 		}
 		// Only what this function recorded: a series the node's own publish
