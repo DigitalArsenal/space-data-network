@@ -112,6 +112,38 @@ func (d *publicationDaemon) kuboAdd(t *testing.T, data []byte, pin bool) string 
 	return added.Hash
 }
 
+// startWithKuboGC starts the daemon with a 3-second GCPeriod and a StorageMax
+// its repository is always above, so a collection runs every three seconds.
+// The first start creates the repository; its config then gets the two
+// settings, as an operator sets them (`ipfs config Datastore.GCPeriod 3s`),
+// and the node reads it at its next start.
+func (d *publicationDaemon) startWithKuboGC(t *testing.T) {
+	t.Helper()
+	d.start(t)
+	d.stop(t)
+	kuboConfig := filepath.Join(d.store, "kubo", "config")
+	raw, err := os.ReadFile(kuboConfig)
+	if err != nil {
+		t.Fatalf("the Kubo config: %v", err)
+	}
+	var kubo map[string]any
+	if err := json.Unmarshal(raw, &kubo); err != nil {
+		t.Fatal(err)
+	}
+	datastore, ok := kubo["Datastore"].(map[string]any)
+	if !ok {
+		t.Fatal("the Kubo config has no Datastore section")
+	}
+	datastore["GCPeriod"], datastore["StorageMax"], datastore["StorageGCWatermark"] = "3s", "64KB", 90
+	if raw, err = json.MarshalIndent(kubo, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kuboConfig, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.start(t)
+}
+
 var kuboGCLine = regexp.MustCompile(`Kubo GC: freed (\d+) bytes \([^)]*\) in (\d+) blocks`)
 
 // TestPublicationKuboGCRealDaemons proves the node's Kubo collects garbage,
@@ -141,29 +173,7 @@ func TestPublicationKuboGCRealDaemons(t *testing.T) {
 	// The first start creates the repository; its config then gets the short
 	// period and the small StorageMax, as an operator sets them
 	// (`ipfs config Datastore.GCPeriod 3s`), and the node reads it at start.
-	b.start(t)
-	b.stop(t)
-	kuboConfig := filepath.Join(b.store, "kubo", "config")
-	raw, err := os.ReadFile(kuboConfig)
-	if err != nil {
-		t.Fatalf("the follower's Kubo config: %v", err)
-	}
-	var kubo map[string]any
-	if err := json.Unmarshal(raw, &kubo); err != nil {
-		t.Fatal(err)
-	}
-	datastore, ok := kubo["Datastore"].(map[string]any)
-	if !ok {
-		t.Fatal("the follower's Kubo config has no Datastore section")
-	}
-	datastore["GCPeriod"], datastore["StorageMax"], datastore["StorageGCWatermark"] = "3s", "64KB", 90
-	if raw, err = json.MarshalIndent(kubo, "", "  "); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(kuboConfig, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	b.start(t)
+	b.startWithKuboGC(t)
 	time.Sleep(3 * time.Second)
 
 	// Kubo's own rule, on content the node knows nothing of: a pinned file

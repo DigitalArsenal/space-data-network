@@ -20,6 +20,8 @@ import (
 //
 //   - the publications of each lane's current batch, and of every batch
 //     newer than it (an import still landing);
+//   - each lane's newest complete snapshot, and the windows of any newer
+//     snapshot still landing (stack #1539);
 //   - any publication whose shard and index files the store has on disk.
 //
 // A lane's current batch is the newest one, in publication order, that is
@@ -30,6 +32,22 @@ import (
 // named: the lane has moved on, and their content is collected unless a pin
 // holds it. A lane in which no batch is current by either test keeps all of
 // its publications.
+//
+// A snapshot is a publication of the whole lane: its rows carry no batch id,
+// and a row is keyed by its window's position, so a new snapshot replaces the
+// rows of the windows it shares a position with and leaves the others beside
+// its own. A lane's newest complete snapshot is the newest revision of the
+// whole lane in the series tables: a producer writes one when its publication
+// is done, and a follower records one only when the producer states the
+// revision complete and this store holds every window of it
+// (RecordFollowedDatasetPublicationCompletion). Every content address of that
+// revision is kept, whether or not a row still names it: a newer snapshot
+// that is still landing may already have replaced some of its rows. A
+// snapshot row that is not of that revision is kept only when it was
+// published no earlier than it: it belongs to a newer snapshot on its way. An
+// older one is not named, so a superseded snapshot is collected once a newer
+// one is complete here, and never before. A lane with no complete snapshot
+// keeps all of its snapshot rows.
 
 // PublicationContentInUse lists the content addresses (shard, index, manifest
 // and announcement) the repository keeps through garbage collection.
@@ -60,15 +78,20 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 	}
 	type laneKey struct{ schema, provider, source string }
 	lanes := map[laneKey]map[string]*batch{}
+	snapshots := map[laneKey][]DatasetShardPublication{}
 	for _, pub := range publications {
 		if s.publicationFilesOnDisk(pub) {
 			keep(pub)
 		}
 		key := laneKey{strings.TrimSpace(pub.SchemaName), strings.TrimSpace(pub.ProviderID), strings.TrimSpace(pub.SourceName)}
 		id := strings.TrimSpace(pub.BatchID)
-		if key.schema == "" || key.provider == "" || key.source == "" || id == "" {
-			// Not a lane whose current batch can be named: kept.
+		if key.schema == "" || key.provider == "" || key.source == "" {
+			// Not a lane whose current batch or snapshot can be named: kept.
 			keep(pub)
+			continue
+		}
+		if id == "" {
+			snapshots[key] = append(snapshots[key], pub)
 			continue
 		}
 		if lanes[key] == nil {
@@ -120,6 +143,56 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 			}
 			if servable {
 				break
+			}
+		}
+	}
+	for key, rows := range snapshots {
+		series, err := s.ListDatasetPublicationSeries(DatasetPublicationLane{SchemaName: key.schema, ProviderID: key.provider, SourceName: key.source})
+		if err != nil {
+			return nil, err
+		}
+		// The list is newest first: the first revision of the whole lane is
+		// the lane's newest complete snapshot. An adopted ("legacy:") series is
+		// no statement of a completion.
+		var newest *DatasetPublicationSeries
+		for i := range series {
+			if strings.TrimSpace(series[i].BatchID) != "" || series[i].SeriesID == "" || strings.HasPrefix(series[i].SeriesID, "legacy:") {
+				continue
+			}
+			// A revision that names no shard names no window: it cannot say
+			// which rows are its own.
+			for _, member := range series[i].Members {
+				if member.Role == PinLedgerRoleShard && strings.TrimSpace(member.CID) != "" {
+					newest = &series[i]
+					break
+				}
+			}
+			if newest != nil {
+				break
+			}
+		}
+		if newest == nil {
+			for _, pub := range rows {
+				keep(pub)
+			}
+			continue
+		}
+		shards := map[string]bool{}
+		for _, member := range newest.Members {
+			cid := strings.TrimSpace(member.CID)
+			if member.Role == PinLedgerRoleShard {
+				shards[cid] = true
+			}
+			if cid != "" && !seen[cid] {
+				seen[cid] = true
+				out = append(out, cid)
+			}
+		}
+		for _, pub := range rows {
+			// By the second: a row's time is stored in whole seconds, and a
+			// producer's own revision is timed to the nanosecond.
+			if shards[strings.TrimSpace(pub.ShardCID)] || pub.PublishedAt.Unix() >= newest.PublishedAt.Unix() {
+				keep(pub)
 			}
 		}
 	}
