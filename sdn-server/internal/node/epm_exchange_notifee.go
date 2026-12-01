@@ -41,6 +41,9 @@ func (e *epmExchangeNotifee) Connected(_ network.Network, conn network.Conn) {
 	// before the existing EPM-exchange side effect below.
 	e.node.activityRing.Append("peer_connected", conn.RemotePeer().String(), "")
 	e.node.requestConnectedPeerEPM(conn.RemotePeer(), "peer-connect")
+	// A producer this node follows lanes from is asked for the completions
+	// it states for the publications held of them (follow_completion.go).
+	e.node.producerConnected(conn.RemotePeer())
 }
 
 func (n *Node) requestEPMFromConnectedPeers(source string) {
