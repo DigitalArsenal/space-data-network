@@ -1674,6 +1674,16 @@ type StorageConfig struct {
 	// runStorageQuotaGC). Empty resolves to 1h (ResolveGCInterval).
 	GCInterval string `yaml:"gc_interval"`
 
+	// KuboGC switches the garbage collection of the node's IPFS repository
+	// (stack #1240). Left out or true, the node runs Kubo's periodic
+	// collection as `ipfs daemon --enable-gc` does, from the repository's own
+	// config: every Datastore.GCPeriod (1h), when the repository is above
+	// Datastore.StorageGCWatermark percent (90) of Datastore.StorageMax
+	// (10GB), every block that is neither pinned nor part of a publication
+	// still in use (a lane's current batch) is removed. false leaves every
+	// block in the repository, as the node did through 1.1.21.
+	KuboGC *bool `yaml:"kubo_gc,omitempty"`
+
 	// EngineHotWindow bounds the records resident per schema in the in-memory
 	// FlatSQL-WASM engine (the query hot window). Older records are evicted
 	// from the ENGINE only — stream files, compact metadata, and datasync
@@ -1736,6 +1746,10 @@ func (c StorageConfig) IsPrivateSchema(schema string) bool {
 // resolves to when MaxSize is empty (or explicitly "90%" as Default()
 // sets it): 90% of the filesystem holding storage.path.
 const DefaultStorageMaxSizePercent = 90
+
+// KuboGCEnabled reports whether the node collects garbage in its IPFS
+// repository (storage.kubo_gc): on unless the config says false.
+func (c StorageConfig) KuboGCEnabled() bool { return c.KuboGC == nil || *c.KuboGC }
 
 // DefaultStorageGCInterval is the periodic storage-quota GC cadence used
 // when storage.gc_interval is empty.

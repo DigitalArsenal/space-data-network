@@ -886,7 +886,15 @@ func (n *Node) init() error {
 		Bootstrap:   kuboBootstrap(n.config.Network.Bootstrap),
 		APIAddr:     apiAddr,
 		GatewayAddr: gatewayAddr,
-		Logf:        log.Infof,
+		// Kubo's periodic garbage collection (storage.kubo_gc, on unless the
+		// config says false). It keeps the pins and the publications still in
+		// use: those of each lane's current batch, which a follower does not
+		// pin and its readers fetch from this repository.
+		GC: n.config.Storage.KuboGCEnabled(),
+		GCKeep: func() ([]string, error) {
+			return n.store.PublicationContentInUse()
+		},
+		Logf: log.Infof,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to start the node's Kubo: %w", err)
@@ -4245,6 +4253,10 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 	var lane FollowKey
 	deferred := false
 	workDir := filepath.Join(n.config.Storage.Path, datasetPublicationReplayWorkRoot)
+	// The blocks this import fetches land in the local Kubo unpinned. Kubo's
+	// garbage collection does not start until the store has taken the
+	// publication (kubo.Node.HoldGC), and an import waits for a running one.
+	defer n.kubo.HoldGC(ctx)()
 	// The 2-minute budget bounds the FETCH only. The import runs under the
 	// node context, like the feed-head path's: a 42K-record shard takes
 	// minutes on host-01, and while the budget also bounded the import every
