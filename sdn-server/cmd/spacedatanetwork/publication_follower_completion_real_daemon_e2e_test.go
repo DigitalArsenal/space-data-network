@@ -145,14 +145,17 @@ func publishWindows(t *testing.T, d *publicationDaemon, source, batch string, ch
 //     (SDN_E2E_PUBLICATION_COMPLETION_HOLD). B has imported the window and
 //     lists it, and neither node lists a completion. When A records it, B's
 //     row carries A's three columns.
-//  2. A publication of several windows is complete on B only when B holds
-//     every window. A's first publication of three windows fails at the
+//  2. A snapshot of several windows is complete on B only when B holds
+//     every window. (The real SDN-AP products snapshot is about 875 MB, in
+//     windows of 64 MiB; here a window is two records.) A's first
+//     publication of the whole lane, three windows, fails at the
 //     announcement of the third (SDN_E2E_PUBLICATION_FAULT): B holds two,
-//     and A states no completion. B is stopped, and A publishes the batch
+//     and A states no completion. B is stopped, and A publishes the snapshot
 //     whole: A lists three rows of one complete revision. B, started again,
 //     holds two of the three and lists them without a completion, saying
 //     which revision it waits for. A announces its publications again, B
-//     imports the third window, and its three rows carry A's completion.
+//     imports the third window, and its three rows carry A's revision and
+//     total.
 //  3. The stored-$PNM catch-up takes a lane's snapshot as well as its batch.
 //     A publishes the whole lane (a publication with no batch, in three
 //     windows) and then one batch of it, before B subscribes. B, subscribing
@@ -206,37 +209,38 @@ func TestPublicationFollowerCompletionRealDaemons(t *testing.T) {
 		t.Logf("one window: the follower's row carries the producer's completion: %s", describeRows(followerRows))
 	})
 
-	// 2. Three windows; the follower holds two of them for a while.
-	t.Run("complete only when every window is held", func(t *testing.T) {
+	// 2. A snapshot of three windows; the follower holds two of them for a
+	// while.
+	t.Run("a snapshot is complete only when every window is held", func(t *testing.T) {
 		subscribe(t, "windows")
 		a.ingestOMMCIDs(t, "windows", "w1", 920_000, 6)
-		if status, _, body := publishWindows(t, a, "windows", "w1", 2, false); status == http.StatusAccepted {
-			t.Fatalf("the first publication of w1 completed; the fault at the announcement of its third window did not fire: %s", body)
+		if status, _, body := publishWindows(t, a, "windows", "", 2, false); status == http.StatusAccepted {
+			t.Fatalf("the first publication of the snapshot completed; the fault at the announcement of its third window did not fire: %s", body)
 		}
-		if failed := publicationAwaitLog(t, a, `Dataset publication FAILED: OMM.fbs publication-e2e/windows batch "w1", step "`, time.Minute); !strings.HasPrefix(failed, `announce"`) {
-			t.Fatalf("the first publication of w1 did not fail at its announcement: %s", failed)
+		if failed := publicationAwaitLog(t, a, `Dataset publication FAILED: OMM.fbs publication-e2e/windows batch "", step "`, time.Minute); !strings.HasPrefix(failed, `announce"`) {
+			t.Fatalf("the first publication of the snapshot did not fail at its announcement: %s", failed)
 		}
-		two := awaitRows(t, a, b.id, "windows", "w1", 2, 2*time.Minute, "after the producer announced two of three windows, the follower", rowsWithoutCompletion)
+		two := awaitRows(t, a, b.id, "windows", "", 2, 2*time.Minute, "after the producer announced two of three windows, the follower", rowsWithoutCompletion)
 		t.Logf("two of three windows announced: the follower lists %s", describeRows(two))
 		b.stop(t)
-		status, whole, body := publishWindows(t, a, "windows", "w1", 2, false)
+		status, whole, body := publishWindows(t, a, "windows", "", 2, false)
 		if status != http.StatusAccepted || whole.RecordCount != 6 || len(whole.Publications) != 3 {
-			t.Fatalf("the publication of the whole of w1: HTTP %d, %d records in %d window(s): %s", status, whole.RecordCount, len(whole.Publications), body)
+			t.Fatalf("the publication of the whole snapshot: HTTP %d, %d records in %d window(s): %s", status, whole.RecordCount, len(whole.Publications), body)
 		}
 		mark := len(readFileString(b.logPath))
 		b.start(t)
-		producerRows := awaitRows(t, b, a.id, "windows", "w1", 3, time.Minute, "the producer", rowsComplete)
-		waits := publicationAwaitLogFrom(t, b, mark, `states for OMM.fbs publication-e2e/windows batch "w1" is not recorded yet: `, 3*time.Minute)
+		producerRows := awaitRows(t, b, a.id, "windows", "", 3, time.Minute, "the producer", rowsComplete)
+		waits := publicationAwaitLogFrom(t, b, mark, `states for OMM.fbs publication-e2e/windows batch "" is not recorded yet: `, 3*time.Minute)
 		if !strings.Contains(waits, "1 of the 3 window(s) of revision "+producerRows[0].BatchRevision) {
 			t.Fatalf("the follower waits for something else than the third window of the producer's revision %s: %s", producerRows[0].BatchRevision, waits)
 		}
-		partial := awaitRows(t, a, b.id, "windows", "w1", 2, time.Minute, "holding two of the three windows of a revision the producer states complete, the follower", rowsWithoutCompletion)
+		partial := awaitRows(t, a, b.id, "windows", "", 2, time.Minute, "holding two of the three windows of a snapshot the producer states complete, the follower", rowsWithoutCompletion)
 		t.Logf("two of three windows held: the follower lists no completion (%s): %s", waits, describeRows(partial))
-		if status, announced, body := publishWindows(t, a, "windows", "w1", 2, true); status != http.StatusAccepted || announced.RecordCount != 6 {
-			t.Fatalf("the announcement of the existing publications of w1: HTTP %d: %s", status, body)
+		if status, announced, body := publishWindows(t, a, "windows", "", 2, true); status != http.StatusAccepted || announced.RecordCount != 6 {
+			t.Fatalf("the announcement of the lane's existing publications: HTTP %d: %s", status, body)
 		}
-		followerRows := awaitRows(t, a, b.id, "windows", "w1", 3, 3*time.Minute, "holding every window, the follower", rowsComplete)
-		requireProducersCompletion(t, "three windows", laneRows(t, b, a.id, "windows", "w1"), followerRows, 6)
+		followerRows := awaitRows(t, a, b.id, "windows", "", 3, 3*time.Minute, "holding every window, the follower", rowsComplete)
+		requireProducersCompletion(t, "a snapshot of three windows", laneRows(t, b, a.id, "windows", ""), followerRows, 6)
 		t.Logf("three windows: the follower's rows carry the producer's completion: %s", describeRows(followerRows))
 	})
 
