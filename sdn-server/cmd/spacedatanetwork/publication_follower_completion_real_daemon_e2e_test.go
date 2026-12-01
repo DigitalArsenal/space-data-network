@@ -171,7 +171,7 @@ func TestPublicationFollowerCompletionRealDaemons(t *testing.T) {
 	b := newPublicationDaemon(t, exe, "completion-follower", a.address, a.id, "keep-all")
 	b.start(t)
 	time.Sleep(3 * time.Second)
-	subscribe := func(source string) {
+	subscribe := func(t *testing.T, source string) {
 		t.Helper()
 		if out, err := b.cli(t, "sync", "subscribe", "--schema", "OMM", "--provider-id", "publication-e2e",
 			"--source-name", source, "--from", a.id, "--publications", "only"); err != nil {
@@ -179,83 +179,96 @@ func TestPublicationFollowerCompletionRealDaemons(t *testing.T) {
 		}
 	}
 
+	// Each case runs whatever the one before it found, so a node without the
+	// change fails every case it should and not only the first.
+
 	// 1. One window; the producer's completion is held.
-	subscribe("stated")
-	a.ingestOMMCIDs(t, "stated", "s1", 910_000, 64)
-	answer := publishInBackground(a, "stated", "s1")
-	publicationAwaitLog(t, a, `SDN_E2E_PUBLICATION_COMPLETION_HOLD: the publication of OMM.fbs publication-e2e/stated batch "s1" is held`, time.Minute)
-	held := awaitRows(t, a, b.id, "stated", "s1", 1, hold-5*time.Second, "while the producer's completion is held, the follower", rowsWithoutCompletion)
-	if producer := laneRows(t, b, a.id, "stated", "s1"); len(producer) != 1 || !rowsWithoutCompletion(producer) {
-		t.Fatalf("the producer already lists a completion while its publication is held (the hold is too short for this host): %s", describeRows(producer))
-	}
-	select {
-	case early := <-answer:
-		t.Fatalf("the held publication answered before the follower's row was read: HTTP %d %s %v", early.status, early.body, early.err)
-	default:
-	}
-	t.Logf("held: the follower lists the window it imported without a completion, as the producer does: %s", describeRows(held))
-	if done := <-answer; done.err != nil || done.status != http.StatusAccepted {
-		t.Fatalf("the publication of s1: HTTP %d %s %v", done.status, done.body, done.err)
-	}
-	followerRows := awaitRows(t, a, b.id, "stated", "s1", 1, 2*time.Minute, "after the producer recorded its completion, the follower", rowsComplete)
-	requireProducersCompletion(t, "one window", laneRows(t, b, a.id, "stated", "s1"), followerRows, 64)
-	t.Logf("one window: the follower's row carries the producer's completion: %s", describeRows(followerRows))
+	t.Run("the completion is the producer's statement", func(t *testing.T) {
+		subscribe(t, "stated")
+		a.ingestOMMCIDs(t, "stated", "s1", 910_000, 64)
+		answer := publishInBackground(a, "stated", "s1")
+		publicationAwaitLog(t, a, `SDN_E2E_PUBLICATION_COMPLETION_HOLD: the publication of OMM.fbs publication-e2e/stated batch "s1" is held`, time.Minute)
+		held := awaitRows(t, a, b.id, "stated", "s1", 1, hold-5*time.Second, "while the producer's completion is held, the follower", rowsWithoutCompletion)
+		if producer := laneRows(t, b, a.id, "stated", "s1"); len(producer) != 1 || !rowsWithoutCompletion(producer) {
+			t.Fatalf("the producer already lists a completion while its publication is held (the hold is too short for this host): %s", describeRows(producer))
+		}
+		select {
+		case early := <-answer:
+			t.Fatalf("the held publication answered before the follower's row was read: HTTP %d %s %v", early.status, early.body, early.err)
+		default:
+		}
+		t.Logf("held: the follower lists the window it imported without a completion, as the producer does: %s", describeRows(held))
+		if done := <-answer; done.err != nil || done.status != http.StatusAccepted {
+			t.Fatalf("the publication of s1: HTTP %d %s %v", done.status, done.body, done.err)
+		}
+		followerRows := awaitRows(t, a, b.id, "stated", "s1", 1, 2*time.Minute, "after the producer recorded its completion, the follower", rowsComplete)
+		requireProducersCompletion(t, "one window", laneRows(t, b, a.id, "stated", "s1"), followerRows, 64)
+		t.Logf("one window: the follower's row carries the producer's completion: %s", describeRows(followerRows))
+	})
 
 	// 2. Three windows; the follower holds two of them for a while.
-	subscribe("windows")
-	a.ingestOMMCIDs(t, "windows", "w1", 920_000, 6)
-	if status, _, body := publishWindows(t, a, "windows", "w1", 2, false); status == http.StatusAccepted {
-		t.Fatalf("the first publication of w1 completed; the fault at the announcement of its third window did not fire: %s", body)
-	}
-	if failed := publicationAwaitLog(t, a, `Dataset publication FAILED: OMM.fbs publication-e2e/windows batch "w1", step "`, time.Minute); !strings.HasPrefix(failed, `announce"`) {
-		t.Fatalf("the first publication of w1 did not fail at its announcement: %s", failed)
-	}
-	two := awaitRows(t, a, b.id, "windows", "w1", 2, 2*time.Minute, "after the producer announced two of three windows, the follower", rowsWithoutCompletion)
-	t.Logf("two of three windows announced: the follower lists %s", describeRows(two))
-	b.stop(t)
-	status, whole, body := publishWindows(t, a, "windows", "w1", 2, false)
-	if status != http.StatusAccepted || whole.RecordCount != 6 || len(whole.Publications) != 3 {
-		t.Fatalf("the publication of the whole of w1: HTTP %d, %d records in %d window(s): %s", status, whole.RecordCount, len(whole.Publications), body)
-	}
-	mark := len(readFileString(b.logPath))
-	b.start(t)
-	producerRows := awaitRows(t, b, a.id, "windows", "w1", 3, time.Minute, "the producer", rowsComplete)
-	waits := publicationAwaitLogFrom(t, b, mark, `states for OMM.fbs publication-e2e/windows batch "w1" is not recorded yet: `, 3*time.Minute)
-	if !strings.Contains(waits, "1 of the 3 window(s) of revision "+producerRows[0].BatchRevision) {
-		t.Fatalf("the follower waits for something else than the third window of the producer's revision %s: %s", producerRows[0].BatchRevision, waits)
-	}
-	partial := awaitRows(t, a, b.id, "windows", "w1", 2, time.Minute, "holding two of the three windows of a revision the producer states complete, the follower", rowsWithoutCompletion)
-	t.Logf("two of three windows held: the follower lists no completion (%s): %s", waits, describeRows(partial))
-	if status, announced, body := publishWindows(t, a, "windows", "w1", 2, true); status != http.StatusAccepted || announced.RecordCount != 6 {
-		t.Fatalf("the announcement of the existing publications of w1: HTTP %d: %s", status, body)
-	}
-	followerRows = awaitRows(t, a, b.id, "windows", "w1", 3, 3*time.Minute, "holding every window, the follower", rowsComplete)
-	requireProducersCompletion(t, "three windows", laneRows(t, b, a.id, "windows", "w1"), followerRows, 6)
-	t.Logf("three windows: the follower's rows carry the producer's completion: %s", describeRows(followerRows))
+	t.Run("complete only when every window is held", func(t *testing.T) {
+		subscribe(t, "windows")
+		a.ingestOMMCIDs(t, "windows", "w1", 920_000, 6)
+		if status, _, body := publishWindows(t, a, "windows", "w1", 2, false); status == http.StatusAccepted {
+			t.Fatalf("the first publication of w1 completed; the fault at the announcement of its third window did not fire: %s", body)
+		}
+		if failed := publicationAwaitLog(t, a, `Dataset publication FAILED: OMM.fbs publication-e2e/windows batch "w1", step "`, time.Minute); !strings.HasPrefix(failed, `announce"`) {
+			t.Fatalf("the first publication of w1 did not fail at its announcement: %s", failed)
+		}
+		two := awaitRows(t, a, b.id, "windows", "w1", 2, 2*time.Minute, "after the producer announced two of three windows, the follower", rowsWithoutCompletion)
+		t.Logf("two of three windows announced: the follower lists %s", describeRows(two))
+		b.stop(t)
+		status, whole, body := publishWindows(t, a, "windows", "w1", 2, false)
+		if status != http.StatusAccepted || whole.RecordCount != 6 || len(whole.Publications) != 3 {
+			t.Fatalf("the publication of the whole of w1: HTTP %d, %d records in %d window(s): %s", status, whole.RecordCount, len(whole.Publications), body)
+		}
+		mark := len(readFileString(b.logPath))
+		b.start(t)
+		producerRows := awaitRows(t, b, a.id, "windows", "w1", 3, time.Minute, "the producer", rowsComplete)
+		waits := publicationAwaitLogFrom(t, b, mark, `states for OMM.fbs publication-e2e/windows batch "w1" is not recorded yet: `, 3*time.Minute)
+		if !strings.Contains(waits, "1 of the 3 window(s) of revision "+producerRows[0].BatchRevision) {
+			t.Fatalf("the follower waits for something else than the third window of the producer's revision %s: %s", producerRows[0].BatchRevision, waits)
+		}
+		partial := awaitRows(t, a, b.id, "windows", "w1", 2, time.Minute, "holding two of the three windows of a revision the producer states complete, the follower", rowsWithoutCompletion)
+		t.Logf("two of three windows held: the follower lists no completion (%s): %s", waits, describeRows(partial))
+		if status, announced, body := publishWindows(t, a, "windows", "w1", 2, true); status != http.StatusAccepted || announced.RecordCount != 6 {
+			t.Fatalf("the announcement of the existing publications of w1: HTTP %d: %s", status, body)
+		}
+		followerRows := awaitRows(t, a, b.id, "windows", "w1", 3, 3*time.Minute, "holding every window, the follower", rowsComplete)
+		requireProducersCompletion(t, "three windows", laneRows(t, b, a.id, "windows", "w1"), followerRows, 6)
+		t.Logf("three windows: the follower's rows carry the producer's completion: %s", describeRows(followerRows))
+	})
 
 	// 3. A lane subscribed after its snapshot and its batch were announced.
-	a.ingestOMMCIDs(t, "late", "d0", 930_000, 3)
-	a.ingestOMMCIDs(t, "late", "d1", 940_000, 3)
-	status, snapshot, body := publishWindows(t, a, "late", "", 2, false)
-	if status != http.StatusAccepted || snapshot.RecordCount != 6 || len(snapshot.Publications) != 3 {
-		t.Fatalf("the publication of the whole lane: HTTP %d, %d records in %d window(s): %s", status, snapshot.RecordCount, len(snapshot.Publications), body)
-	}
-	daily := a.publish(t, "OMM.fbs", "late", "d1")
-	if daily.RecordCount != 3 {
-		t.Fatalf("the publication of d1 answered %d records", daily.RecordCount)
-	}
-	// B holds the announcements (it is connected and trusts A) and imports
-	// neither publication: it does not subscribe to the lane.
-	time.Sleep(5 * time.Second)
-	if rows := a.listPublishedFrom(t, b.id, "OMM.fbs", "late"); len(rows) != 0 {
-		t.Fatalf("the follower lists a lane it does not subscribe to: %s", describeRows(rows))
-	}
-	subscribe("late")
-	batchRows := awaitRows(t, a, b.id, "late", "d1", 1, 3*time.Minute, "subscribed after the announcements, the follower's batch", rowsComplete)
-	requireProducersCompletion(t, "catch-up, batch", laneRows(t, b, a.id, "late", "d1"), batchRows, 3)
-	snapshotRows := awaitRows(t, a, b.id, "late", "", 3, 3*time.Minute, "subscribed after the announcements, the follower's snapshot", rowsComplete)
-	requireProducersCompletion(t, "catch-up, snapshot", laneRows(t, b, a.id, "late", ""), snapshotRows, 6)
-	t.Logf("catch-up: the follower lists the snapshot %s and the batch %s", describeRows(snapshotRows), describeRows(batchRows))
+	t.Run("the catch-up takes the snapshot and the batch", func(t *testing.T) {
+		a.ingestOMMCIDs(t, "late", "d0", 930_000, 3)
+		a.ingestOMMCIDs(t, "late", "d1", 940_000, 3)
+		status, snapshot, body := publishWindows(t, a, "late", "", 2, false)
+		if status != http.StatusAccepted || snapshot.RecordCount != 6 || len(snapshot.Publications) != 3 {
+			t.Fatalf("the publication of the whole lane: HTTP %d, %d records in %d window(s): %s", status, snapshot.RecordCount, len(snapshot.Publications), body)
+		}
+		daily := a.publish(t, "OMM.fbs", "late", "d1")
+		if daily.RecordCount != 3 {
+			t.Fatalf("the publication of d1 answered %d records", daily.RecordCount)
+		}
+		// B holds the announcements (it is connected and trusts A) and imports
+		// neither publication: it does not subscribe to the lane.
+		time.Sleep(5 * time.Second)
+		if rows := a.listPublishedFrom(t, b.id, "OMM.fbs", "late"); len(rows) != 0 {
+			t.Fatalf("the follower lists a lane it does not subscribe to: %s", describeRows(rows))
+		}
+		subscribe(t, "late")
+		// Listed first, whatever their completion: the catch-up imported both.
+		listed := func([]syncwire.Segment) bool { return true }
+		awaitRows(t, a, b.id, "late", "d1", 1, 3*time.Minute, "subscribed after the announcements, the follower's batch", listed)
+		awaitRows(t, a, b.id, "late", "", 3, 3*time.Minute, "subscribed after the announcements, the follower's snapshot", listed)
+		batchRows := awaitRows(t, a, b.id, "late", "d1", 1, 2*time.Minute, "subscribed after the announcements, the follower's batch", rowsComplete)
+		requireProducersCompletion(t, "catch-up, batch", laneRows(t, b, a.id, "late", "d1"), batchRows, 3)
+		snapshotRows := awaitRows(t, a, b.id, "late", "", 3, 2*time.Minute, "subscribed after the announcements, the follower's snapshot", rowsComplete)
+		requireProducersCompletion(t, "catch-up, snapshot", laneRows(t, b, a.id, "late", ""), snapshotRows, 6)
+		t.Logf("catch-up: the follower lists the snapshot %s and the batch %s", describeRows(snapshotRows), describeRows(batchRows))
+	})
 	a.requireAlive(t)
 	b.requireAlive(t)
 }
