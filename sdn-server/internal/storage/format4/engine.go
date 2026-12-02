@@ -324,6 +324,19 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 		}
 	}
 	engineRoot := filepath.Join(root, marker.Dir)
+	if opt.Create == OpenExisting || opt.Create == CreateFresh {
+		// A layout-2 init refuses the whole store at a registration of a
+		// reserved identifier a format-4 conversion kept (catalog.go).
+		retired, err := retireReservedRegistrations(engineRoot)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range retired {
+			log.Warnf("format 5: %s registers %s, a file identifier format 5 reserves for its own frames, and holds no records "+
+				"(a format-4 registration the store conversion kept); removed it from the type catalog, which a layout-2 store "+
+				"cannot open with it listed (stack #1563)", r.Spec, r.Identifier)
+		}
+	}
 	fdBudget, basis := flatsqlrt.P4FDBudget(opt.FDBudget)
 	if opt.Tuning.ReaderConns == 0 {
 		opt.Tuning.ReaderConns = readerConnsFor(fdBudget, opt.Tuning.WriterConns)
@@ -350,7 +363,18 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 	if err != nil {
 		var ce *flatsqlrt.P4CallError
 		if errors.As(err, &ce) {
-			return nil, &StatusError{Op: "init", Status: ce.Status, Msg: err.Error()}
+			msg := err.Error()
+			if ce.Status == StatusCorrupt && ce.Export == "flatsql_init" {
+				// The engine keeps its reason inside the instance; name the
+				// file from what Go can read.
+				if fault := registrationFault(engineRoot); fault != "" {
+					msg += "; the first registration a layout-2 init cannot open: " + fault
+				} else {
+					msg += "; the engine does not name the file, and every registration the type catalog " +
+						filepath.Join(engineRoot, catalogDir, catalogFile) + " lists reads"
+				}
+			}
+			return nil, &StatusError{Op: "init", Status: ce.Status, Msg: msg}
 		}
 		return nil, err
 	}
