@@ -61,7 +61,13 @@ func (e *StatusError) Error() string {
 	if e.Op != "" {
 		s += e.Op + ": "
 	}
-	s += statusName(e.Status)
+	if e.Op == "init" && e.Status == StatusCorrupt {
+		// Init refuses the store at a file it cannot read; it sets no file
+		// aside, so the message says so (stack #1563) and Msg names the file.
+		s += "corrupt file, store not opened (P4_E_CORRUPT)"
+	} else {
+		s += statusName(e.Status)
+	}
 	if e.Msg != "" {
 		s += ": " + e.Msg
 	}
