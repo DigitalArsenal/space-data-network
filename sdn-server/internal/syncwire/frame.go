@@ -156,6 +156,9 @@ func Classify(err error) Failure {
 		return Failure{QRPStatusError, "resume_cursor_query_mismatch", http.StatusBadRequest, 0}
 	case errors.Is(err, datasync.ErrResumeCursorInvalid):
 		return Failure{QRPStatusError, "invalid_resume_cursor", http.StatusBadRequest, 0}
+	case errors.Is(err, datasync.ErrSnapshotChanged):
+		// Not a failed read: the walk restarts from its first page.
+		return Failure{QRPStatusError, datasync.SnapshotChangedCode, http.StatusConflict, 0}
 	case errors.Is(err, ErrNotAuthorized):
 		return Failure{QRPStatusError, "not_authorized", http.StatusForbidden, 0}
 	case errors.Is(err, ErrBusy):

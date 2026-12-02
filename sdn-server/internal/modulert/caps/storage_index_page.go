@@ -23,7 +23,10 @@ const indexPageMaxRequest = 16 << 10
 // and excludes the same field-sealed schemas. It exposes older retained records
 // beyond the SQL window, without adding decryption or schema/source grants.
 // A missing record fails the entire page without advancing its cursor: retry
-// the same request and cursor to read the surviving records of that snapshot.
+// the same request and cursor. A walk whose snapshot lost records it had not
+// served cannot return the whole snapshot, so its last page fails with a
+// message that starts with snapshot_changed: restart from the first page
+// (stack #1569).
 type indexPageReader interface {
 	RecordIndexSeqPage(storage.RecordIndexSeqQuery) (storage.RecordIndexSeqPage, error)
 	Get(string, string) ([]byte, error)
@@ -93,12 +96,20 @@ func (s *storageCapAdapter) indexPageWithReader(payload []byte, reader indexPage
 		}
 	}
 	hash := datasync.RecordIndexQueryHash(q.RecordIndexPageQuery)
+	// A full walk counts its snapshot on its first page; its cursors carry
+	// that count and the records served so far, so its last page can refuse
+	// to end short when records left the snapshot unserved (stack #1569: a
+	// supersede between two pages). A cursor from an older node carries no
+	// walk count and is not checked.
+	var walkTotal, served int64
+	firstPage := true
 	if raw := string(req.CURSOR()); raw != "" {
 		cursor, ok, e := datasync.ParseRawRecordCursor(raw)
 		if e != nil || !ok || cursor.MaxRowID <= 0 || cursor.QueryHash != hash {
 			return errCapJSON("cursor is not a NEXT_CURSOR of this index query; restart from the first page")
 		}
 		q.AfterSeq, q.ThroughSeq, q.KnownTotal = cursor.AfterRowID, cursor.MaxRowID, cursor.TotalCount
+		walkTotal, served, firstPage = cursor.SnapshotTotal, cursor.Served, false
 	}
 	if s.store == nil {
 		return errCapJSON("storage unavailable")
@@ -110,17 +121,21 @@ func (s *storageCapAdapter) indexPageWithReader(payload []byte, reader indexPage
 	if err != nil {
 		return errCapJSON("index page failed: " + err.Error())
 	}
-	encode := func(after int64) string {
-		return datasync.EncodeRawRecordCursorTotal(after, page.Through, page.Total, "index-"+strconv.FormatInt(page.Through, 10), hash)
+	if firstPage {
+		walkTotal = page.Total
+	}
+	encode := func(after, served int64) string {
+		return datasync.EncodeRawRecordCursorWalk(after, page.Through, page.Total, "index-"+strconv.FormatInt(page.Through, 10), hash,
+			walkTotal, served)
 	}
 	header := func(count int, after int64, more bool) []byte {
 		next := ""
 		if more {
-			next = encode(after)
+			next = encode(after, served+int64(count))
 		}
 		return syncwire.BuildQRP(syncwire.QRPFields{Kind: syncwire.QRPKindPage, Status: syncwire.QRPStatusOk,
 			SchemaName: schema, ProviderID: q.ProviderID, SourceName: q.SourceName, BatchID: q.BatchID,
-			Limit: uint32(limit), MaxBytes: maxBytes, Cursor: encode(q.AfterSeq), NextCursor: next,
+			Limit: uint32(limit), MaxBytes: maxBytes, Cursor: encode(q.AfterSeq, served), NextCursor: next,
 			TotalCount: uint64(page.Total), RecordCount: uint32(count), HTTPStatus: 200})
 	}
 	var records []byte
@@ -148,7 +163,14 @@ func (s *storageCapAdapter) indexPageWithReader(payload []byte, reader indexPage
 		count++
 		after = row.Seq
 	}
-	h := header(count, after, count < len(page.Rows))
+	more := count < len(page.Rows)
+	if !more && walkTotal > 0 && served+int64(count) < walkTotal {
+		// The walk's last page, short of its snapshot: the rest left the
+		// lane unserved. Ending here would hand the module part of a set as
+		// if it were all of it.
+		return errCapJSON(datasync.SnapshotChangedError(served+int64(count), walkTotal).Error())
+	}
+	h := header(count, after, more)
 	if uint64(len(h)+len(records)) > maxBytes {
 		return errCapJSON("page metadata exceed MAX_BYTES")
 	}
