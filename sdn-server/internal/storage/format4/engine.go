@@ -54,7 +54,8 @@ type Options struct {
 	ControlBudget       time.Duration          // offline conversion can exceed the normal recovery budget
 	ConversionFeeds     uint64                 // host inventory of format-4 feed indexes, used only by ConvertFormat4
 	Store               *flatsqlrt.NativeStore // the node's shared native I/O store, as format 2
-	FDBudget            int                    // open-fd budget of the instance's host I/O (0: flatsqlrt.P4FDBudget); sizes Tuning.ReaderConns when that is 0
+	FDBudget            int                    // open-fd budget of the instance's host I/O (0: flatsqlrt.P4FDBudget); sizes Tuning.ReaderConns when that is 0, within the memory bound (memory.go)
+	HeapLogEvery        time.Duration          // how often the engine logs its heap and pools (0: DefaultHeapLogEvery; negative: never)
 	OnFailure           func(error)            // instance trapped or hung; the Engine is fenced
 	Serialize           SerializeMode          // call gate (SerializeOff: none); a diagnostic control, see SerializeMode
 
@@ -143,6 +144,10 @@ type Engine struct {
 	writeHang time.Duration // Options.WriteHang resolved (0: never)
 	longOps   atomic.Int32  // QUOTA_GC and REBUILD requests in flight
 	dropWrite atomic.Bool   // DropNextWriteForTest
+
+	mem      engineMemory  // how Open sized the heap and reader pool (memory.go)
+	heapStop chan struct{} // closed by Close: ends the heap log (nil: none)
+	heapDone chan struct{} // closed when the heap log has returned
 }
 
 // DropNextWriteForTest makes the next PUT, SUPERSEDE or DELETE request
@@ -338,11 +343,15 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 		}
 	}
 	fdBudget, basis := flatsqlrt.P4FDBudget(opt.FDBudget)
-	if opt.Tuning.ReaderConns == 0 {
-		opt.Tuning.ReaderConns = readerConnsFor(fdBudget, opt.Tuning.WriterConns)
-	}
-	log.Infof("format 5: host I/O fd budget %d (%s), %d reader connections", fdBudget, basis, opt.Tuning.ReaderConns)
-	e := &Engine{}
+	limit, source := hostMemoryLimit()
+	var mem engineMemory
+	opt.Tuning, mem = sizeEngineMemory(opt.Tuning, readerConnsFor(fdBudget, opt.Tuning.WriterConns), limit, source)
+	log.Infof("format 5: host I/O fd budget %d (%s); memory limit %s (%s); engine heap soft %s, hard %s "+
+		"(idle readers close above %s); %d reader connections of %d KiB cache, reader cache budget %s, writer cache budget %s",
+		fdBudget, basis, sizeText(mem.Limit), mem.LimitSource, sizeText(mem.SoftHeap), sizeText(mem.HardHeap),
+		sizeText(mem.pressureLine()), mem.ReaderConns, mem.ReaderCacheKiB, sizeText(mem.ReaderCacheBytes),
+		sizeText(mem.WriterCacheBytes))
+	e := &Engine{mem: mem}
 	e.configure(opt)
 	var required uint32
 	if opt.UnlimitedVisibility {
@@ -382,6 +391,7 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 		_, _ = inst.StopWithin(10 * time.Second)
 		return nil, err
 	}
+	e.startHeapLog(opt.HeapLogEvery)
 	return e, nil
 }
 
@@ -398,7 +408,8 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 // connection holds two. The pool takes what the budget leaves after the
 // writers, at three fds per connection, from the engine default to
 // maxReaderConns (the heap rule still closes idle connections under memory
-// pressure). A nonzero Tuning.ReaderConns overrides it.
+// pressure). sizeEngineMemory (memory.go) then fits it, with the heap, to the
+// memory limit. A nonzero Tuning.ReaderConns overrides it.
 const (
 	engineReaderConns = 256 // flatsql p4 Config.readerConns
 	engineWriterConns = 64  // flatsql p4 Config.writerConns
@@ -613,6 +624,12 @@ func (e *Engine) Stats() ([]uint64, error) {
 func (e *Engine) Close(ctx context.Context) error {
 	e.once.Do(func() {
 		e.closing.Store(true)
+		// No stats call of the heap log may be inside the engine when it stops.
+		wait := 5 * time.Second
+		if d, ok := ctx.Deadline(); ok {
+			wait = min(wait, max(time.Until(d), 0))
+		}
+		e.stopHeapLog(wait)
 		deadline := 30 * time.Second
 		if d, ok := ctx.Deadline(); ok {
 			deadline = max(time.Until(d), 0)
