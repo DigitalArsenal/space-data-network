@@ -276,7 +276,15 @@ func TestStorageIndexPageFiltersBoundsAndGrants(t *testing.T) {
 	}
 	q := req
 	q.Limit = 3
-	q.MaxBytes = uint64(len(one))
+	// The bound fits one record and its page header. A continuation's cursors
+	// carry the walk's count served so far (stack #1569), a few bytes the first
+	// page's cursor does not, so the bound has headroom for them, still short
+	// of a second record.
+	const cursorHeadroom = 32
+	if len(records[1])+4 <= cursorHeadroom {
+		t.Fatal("the cursor headroom would fit a second record")
+	}
+	q.MaxBytes = uint64(len(one)) + cursorHeadroom
 	_, h, rows = indexRead(t, bridge, q)
 	if len(rows) != 1 || len(h.NEXT_CURSOR()) == 0 {
 		t.Fatal("byte bound did not stop after one record")

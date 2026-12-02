@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -23,6 +24,20 @@ const (
 	MaxSyncChunkLimit   = 50000
 	DefaultQueryProfile = "ordered-offset-v1"
 )
+
+// ErrSnapshotChanged: records of a cursor walk's pinned snapshot left it
+// before the walk served them, so the walk cannot return the whole snapshot.
+// The reader restarts from the first page, which pins the lane's current
+// head (stack #1569). A store/supersede between two pages does this: every
+// batch but the kept one loses its source tags, the unread part of the old set
+// leaves the lane, and the kept set lies above the pinned head. Before this
+// error the last page simply came back without NEXT_CURSOR and the walk ended
+// as if complete, with part of a set.
+var ErrSnapshotChanged = errors.New("snapshot changed under the walk")
+
+// SnapshotChangedCode is ErrSnapshotChanged's stable machine-readable code on
+// the wire ($QRP ERROR_CODE).
+const SnapshotChangedCode = "snapshot_changed"
 
 // QueryRequest is one record-scan query, decoded from a $QRP request
 // (internal/syncwire.ScanQuery) or built by an in-process caller.
@@ -322,20 +337,35 @@ func ScanPageContext(ctx context.Context, store *storage.FlatSQLStore, req Query
 		}
 		filter.MaxRowID = snapshot.MaxRowID
 	}
+	// A full walk pins its snapshot and counts it on its first page; its
+	// continuations carry that count (walkTotal) and the records served so
+	// far, so the last page can refuse to end the walk short (stack #1569).
+	walkTotal := cursor.SnapshotTotal
+	if strings.TrimSpace(req.Cursor) == "" && !cursor.Resume && !hasProvidedSnapshot && strings.TrimSpace(req.Search) == "" {
+		walkTotal = totalCount
+	}
 	records, err := store.QueryRawRecordsContext(ctx, filter, req.IncludeData)
 	if err != nil {
 		return nil, nil, err
 	}
-	encode := func(afterRowID int64) string {
+	served := cursor.Served + int64(len(records))
+	encode := func(afterRowID, served int64) string {
 		return encodeRawRecordCursor(rawRecordCursor{AfterRowID: afterRowID, MaxRowID: filter.MaxRowID,
-			SnapshotID: snapshot.SnapshotID, QueryHash: queryHash, TotalCount: totalCount, Resume: cursor.Resume})
+			SnapshotID: snapshot.SnapshotID, QueryHash: queryHash, TotalCount: totalCount, Resume: cursor.Resume,
+			SnapshotTotal: walkTotal, Served: served})
 	}
 	nextCursor := ""
 	if len(records) > 0 {
 		lastRowID := records[len(records)-1].RowID
 		if len(records) >= limit && filter.MaxRowID > 0 && lastRowID < filter.MaxRowID {
-			nextCursor = encode(lastRowID)
+			nextCursor = encode(lastRowID, served)
 		}
+	}
+	if nextCursor == "" && walkTotal > 0 && served < walkTotal {
+		// The pinned snapshot lost records the walk had not served yet (a
+		// supersede between two pages): ending here would hand the reader
+		// part of a set as if it were all of it.
+		return nil, nil, SnapshotChangedError(served, walkTotal)
 	}
 	resumeCursor := ""
 	if nextCursor == "" {
@@ -347,7 +377,7 @@ func ScanPageContext(ctx context.Context, store *storage.FlatSQLStore, req Query
 		Search:        strings.TrimSpace(req.Search),
 		TotalCount:    totalCount,
 		Limit:         limit,
-		Cursor:        encode(filter.AfterRowID),
+		Cursor:        encode(filter.AfterRowID, cursor.Served),
 		NextCursor:    nextCursor,
 		ResumeCursor:  resumeCursor,
 		SnapshotID:    snapshot.SnapshotID,
@@ -875,6 +905,14 @@ type rawRecordCursor struct {
 	// Resume marks a page of a scan resumed from a RESUME_CURSOR: it never
 	// counts (ScanPage).
 	Resume bool `json:"resume,omitempty"`
+	// SnapshotTotal is the match count of the snapshot a full walk pinned on
+	// its first page, and Served how many records the walk has served
+	// through the page that issued this cursor: the walk's last page checks
+	// one against the other (ErrSnapshotChanged). A walk that starts from a
+	// reused snapshot (a manifest segment, a resume, a search) carries no
+	// SnapshotTotal and is not checked.
+	SnapshotTotal int64 `json:"snapshot_total,omitempty"`
+	Served        int64 `json:"served,omitempty"`
 }
 
 func rawRecordQueryHash(filter storage.RawRecordQuery, profile string) string {
@@ -900,6 +938,24 @@ func EncodeRawRecordCursor(afterRowID, maxRowID int64, snapshotID string, queryH
 func EncodeRawRecordCursorTotal(afterRowID, maxRowID, totalCount int64, snapshotID, queryHash string) string {
 	return encodeRawRecordCursor(rawRecordCursor{AfterRowID: afterRowID, MaxRowID: maxRowID, SnapshotID: snapshotID,
 		QueryHash: queryHash, TotalCount: max(totalCount, 0)})
+}
+
+// EncodeRawRecordCursorWalk is EncodeRawRecordCursorTotal for a full walk: it
+// also carries the snapshot's count from the walk's first page and the records
+// served so far, so the walk's last page can refuse to end short
+// (ErrSnapshotChanged; storage.index_page uses it).
+func EncodeRawRecordCursorWalk(afterRowID, maxRowID, totalCount int64, snapshotID, queryHash string, snapshotTotal, served int64) string {
+	return encodeRawRecordCursor(rawRecordCursor{AfterRowID: afterRowID, MaxRowID: maxRowID, SnapshotID: snapshotID,
+		QueryHash: queryHash, TotalCount: max(totalCount, 0), SnapshotTotal: max(snapshotTotal, 0), Served: max(served, 0)})
+}
+
+// SnapshotChangedError is ErrSnapshotChanged with the walk's counts. Its text
+// starts with SnapshotChangedCode, so a reader that only sees a message (a
+// module's host call) can still tell "restart the walk" from "the read
+// failed".
+func SnapshotChangedError(found, total int64) error {
+	return fmt.Errorf("%s: %w: the walk found %d of the snapshot's %d records; restart from the first page",
+		SnapshotChangedCode, ErrSnapshotChanged, found, total)
 }
 
 func encodeRawRecordCursor(cursor rawRecordCursor) string {

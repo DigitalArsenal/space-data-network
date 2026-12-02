@@ -14,8 +14,11 @@ package api
 // TOTAL_COUNT counts the snapshot. Its header carries CURSOR and, unless it is
 // the snapshot's last page, NEXT_CURSOR; a request with CURSOR reads the next
 // LIMIT records of that same snapshot (PAGE is not used), so a cursor walk
-// returns every record of the snapshot exactly once under concurrent ingest
-// and expiry. A PAGE walk without CURSOR pins a fresh snapshot per page;
+// returns every record of the snapshot exactly once under concurrent ingest.
+// When records leave the snapshot before the walk served them (a supersede
+// between two pages), the walk's last page answers snapshot_changed (HTTP
+// 409) instead of ending short: restart from the first page, which pins the
+// lane's current head (stack #1569). A PAGE walk without CURSOR pins a fresh snapshot per page;
 // sequences only grow, so it is exact under append, not under expiry.
 // A raw-lane page refuses SORT_FIELD and SORT_DESC: sequence order is its one
 // order. A small-body (SBD) page is sequence order with PAGE offsets; a
@@ -217,6 +220,10 @@ func writeDataReadError(w http.ResponseWriter, err error) {
 		writeStatusFrame(w, http.StatusServiceUnavailable, QRPStatusCold, "search_index_building", err.Error(), 2*time.Second)
 	case errors.Is(err, errSBDBusy):
 		writeStatusFrame(w, http.StatusServiceUnavailable, QRPStatusBusy, "scan_busy", err.Error(), 5*time.Second)
+	case errors.Is(err, datasync.ErrSnapshotChanged):
+		// The lane changed under a cursor walk (stack #1569): restart from
+		// the first page, not a failed read.
+		WriteErrorFrame(w, http.StatusConflict, datasync.SnapshotChangedCode, err.Error(), 0)
 	default:
 		WriteErrorFrame(w, http.StatusBadRequest, "bad_request", err.Error(), 0)
 	}

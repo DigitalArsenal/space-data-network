@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	logging "github.com/ipfs/go-log/v2"
+	"github.com/spacedatanetwork/sdn-server/internal/datasync"
 	"github.com/spacedatanetwork/sdn-server/internal/encfield"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
@@ -137,8 +138,17 @@ func TestStorageIndexPageRetryAfterDelete(t *testing.T) {
 	if envelope["ok"] == true || len(segments) != 0 || !bytes.Contains(failed, []byte("snapshot record unavailable")) {
 		t.Fatal("partial page escaped after deletion")
 	}
-	// Retain the preceding successful page's NEXT_CURSOR; failed pages advance nothing.
+	// Retain the preceding successful page's NEXT_CURSOR; failed pages advance
+	// nothing. The retried walk goes on through the survivors, but its
+	// snapshot lost a record it had not served, so its last page refuses to
+	// end the walk short (stack #1569: a whole set or a restart, never part of
+	// one). The restarted walk reads the 7 survivors as a whole set.
+	ended := ""
 	for {
+		if resp := indexTypedCall(bridge, syncwire.BuildQRP(request)); resp.StatusCode() != 0 {
+			ended = string(resp.ErrorMessage())
+			break
+		}
 		_, h, rows := indexRead(t, bridge, request)
 		for _, row := range rows {
 			if seen[string(row)] {
@@ -151,18 +161,36 @@ func TestStorageIndexPageRetryAfterDelete(t *testing.T) {
 		}
 		request.Cursor = string(h.NEXT_CURSOR())
 	}
-	if len(seen) != 7 {
-		t.Fatalf("survivors %d want 7", len(seen))
+	if !strings.HasPrefix(ended, datasync.SnapshotChangedCode+":") || !strings.Contains(ended, "found 7 of the snapshot's 8") {
+		t.Fatalf("a walk that lost an unserved record ended with %q; want %s, found 7 of 8", ended, datasync.SnapshotChangedCode)
+	}
+	request.Cursor = ""
+	survivors := map[string]bool{}
+	for {
+		_, h, rows := indexRead(t, bridge, request)
+		for _, row := range rows {
+			if survivors[string(row)] {
+				t.Fatal("duplicate in the restarted walk")
+			}
+			survivors[string(row)] = true
+		}
+		if len(h.NEXT_CURSOR()) == 0 {
+			break
+		}
+		request.Cursor = string(h.NEXT_CURSOR())
+	}
+	if len(survivors) != 7 {
+		t.Fatalf("survivors %d want 7", len(survivors))
 	}
 	for _, row := range records {
 		if storage.ComputeCID(row) == deleted {
-			if seen[string(row)] {
+			if survivors[string(row)] {
 				t.Fatal("deleted record returned")
 			}
 			continue
 		}
-		if !seen[string(row)] {
-			t.Fatal("gap after retry")
+		if !survivors[string(row)] {
+			t.Fatal("gap after restart")
 		}
 	}
 	if _, err := store.Get("CAT.fbs", deleted); err == nil {
