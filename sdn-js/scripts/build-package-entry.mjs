@@ -65,6 +65,8 @@ const sharedBuildOptions = {
   format: 'esm',
   platform: 'browser',
   target: 'es2022',
+  minify: true,
+  charset: 'ascii',
   banner: {
     js: 'var WebSocket = globalThis.WebSocket;',
   },
@@ -169,6 +171,74 @@ const sharedBuildOptions = {
         pluginBuild.onResolve({ filter: /^(node:.*|module|fs|path|url)$/ }, args =>
           /[\\/]node_modules[\\/](flatsql|flatc-wasm)[\\/]/.test(args.importer)
             ? { path: args.path, external: true } : null);
+      },
+    },
+    {
+      // Externalize the two multi-MB Emscripten SINGLE_FILE base64 WASM payloads
+      // (hd-wallet.wasm ~2.6 MiB binary / 3.49 MiB base64, flatc.wasm ~6.2 MiB binary /
+      // 8.25 MiB base64) into sibling .wasm binaries fetched on demand. Cuts
+      // dist/index.mjs from ~15.5 MB (~31 MiB UTF-16 in V8/JSC) to ~1.8 MB ASCII
+      // and avoids parsing or downloading flatc.wasm unless FlatcRunner.init() runs.
+      name: 'externalize-embedded-wasm',
+      setup(pluginBuild) {
+        pluginBuild.onLoad(
+          { filter: /node_modules[\\/]hd-wallet-wasm[\\/]dist[\\/]hd-wallet\.js$/ },
+          async (args) => {
+            let contents = await fs.readFile(args.path, 'utf8');
+            const m = contents.match(/wasmBinaryFile\s*=\s*"data:application\/octet-stream;base64,([A-Za-z0-9+/=]+)"/);
+            if (!m) {
+              throw new Error('[sdn-js] expected inline base64 wasm in hd-wallet.js');
+            }
+            extractedWasmBinaries.set('hd-wallet.wasm', Buffer.from(m[1], 'base64'));
+            contents = contents.replace(
+              m[0],
+              'wasmBinaryFile=new URL("./hd-wallet.wasm",import.meta.url).href',
+            );
+            contents = contents.replace(
+              'if(!isDataURI(wasmBinaryFile)){wasmBinaryFile=locateFile(wasmBinaryFile)}',
+              'if(!isDataURI(wasmBinaryFile)&&!/^(?:https?:|file:|blob:|\\/)/.test(wasmBinaryFile)){wasmBinaryFile=locateFile(wasmBinaryFile)}',
+            );
+            contents = contents.replace(
+              'function getBinaryPromise(binaryFile){return Promise.resolve().then(()=>getBinarySync(binaryFile))}',
+              'function getBinaryPromise(binaryFile){if(!isDataURI(binaryFile)){if(typeof binaryFile==="string"&&binaryFile.startsWith("file://")){const n="node:"+"fs";return import(/* @vite-ignore */ n).then((m)=>new Uint8Array(m.readFileSync(new URL(binaryFile))));}if(typeof fetch==="function"){return fetch(binaryFile,{credentials:"same-origin"}).then((r)=>{if(!r.ok)throw new Error("Failed to load hd-wallet.wasm: HTTP "+r.status);return r.arrayBuffer();}).then((b)=>new Uint8Array(b));}}return Promise.resolve().then(()=>getBinarySync(binaryFile))}',
+            );
+            return {
+              contents: assertPatched(
+                contents,
+                ['new URL("./hd-wallet.wasm",import.meta.url).href', 'Failed to load hd-wallet.wasm'],
+                'hd-wallet-wasm/dist/hd-wallet.js',
+              ),
+              loader: 'js',
+            };
+          },
+        );
+        pluginBuild.onLoad(
+          { filter: /node_modules[\\/]flatc-wasm[\\/]dist[\\/]flatc-wasm\.js$/ },
+          async (args) => {
+            let contents = await fs.readFile(args.path, 'utf8');
+            const m = contents.match(/function findWasmBinary\(\)\{var f="data:application\/octet-stream;base64,([A-Za-z0-9+/=]+)";return f\}/);
+            if (!m) {
+              throw new Error('[sdn-js] expected inline base64 wasm in flatc-wasm.js');
+            }
+            extractedWasmBinaries.set('flatc.wasm', Buffer.from(m[1], 'base64'));
+            contents = contents.replace(
+              m[0],
+              'function findWasmBinary(){return new URL("./flatc.wasm",import.meta.url).href}',
+            );
+            contents = contents.replace(
+              'async function getWasmBinary(binaryFile){return getBinarySync(binaryFile)}',
+              'async function getWasmBinary(binaryFile){if(!isDataURI(binaryFile)){if(typeof binaryFile==="string"&&binaryFile.startsWith("file://")){const n="node:"+"fs";const m=await import(/* @vite-ignore */ n);return new Uint8Array(m.readFileSync(new URL(binaryFile)));}if(typeof fetch==="function"){const r=await fetch(binaryFile,{credentials:"same-origin"});if(!r.ok)throw new Error("Failed to load flatc.wasm: HTTP "+r.status);return new Uint8Array(await r.arrayBuffer());}}return getBinarySync(binaryFile)}',
+            );
+            return {
+              contents: assertPatched(
+                contents,
+                ['new URL("./flatc.wasm",import.meta.url).href', 'Failed to load flatc.wasm'],
+                'flatc-wasm/dist/flatc-wasm.js',
+              ),
+              loader: 'js',
+            };
+          },
+        );
       },
     },
     {
@@ -333,6 +403,16 @@ const sharedBuildOptions = {
 // Copy the identical published engine and its generic hosts beside the entries
 // that use import.meta.url. No Emscripten factory or alternate engine artifact.
 const flatsqlAssets = path.join(packageRoot, 'node_modules/flatsql/wasm');
+const extractedWasmBinaries = new Map();
+
+async function emitReferencedWasmSidecars(targetDir, entryFile) {
+  const code = await fs.readFile(entryFile, 'utf8');
+  for (const [name, bytes] of extractedWasmBinaries.entries()) {
+    if (code.includes(`./${name}`)) {
+      await fs.writeFile(path.join(targetDir, name), bytes);
+    }
+  }
+}
 
 async function buildPackageEntries({ outdir, walletPlugins }) {
   await build({
@@ -353,10 +433,17 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
       '.js': '.mjs',
     },
   });
-  for (const entryDir of ['', 'transport', 'ui', 'status', 'storefront']) {
+  for (const [entryDir, fileName] of [
+    ['', 'index.mjs'],
+    ['transport', 'http.mjs'],
+    ['ui', 'index.mjs'],
+    ['status', 'index.mjs'],
+    ['storefront', 'index.mjs'],
+  ]) {
     const target = path.join(packageRoot, outdir, entryDir);
     for (const file of ['flatsql.wasm', 'integrity.json']) await fs.copyFile(path.join(flatsqlAssets, file), path.join(target, file));
     await fs.cp(path.join(flatsqlAssets, 'runtime'), path.join(target, 'runtime'), { recursive: true });
+    await emitReferencedWasmSidecars(target, path.join(target, fileName));
   }
 }
 
@@ -381,6 +468,7 @@ await build({
     '.js': '.mjs',
   },
 });
+await emitReferencedWasmSidecars(path.join(packageRoot, 'dist/node'), path.join(packageRoot, 'dist/node/index.mjs'));
 
 // The published `./external-wallet` subpath: the same entries with the HD
 // wallet runtime externalized through the committed adapter, under
