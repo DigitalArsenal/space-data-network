@@ -15,7 +15,7 @@
   <!-- SDN_CONSUMER_ASSETS_START -->
 <link rel="stylesheet" href="assets/sdn-wallet/sdn-wallet-public-client.css">
 <script defer src="assets/sdn-wallet/sdn-wallet-public-client.js"></script>
-<script defer src="/assets/vendor/sdn-stack-nav/1.2.0/sdn-stack-nav.ba268c55a1551bcacc390ac01347c319335a1660787b55b4b239df00fc3c1a4c.js" integrity="sha384-4BDI84CnpZ83otmTHK/KzA5+4pw8q5l+3LInURbEVJY96/iLGzCZUZsCyxjZ1Kpb" crossorigin="anonymous" data-nav-style-url="/assets/vendor/sdn-stack-nav/1.2.0/sdn-stack-nav.36a36359ce18322185e9ff179f88175bab67d5ad84a14d9c08a54f2ff27267e7.css" data-nav-style-integrity="sha384-c4M8Fg+kYaeOYYtJVr7jJsde24IhSWkWaRyAOHEZU9jozhRck089aw+mnHwxymds"></script>
+<script defer src="/assets/vendor/sdn-stack-nav/1.3.0/sdn-stack-nav.2e5d4efc654388c85b79e53b1b148268e4083d9252f2a367ea257ccb50d270cd.js" integrity="sha384-XohIVyQyKflz7lf3TTrmIrihUTLtUhJaj/tTBlloTUjOItTmdQGLLFOmXWQwuwFg" crossorigin="anonymous" data-nav-style-url="/assets/vendor/sdn-stack-nav/1.3.0/sdn-stack-nav.36a36359ce18322185e9ff179f88175bab67d5ad84a14d9c08a54f2ff27267e7.css" data-nav-style-integrity="sha384-c4M8Fg+kYaeOYYtJVr7jJsde24IhSWkWaRyAOHEZU9jozhRck089aw+mnHwxymds"></script>
 <!-- SDN_CONSUMER_ASSETS_END -->
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="media/reel/reel.css">
@@ -135,7 +135,7 @@
               <tr><td>SGP4 / SDP4</td><td>An analytic general-perturbations theory: mean elements, zonal gravity terms, a simple drag term, and Sun, Moon and resonance terms for deep space.</td><td>The public element sets (two-line element sets and OMMs). Must be run with the same theory the elements were fit with. Good to about a kilometer near epoch, with errors growing by kilometers a day in low orbit.</td></tr>
               <tr><td>Vinti</td><td>An analytic solution in oblate spheroidal coordinates that carries Earth&rsquo;s oblateness exactly, and much of the next zonal terms, instead of as a series approximation.</td><td>Fast, accurate zonal-gravity propagation where drag is small or handled separately.</td></tr>
               <tr><td>Semi-analytic (for example DSST)</td><td>Averages out the fast, short-period motion, integrates the slowly changing mean elements with large steps, then adds the short-period terms back.</td><td>Long spans at modest cost: geostationary and high orbits, lifetime and reentry studies.</td></tr>
-              <tr><td>SDN-AP</td><td>The network&rsquo;s semi-analytic propagator, in the line of Brouwer, SGP4 and SGP4-XP: gravity to degree 70, the Sun and Moon, the solid Earth tide, drag from a density model driven by space weather, and solar radiation pressure.</td><td>Carrying a numerical orbit to every node and browser. Its record is fit to the numerical forecast and stays within 100&nbsp;m of it for five days, at the speed of an analytic theory.</td></tr>
+              <tr><td><a href="https://digitalarsenal.github.io/sdn-ap/">SDN-AP</a></td><td>The network&rsquo;s semi-analytic propagator, in the line of Brouwer, SGP4 and SGP4-XP: gravity to degree 70, the Sun and Moon, the solid Earth tide, drag from a density model driven by space weather, and solar radiation pressure.</td><td>Carrying a numerical orbit to every node and browser. Its record is fit to the numerical forecast and stays within 100&nbsp;m of it for five days, at the speed of an analytic theory.</td></tr>
               <tr><td>Numerical (FFM, Full Force Model)</td><td>Direct integration of the equations of motion with a high-degree gravity field, atmospheric drag from a density model corrected by observations, the Sun and Moon, solar radiation pressure, tides and relativity.</td><td>The high-accuracy catalog, precise ephemerides and conjunction screening, when the inputs support it.</td></tr>
             </tbody>
           </table>
@@ -198,7 +198,7 @@
 
         <div class="chapter">
           <h3>SDN-AP carries the numerical orbit</h3>
-          <p>A numerical orbit is the most faithful product a catalog can hold, but it travels as a long table of positions and takes a full force model to extend. SDN-AP is the network&rsquo;s propagator for carrying that orbit everywhere. Its record is fit to the numerical forecast, names its model like every other record, and runs as an open WebAssembly module on a node or in a web page, fast enough to move a whole catalog on screen.</p>
+          <p>A numerical orbit is the most faithful product a catalog can hold, but it travels as a long table of positions and takes a full force model to extend. <a href="https://digitalarsenal.github.io/sdn-ap/">SDN-AP</a> is the network&rsquo;s propagator for carrying that orbit everywhere. Its record is fit to the numerical forecast, names its model like every other record, and runs as an open WebAssembly module on a node or in a web page, fast enough to move a whole catalog on screen.</p>
           <p>Across low, medium, geosynchronous and highly elliptical orbits, an SDN-AP record stays within 100&nbsp;m of the numerical forecast it was fit to for five days. When a record carries covariance, the module returns the uncertainty with the position.</p>
         </div>
         <div class="table-wrap narrow">
