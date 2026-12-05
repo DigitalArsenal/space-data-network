@@ -56,6 +56,7 @@
     "precommit": "npm run check:versions && npm run test",
     "prepare": "husky",
     "test:plugin-harness": "scripts/run-plugin-harness.sh",
+    "test:ai-assistant-entitlement": "node scripts/ai-assistant-entitlement.e2e.mjs",
     "test:module-delivery": "npm --prefix sdn-js test -- src/module-delivery.test.ts src/module-delivery-sdk-compat.test.ts && node tests/isomorphic/module-invoke.test.mjs",
     "ci:module-delivery": "npm run test:module-delivery",
     "ci:local": "scripts/ci-local.sh quick",

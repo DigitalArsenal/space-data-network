@@ -54,14 +54,29 @@ test page loads are `open`.
 Precedence, highest first:
 
 1. `enforce_allowlist_only` — the operator lockdown switch.
-2. the module's own `catalog.json` `grant_policy` (the publisher's declaration).
-3. the first matching rule in `modules` (`match` supports one trailing `*`).
-4. `default_policy`.
-5. the built-in default, `allowlist`.
+2. the first matching rule in `modules`, when it is `"pinned": true`.
+3. the module's own `catalog.json` `grant_policy` (the publisher's declaration).
+4. the first matching rule in `modules` (`match` supports one trailing `*`).
+5. `default_policy`.
+6. the built-in default, `allowlist`.
 
 A module declared `open`/`link-key` that *also* carries a non-empty allowlist is
 **narrowed** to `allowlist`: a declared list is a restriction, and the
 restriction wins.
+
+## Pinned rules
+
+A rule with `"pinned": true` (allowlist rules only) is a floor the publisher
+cannot lower. For a module it matches:
+
+- a `plugins publish-orbpro` that declares another policy (`--grant-policy open`),
+  lists `"*"` (any account) or lists nobody is refused, and so is a
+  `plugins entitle` that adds `"*"`;
+- a `catalog.json` row that declares `open`, lists `"*"` or lists nobody is not
+  provisioned at boot, so no grant can be issued for it.
+
+`com.spaceaware.ai-assistant*` (the console assistant's harness and calling
+code) is pinned. Its E2E is `scripts/ai-assistant-entitlement.e2e.mjs`.
 
 ## Lockdown
 
@@ -82,9 +97,14 @@ files are read only at boot), or publish it with the list:
 spacedatanetwork plugins publish-orbpro --allowed-xpub <xpub> --grant-policy allowlist ...
 ```
 
-The xpub is the wallet's account xpub (`m/44'/0'/0'`). The wallet must also sign
-the session key's proof for the requesting origin, so a copied xpub is not
-enough.
+The xpub is the wallet's account xpub (`m/44'/0'/0'`): the 111-character
+`xpub…` string the console's **Copy account key** gives, and the `xpub` a node's
+`/api/accounts` lists beside each account's `signing_pubkey_hex`. The key server
+matches it byte for byte against the xpub the requester's wallet proves, so a
+publish or entitlement refuses any entry that is not `"*"` or a checksum-valid
+`xpub…`. A 64-hex-character key is a sign-in key (Ed25519), not an account
+xpub, and is refused with that reason. The wallet must also sign the session
+key's proof for the requesting origin, so a copied xpub is not enough.
 
 ## FFM is free (owner 2026-10-24)
 

@@ -34,6 +34,7 @@
     { "match": "com.orbpro.sensor-shaders*", "policy": "allowlist", "note": "Paid, with its GLSL bundle. Key-protected." },
     { "match": "com.orbpro.fastest-path", "policy": "allowlist", "note": "Paid. Key-protected." },
     { "match": "com.orbpro.sensor-coverage", "policy": "allowlist", "note": "Paid. Key-protected. Its catalog entry must declare allowlist too: a catalog grant_policy outranks this rule." },
+    { "match": "com.spaceaware.ai-assistant*", "policy": "allowlist", "pinned": true, "note": "The console assistant's harness and calling code (stack #1663/#1665). Pinned: never open, never \"*\", never empty; only the account xpubs listed in its catalog allowed_xpubs, each proving its key." },
 
     { "match": "com.orbpro.ffm", "policy": "open", "note": "Free (owner 2026-10-24: \"It's free, our SDN-AP is going to be open source and free\")." },
     { "match": "com.spacedatanetwork.sdn-ap-propagator", "policy": "open", "note": "Free (owner 2026-10-24): SDN-AP is open source and free." },
