@@ -4,9 +4,15 @@
 // wrote; these tests pin the signer's own rules. Keys are generated here.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import {
   buildUpdateManifest,
@@ -20,6 +26,7 @@ const require = createRequire(import.meta.url);
 const {
   canonicalManifestBytes,
   rootKeyId,
+  sha256Hex,
   signatureStatement,
   validateUpdateManifest,
 } = require('./sdn-updater/manifest');
@@ -132,4 +139,129 @@ test('the committed cross-language fixture holds public halves only', () => {
   assert.equal(fixture.hop1_manifest.signing.key_id, legacyId);
   assert.equal(fixture.hop2_manifest.signing.key_id, legacyId);
   assert.ok(fixture.hop2_manifest.trust_roots[fixture.hop2_manifest.signing.pq_key_id]);
+});
+
+// ---------------------------------------------------------------------------
+// build-cli-update-payload.mjs end to end: the CLI writes manifest.json and
+// update.wasm for Hop 1 and Hop 2 from key FILES, as an operator runs it.
+// Ephemeral keys only, written to a scratch directory removed afterwards.
+
+const run = promisify(execFile);
+const payloadCli = fileURLToPath(new URL('./build-cli-update-payload.mjs', import.meta.url));
+const pem = (key) => key.export({ type: 'pkcs8', format: 'pem' });
+
+async function payloadFixture() {
+  const root = await mkdtemp(join(tmpdir(), 'sdn-legacy-bridge-cli-'));
+  const name = 'spacedatanetwork-1.2.0-linux-amd64';
+  await mkdir(join(root, 'tree', name, 'bin'), { recursive: true });
+  await writeFile(join(root, 'tree', name, 'bin', 'spacedatanetwork'), 'tiny bridge fixture');
+  await writeFile(join(root, 'tree', name, 'manifest.json'), '{"schema":"org.spacedatanetwork.bundle.v1"}\n');
+  const archive = join(root, `${name}.tar.gz`);
+  await run('tar', ['-czf', archive, '-C', join(root, 'tree'), name], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  const files = {
+    root,
+    archive,
+    ed: join(root, 'legacy-ed25519.pem'),
+    pq: join(root, 'cosign-ml-dsa-65.pem'),
+    roots: join(root, 'trust-roots.json'),
+  };
+  await writeFile(files.ed, pem(ed.privateKey), { mode: 0o600 });
+  await writeFile(files.pq, pem(pq.privateKey), { mode: 0o600 });
+  await writeFile(files.roots, `${JSON.stringify({ [rootKeyId(pq.publicKey)]: spki(pq.publicKey) })}\n`);
+  return files;
+}
+
+function payloadArgs(files, outDir, extra) {
+  return [
+    payloadCli,
+    '--bundle-archive', files.archive,
+    '--version', '1.2.0',
+    '--channel', 'beta',
+    '--platform', 'linux',
+    '--arch', 'amd64',
+    '--created-at', '2026-12-05T00:00:00Z',
+    '--out-dir', outDir,
+    ...extra,
+  ];
+}
+
+async function runPayload(files, outDir, extra) {
+  await run(process.execPath, payloadArgs(files, outDir, extra));
+  const manifest = JSON.parse(await readFile(join(outDir, 'manifest.json'), 'utf8'));
+  const wasm = await readFile(join(outDir, 'update.wasm'));
+  assert.equal(manifest.wasm.hash, sha256Hex(wasm), 'update.wasm is the carrier the manifest names');
+  return manifest;
+}
+
+async function refusal(files, extra, pattern) {
+  await assert.rejects(run(process.execPath, payloadArgs(files, join(files.root, 'refused'), extra)), (error) => {
+    assert.match(error.stderr, pattern);
+    return true;
+  });
+}
+
+test('build-cli-update-payload Hop 1: --sequence + --legacy-ed25519-bridge, Ed25519 by the legacy root, no trust_roots', async () => {
+  const files = await payloadFixture();
+  try {
+    const signed = await runPayload(files, join(files.root, 'hop1'), ['--sequence', '1201', '--legacy-ed25519-bridge', files.ed]);
+    assert.equal(signed.sequence, 1201);
+    assert.equal(signed.signing.algorithm, 'Ed25519');
+    assert.equal(signed.signing.key_id, rootKeyId(ed.publicKey));
+    assert.equal(signed.signing.public_key, spki(ed.publicKey));
+    assert.equal(signed.trust_roots, undefined);
+    assert.equal(signed.signing.pq_signature, undefined);
+    assert.equal(signed.signing.pq_key_id, undefined);
+    const statement = signatureStatement('SDN-UPDATE-MANIFEST-V1', canonicalManifestBytes(signed));
+    assert.ok(crypto.verify(null, statement, ed.publicKey, Buffer.from(signed.signing.signature, 'base64')));
+  } finally {
+    await rm(files.root, { recursive: true, force: true });
+  }
+});
+
+test('build-cli-update-payload Hop 2: + --pq-cosign-key + --trust-roots, trust_roots embedded and dual-signed', async () => {
+  const files = await payloadFixture();
+  try {
+    const pqId = rootKeyId(pq.publicKey);
+    const signed = await runPayload(files, join(files.root, 'hop2'), [
+      '--sequence', '1202',
+      '--legacy-ed25519-bridge', files.ed,
+      '--pq-cosign-key', files.pq,
+      '--trust-roots', files.roots,
+    ]);
+    assert.equal(signed.sequence, 1202);
+    assert.deepEqual(signed.trust_roots, { [pqId]: spki(pq.publicKey) });
+    assert.equal(signed.signing.algorithm, 'Ed25519');
+    assert.equal(signed.signing.key_id, rootKeyId(ed.publicKey));
+    assert.equal(signed.signing.pq_key_id, pqId);
+    assert.equal(signed.signing.pq_algorithm, 'ML-DSA-65');
+    const canonical = canonicalManifestBytes(signed);
+    assert.ok(canonical.toString().includes('"trust_roots"'), 'trust_roots are covered by both signatures');
+    const statement = signatureStatement('SDN-UPDATE-MANIFEST-V1', canonical);
+    assert.ok(crypto.verify(null, statement, ed.publicKey, Buffer.from(signed.signing.signature, 'base64')));
+    assert.ok(crypto.verify(null, statement, pq.publicKey, Buffer.from(signed.signing.pq_signature, 'base64')));
+  } finally {
+    await rm(files.root, { recursive: true, force: true });
+  }
+});
+
+test('build-cli-update-payload without the bridge stays pure ML-DSA-65 and refuses a mixed-up bridge', async () => {
+  const files = await payloadFixture();
+  try {
+    const signed = await runPayload(files, join(files.root, 'pure'), ['--sequence', '1203', '--key-id', 'sdn-test-root', '--key', files.pq]);
+    assert.equal(signed.signing.algorithm, 'ML-DSA-65');
+    assert.equal(signed.signing.key_id, 'sdn-test-root');
+    assert.equal(signed.trust_roots, undefined);
+    assert.equal(signed.signing.pq_signature, undefined);
+    const statement = signatureStatement('SDN-UPDATE-MANIFEST-V1', canonicalManifestBytes(signed));
+    assert.ok(crypto.verify(null, statement, pq.publicKey, Buffer.from(signed.signing.signature, 'base64')));
+
+    await refusal(files, ['--sequence', '1', '--key-id', 'k', '--key', files.ed], /ML-DSA-65 private key, not ed25519/);
+    await refusal(files, ['--sequence', '1', '--key-id', 'k', '--key', files.pq, '--pq-cosign-key', files.pq], /belongs to --legacy-ed25519-bridge/);
+    await refusal(files, ['--sequence', '1', '--key-id', 'k', '--key', files.pq, '--trust-roots', files.roots], /belongs to --legacy-ed25519-bridge Hop 2/);
+    await refusal(files, ['--sequence', '1', '--legacy-ed25519-bridge', files.ed, '--trust-roots', files.roots], /Hop 1 carries no --trust-roots/);
+    await refusal(files, ['--sequence', '1', '--legacy-ed25519-bridge', files.ed, '--pq-cosign-key', files.pq], /Hop 2 needs --trust-roots/);
+    await refusal(files, ['--sequence', '1', '--legacy-ed25519-bridge', files.pq], /Ed25519 key of a legacy update root/);
+  } finally {
+    await rm(files.root, { recursive: true, force: true });
+  }
 });
