@@ -40,9 +40,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -79,6 +77,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/bootstrap"
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/keys"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spacedatanetwork/sdn-server/internal/updatesign"
@@ -164,11 +163,11 @@ func runRealDaemonUpdateChannel(t *testing.T, install realInstaller) {
 	v4.name, v4.version, v4.updateID, v4.sequence = "v4", "1.1.2-e2e.4", "cli-bundle-release-e2e-4", 400
 
 	// The release key the bundle trusts, and one it does not.
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, strangerPriv, err := ed25519.GenerateKey(rand.Reader)
+	_, strangerPriv, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +179,7 @@ func runRealDaemonUpdateChannel(t *testing.T, install realInstaller) {
 	exe := filepath.Join(root, "bin", "spacedatanetwork")
 	copyExecutable(t, v1.path, exe)
 	writeE2EJSON(t, filepath.Join(root, "manifest.json"), realBundleManifest(v1, feed.base))
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,12 +574,12 @@ func (f *realE2EFeed) lane() string {
 // publish wraps b as the release lane does — a bundle archive with no trust/,
 // in an inert carrier, under a manifest signed through updatesign (statement
 // domain) — and adds it to the index.
-func (f *realE2EFeed) publish(t *testing.T, b realBuild, signingKey ed25519.PrivateKey) {
+func (f *realE2EFeed) publish(t *testing.T, b realBuild, signingKey []byte) {
 	t.Helper()
 	archive := realBundleArchive(t, b, f.base)
 	carrier := update.BuildCarrier(archive)
-	signerPub := signingKey.Public().(ed25519.PublicKey)
-	spki, err := x509.MarshalPKIXPublicKey(signerPub)
+	signerPub := e2eReleasePublic(t, signingKey)
+	spki, err := pqcrypto.MarshalMLDSASPKI(signerPub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +597,7 @@ func (f *realE2EFeed) publish(t *testing.T, b realBuild, signingKey ed25519.Priv
 		"wasm":       map[string]any{"hash": e2eSHA256(carrier)},
 		"signing": map[string]any{
 			"key_id":           update.RootKeyID(signerPub),
-			"algorithm":        "Ed25519",
+			"algorithm":        update.UpdateSignatureAlgorithm,
 			"public_key":       base64.StdEncoding.EncodeToString(spki),
 			"statement_domain": sigdomain.DomainUpdateManifestV1,
 		},
@@ -1112,15 +1111,15 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 	v4.name, v4.version, v4.updateID, v4.sequence = "v4", "1.1.2-e2e.4", "cli-bundle-release-e2e-4", 400
 	health := envInt(t, "SDN_E2E_REAL_DAEMON_HEALTH_SECONDS", 180)
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, wrong, err := ed25519.GenerateKey(rand.Reader)
+	_, wrong, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1131,7 +1130,7 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 		t.Fatal(err)
 	}
 	keyPath := filepath.Join(work, "pipeline-test-key.pem")
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	pkcs8, err := pqcrypto.MarshalMLDSA65PKCS8Seed(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1232,7 +1231,8 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 		signArgs := []string{"--key-env", "SDN_UPDATE_SIGNING_KEY_PEM", "--roots", rootsPath, "--feed-dir", feed.dir}
 		if installed {
 			// A field the published receiver does not know, under the
-			// signature: it must verify the signal and act on it at once.
+			// signature (the published receiver refuses the ML-DSA-65 signal
+			// either way, #1629).
 			signArgs = append(signArgs, "--rollout-window-seconds", "600")
 		}
 		runSignalPipelineEnv(t, signer, work, "sign-"+v.name, []string{"SDN_UPDATE_SIGNING_KEY_PEM=" + string(keyPEM)}, signArgs...)
@@ -1366,19 +1366,21 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 	if err != nil || !bytes.Equal(message.Data, v2signal) {
 		t.Fatalf("published signal bytes changed: %v", err)
 	}
+	if installed {
+		// Post-quantum only (#1629): the published 1.1.9 receiver verifies
+		// Ed25519 only, so it must refuse the ML-DSA-65 release and keep
+		// serving 1.1.9.
+		requirePublishedReceiverRefusedPQRelease(t, b, v2, v2signal, aInfo.ID, originalPeer)
+		return
+	}
 	b.waitUpgrade(t, v2, boot+2*time.Duration(health)*time.Second)
 	checkTrigger(v2, "signal")
-	if !installed && strings.Contains(b.logs(), "Update signal accepted: pending-older-control") {
+	if strings.Contains(b.logs(), "Update signal accepted: pending-older-control") {
 		t.Fatal("older pending signal displaced the newest signal")
 	}
 	t.Log("push installed v2 and preserved its signed wire bytes")
 	if pushPeer(t, b.adminBase).ID != originalPeer {
 		t.Fatal("push changed the peer identity")
-	}
-	if installed {
-		t.Log("published 1.1.9 receiver installed branch payload from pipeline-style push")
-		requirePublishedReceiverIgnoredNewMessages(t, v2signal, aInfo.ID, b.logPaths[0])
-		return
 	}
 
 	publish(v3)
@@ -1515,7 +1517,7 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 	if err := json.Unmarshal(v3Manifest, &corruptManifest); err != nil {
 		t.Fatal(err)
 	}
-	corruptManifest["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	corruptManifest["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(make([]byte, pqcrypto.MLDSA65SignatureSize))
 	writeE2EJSON(t, v3ManifestPath, corruptManifest)
 	verificationFallback := newPushDaemon(t, filepath.Join(work, "verification-fallback"), v1, feed, roots, health)
 	verificationFallback.configure(t, func(cfg *config.Config) { cfg.Update.CheckDelaySeconds = 2; cfg.Update.CheckIntervalSeconds = 3 })
@@ -2103,14 +2105,14 @@ func (d *pushDaemon) client(t *testing.T) *adminClient {
 	return client
 }
 
-func resignPushSignal(t *testing.T, raw []byte, key ed25519.PrivateKey, ttl time.Duration) []byte {
+func resignPushSignal(t *testing.T, raw []byte, key []byte, ttl time.Duration) []byte {
 	t.Helper()
 	signal, err := update.ParseSignal(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub := key.Public().(ed25519.PublicKey)
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	pub := e2eReleasePublic(t, key)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2130,7 +2132,7 @@ func resignPushSignal(t *testing.T, raw []byte, key ed25519.PrivateKey, ttl time
 	if err != nil {
 		t.Fatal(err)
 	}
-	signal.Signing.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, statement))
+	signal.Signing.Signature = base64.StdEncoding.EncodeToString(e2eReleaseSign(t, key, statement))
 	signed, err := json.Marshal(signal)
 	if err != nil {
 		t.Fatal(err)
@@ -2231,4 +2233,39 @@ func includeWalletRuntime(t *testing.T, root string) {
 	if err := os.WriteFile(filepath.Join(dir, "hd-wallet-wasi.wasm"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// generateE2EReleaseKey is a fresh ML-DSA-65 release key: its 1952-byte public
+// key and its 32-byte seed. Update manifests and signals are ML-DSA-65 only
+// (DigitalArsenal/spacedatanetwork-stack#1629); an Ed25519 key is refused.
+func generateE2EReleaseKey() (pub, seed []byte, err error) {
+	seed = make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, nil, err
+	}
+	pub, err = pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pub, seed, nil
+}
+
+// e2eReleasePublic is the ML-DSA-65 public key of a release key seed.
+func e2eReleasePublic(t *testing.T, seed []byte) []byte {
+	t.Helper()
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+// e2eReleaseSign is the ML-DSA-65 signature of statement under seed.
+func e2eReleaseSign(t *testing.T, seed, statement []byte) []byte {
+	t.Helper()
+	signature, err := pqcrypto.MLDSA65Sign(seed, statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signature
 }

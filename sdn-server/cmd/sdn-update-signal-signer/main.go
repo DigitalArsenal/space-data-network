@@ -23,7 +23,7 @@ func main() {
 
 func run(args []string) error {
 	flags := flag.NewFlagSet("sdn-update-signal-signer", flag.ContinueOnError)
-	keyEnv := flags.String("key-env", "", "environment variable holding the PKCS8 Ed25519 signing key PEM")
+	keyEnv := flags.String("key-env", "", "environment variable holding the PKCS8 ML-DSA-65 signing key PEM (Ed25519 is refused)")
 	dir := flags.String("feed-dir", "", "update feed directory")
 	rootsPath := flags.String("roots", "", "trusted update roots file")
 	verifyOnly := flags.Bool("verify-only", false, "verify the signals without signing")

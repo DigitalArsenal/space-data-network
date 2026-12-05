@@ -77,7 +77,7 @@ var updateSignManifestCmd = &cobra.Command{
 	Use:   "sign-manifest",
 	Short: "Sign an update manifest with this node's publisher key",
 	Long: "Submits an unsigned update manifest to the node's content-bound signing endpoint. " +
-		"The node canonicalizes and hashes the document itself and returns a detached Ed25519 " +
+		"The node canonicalizes and hashes the document itself and returns a detached ML-DSA-65 " +
 		"signature over a domain-separated statement; the signed manifest is written to --out. " +
 		"The signing key never leaves the node.",
 	RunE: func(cmd *cobra.Command, _ []string) error {

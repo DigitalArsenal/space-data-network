@@ -57,7 +57,7 @@ type signalFacts struct {
 	Target   string
 }
 
-// SignSignal issues a detached Ed25519 signature over the domain-separated
+// SignSignal issues a detached ML-DSA-65 signature over the domain-separated
 // statement for a well-formed update signal.
 func (s *Signer) SignSignal(req SignalRequest) (*Result, error) {
 	at := s.now()

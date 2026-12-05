@@ -33,7 +33,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -61,6 +60,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/node"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
 
@@ -92,29 +92,57 @@ func statusesSeenFrom(id peer.ID) int {
 	return 0
 }
 
-// requirePublishedReceiverIgnoredNewMessages: while the published receiver
-// ran, the 1.2.0 publisher's status messages were on the topic, the signal it
-// installed carried rollout_window_seconds under its signature, and its
-// handler saw only that signal and acted on it at once.
-func requirePublishedReceiverIgnoredNewMessages(t *testing.T, signal []byte, publisher peer.ID, receiverLog string) {
+// publishedReceiverWatch is how long the published receiver is watched after
+// the signal reaches it. 1.1.9 does not know rollout_window_seconds and acts
+// on a signal it verifies at once, so an acceptance shows within seconds.
+const publishedReceiverWatch = 90 * time.Second
+
+// requirePublishedReceiverRefusedPQRelease: update manifests and signals are
+// ML-DSA-65 only since DigitalArsenal/spacedatanetwork-stack#1629, with no
+// Ed25519 fallback, and the published 1.1.9 receiver verifies Ed25519 only.
+// While it ran, the publisher's status messages were on its topic and the
+// ML-DSA-65 signal for v2 (rollout_window_seconds 600 under its signature)
+// reached it. It must neither accept nor stage that release: it keeps serving
+// 1.1.9 from its unchanged executable, under the same peer identity, and its
+// deploy ledger never names v2.
+func requirePublishedReceiverRefusedPQRelease(t *testing.T, b *pushDaemon, v2 realBuild, signal []byte, publisher, receiver peer.ID) {
 	t.Helper()
 	parsed, err := update.ParseSignal(signal)
 	if err != nil || parsed.RolloutWindowSeconds == nil || *parsed.RolloutWindowSeconds != 600 {
 		t.Fatalf("the signal sent to the published receiver does not carry rollout_window_seconds 600 (%v)", err)
 	}
+	if parsed.Signing.Algorithm != update.UpdateSignatureAlgorithm {
+		t.Fatalf("the signal sent to the published receiver is signed %q, want %s", parsed.Signing.Algorithm, update.UpdateSignatureAlgorithm)
+	}
 	if statusesSeenFrom(publisher) == 0 {
-		t.Fatal("the 1.2.0 publisher published no update status message on the topic the published receiver follows")
+		t.Fatal("the publisher published no update status message on the topic the published receiver follows")
 	}
-	text := readFileString(receiverLog)
-	if got := strings.Count(text, "Update signal handler received a validated message"); got != 1 {
-		t.Fatalf("the published receiver's handler received %d messages, want 1 (the signal only):\n%s", got, tailString(text, 40))
-	}
-	for _, bad := range []string{"panicked", "staggering"} {
-		if strings.Contains(text, bad) {
-			t.Fatalf("the published receiver logged %q:\n%s", bad, tailString(text, 40))
+	exe := filepath.Join(b.paths.Root, "runtime", "sdn", "spacedatanetwork")
+	before := e2eFileSHA256(exe)
+	deadline := time.Now().Add(publishedReceiverWatch)
+	for time.Now().Before(deadline) {
+		text := b.logs()
+		for _, bad := range []string{"Update signal accepted", "staggering", "staged and verified", "Self-upgrade to", "panicked"} {
+			if strings.Contains(text, bad) {
+				t.Fatalf("the published 1.1.9 receiver logged %q for an ML-DSA-65 release:\n%s", bad, tailString(text, 40))
+			}
 		}
+		time.Sleep(time.Second)
 	}
-	t.Logf("published receiver: %d status messages from the publisher on its topic, one signal handled, acted at once", statusesSeenFrom(publisher))
+	identity, err := probeDaemonIdentity(context.Background(), &http.Client{Timeout: 5 * time.Second}, b.adminBase)
+	if err != nil || identity.BundleVersion != "1.1.9" {
+		t.Fatalf("the published receiver is not serving 1.1.9 after the ML-DSA-65 signal: %+v (%v)", identity, err)
+	}
+	if after := e2eFileSHA256(exe); after != before {
+		t.Fatalf("the published receiver's executable changed: sha256 %s, was %s", after, before)
+	}
+	if ledger := readFileString(filepath.Join(b.paths.Root, "deploy-ledger.jsonl")); strings.Contains(ledger, v2.updateID) {
+		t.Fatalf("the published receiver's deploy ledger names %s:\n%s", v2.updateID, ledger)
+	}
+	if got := pushPeer(t, b.adminBase).ID; got != receiver {
+		t.Fatalf("the published receiver's peer identity changed: %s, was %s", got, receiver)
+	}
+	t.Logf("published 1.1.9 receiver: %d status messages from the publisher on its topic; the ML-DSA-65 signal for %s was not accepted in %s and it still serves 1.1.9 (Ed25519-only receivers cannot take a post-quantum release, #1629)", statusesSeenFrom(publisher), v2.version, publishedReceiverWatch)
 }
 
 // fleetOf reads d's GET /api/peers/versions.
@@ -189,11 +217,11 @@ func runRealRolloutFleet(t *testing.T) {
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
 	window := time.Duration(envInt(t, "SDN_E2E_ROLLOUT_WINDOW_SECONDS", 480)) * time.Second
 
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +231,7 @@ func runRealRolloutFleet(t *testing.T) {
 	if err := os.MkdirAll(feed.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	pkcs8, err := pqcrypto.MarshalMLDSA65PKCS8Seed(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,11 +594,11 @@ func runRealConfigFlagTLS(t *testing.T) {
 	v1, v2 := builds[0], builds[1]
 	health := envInt(t, "SDN_E2E_REAL_DAEMON_HEALTH_SECONDS", 180)
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -492,7 +492,7 @@ jobs:
           TEST_OUTCOME: ${{ steps.update_daemons.outcome }}
         run: |
           if grep -q -- '--- PASS: TestUpdateChannelRealDaemonE2E/installed-v1.1.9-push' "$GITHUB_WORKSPACE/.ci-artifacts/update-channel-logs/test.log"; then
-            echo 'Published 1.1.9 receiver: checksum verified and autonomous push install passed.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Published 1.1.9 receiver: checksum verified; it refused the ML-DSA-65 release and kept serving 1.1.9 (Ed25519-only receivers cannot take a post-quantum release, #1629).' >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Published 1.1.9 receiver proof did not pass: archive download/checksum=$ARCHIVE_OUTCOME; fixture build and daemon test=$TEST_OUTCOME. A skipped stage did not run because an earlier stage failed. See those step logs and the test artifact for the diagnostic." >> "$GITHUB_STEP_SUMMARY"
             exit 1

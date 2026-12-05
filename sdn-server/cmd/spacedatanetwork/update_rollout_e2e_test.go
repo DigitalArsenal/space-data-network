@@ -40,9 +40,7 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -64,6 +62,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/node"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
 
@@ -147,11 +146,11 @@ func runRealFleetStatusGuard(t *testing.T) {
 	v1 := builds[0]
 	health := envInt(t, "SDN_E2E_REAL_DAEMON_HEALTH_SECONDS", 180)
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, _, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,11 +520,11 @@ func runRealRolloutSignals(t *testing.T) {
 	const windowSeconds = 600
 	window := windowSeconds * time.Second
 
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +534,7 @@ func runRealRolloutSignals(t *testing.T) {
 	if err := os.MkdirAll(feed.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	pkcs8, err := pqcrypto.MarshalMLDSA65PKCS8Seed(key)
 	if err != nil {
 		t.Fatal(err)
 	}

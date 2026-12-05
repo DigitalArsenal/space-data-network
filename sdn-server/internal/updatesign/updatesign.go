@@ -1,6 +1,6 @@
 // Package updatesign is the node's CONTENT-BOUND update-manifest signer: it
 // takes a manifest DOCUMENT, canonicalizes and hashes it itself, and returns a
-// detached Ed25519 signature over a domain-separated statement made with the
+// detached ML-DSA-65 signature over a domain-separated statement made with the
 // node's own signing key.
 //
 // SEAL COUNCIL 2026-07-30/31 (graph/tasks/sdn-signed-updater.md — Hephaestus

@@ -76,7 +76,7 @@ func newSignSignalsCommand() *cobra.Command {
 			}
 			return nil
 		}}
-	cmd.Flags().StringVar(&keyFile, "key-file", "", "PKCS8 Ed25519 private key PEM")
+	cmd.Flags().StringVar(&keyFile, "key-file", "", "PKCS8 ML-DSA-65 private key PEM (Ed25519 is refused)")
 	cmd.Flags().StringVar(&keyEnv, "key-env", "", "environment variable containing the signing PEM")
 	cmd.Flags().StringVar(&dir, "feed-dir", "", "update feed directory")
 	cmd.Flags().StringVar(&rootsPath, "roots", "", "trusted update roots file")
