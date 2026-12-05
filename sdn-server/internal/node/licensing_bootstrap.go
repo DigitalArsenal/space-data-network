@@ -1170,6 +1170,14 @@ func grantVerifierFromSeed(seed []byte) ([]byte, error) {
 	return pub, nil
 }
 
+// GrantVerifierFromSeed is grantVerifierFromSeed for callers outside this
+// package (the `show-identity --grant-verifier` CLI), so the CLI prints the
+// key /api/module-delivery/provider advertises from the one derivation, never
+// a copy of it. Returns public material only.
+func GrantVerifierFromSeed(seed []byte) ([]byte, error) {
+	return grantVerifierFromSeed(seed)
+}
+
 func isAllZero(b []byte) bool {
 	for _, v := range b {
 		if v != 0 {

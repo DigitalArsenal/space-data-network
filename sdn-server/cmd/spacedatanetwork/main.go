@@ -252,6 +252,11 @@ var showIdentityCmd = &cobra.Command{
 PeerID, xpub, signing public key, and optionally the mnemonic phrase itself.
 
 The mnemonic is only shown when --show-mnemonic is passed.
+
+--grant-verifier prints ONLY the node's public ML-DSA-65 licensing grant
+verifier key (1,952 bytes, 3,904 hex characters) to stdout, nothing else: the
+same key /api/module-delivery/provider advertises. It prints no private key
+byte and no mnemonic, and cannot be combined with --show-mnemonic.
 Password is resolved from SDN_KEY_PASSWORD, SDN_KEY_PASSWORD_FILE, config, or machine default.`,
 	RunE: runShowIdentity,
 }
@@ -274,6 +279,7 @@ var (
 	debug                bool
 	wasmPath             string
 	showMnemonic         bool
+	showGrantVerifier    bool
 	identityExportFormat string
 	identityExportOutput string
 )
@@ -289,6 +295,7 @@ func init() {
 	deriveXPubCmd.Flags().StringVar(&wasmPath, "wasm", "", "path to hd-wallet-wasi.wasm (default: $HD_WALLET_WASM_PATH or ../../hd-wallet-wasm/build-wasi/wasm/hd-wallet-wasi.wasm)")
 	initCmd.Flags().StringVar(&wasmPath, "wasm", "", "path to hd-wallet-wasi.wasm")
 	showIdentityCmd.Flags().BoolVar(&showMnemonic, "show-mnemonic", false, "display the decrypted mnemonic phrase (SENSITIVE)")
+	showIdentityCmd.Flags().BoolVar(&showGrantVerifier, "grant-verifier", false, "print only the public ML-DSA-65 licensing grant verifier key (hex) and exit")
 	showIdentityCmd.Flags().StringVar(&wasmPath, "wasm", "", "path to hd-wallet-wasi.wasm")
 	identityExportCmd.Flags().StringVar(&identityExportFormat, "format", "text", "output format: text, json, csv, flatbuffer, qrcode")
 	identityExportCmd.Flags().StringVarP(&identityExportOutput, "output", "o", "", "write FlatBuffer output to path")
@@ -6496,6 +6503,9 @@ func runDeriveXPub(cmd *cobra.Command, args []string) error {
 }
 
 func runShowIdentity(cmd *cobra.Command, args []string) error {
+	if showGrantVerifier && showMnemonic {
+		return errors.New("--grant-verifier prints public material only; it cannot be combined with --show-mnemonic")
+	}
 	// Load config for storage path and key password
 	cfg, cfgRes, err := config.LoadResolved(configPath)
 	if err != nil {
@@ -6563,6 +6573,15 @@ func runShowIdentity(cmd *cobra.Command, args []string) error {
 	identity, err := hw.DeriveIdentity(ctx, seed, 0)
 	if err != nil {
 		return fmt.Errorf("failed to derive identity: %w", err)
+	}
+
+	if showGrantVerifier {
+		verifier, err := grantVerifierHex(identity)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), verifier)
+		return nil
 	}
 
 	// Derive xpub
@@ -6703,4 +6722,25 @@ func flowServiceInfos(n *node.Node, cfg *config.Config) func() []api.FlowService
 		}
 		return out
 	}
+}
+
+// grantVerifierHex is the public licensing grant verifier key of identity, as
+// lowercase hex: RawGrantSigningKey() -> node.GrantVerifierFromSeed(), the
+// derivation behind /api/module-delivery/provider's grant verifier. The seed is
+// zeroed before return; only the 1,952-byte public key leaves this function.
+func grantVerifierHex(identity *wasm.DerivedIdentity) (string, error) {
+	seed, err := identity.RawGrantSigningKey()
+	if err != nil {
+		return "", fmt.Errorf("derive licensing grant signing seed: %w", err)
+	}
+	defer func() {
+		for i := range seed {
+			seed[i] = 0
+		}
+	}()
+	pub, err := node.GrantVerifierFromSeed(seed)
+	if err != nil {
+		return "", fmt.Errorf("derive licensing grant verifier key: %w", err)
+	}
+	return hex.EncodeToString(pub), nil
 }
