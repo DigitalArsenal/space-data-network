@@ -70,7 +70,7 @@
         <dl class="paper-facts">
           <div><dt>Revised</dt><dd>25 September 2026</dd></div>
           <div><dt>Sections</dt><dd>9</dd></div>
-          <div><dt>Reading time</dt><dd>15 min</dd></div>
+          <div><dt>Reading time</dt><dd>16 min</dd></div>
           <div><dt>Interactive models</dt><dd>6</dd></div>
         </dl>
       </div>
@@ -267,11 +267,12 @@
 </tr>
 <tr>
 <td><strong>Quantum threat</strong></td>
-<td>Future quantum computer breaks ECDSA</td>
-<td>Multi-curve requirements (NIST + blockchain curves)</td>
-<td>Curve diversity ensures not all keys fall to the same attack</td>
+<td>Future quantum computer runs Shor&#39;s algorithm to break ECDSA and ECDH</td>
+<td>Post-quantum cryptography: ML-KEM hybrid key exchange, ML-DSA-65 or SLH-DSA signatures, quantum-calibrated Ring-LWE parameters</td>
+<td>Curve diversity does not help: Shor&#39;s algorithm breaks every classical curve equally; only post-quantum primitives resist</td>
 </tr>
 </tbody></table></div>
+<p>The multi-curve requirements (NIST + blockchain curves) hedge only against a classical break specific to one curve, such as a flaw in one curve&#39;s parameters or implementation; an attacker who breaks one curve still cannot forge keys on the others. They provide no quantum resistance. Shor&#39;s algorithm <sup><a href="#ref-19">19</a></sup> solves the elliptic curve discrete logarithm problem on P-256, P-384, secp256k1, and ed25519 alike, so a sufficiently large quantum computer breaks ECDSA signatures and ECDH key agreement on every classical curve at once. Quantum resistance requires post-quantum cryptography: hybrid key exchange using ML-KEM (NIST FIPS 203) <sup><a href="#ref-20">20</a></sup>, pure ML-DSA-65 (FIPS 204) <sup><a href="#ref-21">21</a></sup> or SLH-DSA (FIPS 205) <sup><a href="#ref-22">22</a></sup> signatures, and Ring-LWE parameters calibrated for quantum attackers. This work is tracked under the SDN post-quantum cryptography (PQC) migration.</p>
 <hr>
 <h2 id="5-pki-integration"><span class="sec-num">5</span>PKI Integration</h2>
 <p>Adversarial security does not replace traditional PKI. It augments it. By binding X.509 certificates to HD wallet keys, the system bridges two trust domains.</p>
@@ -411,6 +412,10 @@
 <p><a id="ref-16"></a><strong>[16]</strong> Cooper, D. et al. (2008). <a href="https://datatracker.ietf.org/doc/html/rfc5280">&quot;RFC 5280: Internet X.509 Public Key Infrastructure Certificate and CRL Profile.&quot;</a></p>
 <p><a id="ref-17"></a><strong>[17]</strong> Protocol Labs. (2024). <a href="https://docs.ipfs.tech/concepts/immutability/">&quot;Immutability.&quot;</a> <em>IPFS Documentation</em>.</p>
 <p><a id="ref-18"></a><strong>[18]</strong> SEAL. <a href="https://frameworks.securityalliance.org/wallet-security/secure-multisig-best-practices/">&quot;Secure Multisig Best Practices.&quot;</a> <em>Security Alliance Frameworks</em>.</p>
+<p><a id="ref-19"></a><strong>[19]</strong> Shor, Peter W. (1997). <a href="https://doi.org/10.1137/S0097539795293172">&quot;Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer.&quot;</a> <em>SIAM Journal on Computing</em>, 26(5), 1484-1509.</p>
+<p><a id="ref-20"></a><strong>[20]</strong> NIST. (2024). <a href="https://doi.org/10.6028/NIST.FIPS.203">&quot;FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism Standard.&quot;</a></p>
+<p><a id="ref-21"></a><strong>[21]</strong> NIST. (2024). <a href="https://doi.org/10.6028/NIST.FIPS.204">&quot;FIPS 204: Module-Lattice-Based Digital Signature Standard.&quot;</a></p>
+<p><a id="ref-22"></a><strong>[22]</strong> NIST. (2024). <a href="https://doi.org/10.6028/NIST.FIPS.205">&quot;FIPS 205: Stateless Hash-Based Digital Signature Standard.&quot;</a></p>
 
         </article>
       </div>
