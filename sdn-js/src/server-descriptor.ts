@@ -122,7 +122,7 @@ function parseEPMDescriptor(epmBytes: Uint8Array): ParsedEPMDescriptor {
     const keyType = readByteField(keyTable, CRYPTO_KEY_TYPE_FIELD_INDEX, EPM_KEY_TYPE_SIGNING);
     const addressType = readStringField(keyTable, CRYPTO_KEY_ADDRESS_TYPE_FIELD_INDEX).toLowerCase();
     const rawPublicKey = hexToBytes(publicKeyHex);
-    if (keyType === EPM_KEY_TYPE_SIGNING && isEd25519Key(rawPublicKey, addressType)) {
+    if (keyType === EPM_KEY_TYPE_SIGNING && isMlDsa65GrantVerifierKey(rawPublicKey, addressType)) {
       grantVerifierPublicKeys.push(rawPublicKey);
     }
 
@@ -156,8 +156,13 @@ function parseEPMDescriptor(epmBytes: Uint8Array): ParsedEPMDescriptor {
   };
 }
 
-function isEd25519Key(publicKey: Uint8Array, addressType: string): boolean {
-  return publicKey.length === 32 && addressType.includes('ed25519');
+// Licensing grants are signed with pure ML-DSA-65 (stack #1652): a grant
+// verifier is a 1952-byte Signing key whose ADDRESS_TYPE names ml-dsa-65.
+// Ed25519 keys are never harvested, so a classical grant cannot verify.
+const MLDSA65_GRANT_VERIFIER_KEY_BYTES = 1952;
+
+function isMlDsa65GrantVerifierKey(publicKey: Uint8Array, addressType: string): boolean {
+  return publicKey.length === MLDSA65_GRANT_VERIFIER_KEY_BYTES && addressType.includes('ml-dsa-65');
 }
 
 function keyPriority(keyType: number, addressType: string): number {

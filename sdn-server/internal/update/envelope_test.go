@@ -2,17 +2,16 @@ package update
 
 import (
 	"bytes"
-	"crypto/rand"
-	"io"
 	"testing"
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
-	"golang.org/x/crypto/curve25519"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
-// envelopeTestRecipient is a synthetic X25519 recipient keypair generated
-// with crypto/rand for tests — never real seed/key material.
+// envelopeTestRecipient is a synthetic X25519+ML-KEM-768 recipient (96-byte
+// seed, 1216-byte public key) generated with crypto/rand for tests — never
+// real seed/key material.
 type envelopeTestRecipient struct {
 	keyID []byte
 	priv  []byte
@@ -21,11 +20,7 @@ type envelopeTestRecipient struct {
 
 func newEnvelopeTestRecipient(t *testing.T, keyID string) envelopeTestRecipient {
 	t.Helper()
-	priv := make([]byte, 32)
-	if _, err := io.ReadFull(rand.Reader, priv); err != nil {
-		t.Fatal(err)
-	}
-	pub, err := curve25519.X25519(priv, curve25519.Basepoint)
+	priv, pub, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +28,7 @@ func newEnvelopeTestRecipient(t *testing.T, keyID string) envelopeTestRecipient 
 }
 
 func (r envelopeTestRecipient) asEnvelopeRecipient() EnvelopeRecipient {
-	return EnvelopeRecipient{KeyID: r.keyID, PublicKey: r.pub, KeyExchange: ecies.X25519}
+	return EnvelopeRecipient{KeyID: r.keyID, PublicKey: r.pub, KeyExchange: ecies.X25519MLKEM768}
 }
 
 func TestEncryptCarrierForRecipientsRoundTripsForEveryRecipient(t *testing.T) {

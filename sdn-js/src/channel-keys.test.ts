@@ -12,6 +12,8 @@ import { EciesKeyExchange } from './ecies';
 import {
   initHDWallet,
   x25519PublicKey,
+  hybridPublicKey,
+  ClassicalRefusedError,
   secp256k1PublicKey,
 } from './crypto/hd-wallet';
 
@@ -29,7 +31,12 @@ interface Party {
   kx: EciesKeyExchange;
 }
 
-async function party(id: string, seed: string, kx: EciesKeyExchange): Promise<Party> {
+async function party(id: string, seed: string, kx: EciesKeyExchange = EciesKeyExchange.X25519_MLKEM768): Promise<Party> {
+  if (kx === EciesKeyExchange.X25519_MLKEM768) {
+    // A 96-byte X25519+ML-KEM-768 seed (#1629), test-only.
+    const priv = hex(seed.repeat(96));
+    return { id, priv, pub: await hybridPublicKey(priv), kx };
+  }
   const priv = hex(seed.repeat(32).slice(0, 64));
   const pub = kx === EciesKeyExchange.Secp256k1
     ? await secp256k1PublicKey(priv)
@@ -42,14 +49,14 @@ describe('ChannelKeys — group-chat key management', () => {
     await initHDWallet();
   });
 
-  it('wraps the channel content key one-to-many to a mixed-curve member set', async () => {
+  it('wraps the channel content key one-to-many to a post-quantum member set', async () => {
     const ch = await ChannelKeys.create('chat-room-1');
     expect(ch.epoch).toBe(1);
     expect(ch.getContentKey().length).toBe(32);
 
-    const alice = await party('alice', '11', EciesKeyExchange.X25519);
-    const bob = await party('bob', '22', EciesKeyExchange.Secp256k1); // mixed curve
-    const carol = await party('carol', '33', EciesKeyExchange.X25519);
+    const alice = await party('alice', '11');
+    const bob = await party('bob', '22');
+    const carol = await party('carol', '33');
     for (const p of [alice, bob, carol]) {
       ch.addMember({ id: p.id, publicKey: p.pub, keyExchange: p.kx });
     }
@@ -67,16 +74,24 @@ describe('ChannelKeys — group-chat key management', () => {
     }
 
     // Non-member can't recover the key from someone else's envelope.
-    const mallory = await party('mallory', '44', EciesKeyExchange.X25519);
+    const mallory = await party('mallory', '44');
     const aliceEnv = byId.get('alice')!;
-    const bad = await ChannelKeys.unwrapForMember(mallory.priv, aliceEnv.encBytes, aliceEnv.kmfBytes, ch.context);
-    expect(toHex(bad)).not.toBe(want);
+    await expect(ChannelKeys.unwrapForMember(mallory.priv, aliceEnv.encBytes, aliceEnv.kmfBytes, ch.context)).rejects.toThrow();
+  });
+
+  it('refuses a classical member (#1629)', async () => {
+    const ch = await ChannelKeys.create('chat-room-classical');
+    const alice = await party('alice', '11');
+    const bob = await party('bob', '22', EciesKeyExchange.Secp256k1);
+    ch.addMember({ id: alice.id, publicKey: alice.pub, keyExchange: alice.kx });
+    ch.addMember({ id: bob.id, publicKey: bob.pub, keyExchange: bob.kx });
+    await expect(ch.wrapForMembers()).rejects.toThrow(ClassicalRefusedError);
   });
 
   it('rekeys on member removal for forward secrecy', async () => {
     const ch = await ChannelKeys.create('chat-room-2');
-    const alice = await party('alice', '55', EciesKeyExchange.X25519);
-    const bob = await party('bob', '66', EciesKeyExchange.X25519);
+    const alice = await party('alice', '55');
+    const bob = await party('bob', '66');
     ch.addMember({ id: alice.id, publicKey: alice.pub, keyExchange: alice.kx });
     ch.addMember({ id: bob.id, publicKey: bob.pub, keyExchange: bob.kx });
 

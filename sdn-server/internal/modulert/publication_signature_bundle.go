@@ -28,7 +28,6 @@ package modulert
 // suite read from byte-identical copies.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -78,7 +77,7 @@ type decodedModuleBundle struct {
 // artifact that declares the bundle hash algorithm and NO statement domain —
 // declaring both is refused upstream as ambiguous rather than silently
 // resolved, in either direction.
-func verifyWholeBundleSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKey) (portable []byte, status ModuleSignatureStatus, err error) {
+func verifyWholeBundleSignature(wasmBytes []byte, trustedKeys []PublisherKey) (portable []byte, status ModuleSignatureStatus, err error) {
 	portable = StripPublicationTrailer(wasmBytes)
 	portableHash := sha256.Sum256(portable)
 	status.ContentHash = hex.EncodeToString(portableHash[:])
@@ -99,9 +98,10 @@ func verifyWholeBundleSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKe
 		status.Reason = "invalid_signature_payload"
 		return portable, status, err
 	}
-	if !strings.EqualFold(strings.TrimSpace(payload.Algorithm), moduleSignatureAlgorithm) {
-		status.Reason = "unsupported_algorithm"
-		return portable, status, fmt.Errorf("unsupported module signature algorithm %q", payload.Algorithm)
+	algorithm, refusal, algErr := checkModuleSignatureAlgorithm(payload.Algorithm)
+	if algErr != nil {
+		status.Reason = refusal
+		return portable, status, algErr
 	}
 	if strings.TrimSpace(payload.SignedHashAlgorithm) != bundleSignatureHashAlgorithm {
 		status.Reason = "unsupported_hash_algorithm"
@@ -111,28 +111,21 @@ func verifyWholeBundleSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKe
 	status.SignatureScope = signatureScopeBundle
 
 	pubKeyHex := strings.ToLower(strings.TrimSpace(payload.PublicKeyHex))
-	pubKeyBytes, decodeErr := hex.DecodeString(pubKeyHex)
-	if decodeErr != nil || len(pubKeyBytes) != ed25519.PublicKeySize {
+	pubKeyBytes, decodeErr := decodePQPublisherKey(algorithm, pubKeyHex)
+	if decodeErr != nil {
 		status.Reason = "invalid_public_key"
-		return portable, status, errors.New("module signer public key must be 32-byte hex")
+		return portable, status, decodeErr
 	}
 	status.SignerPubKeyHex = pubKeyHex
-	trusted := false
-	for _, key := range trustedKeys {
-		if len(key) == ed25519.PublicKeySize && hex.EncodeToString(key) == pubKeyHex {
-			trusted = true
-			break
-		}
-	}
-	if !trusted {
+	if !trustedPublisher(trustedKeys, pubKeyHex) {
 		status.Reason = "untrusted_signer"
 		return portable, status, fmt.Errorf("module signer %s is not a trusted publisher key", pubKeyHex)
 	}
 
-	sigBytes, sigDecodeErr := hex.DecodeString(strings.TrimSpace(payload.SignatureHex))
-	if sigDecodeErr != nil || len(sigBytes) != ed25519.SignatureSize || isAllZeroBytes(sigBytes) {
+	sigBytes, sigDecodeErr := decodePQSignature(algorithm, payload.SignatureHex)
+	if sigDecodeErr != nil {
 		status.Reason = "invalid_signature"
-		return portable, status, errors.New("module signature must be a non-zero 64-byte hex Ed25519 signature")
+		return portable, status, sigDecodeErr
 	}
 	digest, digestErr := moduleBundleSignatureDigest(decoded)
 	if digestErr != nil {
@@ -144,7 +137,7 @@ func verifyWholeBundleSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKe
 		status.Reason = "hash_mismatch"
 		return portable, status, fmt.Errorf("module bundle signed digest mismatch: recorded %s computed %s", payload.SignedHashHex, status.SignedHash)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(pubKeyBytes), digest, sigBytes) {
+	if !verifyPQ(algorithm, pubKeyBytes, digest, sigBytes) {
 		status.Reason = "invalid_signature"
 		return portable, status, errors.New("module bundle signature verification failed")
 	}

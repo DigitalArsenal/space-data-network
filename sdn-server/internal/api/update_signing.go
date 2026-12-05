@@ -49,7 +49,7 @@ func (h *CoreAPIHandler) registerUpdateSigningRoutes(mux *http.ServeMux) {
 		log.Warnf("Update manifest signing endpoint NOT registered at %s: this node handle exposes no signing key. Signed update releases are unavailable on this daemon.", UpdateManifestSigningRoute)
 		return
 	}
-	rawKey := provider.SigningKey()
+	rawKey := provider.PublicationSeed()
 	if len(rawKey) == 0 {
 		log.Warnf("Update manifest signing endpoint NOT registered at %s: the node has no signing key loaded. Signed update releases are unavailable on this daemon.", UpdateManifestSigningRoute)
 		return

@@ -29,8 +29,9 @@ import (
 const rootKeyIDLen = 12
 
 // RootKeyID is the key id a root is listed under: the first 12 hex characters
-// of sha256 over the raw Ed25519 public key.
-func RootKeyID(pub ed25519.PublicKey) string {
+// of sha256 over the raw public key (ML-DSA-65 since #1629; the SEC-001
+// denial list still computes it over Ed25519 keys).
+func RootKeyID(pub []byte) string {
 	sum := sha256.Sum256(pub)
 	return hex.EncodeToString(sum[:])[:rootKeyIDLen]
 }
@@ -107,7 +108,7 @@ func refuseDeniedRoot(id, encoded string) error {
 	}
 	// A root that does not decode is refused where it is used; here only a
 	// decodable SEC-001 key matters.
-	if key, err := decodeTrustedPublicKey(encoded); err == nil && sec001.DeniedEd25519(key) {
+	if key, ok := decodeClassicalRoot(encoded); ok && sec001.DeniedEd25519(key) {
 		return fmt.Errorf("update root %s (key id %s) %w", id, RootKeyID(key), ErrDeniedRoot)
 	}
 	return nil
@@ -123,7 +124,7 @@ func refuseDeniedRoots(roots TrustedRoots) error {
 }
 
 // assertTrustRoots checks a release's replacement roots: at least one, each a
-// valid Ed25519 key listed under its own key id, none of them a SEC-001 key,
+// valid ML-DSA-65/87 key listed under its own key id, none of them a SEC-001 key,
 // and only on a release that goes through the swap.
 func (m *Manifest) assertTrustRoots() error {
 	if m.TrustRoots == nil {
@@ -135,10 +136,12 @@ func (m *Manifest) assertTrustRoots() error {
 	if len(m.TrustRoots) == 0 {
 		return errors.New("a release that replaces the update roots must name at least one")
 	}
+	// SEC-001 first, over every root: a leaked key is named as such even when
+	// another root in the same set would be refused for another reason.
+	if err := refuseDeniedRoots(m.TrustRoots); err != nil {
+		return fmt.Errorf("this release's trust_roots: %w", err)
+	}
 	for id, encoded := range m.TrustRoots {
-		if err := refuseDeniedRoot(id, encoded); err != nil {
-			return fmt.Errorf("this release's trust_roots: %w", err)
-		}
 		key, err := decodeTrustedPublicKey(encoded)
 		if err != nil {
 			return fmt.Errorf("update root %s: %w", id, err)

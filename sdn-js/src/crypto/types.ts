@@ -15,22 +15,23 @@ export interface DerivedKey {
 }
 
 /**
- * Full key pair with public key
+ * Full key pair with public key. For an SDN identity's signing key this is
+ * ML-DSA-65: a 32-byte seed and a 1952-byte public key.
  */
 export interface KeyPair {
-  /** 32-byte private key */
+  /** Private key (32-byte ML-DSA-65 seed for SDN signing keys) */
   privateKey: Uint8Array;
-  /** 32-byte public key */
+  /** Public key (1952-byte ML-DSA-65 key for SDN signing keys) */
   publicKey: Uint8Array;
 }
 
 /**
- * Encryption key pair (X25519)
+ * Encryption key pair (hybrid X25519+ML-KEM-768, SDS KeyExchange X25519_MLKEM768)
  */
 export interface EncryptionKeyPair {
-  /** 32-byte X25519 private key */
+  /** 96-byte hybrid seed: X25519 scalar (32) || ML-KEM-768 seed (64) */
   privateKey: Uint8Array;
-  /** 32-byte X25519 public key */
+  /** 1216-byte hybrid public key: X25519 (32) || ML-KEM-768 (1184) */
   publicKey: Uint8Array;
 }
 
@@ -56,9 +57,9 @@ export interface DerivedIdentity {
   peerId: string;
   /** BIP-32 xpub at m/44'/0'/account' */
   xpub: string;
-  /** Ed25519 signing key pair (for auth) */
+  /** ML-DSA-65 signing key pair (sdn-pq-hd-purpose-v2 purpose 0; auth) */
   signingKey: KeyPair;
-  /** X25519 encryption key pair */
+  /** X25519+ML-KEM-768 encryption key pair (sdn-pq-hd-purpose-v2 purpose 1) */
   encryptionKey: EncryptionKeyPair;
   /** Derivation path for identity key */
   identityKeyPath: string;

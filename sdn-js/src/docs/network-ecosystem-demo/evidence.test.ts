@@ -20,7 +20,8 @@ describe('network ecosystem evidence', () => {
 
     expect(evidence.schema).toBe('OMM');
     expect(evidence.cid).toMatch(/^bafyecosystem[0-9a-f]{24}$/);
-    expect(evidence.signatureHex).toMatch(/^[0-9a-f]{128}$/);
+    expect(evidence.signatureHex).toMatch(/^[0-9a-f]{6618}$/);
+    expect(evidence.publicKey).toHaveLength(1952);
     expect(evidence.publicKeyHex).toMatch(/^[0-9a-f]+$/);
     expect(evidence.verified).toBe(true);
 

@@ -4,42 +4,69 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/plugins"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-// These fixtures were emitted by the SDK JS writer, exercising the real Go
-// reader across implementations rather than using a same-language crypto mock.
-func TestModuleCustomerDecryptsOnlyForTheIntendedKey(t *testing.T) {
-	root := "../license/testdata/protected-publication"
-	var manifest struct {
-		Key      string `json:"key"`
-		Fixtures []struct {
-			Name string `json:"name"`
-			Hash string `json:"plaintextSha256"`
-		} `json:"fixtures"`
-	}
-	raw, err := os.ReadFile(filepath.Join(root, "manifest.json"))
+type customerFixtures struct {
+	Key             string `json:"key"`
+	PublicKeySha256 string `json:"publicKeySha256"`
+	Fixtures        []struct {
+		Name string `json:"name"`
+		Hash string `json:"plaintextSha256"`
+	} `json:"fixtures"`
+}
+
+const customerFixtureRoot = "../license/testdata/protected-publication"
+
+func readCustomerFixtures(t *testing.T, name string) customerFixtures {
+	t.Helper()
+	var manifest customerFixtures
+	raw, err := os.ReadFile(filepath.Join(customerFixtureRoot, name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	key, err := hex.DecodeString(manifest.Key)
+	return manifest
+}
+
+// These fixtures were emitted by the SDK JS writer (space-data-module-sdk
+// 0.14.0, X25519+ML-KEM-768), exercising the real Go reader across
+// implementations rather than using a same-language crypto mock. The
+// recipient seed is derived at test time from the label pq-manifest.json
+// names (internal/license protected_publication_test.go); no key is committed.
+func TestModuleCustomerDecryptsOnlyForTheIntendedKey(t *testing.T) {
+	manifest := readCustomerFixtures(t, "pq-manifest.json")
+	const label = "sdn-1629 protected-publication throwaway recipient"
+	h512 := sha512.Sum512([]byte(label))
+	h256 := sha256.Sum256([]byte(label))
+	key := append(h512[:], h256[:]...)
+	pub, err := pqcrypto.HybridPublicKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(pub); hex.EncodeToString(sum[:]) != manifest.PublicKeySha256 {
+		t.Fatal("fixture recipient key drifted")
+	}
+	otherKey, _, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range manifest.Fixtures {
-		if f.Name != "gcm-mbl-enc-pnm" {
+		if f.Name != "pq-enc-full" {
 			continue
 		}
-		blob, err := os.ReadFile(filepath.Join(root, f.Name+".bin"))
+		blob, err := os.ReadFile(filepath.Join(customerFixtureRoot, f.Name+".bin"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +77,7 @@ func TestModuleCustomerDecryptsOnlyForTheIntendedKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		clear(plain)
-		if _, err := verifyCustomerModule(blob, bytes.Repeat([]byte{9}, 32), digest, f.Hash); err == nil {
+		if _, err := verifyCustomerModule(blob, otherKey, digest, f.Hash); err == nil {
 			t.Fatal("another customer decrypted the module")
 		}
 		changed := bytes.Clone(blob)
@@ -64,6 +91,31 @@ func TestModuleCustomerDecryptsOnlyForTheIntendedKey(t *testing.T) {
 		return
 	}
 	t.Fatal("SDK protected publication fixture missing")
+}
+
+// A classical (X25519) protected module is refused by name, even with the key
+// it was written for (#1629: no backward compatibility).
+func TestModuleCustomerRefusesClassicalModule(t *testing.T) {
+	manifest := readCustomerFixtures(t, "manifest.json")
+	key, err := hex.DecodeString(manifest.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range manifest.Fixtures {
+		if f.Name != "gcm-mbl-enc-pnm" {
+			continue
+		}
+		blob, err := os.ReadFile(filepath.Join(customerFixtureRoot, f.Name+".bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(blob)
+		if _, err := verifyCustomerModule(blob, key, hex.EncodeToString(sum[:]), f.Hash); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("classical customer module: %v, want a classical refusal", err)
+		}
+		return
+	}
+	t.Fatal("classical SDK protected publication fixture missing")
 }
 
 func TestModuleCustomerInstallsIntoRealRuntime(t *testing.T) {

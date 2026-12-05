@@ -17,7 +17,8 @@ import (
 // without asking the wallet each time.
 //
 // The wallet confirms each signature it makes, on purpose, so it cannot sign
-// every command. At sign-in the browser makes a throwaway Ed25519 session key,
+// every command. At sign-in the browser makes a throwaway ML-DSA-65 session key
+// (FIPS 204, 1952-byte public key; DigitalArsenal/spacedatanetwork-stack#1629),
 // and the wallet approves it once through the ordinary raw-challenge ceremony.
 // What the wallet signs is not the node's challenge itself but
 //
@@ -37,6 +38,10 @@ import (
 // DelegationPrefix domain-separates a delegation digest from every other
 // signature the wallet's sign-in key makes.
 const DelegationPrefix = "SDN-RPC-DELEGATION/v1"
+
+// SessionKeySize is the size of a delegated session key: an ML-DSA-65 public
+// key. Session keys sign sealed $RPC commands (internal/sealed).
+const SessionKeySize = 1952
 
 // MaxDelegation is the longest a session key may be delegated for (owner
 // 2026-10-07: "shorten the session to 24 hours"). The browser asks for a day
@@ -86,7 +91,7 @@ func (h *Handler) handleDelegate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req delegateRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: "invalid JSON body"})
 		return
 	}
@@ -100,9 +105,14 @@ func (h *Handler) handleDelegate(w http.ResponseWriter, r *http.Request) {
 	walletPub, err1 := hex.DecodeString(clientPubHex)
 	sessionPub, err2 := hex.DecodeString(strings.ToLower(strings.TrimSpace(req.SessionPubKeyHex)))
 	signature, err3 := hex.DecodeString(strings.TrimPrefix(strings.TrimSpace(req.SignatureHex), "0x"))
-	if err1 != nil || err2 != nil || err3 != nil || len(walletPub) != ed25519.PublicKeySize ||
-		len(sessionPub) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: "keys must be 32-byte and the signature 64-byte hex"})
+	if err1 != nil || err2 != nil || err3 != nil || len(walletPub) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: "the wallet key must be 32-byte and the signature 64-byte hex"})
+		return
+	}
+	// The session key signs every sealed $RPC command, so it is post-quantum
+	// only: a classical 32-byte session key is refused by name.
+	if len(sessionPub) != SessionKeySize {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "classical_session_key_refused", Message: "the session key must be a 1952-byte ML-DSA-65 public key (hex)"})
 		return
 	}
 	expiresAt := time.UnixMilli(int64(req.ExpiresAtMs)).UTC()

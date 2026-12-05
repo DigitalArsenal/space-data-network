@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { createCipheriv, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,27 +7,26 @@ import * as flatbuffers from 'flatbuffers';
 import { describe, expect, it, vi } from 'vitest';
 import { ENC } from 'spacedatastandards.org/lib/js/REC/ENC.js';
 import { KDF } from 'spacedatastandards.org/lib/js/REC/KDF.js';
-import { KMF } from 'spacedatastandards.org/lib/js/REC/KMF.js';
 import { KeyExchange } from 'spacedatastandards.org/lib/js/REC/KeyExchange.js';
 import { LCH } from 'spacedatastandards.org/lib/js/REC/LCH.js';
 import { LGR } from 'spacedatastandards.org/lib/js/REC/LGR.js';
-import { LPF } from 'spacedatastandards.org/lib/js/REC/LPF.js';
 import { PLG } from 'spacedatastandards.org/lib/js/REC/PLG.js';
 import { SymmetricAlgo } from 'spacedatastandards.org/lib/js/REC/SymmetricAlgo.js';
 import { licensingChallengeMessageType } from 'spacedatastandards.org/lib/js/REC/licensingChallengeMessageType.js';
 import { licensingChallengeRole } from 'spacedatastandards.org/lib/js/REC/licensingChallengeRole.js';
 import { licensingGrantMessageType } from 'spacedatastandards.org/lib/js/REC/licensingGrantMessageType.js';
-import { licensingProofMessageType } from 'spacedatastandards.org/lib/js/REC/licensingProofMessageType.js';
-import { keyMaterialAlgorithm } from 'spacedatastandards.org/lib/js/REC/keyMaterialAlgorithm.js';
-import { keyMaterialEncoding } from 'spacedatastandards.org/lib/js/REC/keyMaterialEncoding.js';
-import { keyMaterialRole } from 'spacedatastandards.org/lib/js/REC/keyMaterialRole.js';
 import { pluginCategory as pluginType } from 'spacedatastandards.org/lib/js/PLG/pluginCategory.js';
 import {
+  LICENSING_WRAPPED_CONTENT_KEY_SCHEME,
   decodeLicensingChallengeMessage,
   decodeLicensingGrant,
   decodeLicensingProofMessage,
+  signLicensingGrant,
   validateLicensingGrant,
+  verifyLicensingProofSignature,
+  wrapLicensingContentKey,
 } from 'space-data-module-sdk/licensing';
+import { encryptBytesForRecipient } from 'space-data-module-sdk/transport';
 import {
   cleanupCompilation,
   compileModuleFromSource,
@@ -39,17 +38,20 @@ vi.mock('./crypto/hd-wallet', async () => {
   return {
     ...actual,
     derivePeerIdFromPublicKey: vi.fn(async () => 'provider-peer-id'),
-    sign: vi.fn(async () => new Uint8Array([0xaa, 0xbb, 0xcc])),
-    verify: vi.fn(async (publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array) => (
-      publicKey.length === 32 &&
-      message.length > 0 &&
-      signature.length === 64 &&
-      signature.every((byte) => byte === 0x99)
-    )),
   };
 });
 
+import {
+  derivePqIdentity,
+  hybridPublicKey,
+  initHDWallet,
+  mlDsa65PublicKey,
+} from './crypto/hd-wallet';
 import { requestModuleGrant } from './module-delivery';
+import {
+  decryptEncryptedModuleBundle,
+  unwrapGrantContentKey,
+} from './ui/runtime/live-delivery';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -159,7 +161,7 @@ describe('module-delivery SDK compatibility', () => {
       import('@spacedatanetwork/sdn-js/ui'),
     ]);
     const compilation = await compilePublicHelperModule();
-    const contentKey = new Uint8Array(32).fill(0x37);
+    const contentKey = new Uint8Array(96).fill(0x37);
     try {
       const wasmBytes = compilation.wasmBytes;
       expect(compilation.threadModel).toBe(ModuleThreadModel.SINGLE_THREAD);
@@ -170,7 +172,11 @@ describe('module-delivery SDK compatibility', () => {
             .map(({ module }) => module),
         )).sort(),
       ).toEqual(['wasi_snapshot_preview1']);
-      const encryptedBundleBytes = await encryptBundleBytes(wasmBytes, contentKey);
+      const envelope = await encryptBytesForRecipient({
+        plaintext: wasmBytes,
+        recipientPublicKey: await hybridPublicKey(contentKey),
+      }) as { protectedBlobBase64: string };
+      const encryptedBundleBytes = new Uint8Array(Buffer.from(envelope.protectedBlobBase64, 'base64'));
       const contentHash = await sha256(encryptedBundleBytes);
       const fetched = await fetchEncryptedModuleBundle(
         {
@@ -226,10 +232,9 @@ describe('module-delivery SDK compatibility', () => {
         },
       );
 
-      const unwrappedKey = await ui.unwrapGrantContentKey(
-        fetched.grant.wrappedContentKey,
-        new Uint8Array(32),
-      );
+      // The grant's wrap is opened by unwrapGrantContentKey (covered by the
+      // real exchange below); here the 96-byte content key is used directly.
+      const unwrappedKey = contentKey;
       const decryptedWasm = await ui.decryptEncryptedModuleBundle(
         fetched.encryptedBundleBytes,
         unwrappedKey,
@@ -262,7 +267,29 @@ describe('module-delivery SDK compatibility', () => {
     }
   }, 60_000);
 
-  it('emits requester bytes and consumes grant bytes that remain valid under the SDK licensing helpers', async () => {
+  it('runs a real post-quantum grant exchange the SDK licensing helpers accept, then unwraps and decrypts the bundle', async () => {
+    await initHDWallet();
+    // Requester: sdn-pq-hd-purpose-v2 from a fixed master seed (ML-DSA-65
+    // signing key, X25519+ML-KEM-768 encryption key).
+    const requester = await derivePqIdentity(new Uint8Array(64).map((_, i) => (i * 7 + 3) & 0xff), 0);
+    expect(requester.authPublicKey).toHaveLength(1952);
+    expect(requester.encryptionPublicKey).toHaveLength(1216);
+    expect(requester.encryptionSeed).toHaveLength(96);
+    // Provider: the grant-signing ML-DSA-65 seed the host keyslot holds.
+    const grantSeed = new Uint8Array(32).fill(0x42);
+    const grantVerifier = await mlDsa65PublicKey(grantSeed);
+    // The module's 96-byte HybridX25519MlKem768Seed content key and the bundle
+    // sealed to it (SDK encryptBytesForRecipient, as the node publishes).
+    const contentKey = new Uint8Array(96).map((_, i) => (i * 13 + 1) & 0xff);
+    const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const envelope = await encryptBytesForRecipient({
+      plaintext: wasmBytes,
+      recipientPublicKey: await hybridPublicKey(contentKey),
+    }) as { protectedBlobBase64: string };
+    const bundleBytes = new Uint8Array(Buffer.from(envelope.protectedBlobBase64, 'base64'));
+    const contentHash = await sha256(bundleBytes);
+
+    let challengeResponseBytes = new Uint8Array(0);
     let capturedGrantBytes = new Uint8Array(0);
     const transport = {
       async dialProtocol(
@@ -279,9 +306,9 @@ describe('module-delivery SDK compatibility', () => {
           expect(decoded.moduleId).toBe('com.space-data-network.fastest-path');
           expect(decoded.requestedDomain).toBe('xpub6FixtureAllowList');
           expect(decoded.requestedTimeoutMs).toBe(300_000);
-          expect(decoded.requesterSigningPublicKey).toEqual(new Uint8Array(32).fill(6));
-          expect(decoded.requesterEphemeralPublicKey).toEqual(new Uint8Array(32).fill(8));
-          return encodeChallengeResponse({
+          expect(decoded.requesterSigningPublicKey).toEqual(requester.authPublicKey);
+          expect(decoded.requesterEphemeralPublicKey).toEqual(requester.encryptionPublicKey);
+          challengeResponseBytes = encodeChallengeResponse({
             reqId: decoded.reqId,
             moduleId: decoded.moduleId,
             moduleVersion: decoded.moduleVersion,
@@ -289,33 +316,48 @@ describe('module-delivery SDK compatibility', () => {
             challengeNonce: new Uint8Array([1, 2, 3, 4]),
             expiresAtMs: 1_700_000_900_000n,
           });
+          return challengeResponseBytes;
         }
 
         const decoded = decodeLicensingProofMessage(payload);
         expect(decoded.messageType).toBe('proof-request');
         expect(decoded.reqId).toBe('req-sdk-compat');
-        expect(decoded.moduleId).toBe('com.space-data-network.fastest-path');
-        expect(decoded.requestedDomain).toBe('xpub6FixtureAllowList');
-        expect(decoded.requestedTimeoutMs).toBe(300_000);
-        expect(decoded.requesterEphemeralPublicKey).toEqual(new Uint8Array(32).fill(8));
-        expect(decoded.signature).toEqual(new Uint8Array([0xaa, 0xbb, 0xcc]));
-        capturedGrantBytes = encodeGrantResponse({
-          reqId: decoded.reqId,
-          moduleId: decoded.moduleId,
-          moduleVersion: decoded.moduleVersion,
-          requesterPeerId: decoded.requesterPeerId,
-          requesterXpub: decoded.requesterXpub,
-          requestedDomain: decoded.requestedDomain ?? '',
-          requestedTimeoutMs: BigInt(decoded.requestedTimeoutMs),
-          grantedDomain: 'xpub6FixtureAllowList',
-          grantedTimeoutMs: 300_000n,
-          expiresAtMs: 1_700_003_600_000n,
-          contentHash: new Uint8Array(32).fill(7),
+        expect(decoded.requesterEphemeralPublicKey).toEqual(requester.encryptionPublicKey);
+        expect(decoded.signature).toHaveLength(3309);
+        // The provider checks the requester's pure ML-DSA-65 signature over
+        // the exact $LCH response bytes it sent.
+        await verifyLicensingProofSignature(decoded, { challengeBytes: challengeResponseBytes });
+        const wrapped = await wrapLicensingContentKey({
+          contentKey,
+          contentKeyId: 'com.space-data-network.fastest-path:0.5.22',
+          recipientPublicKey: decoded.requesterEphemeralPublicKey,
+          context: 'space-data-network/module-delivery/grant/v1',
+          expiresAtMs: 1_700_003_600_000,
         });
+        capturedGrantBytes = await signLicensingGrant(
+          encodeGrantResponse({
+            reqId: decoded.reqId,
+            moduleId: decoded.moduleId,
+            moduleVersion: decoded.moduleVersion,
+            requesterPeerId: decoded.requesterPeerId,
+            requesterXpub: decoded.requesterXpub,
+            requestedDomain: decoded.requestedDomain ?? '',
+            requestedTimeoutMs: BigInt(decoded.requestedTimeoutMs),
+            grantedDomain: 'xpub6FixtureAllowList',
+            grantedTimeoutMs: 300_000n,
+            expiresAtMs: 1_700_003_600_000n,
+            contentHash,
+            sizeBytes: BigInt(bundleBytes.length),
+            grantVerifier,
+            header: wrapped.header as unknown as WrapHeader,
+            payload: wrapped.encryptedPayload,
+          }),
+          { signingSeed: grantSeed },
+        );
         return capturedGrantBytes;
       },
       async fetchCIDBytes() {
-        return new Uint8Array([1, 2, 3, 4]);
+        return bundleBytes;
       },
     };
 
@@ -327,14 +369,8 @@ describe('module-delivery SDK compatibility', () => {
       requesterIdentity: {
         peerId: 'requester-peer-id',
         xpub: 'xpub-requester',
-        signingKey: {
-          privateKey: new Uint8Array(32).fill(5),
-          publicKey: new Uint8Array(32).fill(6),
-        },
-        encryptionKey: {
-          privateKey: new Uint8Array(32).fill(7),
-          publicKey: new Uint8Array(32).fill(8),
-        },
+        signingKey: { privateKey: requester.authSeed, publicKey: requester.authPublicKey },
+        encryptionKey: { privateKey: requester.encryptionSeed, publicKey: requester.encryptionPublicKey },
       },
       moduleId: 'com.space-data-network.fastest-path',
       moduleVersion: '0.5.22',
@@ -351,12 +387,8 @@ describe('module-delivery SDK compatibility', () => {
       expectedDomain: 'xpub6FixtureAllowList',
       requestedTimeoutMs: 300_000,
     });
-
     expect(sdkGrant.messageType).toBe('granted');
-    expect(sdkGrant.moduleDescriptor?.moduleId).toBe('com.space-data-network.fastest-path');
     expect(sdkGrant.wrappedContentKey?.keyMaterialRootType).toBe('$KMF');
-    expect(sdkGrant.wrappedContentKey).toBeTruthy();
-    const sdkWrappedContentKey = sdkGrant.wrappedContentKey!;
 
     expect(result.grant.bundleDescriptor).toMatchObject({
       cid: 'bafyencryptedmodule',
@@ -368,43 +400,47 @@ describe('module-delivery SDK compatibility', () => {
       maxGrantTimeoutMs: 300_000,
       encrypted: true,
     });
-    expect(result.grant.bundleDescriptor.contentHash).toEqual(new Uint8Array(32).fill(7));
-    expect(result.grant.bundleDescriptor.sizeBytes).toBe(4);
-    expect(result.grant.grantedDomain).toBe('xpub6FixtureAllowList');
-    expect(result.grant.grantedTimeoutMs).toBe(300_000);
-    expect(result.grant.grantVerifierPublicKey).toEqual(new Uint8Array(32).fill(5));
-    expect(result.grant.providerSignature).toEqual(new Uint8Array(64).fill(0x99));
-    expect(result.grant.wrappedContentKey.wrappingAlgorithm).toBe(
-      'x25519-hkdf-sha256-aes-256-ctr-rec',
-    );
-    expect(result.grant.wrappedContentKey.contentKeyRole).toBe(
-      sdkWrappedContentKey.contentKeyRole,
-    );
-    expect(result.grant.wrappedContentKey.contentKeyAlgorithm).toBe(
-      sdkWrappedContentKey.contentKeyAlgorithm,
-    );
-    expect(result.grant.wrappedContentKey.contentKeyEncoding).toBe(
-      sdkWrappedContentKey.contentKeyEncoding,
-    );
-    expect(result.grant.wrappedContentKey.keyBytes).toEqual(sdkWrappedContentKey.keyBytes);
-    expect(result.grant.wrappedContentKey.contentKeyVersion).toBe(
-      sdkWrappedContentKey.contentKeyVersion,
-    );
-    expect(result.grant.wrappedContentKey.recipientKeyId).toBe(
-      sdkWrappedContentKey.recipientKeyId,
-    );
-    expect(result.grant.wrappedContentKey.providerEphemeralPublicKey).toEqual(
-      sdkWrappedContentKey.providerEphemeralPublicKey,
-    );
-    expect(result.grant.wrappedContentKey.nonce).toEqual(sdkWrappedContentKey.nonce);
-    expect(result.grant.wrappedContentKey.ciphertext).toEqual(
-      sdkWrappedContentKey.ciphertext,
-    );
-    expect(result.grant.wrappedContentKey.keyMaterialRootType).toBe(
-      sdkWrappedContentKey.keyMaterialRootType,
-    );
-  });
+    expect(result.grant.grantVerifierPublicKey).toEqual(grantVerifier);
+    expect(result.grant.providerSignature).toHaveLength(3309);
+    const wrappedKey = result.grant.wrappedContentKey;
+    expect(wrappedKey.wrappingAlgorithm).toBe(LICENSING_WRAPPED_CONTENT_KEY_SCHEME);
+    expect(wrappedKey.header?.keyExchange).toBe('X25519_MLKEM768');
+    expect(wrappedKey.header?.symmetric).toBe('AES_256_GCM');
+    expect(wrappedKey.header?.keyDerivation).toBe('HKDF_SHA256');
+    expect(wrappedKey.header?.context).toBe('space-data-network/module-delivery/grant/v1');
+    expect(wrappedKey.header?.rootType).toBe('$KMF');
+    expect(wrappedKey.header?.ephemeralPublicKey).toHaveLength(32);
+    expect(wrappedKey.header?.kemCiphertext).toHaveLength(1088);
+    expect(wrappedKey.header?.nonceStart).toHaveLength(12);
+    expect(wrappedKey.header?.authTag).toHaveLength(16);
+    expect(wrappedKey.kemCiphertext).toEqual(sdkGrant.wrappedContentKey!.kemCiphertext);
+    expect(wrappedKey.ciphertext).toEqual(sdkGrant.wrappedContentKey!.ciphertext);
+
+    // Requester side: open the wrap with the 96-byte hybrid seed, then the
+    // fetched bundle with the 96-byte content key.
+    const unwrapped = await unwrapGrantContentKey(wrappedKey, requester.encryptionSeed);
+    expect(unwrapped).toEqual(contentKey);
+    await expect(
+      unwrapGrantContentKey(wrappedKey, new Uint8Array(96).fill(1)),
+    ).rejects.toThrow();
+    await expect(unwrapGrantContentKey(wrappedKey, new Uint8Array(32).fill(7))).rejects.toThrow(/96-byte/);
+    const decrypted = await decryptEncryptedModuleBundle(bundleBytes, unwrapped);
+    expect(decrypted).toEqual(wasmBytes);
+  }, 60_000);
 });
+
+type WrapHeader = {
+  version: number;
+  ephemeralPublicKey: Uint8Array;
+  kemCiphertext: Uint8Array;
+  nonceStart: Uint8Array;
+  recipientKeyId?: Uint8Array | null;
+  context: string;
+  schemaHash?: Uint8Array | null;
+  rootType: string;
+  timestamp: number;
+  authTag: Uint8Array;
+};
 
 function encodeChallengeResponse(options: {
   reqId: string;
@@ -457,8 +493,12 @@ function encodeGrantResponse(options: {
   grantedTimeoutMs: bigint;
   expiresAtMs: bigint;
   contentHash: Uint8Array;
+  sizeBytes: bigint;
+  grantVerifier: Uint8Array;
+  header: WrapHeader;
+  payload: Uint8Array;
 }): Uint8Array {
-  const builder = new flatbuffers.Builder(1024);
+  const builder = new flatbuffers.Builder(16384);
   const reqIdOffset = builder.createString(options.reqId);
   const moduleIdOffset = builder.createString(options.moduleId);
   const moduleVersionOffset = options.moduleVersion ? builder.createString(options.moduleVersion) : 0;
@@ -469,12 +509,14 @@ function encodeGrantResponse(options: {
   const requiredScopeOffset = builder.createString('deliver');
   const grantStatusOffset = builder.createString('granted');
   const capabilityTokenOffset = LGR.createCapabilityTokenVector(builder, new Uint8Array([0x42]));
-  const grantVerifierPubkeyOffset = LGR.createGrantVerifierPubkeyVector(builder, new Uint8Array(32).fill(5));
-  const providerSignatureOffset = LGR.createProviderSignatureVector(builder, new Uint8Array(64).fill(0x99));
+  const grantVerifierPubkeyOffset = LGR.createGrantVerifierPubkeyVector(builder, options.grantVerifier);
+  // signLicensingGrant zeroes this 3309-byte vector, signs, and writes the
+  // ML-DSA-65 signature in place.
+  const providerSignatureOffset = LGR.createProviderSignatureVector(builder, new Uint8Array(3309));
 
   const moduleDescriptorOffset = createModuleDescriptor(builder, options);
-  const wrappedContentKeyHeaderOffset = createWrappedContentKeyHeader(builder);
-  const wrappedContentKeyPayloadOffset = createWrappedContentKeyPayload(builder, options);
+  const wrappedContentKeyHeaderOffset = createWrappedContentKeyHeader(builder, options.header);
+  const wrappedContentKeyPayloadOffset = LGR.createWrappedContentKeyPayloadVector(builder, options.payload);
 
   LGR.startLGR(builder);
   LGR.addMessageType(builder, licensingGrantMessageType.Granted);
@@ -504,7 +546,7 @@ function encodeGrantResponse(options: {
   LGR.addProviderSignature(builder, providerSignatureOffset);
   const root = LGR.endLGR(builder);
   LGR.finishLGRBuffer(builder, root);
-  return builder.asUint8Array();
+  return builder.asUint8Array().slice();
 }
 
 function createModuleDescriptor(
@@ -513,6 +555,7 @@ function createModuleDescriptor(
     moduleId: string;
     moduleVersion?: string;
     contentHash: Uint8Array;
+    sizeBytes: bigint;
   },
 ): flatbuffers.Offset {
   const pluginIdOffset = builder.createString(options.moduleId);
@@ -540,7 +583,7 @@ function createModuleDescriptor(
   PLG.addPluginType(builder, pluginType.Analysis);
   PLG.addAbiVersion(builder, 1);
   PLG.addWasmHash(builder, wasmHashOffset);
-  PLG.addWasmSize(builder, 4n);
+  PLG.addWasmSize(builder, options.sizeBytes);
   PLG.addWasmCid(builder, wasmCidOffset);
   PLG.addEncrypted(builder, true);
   PLG.addRequiredScope(builder, requiredScopeOffset);
@@ -550,65 +593,40 @@ function createModuleDescriptor(
   return PLG.endPLG(builder);
 }
 
-function createWrappedContentKeyHeader(builder: flatbuffers.Builder): flatbuffers.Offset {
-  const ephemeralPublicKeyOffset = ENC.createEphemeralPublicKeyVector(builder, new Uint8Array(32).fill(2));
-  const nonceStartOffset = ENC.createNonceStartVector(builder, new Uint8Array(12).fill(4));
-  const recipientKeyIdOffset = ENC.createRecipientKeyIdVector(builder, new Uint8Array([0x01, 0x02]));
-  const rootTypeOffset = builder.createString('$KMF');
-  const schemaHashOffset = ENC.createSchemaHashVector(builder, new Uint8Array(32).fill(3));
-
+// The SDK wrap's $ENC header (X25519_MLKEM768 + HKDF_SHA256 + AES_256_GCM)
+// written field-for-field into WRAPPED_CONTENT_KEY_HEADER, as key_server.cpp does.
+function createWrappedContentKeyHeader(
+  builder: flatbuffers.Builder,
+  header: WrapHeader,
+): flatbuffers.Offset {
+  const ephemeralPublicKeyOffset = ENC.createEphemeralPublicKeyVector(builder, header.ephemeralPublicKey);
+  const nonceStartOffset = ENC.createNonceStartVector(builder, header.nonceStart);
+  const recipientKeyIdOffset = header.recipientKeyId
+    ? ENC.createRecipientKeyIdVector(builder, header.recipientKeyId)
+    : 0;
+  const contextOffset = builder.createString(header.context);
+  const schemaHashOffset = header.schemaHash ? ENC.createSchemaHashVector(builder, header.schemaHash) : 0;
+  const rootTypeOffset = builder.createString(header.rootType);
+  const kemCiphertextOffset = ENC.createKemCiphertextVector(builder, header.kemCiphertext);
+  const authTagOffset = ENC.createAuthTagVector(builder, header.authTag);
   return ENC.createENC(
     builder,
-    1,
-    KeyExchange.X25519,
-    SymmetricAlgo.AES_256_CTR,
+    header.version,
+    KeyExchange.X25519_MLKEM768,
+    SymmetricAlgo.AES_256_GCM,
     KDF.HKDF_SHA256,
     ephemeralPublicKeyOffset,
     nonceStartOffset,
     recipientKeyIdOffset,
-    0,
+    contextOffset,
     schemaHashOffset,
     rootTypeOffset,
-    0n,
+    BigInt(header.timestamp),
+    kemCiphertextOffset,
+    authTagOffset,
   );
-}
-
-function createWrappedContentKeyPayload(
-  builder: flatbuffers.Builder,
-  options: { moduleId: string; moduleVersion?: string; expiresAtMs: bigint },
-): flatbuffers.Offset {
-  const kmfBuilder = new flatbuffers.Builder(256);
-  const keyIdOffset = kmfBuilder.createString(`${options.moduleId}:${options.moduleVersion ?? 'latest'}`);
-  const keyBytesOffset = KMF.createKeyBytesVector(kmfBuilder, new Uint8Array([4, 5, 6]));
-  const kmfOffset = KMF.createKMF(
-    kmfBuilder,
-    keyIdOffset,
-    keyMaterialRole.PublicationContent,
-    keyMaterialAlgorithm.Aes256Gcm,
-    keyMaterialEncoding.RawBytes,
-    keyBytesOffset,
-    1,
-    options.expiresAtMs,
-  );
-  KMF.finishKMFBuffer(kmfBuilder, kmfOffset);
-  return LGR.createWrappedContentKeyPayloadVector(builder, kmfBuilder.asUint8Array());
 }
 
 async function sha256(value: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(createHash('sha256').update(value).digest());
-}
-
-async function encryptBundleBytes(plaintext: Uint8Array, contentKey: Uint8Array): Promise<Uint8Array> {
-  const iv = Buffer.alloc(12, 1);
-  const cipher = createCipheriv('aes-256-gcm', Buffer.from(contentKey), iv);
-  const ciphertext = Buffer.concat([
-    cipher.update(Buffer.from(plaintext)),
-    cipher.final(),
-  ]);
-  const tag = cipher.getAuthTag();
-  const encrypted = new Uint8Array(iv.length + ciphertext.length + tag.length);
-  encrypted.set(iv, 0);
-  encrypted.set(ciphertext, iv.length);
-  encrypted.set(tag, iv.length + ciphertext.length);
-  return encrypted;
 }

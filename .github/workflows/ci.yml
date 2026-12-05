@@ -492,7 +492,7 @@ jobs:
           TEST_OUTCOME: ${{ steps.update_daemons.outcome }}
         run: |
           if grep -q -- '--- PASS: TestUpdateChannelRealDaemonE2E/installed-v1.1.9-push' "$GITHUB_WORKSPACE/.ci-artifacts/update-channel-logs/test.log"; then
-            echo 'Published 1.1.9 receiver: checksum verified and autonomous push install passed.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Published 1.1.9 receiver: checksum verified; through the update channel alone it took the Ed25519 bridge release of the PQ binary (Hop 1, now X25519_MLKEM768 + ML-DSA-65), refused an ordinary Ed25519 release on legacy roots, rotated to ML-DSA-65 roots (Hop 2, Ed25519 + ML-DSA-65 co-signature), then refused Ed25519 permanently and installed a pure ML-DSA-65 release (Hop 3), same peer id throughout (#1629 one-way ratchet).' >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Published 1.1.9 receiver proof did not pass: archive download/checksum=$ARCHIVE_OUTCOME; fixture build and daemon test=$TEST_OUTCOME. A skipped stage did not run because an earlier stage failed. See those step logs and the test artifact for the diagnostic." >> "$GITHUB_STEP_SUMMARY"
             exit 1

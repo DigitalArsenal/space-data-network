@@ -3,9 +3,10 @@
  *
  * Re-exports from hd-wallet-wasm npm package with SDN-specific helpers.
  * Provides BIP-39 mnemonic generation, SLIP-10 key derivation,
- * Ed25519 signing, and X25519 encryption.
+ * pure ML-DSA-65 signing, and hybrid X25519+ML-KEM-768 encryption.
  */
 
+import type { PqcAPI } from 'hd-wallet-wasm';
 import initHDWalletWasm, {
   type HDWalletModule,
   Curve,
@@ -425,7 +426,15 @@ export async function derivePublicIdentityKeysFromXpub(
 // =============================================================================
 
 /**
- * Derive a complete SDN identity from a seed
+ * Derive a complete SDN identity from a 64-byte BIP-39 seed.
+ *
+ * Post-quantum only (DigitalArsenal/spacedatanetwork-stack#1652): the signing
+ * key is the ML-DSA-65 key of sdn-pq-hd-purpose-v2 purpose 0 (32-byte seed,
+ * 1952-byte public key, 3309-byte signatures) and the encryption key is the
+ * hybrid X25519+ML-KEM-768 key of purpose 1 (96-byte seed, 1216-byte public
+ * key), byte-identical with sdn-server internal/pqcrypto.DeriveIdentity and
+ * hd-wallet-wasm 2.3.0 pqc.sdnV2. Only the secp256k1 identity key (PeerID) and
+ * the account xpub stay BIP-32.
  */
 export async function deriveIdentity(
   seed: Uint8Array,
@@ -440,22 +449,22 @@ export async function deriveIdentity(
   const peerId = derivePeerIdFromPublicKey(identityKey.publicKey);
   const xpub = await deriveXPub(seed, account);
 
-  // Ed25519 signing key (for auth)
-  const signingKey = await deriveEd25519KeyPair(seed, signingPath);
-
-  // X25519 encryption key
-  const encryptionDerived = await deriveEd25519Key(seed, encryptionPath);
-  const encryptionPubKey = await x25519PublicKey(encryptionDerived.privateKey);
+  const pq = await derivePqIdentity(seed, account);
 
   return {
     account,
     identityKey,
     peerId,
     xpub,
-    signingKey,
+    // ML-DSA-65 signing key (auth, challenges, EPM)
+    signingKey: {
+      privateKey: pq.authSeed,
+      publicKey: pq.authPublicKey,
+    },
+    // X25519+ML-KEM-768 encryption key
     encryptionKey: {
-      privateKey: encryptionDerived.privateKey,
-      publicKey: encryptionPubKey,
+      privateKey: pq.encryptionSeed,
+      publicKey: pq.encryptionPublicKey,
     },
     identityKeyPath: identityPath,
     signingKeyPath: signingPath,
@@ -514,45 +523,75 @@ export async function identityFromMnemonic(
 }
 
 // =============================================================================
-// Signing Functions (Backward Compatible)
+// Signing Functions: pure ML-DSA-65 only
 // =============================================================================
 
 /**
- * Sign a message using Ed25519
+ * Sign a message with pure ML-DSA-65 (FIPS 204, empty context, deterministic;
+ * Go pqcrypto.MLDSA65Sign). `privateKey` is the 32-byte ML-DSA-65 seed. There
+ * is no Ed25519 path: a 64-byte (Ed25519 seed || public key) key is refused.
  */
 export async function sign(
   privateKey: Uint8Array,
   message: Uint8Array
 ): Promise<Uint8Array> {
-  const module = getModule();
-
-  // Handle backward compatibility: 64-byte key = seed + pubkey
-  const seed = privateKey.length === 64 ? privateKey.slice(0, 32) : privateKey;
-
-  if (seed.length !== 32) {
-    throw new Error('Private key must be 32 or 64 bytes');
+  if (privateKey.length !== MLDSA_SEED_SIZE) {
+    throw new ClassicalRefusedError(`a ${privateKey.length}-byte signing key (ML-DSA-65 needs a ${MLDSA_SEED_SIZE}-byte seed)`);
   }
-
-  return module.curves.ed25519.sign(message, seed);
+  return mlDsa65Sign(privateKey, message);
 }
 
 /**
- * Verify an Ed25519 signature
+ * Verify a pure ML-DSA-65 signature (1952-byte public key, 3309-byte
+ * signature). A 32-byte Ed25519 key or 64-byte signature is refused with
+ * ClassicalRefusedError; any other size or a bad signature returns false.
  */
 export async function verify(
   publicKey: Uint8Array,
   message: Uint8Array,
   signature: Uint8Array
 ): Promise<boolean> {
-  const module = getModule();
+  if (publicKey.length === 32 || signature.length === 64) {
+    throw new ClassicalRefusedError('an Ed25519 signature');
+  }
+  if (publicKey.length !== MLDSA65_PUBLIC_KEY_SIZE || signature.length !== MLDSA65_SIGNATURE_SIZE) {
+    return false;
+  }
+  return (await pqc()).mlDsa.verify(65, publicKey, message, signature);
+}
 
+/**
+ * Explicit Ed25519 signing, ONLY for wire formats whose Go peer still verifies
+ * Ed25519 and that have not moved to ML-DSA-65 yet: channel messages
+ * (sdn-server internal/channelkeys, "SDN-CHN-MSG") and PNM announcements
+ * (SIGNATURE_TYPE "Ed25519", sdn-server storefront.VerifyListingPNM). Identity,
+ * module delivery, EPM and auth use {@link sign}/{@link verify} (ML-DSA-65).
+ */
+export async function ed25519Sign(
+  privateKey: Uint8Array,
+  message: Uint8Array
+): Promise<Uint8Array> {
+  const module = getModule();
+  const seed = privateKey.length === 64 ? privateKey.slice(0, 32) : privateKey;
+  if (seed.length !== 32) {
+    throw new Error('Ed25519 private key must be 32 or 64 bytes');
+  }
+  return module.curves.ed25519.sign(message, seed);
+}
+
+/** Explicit Ed25519 verification for the same wire formats as {@link ed25519Sign}. */
+export async function ed25519Verify(
+  publicKey: Uint8Array,
+  message: Uint8Array,
+  signature: Uint8Array
+): Promise<boolean> {
+  const module = getModule();
   if (publicKey.length !== 32) {
-    throw new Error('Public key must be 32 bytes');
+    throw new Error('Ed25519 public key must be 32 bytes');
   }
   if (signature.length !== 64) {
-    throw new Error('Signature must be 64 bytes');
+    throw new Error('Ed25519 signature must be 64 bytes');
   }
-
   return module.curves.ed25519.verify(message, signature, publicKey);
 }
 
@@ -748,4 +787,119 @@ export async function aesCtrDecryptWithIv(
     throw new Error('HD Wallet WASM AES-CTR decrypt API is unavailable');
   }
   return module.aesCtr.decrypt(key, ciphertext, iv);
+}
+
+// ---------------------------------------------------------------------------
+// Post-quantum primitives (hd-wallet-wasm 2.3.0; DigitalArsenal/
+// spacedatanetwork-stack#1629). Byte-identical to sdn-server
+// internal/pqcrypto: hybrid X25519+ML-KEM-768 with the X-Wing combiner of Go
+// 1.26 crypto/hpke.MLKEM768X25519() in SDS key order (X25519 first), and pure
+// ML-DSA (empty context). Signatures here are deterministic, like Go's.
+// ---------------------------------------------------------------------------
+
+
+export const X25519_SIZE = 32;
+export const MLKEM768_CIPHERTEXT_SIZE = 1088;
+export const HYBRID_PUBLIC_KEY_SIZE = 1216;
+export const HYBRID_SEED_SIZE = 96;
+export const HYBRID_CIPHERTEXT_SIZE = 1120;
+export const MLDSA_SEED_SIZE = 32;
+export const MLDSA65_PUBLIC_KEY_SIZE = 1952;
+export const MLDSA65_SIGNATURE_SIZE = 3309;
+export const MLDSA87_PUBLIC_KEY_SIZE = 2592;
+export const MLDSA87_SIGNATURE_SIZE = 4627;
+export const PQ_IDENTITY_SCHEME = 'sdn-pq-hd-purpose-v2';
+
+/** Raised for every classical-only key, signature or envelope: there is no fallback. */
+export class ClassicalRefusedError extends Error {
+  readonly code = 'classical_refused';
+  constructor(what: string) {
+    super(`${what}: classical-only cryptography refused; SDN requires X25519_MLKEM768 and ML-DSA-65`);
+    this.name = 'ClassicalRefusedError';
+  }
+}
+
+async function pqc(): Promise<PqcAPI> {
+  const module = (await getNativeCryptoModule()) as unknown as { pqc?: PqcAPI };
+  if (!module.pqc) throw new Error('HD Wallet WASM post-quantum API is unavailable (hd-wallet-wasm >= 2.3.0 required)');
+  return module.pqc;
+}
+
+/** The 1216-byte hybrid public key for a 96-byte seed. */
+export async function hybridPublicKey(seed: Uint8Array): Promise<Uint8Array> {
+  if (seed.length !== HYBRID_SEED_SIZE) throw new ClassicalRefusedError(`a ${seed.length}-byte encryption seed`);
+  return (await pqc()).hybrid.keygen(seed);
+}
+
+/** A new 96-byte hybrid seed and its public key. */
+export async function generateHybrid(): Promise<{ seed: Uint8Array; publicKey: Uint8Array }> {
+  const seed = randomBytes(HYBRID_SEED_SIZE);
+  return { seed, publicKey: await hybridPublicKey(seed) };
+}
+
+export async function hybridEncapsulate(
+  publicKey: Uint8Array,
+  eseed?: Uint8Array,
+): Promise<{ ciphertext: Uint8Array; sharedSecret: Uint8Array }> {
+  if (publicKey.length !== HYBRID_PUBLIC_KEY_SIZE) throw new ClassicalRefusedError(`a ${publicKey.length}-byte recipient key`);
+  return (await pqc()).hybrid.encapsulate(publicKey, eseed ?? null);
+}
+
+export async function hybridDecapsulate(seed: Uint8Array, ciphertext: Uint8Array): Promise<Uint8Array> {
+  if (seed.length !== HYBRID_SEED_SIZE) throw new ClassicalRefusedError(`a ${seed.length}-byte recipient seed`);
+  if (ciphertext.length !== HYBRID_CIPHERTEXT_SIZE) throw new Error(`hybrid ciphertext must be ${HYBRID_CIPHERTEXT_SIZE} bytes`);
+  return (await pqc()).hybrid.decapsulate(seed, ciphertext);
+}
+
+export async function mlDsa65PublicKey(seed: Uint8Array): Promise<Uint8Array> {
+  if (seed.length !== MLDSA_SEED_SIZE) throw new Error('ML-DSA seed must be 32 bytes');
+  return (await pqc()).mlDsa.keygen(65, seed);
+}
+
+/** Pure ML-DSA-65, deterministic, empty context (Go pqcrypto.MLDSA65Sign). */
+export async function mlDsa65Sign(seed: Uint8Array, message: Uint8Array): Promise<Uint8Array> {
+  if (seed.length !== MLDSA_SEED_SIZE) throw new Error('ML-DSA seed must be 32 bytes');
+  return (await pqc()).mlDsa.sign(65, seed, message, { deterministic: true });
+}
+
+/**
+ * Verify pure ML-DSA, the level chosen by the key size. A 32/33/65-byte key or
+ * a 64-byte signature is classical and refused.
+ */
+export async function mlDsaVerify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<'ML-DSA-65' | 'ML-DSA-87'> {
+  if (publicKey.length === 32 || publicKey.length === 33 || publicKey.length === 65 || signature.length === 64) {
+    throw new ClassicalRefusedError('an Ed25519/secp256k1 signature');
+  }
+  const api = await pqc();
+  if (publicKey.length === MLDSA65_PUBLIC_KEY_SIZE && signature.length === MLDSA65_SIGNATURE_SIZE) {
+    if (api.mlDsa.verify(65, publicKey, message, signature)) return 'ML-DSA-65';
+  } else if (publicKey.length === MLDSA87_PUBLIC_KEY_SIZE && signature.length === MLDSA87_SIGNATURE_SIZE) {
+    if (api.mlDsa.verify(87, publicKey, message, signature)) return 'ML-DSA-87';
+  }
+  throw new Error('ML-DSA signature does not verify');
+}
+
+export interface PqIdentity {
+  account: number;
+  authSeed: Uint8Array;
+  encryptionSeed: Uint8Array;
+  publicationSeed: Uint8Array;
+  authPublicKey: Uint8Array;
+  encryptionPublicKey: Uint8Array;
+  publicationPublicKey: Uint8Array;
+}
+
+/** sdn-pq-hd-purpose-v2 from a 64-byte BIP-39 master seed (Go pqcrypto.DeriveIdentity). */
+export async function derivePqIdentity(masterSeed: Uint8Array, account = 0): Promise<PqIdentity> {
+  const api = await pqc();
+  const pub = api.sdnV2.publicIdentity(masterSeed, account);
+  return {
+    account,
+    authSeed: api.sdnV2.deriveSeed(masterSeed, account, 0),
+    encryptionSeed: api.sdnV2.deriveSeed(masterSeed, account, 1),
+    publicationSeed: api.sdnV2.deriveSeed(masterSeed, account, 2),
+    authPublicKey: pub.authentication.publicKey,
+    encryptionPublicKey: pub.encryption.publicKey,
+    publicationPublicKey: pub.publication.publicKey,
+  };
 }

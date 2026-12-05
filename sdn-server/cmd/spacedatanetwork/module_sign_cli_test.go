@@ -2,9 +2,9 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,12 +15,13 @@ import (
 	"testing"
 
 	"github.com/spacedatanetwork/sdn-server/internal/modulesign"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spf13/cobra"
 )
 
 func moduleCLIReceipt(t *testing.T, artifact []byte) moduleSignResponse {
 	t.Helper()
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{42}, ed25519.SeedSize))
+	key := bytes.Repeat([]byte{42}, pqcrypto.MLDSASeedSize) // ML-DSA-65 seed, built at test time
 	signer, err := modulesign.NewSigner(key, "test-publisher", modulesign.NewAuditLog(filepath.Join(t.TempDir(), "audit.jsonl")))
 	if err != nil {
 		t.Fatal(err)
@@ -132,9 +133,13 @@ func TestModuleSignCLIRefusesUntrustedOrMismatchedReceipt(t *testing.T) {
 	if verifyModuleSignResponse(append(artifact, 0), original.PublicKeyHex, &original) == nil {
 		t.Fatal("signature accepted for another module")
 	}
-	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{43}, 32)).Public().(ed25519.PublicKey)
+	other, _ := pqcrypto.MLDSA65PublicKey(bytes.Repeat([]byte{43}, pqcrypto.MLDSASeedSize))
 	if verifyModuleSignResponse(artifact, hex.EncodeToString(other), &original) == nil {
 		t.Fatal("unexpected signer accepted")
+	}
+	// A classical (Ed25519, 32-byte) trusted key is refused outright.
+	if err := verifyModuleSignResponse(artifact, strings.Repeat("ab", 32), &original); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+		t.Fatalf("Ed25519 trusted key: %v", err)
 	}
 }
 
@@ -156,7 +161,7 @@ func TestModuleSignCLINoReceiptOnAuthenticationOrVerificationFailure(t *testing.
 			})
 			cmd.SetOut(io.Discard)
 			cmd.SetErr(io.Discard)
-			cmd.SetArgs([]string{"--wasm", input, "--out", output, "--trusted-public-key", strings.Repeat("0", 64)})
+			cmd.SetArgs([]string{"--wasm", input, "--out", output, "--trusted-public-key", strings.Repeat("0", 2*pqcrypto.MLDSA65PublicKeySize)})
 			if err := cmd.Execute(); err == nil {
 				t.Fatal("expected failure")
 			}

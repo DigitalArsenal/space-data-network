@@ -1,21 +1,40 @@
 /**
  * The $RPC sealed admin transport, browser side (Go twin: sdn-server
- * internal/sealed). A command is sealed to the node's advertised encryption key
- * and signed by the browser's session key; the node's reply is sealed to a
- * one-use reply key and signed by the node. Encrypt, then sign: $ENC is
- * AES-256-CTR with no MAC, so the signatures carry the integrity.
+ * internal/sealed). POST-QUANTUM ONLY (DigitalArsenal/spacedatanetwork-stack
+ * #1629, zero backward compatibility):
  *
- *   SIGNATURE                 Ed25519 over the size-prefixed RPC buffer with
- *                             both signature vectors zeroed in place
- *   CANONICAL_JSON_SIGNATURE  Ed25519 over canonicalJson(envelope)
+ *   $ENC      KEY_EXCHANGE X25519_MLKEM768, SYMMETRIC AES_256_GCM, with
+ *             KEM_CIPHERTEXT (1088 B) and AUTH_TAG (16 B)
+ *   signer    an ML-DSA-65 key (1952 B): the browser's delegated session key,
+ *             or the node's authentication key on replies
+ *   SIGNATURE                 pure ML-DSA-65 over the size-prefixed RPC buffer
+ *                             with both signature vectors zeroed in place
+ *   CANONICAL_JSON_SIGNATURE  pure ML-DSA-65 over canonicalJson(envelope)
+ *   REPLY_KEY a one-use 1216-byte X25519+ML-KEM-768 key
+ *
+ * A classical envelope (Ed25519 signature, X25519/secp256k1 $ENC, AES-CTR) is
+ * refused, never opened.
  */
 
 import * as flatbuffers from 'flatbuffers';
 import { RPC } from 'spacedatastandards.org/lib/js/RPC/RPC.js';
 import { RPCBody } from 'spacedatastandards.org/lib/js/RPC/RPCBody.js';
 import { ENC } from 'spacedatastandards.org/lib/js/RPC/ENC.js';
-import { EciesKeyExchange, eciesOpenField, eciesSealField, type EciesFieldHeader } from './ecies';
-import { randomBytes, sha256, sign, verify, x25519PublicKey } from './crypto/hd-wallet';
+import { KeyExchange } from 'spacedatastandards.org/lib/js/RPC/KeyExchange.js';
+import { SymmetricAlgo } from 'spacedatastandards.org/lib/js/RPC/SymmetricAlgo.js';
+import { AES_256_GCM, EciesKeyExchange, eciesOpenField, eciesSealField, requirePQ, type EciesFieldHeader } from './ecies';
+import {
+  ClassicalRefusedError,
+  HYBRID_PUBLIC_KEY_SIZE,
+  MLDSA65_PUBLIC_KEY_SIZE,
+  MLDSA65_SIGNATURE_SIZE,
+  generateHybrid,
+  mlDsa65PublicKey,
+  mlDsa65Sign,
+  mlDsaVerify,
+  randomBytes,
+  sha256,
+} from './crypto/hd-wallet';
 
 export const RPC_ROUTE = '/api/rpc';
 export const RPC_CONTENT_TYPE = 'application/x-sds-rpc';
@@ -23,10 +42,11 @@ export const CONTEXT_REQUEST = 'RPC/1|request';
 export const CONTEXT_RESPONSE = 'RPC/1|response';
 export const CIPHERTEXT_FIELD = 7;
 export const NONCE_SIZE = 16;
-export const SIGNATURE_TYPE = 'Ed25519';
+export const SIGNATURE_TYPE = 'ML-DSA-65';
+/** What /api/node/info advertises as sealed_transport.key_exchange. */
+export const KEY_EXCHANGE_NAME = 'X25519_MLKEM768';
 export const REVOKE_ROUTE = '/api/auth/delegate/revoke';
 
-const KEY_EXCHANGE_NAMES = ['X25519', 'Secp256k1', 'P256'];
 
 export interface RpcBody {
   method?: string;
@@ -52,7 +72,7 @@ export interface RpcEnvelope {
   raw: Uint8Array;
 }
 
-/** An Ed25519 key that signs envelopes: the browser's delegated session key. */
+/** An ML-DSA-65 key that signs envelopes: the browser's delegated session key. */
 export interface RpcSigner {
   publicKey: Uint8Array;
   sign(message: Uint8Array): Promise<Uint8Array>;
@@ -80,14 +100,16 @@ function equal(a: Uint8Array, b: Uint8Array): boolean {
 export function canonicalJson(env: Omit<RpcEnvelope, 'raw'>): Uint8Array {
   const encryption: Record<string, unknown> = {
     VERSION: 1,
-    KEY_EXCHANGE: KEY_EXCHANGE_NAMES[env.header.keyExchange],
-    SYMMETRIC: 'AES_256_CTR',
+    KEY_EXCHANGE: KeyExchange[env.header.keyExchange as number],
+    SYMMETRIC: SymmetricAlgo[env.header.symmetric ?? 0],
     KEY_DERIVATION: 'HKDF_SHA256',
     EPHEMERAL_PUBLIC_KEY: b64(env.header.ephemeralPublicKey),
     NONCE_START: b64(env.header.nonceStart),
   };
   if (env.header.recipientKeyId?.length) encryption.RECIPIENT_KEY_ID = b64(env.header.recipientKeyId);
   encryption.CONTEXT = env.header.context;
+  encryption.KEM_CIPHERTEXT = b64(env.header.kemCiphertext ?? new Uint8Array());
+  encryption.AUTH_TAG = b64(env.header.authTag ?? new Uint8Array());
   const doc: Record<string, unknown> = {
     VERSION: 1,
     DIRECTION: env.response ? 'Response' : 'Request',
@@ -145,15 +167,19 @@ function encodeEnvelope(env: Omit<RpcEnvelope, 'raw'>): Uint8Array {
   const nonceStart = ENC.createNonceStartVector(b, env.header.nonceStart);
   const rid = env.header.recipientKeyId?.length ? ENC.createRecipientKeyIdVector(b, env.header.recipientKeyId) : 0;
   const ctx = b.createString(env.header.context);
+  const kem = ENC.createKemCiphertextVector(b, env.header.kemCiphertext ?? new Uint8Array());
+  const tag = ENC.createAuthTagVector(b, env.header.authTag ?? new Uint8Array());
   ENC.startENC(b);
   ENC.addVersion(b, 1);
   ENC.addKeyExchange(b, env.header.keyExchange as number);
-  ENC.addSymmetric(b, 0);
+  ENC.addSymmetric(b, env.header.symmetric ?? 0);
   ENC.addKeyDerivation(b, 0);
   ENC.addEphemeralPublicKey(b, eph);
   ENC.addNonceStart(b, nonceStart);
   if (rid) ENC.addRecipientKeyId(b, rid);
   ENC.addContext(b, ctx);
+  ENC.addKemCiphertext(b, kem);
+  ENC.addAuthTag(b, tag);
   const encOff = ENC.endENC(b);
 
   const session = env.sessionId ? b.createString(env.sessionId) : 0;
@@ -162,8 +188,8 @@ function encodeEnvelope(env: Omit<RpcEnvelope, 'raw'>): Uint8Array {
   const ciphertext = RPC.createCiphertextVector(b, env.ciphertext);
   const signer = RPC.createSignerPublicKeyVector(b, env.signer);
   const sigType = b.createString(SIGNATURE_TYPE);
-  const sig = RPC.createSignatureVector(b, new Uint8Array(64));
-  const jsonSig = RPC.createCanonicalJsonSignatureVector(b, new Uint8Array(64));
+  const sig = RPC.createSignatureVector(b, new Uint8Array(MLDSA65_SIGNATURE_SIZE));
+  const jsonSig = RPC.createCanonicalJsonSignatureVector(b, new Uint8Array(MLDSA65_SIGNATURE_SIZE));
   RPC.startRPC(b);
   RPC.addVersion(b, 1);
   RPC.addDirection(b, env.response ? 1 : 0);
@@ -187,8 +213,8 @@ function rootOf(buf: Uint8Array): RPC {
 
 export interface SealOptions {
   response?: boolean;
+  /** The recipient's 1216-byte X25519+ML-KEM-768 public key. */
   recipientPublicKey: Uint8Array;
-  keyExchange: EciesKeyExchange;
   signer: RpcSigner;
   sessionId?: string;
   nowMs?: number;
@@ -197,9 +223,13 @@ export interface SealOptions {
 /** Encrypt body for the recipient, then sign the envelope. */
 export async function seal(body: RpcBody, options: SealOptions): Promise<Uint8Array> {
   const signerPub = options.signer.publicKey;
+  if (signerPub.length !== MLDSA65_PUBLIC_KEY_SIZE) throw new ClassicalRefusedError('a non-ML-DSA-65 signer');
+  if (body.replyKey?.length && body.replyKey.length !== HYBRID_PUBLIC_KEY_SIZE) {
+    throw new ClassicalRefusedError(`a ${body.replyKey.length}-byte REPLY_KEY`);
+  }
   const plaintext = encodeBody({ ...body, signerKeyId: signerPub });
   const { header, ciphertext } = await eciesSealField(options.recipientPublicKey, plaintext, CIPHERTEXT_FIELD, {
-    keyExchange: options.keyExchange,
+    keyExchange: EciesKeyExchange.X25519_MLKEM768,
     context: options.response ? CONTEXT_RESPONSE : CONTEXT_REQUEST,
   });
   const env = {
@@ -226,16 +256,25 @@ export async function open(raw: Uint8Array): Promise<RpcEnvelope> {
   const buf = raw.slice();
   const root = rootOf(buf);
   if (root.VERSION() !== 1) throw new Error(`sealed: unsupported RPC version ${root.VERSION()}`);
-  if (root.SIGNATURE_TYPE() !== SIGNATURE_TYPE) throw new Error('sealed: unsupported signature type');
+  const sigType = root.SIGNATURE_TYPE();
+  if (sigType !== SIGNATURE_TYPE) {
+    if (sigType === 'Ed25519' || sigType === 'Secp256k1') throw new ClassicalRefusedError(`sealed: SIGNATURE_TYPE ${sigType}`);
+    throw new Error('sealed: unsupported signature type');
+  }
   const enc = root.ENCRYPTION();
   if (!enc) throw new Error('sealed: missing encryption header');
   const header: EciesFieldHeader = {
     keyExchange: enc.KEY_EXCHANGE() as number as EciesKeyExchange,
+    symmetric: enc.SYMMETRIC() as number,
     ephemeralPublicKey: (enc.ephemeralPublicKeyArray() ?? new Uint8Array()).slice(),
     nonceStart: (enc.nonceStartArray() ?? new Uint8Array()).slice(),
     context: enc.CONTEXT() ?? '',
     recipientKeyId: enc.recipientKeyIdArray()?.slice(),
+    kemCiphertext: (enc.kemCiphertextArray() ?? new Uint8Array()).slice(),
+    authTag: (enc.authTagArray() ?? new Uint8Array()).slice(),
   };
+  requirePQ(header.keyExchange);
+  if (header.symmetric !== AES_256_GCM) throw new Error('sealed: X25519_MLKEM768 requires AES_256_GCM');
   const env = {
     response: root.DIRECTION() === 1,
     header,
@@ -250,19 +289,28 @@ export async function open(raw: Uint8Array): Promise<RpcEnvelope> {
   const jsonSigView = root.canonicalJsonSignatureArray();
   const fbSig = fbSigView.slice();
   const jsonSig = jsonSigView.slice();
-  if (env.signer.length !== 32 || fbSig.length !== 64 || jsonSig.length !== 64) {
+  if (env.signer.length !== MLDSA65_PUBLIC_KEY_SIZE || fbSig.length !== MLDSA65_SIGNATURE_SIZE || jsonSig.length !== MLDSA65_SIGNATURE_SIZE) {
     throw new Error('sealed: signer key or signature has the wrong length');
   }
   if (env.nonce.length !== NONCE_SIZE || env.ciphertext.length === 0) throw new Error('sealed: nonce or ciphertext missing');
   fbSigView.fill(0);
   jsonSigView.fill(0);
-  if (!(await verify(env.signer, buf, fbSig))) throw new Error('sealed: FlatBuffer signature does not verify');
-  if (!(await verify(env.signer, canonicalJson(env), jsonSig))) throw new Error('sealed: canonical JSON signature does not verify');
+  try {
+    await mlDsaVerify(env.signer, buf, fbSig);
+  } catch {
+    throw new Error('sealed: FlatBuffer signature does not verify');
+  }
+  try {
+    await mlDsaVerify(env.signer, canonicalJson(env), jsonSig);
+  } catch {
+    throw new Error('sealed: canonical JSON signature does not verify');
+  }
   return { ...env, raw };
 }
 
 /** Decrypt an envelope; the body must name the envelope's signer. */
 export async function decrypt(env: RpcEnvelope, recipientPrivateKey: Uint8Array): Promise<RpcBody> {
+  requirePQ(env.header.keyExchange);
   const plaintext = await eciesOpenField(
     recipientPrivateKey,
     env.header,
@@ -277,20 +325,21 @@ export async function decrypt(env: RpcEnvelope, recipientPrivateKey: Uint8Array)
   return body;
 }
 
-/** A new Ed25519 session key. Its seed leaves this page only encrypted (ui/runtime/sealed-session-store.ts). */
+/** A new ML-DSA-65 session key. Its seed leaves this page only encrypted (ui/runtime/sealed-session-store.ts). */
 export async function createSessionSigner(): Promise<RpcSigner & { seed: Uint8Array }> {
   return sessionSignerFromSeed(randomBytes(32));
 }
 
-/** The session key for a seed: a new one, or one kept from an earlier page load. */
+/** The ML-DSA-65 session key for a 32-byte seed: a new one, or one kept from an earlier page load. */
 export async function sessionSignerFromSeed(seed: Uint8Array): Promise<RpcSigner & { seed: Uint8Array }> {
-  const { ed25519PublicKey } = await import('./crypto/hd-wallet');
-  const publicKey = await ed25519PublicKey(seed);
-  return { seed, publicKey, sign: (message) => sign(seed, message) };
+  const publicKey = await mlDsa65PublicKey(seed);
+  return { seed, publicKey, sign: (message) => mlDsa65Sign(seed, message) };
 }
 
 export interface NodeTransport {
+  /** 1216-byte X25519+ML-KEM-768 key (sealed_transport.encryption_key). */
   encryptionKey: Uint8Array;
+  /** 1952-byte ML-DSA-65 key (sealed_transport.signing_key). */
   signingKey: Uint8Array;
   fingerprint: string;
 }
@@ -312,11 +361,11 @@ export async function call(
   request: { method: string; route: string; body?: Uint8Array; contentType?: string },
   options: { sessionId?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<RpcResult> {
-  const replyPriv = randomBytes(32);
-  const replyPub = await x25519PublicKey(replyPriv);
+  // A one-use X25519+ML-KEM-768 reply key.
+  const { seed: replyPriv, publicKey: replyPub } = await generateHybrid();
   const envelope = await seal(
     { method: request.method, route: request.route, body: request.body, bodyFileId: request.contentType, replyKey: replyPub },
-    { recipientPublicKey: node.encryptionKey, keyExchange: EciesKeyExchange.Secp256k1, signer, sessionId: options.sessionId },
+    { recipientPublicKey: node.encryptionKey, signer, sessionId: options.sessionId },
   );
   const sent = await open(envelope);
   const response = await (options.fetchImpl ?? fetch)(`${origin}${RPC_ROUTE}`, {
@@ -332,6 +381,7 @@ export async function call(
   const reply = await open(new Uint8Array(await response.arrayBuffer()));
   if (!reply.response || !equal(reply.signer, node.signingKey)) throw new Error('sealed: reply is not signed by this node');
   const body = await decrypt(reply, replyPriv);
+  replyPriv.fill(0);
   if (!body.requestNonce || !equal(body.requestNonce, sent.nonce)) throw new Error('sealed: reply answers a different request');
   if (!body.requestDigest || !equal(body.requestDigest, await sha256(envelope))) throw new Error('sealed: reply answers a different request');
   return { status: body.status ?? 0, contentType: body.bodyFileId ?? '', body: body.body ?? new Uint8Array() };

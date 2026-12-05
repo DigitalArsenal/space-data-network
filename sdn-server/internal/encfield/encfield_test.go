@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/crypto/hkdf"
 
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 func init() {
@@ -31,6 +33,17 @@ func x25519Keypair(t *testing.T) (priv, pub []byte) {
 		t.Fatal(err)
 	}
 	pub, err := curve25519.X25519(priv, curve25519.Basepoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv, pub
+}
+
+// hybridKeypair is an X25519+ML-KEM-768 recipient (96-byte seed, 1216-byte
+// public key), generated at test time.
+func hybridKeypair(t *testing.T) (priv, pub []byte) {
+	t.Helper()
+	priv, pub, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,9 +325,9 @@ func keysOf(m map[string]json.RawMessage) []string {
 // TestSealForRecipientsMultiRecipient: each authorized recipient can Open the
 // SAME sealed record with only its own private key; a non-recipient cannot.
 func TestSealForRecipientsMultiRecipient(t *testing.T) {
-	aPriv, aPub := x25519Keypair(t)
-	bPriv, bPub := x25519Keypair(t)
-	strangerPriv, _ := x25519Keypair(t)
+	aPriv, aPub := hybridKeypair(t)
+	bPriv, bPub := hybridKeypair(t)
+	strangerPriv, _ := hybridKeypair(t)
 
 	plainKey := make([]byte, 32)
 	if _, err := rand.Read(plainKey); err != nil {
@@ -324,8 +337,8 @@ func TestSealForRecipientsMultiRecipient(t *testing.T) {
 
 	const ctx = "space-data-network/storage/field-encryption/test/v1"
 	recipients := []Recipient{
-		{PublicKey: aPub, KeyExchange: ecies.X25519, KeyID: []byte("recipient-a")},
-		{PublicKey: bPub, KeyExchange: ecies.X25519, KeyID: []byte("recipient-b")},
+		{PublicKey: aPub, KeyExchange: ecies.X25519MLKEM768, KeyID: []byte("recipient-a")},
+		{PublicKey: bPub, KeyExchange: ecies.X25519MLKEM768, KeyID: []byte("recipient-b")},
 	}
 	sealed, err := SealForRecipients("KMF", original, recipients, ctx)
 	if err != nil {
@@ -408,4 +421,23 @@ func referenceDeriveField(t *testing.T, seed []byte, label string, fieldID uint1
 		t.Fatal(err)
 	}
 	return out
+}
+
+// Multi-recipient frames are a network contract: a classical X25519 recipient
+// is refused (#1629). A post-quantum single-recipient Seal round-trips too.
+func TestSealForRecipientsRefusesClassicalAndSealIsPQCapable(t *testing.T) {
+	_, xPub := x25519Keypair(t)
+	record := buildKMFRecord(t, "k", make([]byte, 32), 1, 1)
+	if _, err := SealForRecipients("KMF", record, []Recipient{{PublicKey: xPub, KeyExchange: ecies.X25519, KeyID: []byte("x")}}, "ctx/v1"); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+		t.Fatalf("classical recipient: %v", err)
+	}
+	priv, pub := hybridKeypair(t)
+	sealed, err := Seal("KMF", record, pub, ecies.WrapOptions{KeyExchange: ecies.X25519MLKEM768, Context: "ctx/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, was, err := Open("KMF", sealed, priv, "ctx/v1")
+	if err != nil || !was || !bytes.Equal(opened, record) {
+		t.Fatalf("PQ Seal/Open: was=%v err=%v", was, err)
+	}
 }

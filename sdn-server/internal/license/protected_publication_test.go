@@ -3,9 +3,11 @@ package license
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +17,8 @@ import (
 
 	encsds "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ENC"
 	flatbuffers "github.com/google/flatbuffers/go"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // The generated $REC Go package does not compile at the vendored pin (see
@@ -47,15 +51,25 @@ func appendTrailer(payload, collection []byte) []byte {
 }
 
 // The fixtures under testdata/protected-publication are produced by the REAL
-// module-SDK encoders (space-data-module-sdk/src/transport/records.js) against a
-// throwaway key, so these tests are a cross-implementation check of the Go
-// reader against the JS writer — not a Go-to-Go round trip, which would have
-// happily agreed with itself and shipped the same defect twice.
+// module-SDK encoders against a throwaway key, so these tests are a
+// cross-implementation check of the Go reader against the JS writer — not a
+// Go-to-Go round trip, which would have happily agreed with itself and shipped
+// the same defect twice.
+//
+// pq-manifest.json + pq-*.bin: space-data-module-sdk 0.14.0
+// encryptBytesForRecipient (X25519_MLKEM768 + AES_256_GCM, #1629), sealed to a
+// throwaway 96-byte seed derived at test time from pqFixtureKeyLabel (no key is
+// committed). manifest.json + gcm-*/ctr-*: the classical X25519 generations,
+// kept only to prove they are refused.
 const fixtureDir = "testdata/protected-publication"
 
+const pqFixtureKeyLabel = "sdn-1629 protected-publication throwaway recipient"
+
 type fixtureManifest struct {
-	Key      string `json:"key"`
-	Fixtures []struct {
+	Key             string `json:"key"`
+	KeyDerivation   string `json:"keyDerivation"`
+	PublicKeySha256 string `json:"publicKeySha256"`
+	Fixtures        []struct {
 		Name            string   `json:"name"`
 		Note            string   `json:"note"`
 		BlobLen         int      `json:"blobLen"`
@@ -68,9 +82,9 @@ type fixtureManifest struct {
 	} `json:"fixtures"`
 }
 
-func loadFixtures(t *testing.T) (fixtureManifest, []byte) {
+func readManifest(t *testing.T, name string) fixtureManifest {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(fixtureDir, "manifest.json"))
+	raw, err := os.ReadFile(filepath.Join(fixtureDir, name))
 	if err != nil {
 		t.Fatalf("read fixture manifest: %v", err)
 	}
@@ -78,14 +92,43 @@ func loadFixtures(t *testing.T) (fixtureManifest, []byte) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatalf("decode fixture manifest: %v", err)
 	}
-	key, err := hex.DecodeString(manifest.Key)
-	if err != nil || len(key) != 32 {
-		t.Fatalf("fixture key is not 32 hex-encoded bytes: %v", err)
-	}
 	if len(manifest.Fixtures) == 0 {
 		t.Fatal("fixture manifest is empty")
 	}
+	return manifest
+}
+
+// loadFixtures returns the post-quantum fixtures and their recipient seed.
+func loadFixtures(t *testing.T) (fixtureManifest, []byte) {
+	t.Helper()
+	manifest := readManifest(t, "pq-manifest.json")
+	h512 := sha512.Sum512([]byte(pqFixtureKeyLabel))
+	h256 := sha256.Sum256([]byte(pqFixtureKeyLabel))
+	key := append(h512[:], h256[:]...)
+	pub, err := pqcrypto.HybridPublicKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sha256Hex(pub); got != manifest.PublicKeySha256 {
+		t.Fatalf("fixture recipient key drifted: %s want %s", got, manifest.PublicKeySha256)
+	}
 	return manifest, key
+}
+
+// TestClassicalSDKArtifactsRefused: every classical X25519 generation (GCM and
+// the 2026-07-10 CTR one) is refused by name, even with the right key.
+func TestClassicalSDKArtifactsRefused(t *testing.T) {
+	manifest := readManifest(t, "manifest.json")
+	key, err := hex.DecodeString(manifest.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range manifest.Fixtures {
+		blob := readFixture(t, fixture.Name+".bin")
+		if _, err := decryptProtectedPublication(blob, key); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("%s: %v, want a classical refusal", fixture.Name, err)
+		}
+	}
 }
 
 func readFixture(t *testing.T, name string) []byte {
@@ -156,7 +199,7 @@ func TestEncodeENCRecordMatchesSDKBytes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("select ENC: %v", err)
 			}
-			gotAAD := encodeENCRecord(rec)
+			gotAAD := encAAD(rec)
 
 			if !bytes.Equal(gotAAD, wantAAD) {
 				t.Fatalf("re-encoded $ENC is not byte-identical to the SDK's\n go (%d): % x\nsdk (%d): % x", len(gotAAD), gotAAD, len(wantAAD), wantAAD)
@@ -197,6 +240,8 @@ func rewrapWithUnionOrdinals(t *testing.T, payload []byte, encBytes []byte, ordi
 	if len(src.ROOT_TYPE()) > 0 {
 		rootType = b.CreateString(string(src.ROOT_TYPE()))
 	}
+	kem := b.CreateByteVector(src.KEM_CIPHERTEXTBytes())
+	tag := b.CreateByteVector(src.AUTH_TAGBytes())
 	encsds.ENCStart(b)
 	b.PrependByteSlot(0, src.VERSION(), 1)
 	b.PrependInt8Slot(1, int8(src.KEY_EXCHANGE()), 0)
@@ -209,6 +254,8 @@ func rewrapWithUnionOrdinals(t *testing.T, payload []byte, encBytes []byte, ordi
 	b.PrependUOffsetTSlot(8, schemaHash, 0)
 	b.PrependUOffsetTSlot(9, rootType, 0)
 	b.PrependUint64Slot(10, src.TIMESTAMP(), 0)
+	b.PrependUOffsetTSlot(11, kem, 0)
+	b.PrependUOffsetTSlot(12, tag, 0)
 	encTable := encsds.ENCEnd(b)
 
 	standard := b.CreateString("ENC")
@@ -283,10 +330,10 @@ func mustDecrypt(t *testing.T, blob, key []byte) []byte {
 func TestProtectedPublicationNegativeControls(t *testing.T) {
 	manifest, key := loadFixtures(t)
 	// GCM fixture: authentication must actually be enforced.
-	gcm := readFixture(t, "gcm-mbl-enc-pnm.bin")
+	gcm := readFixture(t, "pq-enc-full.bin")
 
 	t.Run("wrong recipient key", func(t *testing.T) {
-		wrong := make([]byte, 32)
+		wrong := make([]byte, len(key))
 		copy(wrong, key)
 		wrong[0] ^= 0xff
 		if _, err := decryptProtectedPublication(gcm, wrong); err == nil {
@@ -295,8 +342,8 @@ func TestProtectedPublicationNegativeControls(t *testing.T) {
 	})
 
 	t.Run("short recipient key", func(t *testing.T) {
-		if _, err := decryptProtectedPublication(gcm, key[:16]); err == nil {
-			t.Fatal("decrypt accepted a 16-byte key")
+		if _, err := decryptProtectedPublication(gcm, key[:32]); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("decrypt with a 32-byte (X25519-sized) key: %v, want a classical refusal", err)
 		}
 	})
 
@@ -366,8 +413,8 @@ func TestProtectedPublicationNegativeControls(t *testing.T) {
 // DecryptBundle is handed a deliberately wrong identity key — and nil — and must
 // still open the artifact, because it resolves the key itself.
 func TestDecryptBundleUsesTheArtifactsOwnKey(t *testing.T) {
-	manifest, key := loadFixtures(t)
-	blob := readFixture(t, "gcm-mbl-enc-pnm.bin")
+	_, key := loadFixtures(t)
+	blob := readFixture(t, "pq-enc-full.bin")
 
 	root := t.TempDir()
 	pluginID := "com.example.protected"
@@ -378,7 +425,7 @@ func TestDecryptBundleUsesTheArtifactsOwnKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pluginDir, "bundle.wasm.enc"), blob, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(pluginDir, "bundle.key"), []byte(manifest.Key), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(pluginDir, "bundle.key"), []byte(hex.EncodeToString(key)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	catalog := fmt.Sprintf(`{"plugins":[{"id":%q,"version":"1.0.0","encrypted_path":%q,"key_path":%q}]}`,
@@ -395,32 +442,32 @@ func TestDecryptBundleUsesTheArtifactsOwnKey(t *testing.T) {
 		t.Fatalf("load registry: %v", err)
 	}
 
-	wrongIdentityKey := make([]byte, 32)
-	for i := range wrongIdentityKey {
-		wrongIdentityKey[i] = 0xAB
+	got, err := registry.DecryptBundle(pluginID)
+	if err != nil {
+		t.Fatalf("DecryptBundle: %v", err)
+	}
+	if !bytes.HasPrefix(got, []byte("\x00asm")) {
+		t.Fatalf("decrypted bytes are not WASM: % x", got[:4])
+	}
+	if want := mustDecrypt(t, blob, key); !bytes.Equal(got, want) {
+		t.Fatal("DecryptBundle returned different bytes than the direct decrypt")
 	}
 
-	for _, tc := range []struct {
-		name string
-		key  []byte
-	}{
-		{"wrong node identity key", wrongIdentityKey},
-		{"nil key", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := registry.DecryptBundle(pluginID, tc.key)
-			if err != nil {
-				t.Fatalf("DecryptBundle: %v", err)
-			}
-			if !bytes.HasPrefix(got, []byte("\x00asm")) {
-				t.Fatalf("decrypted bytes are not WASM: % x", got[:4])
-			}
-			want := mustDecrypt(t, blob, key)
-			if !bytes.Equal(got, want) {
-				t.Fatal("DecryptBundle returned different bytes than the direct decrypt")
-			}
-		})
-	}
+	t.Run("a classical 32-byte bundle key is refused", func(t *testing.T) {
+		if _, err := parseBundleKey([]byte(hex.EncodeToString(make([]byte, 32)))); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("parseBundleKey(32 bytes) = %v, want ErrClassicalRefused", err)
+		}
+	})
+
+	t.Run("an artifact without the $REC trailer is refused as classical", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(pluginDir, "bundle.wasm.enc"), append([]byte{0x02}, make([]byte, 128)...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		defer os.WriteFile(filepath.Join(pluginDir, "bundle.wasm.enc"), blob, 0o600)
+		if _, err := registry.DecryptBundle(pluginID); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("DecryptBundle(0x02 V2 layout) = %v, want ErrClassicalRefused", err)
+		}
+	})
 
 	t.Run("unusable bundle key is a named failure, not an HMAC lie", func(t *testing.T) {
 		// The registry validates key_path at load, so corrupt the key in place
@@ -429,7 +476,7 @@ func TestDecryptBundleUsesTheArtifactsOwnKey(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(pluginDir, "bundle.key"), []byte("not-a-key"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := registry.DecryptBundle(pluginID, wrongIdentityKey)
+		_, err := registry.DecryptBundle(pluginID)
 		if err == nil {
 			t.Fatal("expected a failure with no bundle key")
 		}
@@ -515,4 +562,33 @@ func TestRealDeliveryArtifacts(t *testing.T) {
 		t.Fatal("no protected-publication artifacts found in SDN_PROTECTED_ARTIFACT_DIR")
 	}
 	t.Logf("protected-publication artifacts: %d checked, %d failed", checked, failed)
+}
+
+// TestEncryptProtectedPublicationRoundTrip: the Go writer produces what the
+// reader (and so licensing/core's delivery path) opens with the 96-byte seed,
+// and nothing else opens it.
+func TestEncryptProtectedPublicationRoundTrip(t *testing.T) {
+	seed, pub, err := pqcrypto.GenerateHybrid()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plaintext := []byte("\x00asm\x01\x00\x00\x00 module body")
+	blob, err := EncryptProtectedPublication(plaintext, pub, "")
+	if err != nil {
+		t.Fatalf("EncryptProtectedPublication: %v", err)
+	}
+	if !hasPublicationTrailer(blob) {
+		t.Fatal("no $REC trailer")
+	}
+	got, err := DecryptProtectedPublication(blob, seed)
+	if err != nil || !bytes.Equal(got, plaintext) {
+		t.Fatalf("round trip: %v", err)
+	}
+	other, _, _ := pqcrypto.GenerateHybrid()
+	if _, err := DecryptProtectedPublication(blob, other); err == nil {
+		t.Fatal("another seed opened the publication")
+	}
+	if _, err := EncryptProtectedPublication(plaintext, make([]byte, 32), ""); err == nil {
+		t.Fatal("a 32-byte X25519 recipient key was accepted")
+	}
 }

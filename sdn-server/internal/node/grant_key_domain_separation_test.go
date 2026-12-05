@@ -27,12 +27,13 @@ import (
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
 )
 
 // licensingConfigProviderSigningPublicKey pulls the advertised grant verifier key
-// out of a licensing config frame — the field the 02f012b1 fix started populating
-// and the only channel by which a client learns which key to verify grants with.
+// (1,952-byte ML-DSA-65) out of a licensing config frame — the only channel by
+// which a client learns which key to verify grants with.
 func licensingConfigProviderSigningPublicKey(t *testing.T, frame []byte) []byte {
 	t.Helper()
 	cfg := lcf.GetRootAsLCF(frame, 0)
@@ -41,8 +42,38 @@ func licensingConfigProviderSigningPublicKey(t *testing.T, frame []byte) []byte 
 		t.Fatal("PROVIDER_SIGNING_KEY is absent from the licensing config frame")
 	}
 	pub := signingKey.PUBLIC_KEYBytes()
-	if len(pub) != ed25519.PublicKeySize {
-		t.Fatalf("PROVIDER_SIGNING_KEY.PUBLIC_KEY must be %d bytes, got %d", ed25519.PublicKeySize, len(pub))
+	if len(pub) != pqcrypto.MLDSA65PublicKeySize {
+		t.Fatalf("PROVIDER_SIGNING_KEY.PUBLIC_KEY must be %d bytes, got %d", pqcrypto.MLDSA65PublicKeySize, len(pub))
+	}
+	return pub
+}
+
+// withPQIdentity seeds the node's cached sdn-pq-hd-purpose-v2 identity (normally
+// derived from the mnemonic): publicationSeed is the fleet update/publisher root
+// and a fixed 96-byte hybrid seed is the wrapping key.
+func withPQIdentity(t *testing.T, n *Node, publicationSeed []byte) *Node {
+	t.Helper()
+	id := &pqcrypto.Identity{
+		AuthSeed:        bytes.Repeat([]byte{0x0a}, pqcrypto.MLDSASeedSize),
+		EncryptionSeed:  testWrappingSeed(),
+		PublicationSeed: append([]byte(nil), publicationSeed...),
+	}
+	var err error
+	if id.EncryptionPublic, err = pqcrypto.HybridPublicKey(id.EncryptionSeed); err != nil {
+		t.Fatal(err)
+	}
+	if id.PublicationPublic, err = pqcrypto.MLDSA65PublicKey(id.PublicationSeed); err != nil {
+		t.Fatal(err)
+	}
+	n.pqIdentity = id
+	return n
+}
+
+func mustMLDSA65Public(t *testing.T, seed []byte) []byte {
+	t.Helper()
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return pub
 }
@@ -136,14 +167,10 @@ func TestGrantSigningKeyDomainConflictDetectsCollisions(t *testing.T) {
 		t.Fatalf("collision reason must name what collided, got %q", reason)
 	}
 
-	// The update lane hands the guard a 64-byte libp2p raw key (seed||pub); the
-	// guard must compare on the seed half, not fall through as "no update root".
-	full := ed25519.NewKeyFromSeed(updateRoot)
-	if reason := grantSigningKeyDomainConflict(updateRoot, full); reason == "" {
-		t.Fatal("a 64-byte update-root private key hiding the same seed was not detected as a collision")
-	}
-	if reason := grantSigningKeyDomainConflict(grant, full); reason != "" {
-		t.Fatalf("separated keys reported a conflict against a 64-byte update root: %s", reason)
+	// The update root is exactly a 32-byte ML-DSA-65 seed; anything else is not
+	// an update root this lane has to collide with.
+	if reason := grantSigningKeyDomainConflict(grant, make([]byte, 64)); reason != "" {
+		t.Fatalf("a non-seed update root reported a conflict: %s", reason)
 	}
 
 	// No update root at all (no HD identity, so no update signing endpoint is
@@ -153,13 +180,13 @@ func TestGrantSigningKeyDomainConflictDetectsCollisions(t *testing.T) {
 	}
 }
 
-// collidingIdentity builds a DerivedIdentity whose grant key IS its signing key —
-// i.e. the exact shape the fleet shipped before the ruling. Constructed directly
-// rather than derived, because the whole point is to produce a state the real
-// derivation can no longer produce.
-func collidingIdentity(t *testing.T) *wasm.DerivedIdentity {
+// collidingNode builds a node whose licensing grant seed IS its fleet
+// update/publisher root (the sdn-pq-hd-purpose-v2 publication seed) — the shape
+// of the defect the ruling removed. Constructed directly, because the real
+// derivations can no longer produce it.
+func collidingNode(t *testing.T) *Node {
 	t.Helper()
-	seed := make([]byte, ed25519.SeedSize)
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
 	for i := range seed {
 		seed[i] = byte(0x90 + i)
 	}
@@ -167,15 +194,18 @@ func collidingIdentity(t *testing.T) *wasm.DerivedIdentity {
 	if err != nil {
 		t.Fatalf("GenerateEd25519Key: %v", err)
 	}
-	return &wasm.DerivedIdentity{
-		SigningPrivKey: priv,
-		SigningPubKey:  pub,
-		// THE COLLISION: same key in both lanes.
-		GrantSigningPrivKey: priv,
-		GrantSigningPubKey:  pub,
-		GrantSigningKeyPath: "m/44'/0'/0'/0'/0'",
-		EncryptionKey:       bytes.Repeat([]byte{0x5c}, 32),
+	n := &Node{
+		identity: &wasm.DerivedIdentity{
+			GrantSigningPrivKey: priv,
+			GrantSigningPubKey:  pub,
+			GrantSigningKeyPath: "m/44'/0'/0'/2'/0'",
+		},
+		config: &config.Config{
+			Storage: config.StorageConfig{Path: filepath.Join(t.TempDir(), "data")},
+		},
 	}
+	// THE COLLISION: the same seed in both lanes.
+	return withPQIdentity(t, n, seed)
 }
 
 // TestBuildModuleNodeContextRefusesCollidingGrantKey is the STRUCTURAL guard end
@@ -186,12 +216,7 @@ func collidingIdentity(t *testing.T) *wasm.DerivedIdentity {
 func TestBuildModuleNodeContextRefusesCollidingGrantKey(t *testing.T) {
 	t.Parallel()
 
-	n := &Node{
-		identity: collidingIdentity(t),
-		config: &config.Config{
-			Storage: config.StorageConfig{Path: filepath.Join(t.TempDir(), "data")},
-		},
-	}
+	n := collidingNode(t)
 
 	nodeCtx, err := n.buildModuleNodeContext()
 	if err != nil {
@@ -208,7 +233,7 @@ func TestBuildModuleNodeContextRefusesCollidingGrantKey(t *testing.T) {
 		t.Fatal("a refused slot must not carry an algorithm declaration")
 	}
 	// The wrapping slot is unaffected — the refusal is scoped to the lane at fault.
-	if len(nodeCtx.KeySlots[providerWrappingSlotID]) != 32 {
+	if len(nodeCtx.KeySlots[providerWrappingSlotID]) != pqcrypto.HybridSeedSize {
 		t.Fatal("the wrapping slot was collateral damage of the grant-key refusal")
 	}
 
@@ -243,34 +268,26 @@ func TestBuildModuleNodeContextRefusesCollidingGrantKey(t *testing.T) {
 func TestBuildModuleNodeContextProvisionsSeparatedGrantKey(t *testing.T) {
 	t.Parallel()
 
-	signingSeed := make([]byte, ed25519.SeedSize)
+	signingSeed := make([]byte, pqcrypto.MLDSASeedSize)
 	for i := range signingSeed {
 		signingSeed[i] = byte(0x20 + i)
 	}
 	grantSeed := legacyGrantSigningSeed(signingSeed)
-
-	signingPriv, signingPub, err := crypto.GenerateEd25519Key(bytes.NewReader(signingSeed))
-	if err != nil {
-		t.Fatalf("GenerateEd25519Key(signing): %v", err)
-	}
 	grantPriv, grantPub, err := crypto.GenerateEd25519Key(bytes.NewReader(grantSeed))
 	if err != nil {
 		t.Fatalf("GenerateEd25519Key(grant): %v", err)
 	}
 
-	n := &Node{
+	n := withPQIdentity(t, &Node{
 		identity: &wasm.DerivedIdentity{
-			SigningPrivKey:      signingPriv,
-			SigningPubKey:       signingPub,
 			GrantSigningPrivKey: grantPriv,
 			GrantSigningPubKey:  grantPub,
 			GrantSigningKeyPath: "m/44'/0'/0'/2'/0'",
-			EncryptionKey:       bytes.Repeat([]byte{0x5c}, 32),
 		},
 		config: &config.Config{
 			Storage: config.StorageConfig{Path: filepath.Join(t.TempDir(), "data")},
 		},
-	}
+	}, signingSeed)
 
 	nodeCtx, err := n.buildModuleNodeContext()
 	if err != nil {
@@ -296,11 +313,17 @@ func TestBuildModuleNodeContextProvisionsSeparatedGrantKey(t *testing.T) {
 		t.Fatalf("buildLicensingRuntimeConfigFrame: %v", err)
 	}
 	advertised := licensingConfigProviderSigningPublicKey(t, frame)
-	if want := ed25519.NewKeyFromSeed(grantSeed).Public().(ed25519.PublicKey); !bytes.Equal(advertised, want) {
-		t.Fatalf("advertised verifier key %x != grant child public key %x", advertised, want)
+	if !bytes.Equal(advertised, mustMLDSA65Public(t, grantSeed)) {
+		t.Fatal("advertised verifier key != the grant child's ML-DSA-65 public key")
 	}
-	if updateRootPub := ed25519.NewKeyFromSeed(signingSeed).Public().(ed25519.PublicKey); bytes.Equal(advertised, updateRootPub) {
+	if bytes.Equal(advertised, mustMLDSA65Public(t, signingSeed)) {
 		t.Fatal("the advertised grant verifier key is the fleet update root")
+	}
+	if got := nodeCtx.KeySlotAlgorithms[providerSigningSlotID]; got != modulert.KeySlotAlgorithmMLDSA65 {
+		t.Fatalf("provider signing slot algorithm = %q, want %q", got, modulert.KeySlotAlgorithmMLDSA65)
+	}
+	if got := nodeCtx.KeySlotAlgorithms[providerWrappingSlotID]; got != modulert.KeySlotAlgorithmX25519MLKEM768 {
+		t.Fatalf("provider wrapping slot algorithm = %q, want %q", got, modulert.KeySlotAlgorithmX25519MLKEM768)
 	}
 }
 
@@ -311,7 +334,7 @@ func TestBuildModuleNodeContextProvisionsSeparatedGrantKey(t *testing.T) {
 func TestGrantRoundTripVerifiesAgainstKRFAdvertisedPubkey(t *testing.T) {
 	t.Parallel()
 
-	updateRoot := make([]byte, ed25519.SeedSize)
+	updateRoot := make([]byte, pqcrypto.MLDSASeedSize)
 	for i := range updateRoot {
 		updateRoot[i] = byte(0x11 * (i%15 + 1))
 	}
@@ -321,7 +344,7 @@ func TestGrantRoundTripVerifiesAgainstKRFAdvertisedPubkey(t *testing.T) {
 		PeerID: "16Uiu2HAmTestPeerIDForDomainSeparation",
 		KeySlots: map[string][]byte{
 			providerSigningSlotID:  grantSeed,
-			providerWrappingSlotID: bytes.Repeat([]byte{0x5c}, 32),
+			providerWrappingSlotID: testWrappingSeed(),
 		},
 	})
 	if err != nil {
@@ -330,28 +353,32 @@ func TestGrantRoundTripVerifiesAgainstKRFAdvertisedPubkey(t *testing.T) {
 
 	advertised := licensingConfigProviderSigningPublicKey(t, frame)
 
-	// The advertised verifier key is the CHILD's.
-	wantChild := ed25519.NewKeyFromSeed(grantSeed).Public().(ed25519.PublicKey)
-	if !bytes.Equal(advertised, wantChild) {
-		t.Fatalf("KRF.PUBLIC_KEY = %x, want the grant child's public key %x", advertised, wantChild)
+	// The advertised verifier key is the CHILD's, and NOT the update root's.
+	if !bytes.Equal(advertised, mustMLDSA65Public(t, grantSeed)) {
+		t.Fatal("KRF.PUBLIC_KEY is not the grant child's ML-DSA-65 public key")
 	}
-
-	// And it is NOT the update root's. This is the whole point: the descriptor may
-	// now be advertised without widening the cluster's code-authority key.
-	updateRootPub := ed25519.NewKeyFromSeed(updateRoot).Public().(ed25519.PublicKey)
-	if bytes.Equal(advertised, updateRootPub) {
+	if bytes.Equal(advertised, mustMLDSA65Public(t, updateRoot)) {
 		t.Fatal("KRF.PUBLIC_KEY advertises the FLEET UPDATE ROOT public key")
 	}
 
 	// Round trip, exactly as a browser does it.
 	grant := []byte("$LGR grant body signed by the provider signing slot")
-	sig := ed25519.Sign(ed25519.NewKeyFromSeed(grantSeed), grant)
-	if !ed25519.Verify(ed25519.PublicKey(advertised), grant, sig) {
-		t.Fatal("a grant signed by the provider signing slot does not verify against the advertised verifier key")
+	sig, err := pqcrypto.MLDSA65Sign(grantSeed, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sig) != pqcrypto.MLDSA65SignatureSize {
+		t.Fatalf("grant signature is %d bytes, want %d", len(sig), pqcrypto.MLDSA65SignatureSize)
+	}
+	if err := pqcrypto.MLDSA65Verify(advertised, grant, sig); err != nil {
+		t.Fatalf("a grant signed by the provider signing slot does not verify against the advertised verifier key: %v", err)
 	}
 	// A grant forged with the update root must NOT verify against the grant key.
-	forged := ed25519.Sign(ed25519.NewKeyFromSeed(updateRoot), grant)
-	if ed25519.Verify(ed25519.PublicKey(advertised), grant, forged) {
+	forged, err := pqcrypto.MLDSA65Sign(updateRoot, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pqcrypto.MLDSA65Verify(advertised, grant, forged) == nil {
 		t.Fatal("a signature made with the update root verified against the grant verifier key — the keys are not separated")
 	}
 }
@@ -486,6 +513,7 @@ func TestServerManagedKeysReportsProvenanceAndRefusals(t *testing.T) {
 		},
 	}
 
+	withPQIdentity(t, healthy, bytes.Repeat([]byte{0x77}, pqcrypto.MLDSASeedSize))
 	keys := healthy.ServerManagedKeys()
 	if len(keys) != 3 {
 		t.Fatalf("ServerManagedKeys returned %d entries, want identity/encryption/grant: %+v", len(keys), keys)
@@ -520,18 +548,16 @@ func TestServerManagedKeysReportsProvenanceAndRefusals(t *testing.T) {
 	if !byPurpose["licensing-grant"].InUse {
 		t.Fatalf("a properly separated grant key is reported as not in use: %q", byPurpose["licensing-grant"].Note)
 	}
+	if grant := byPurpose["licensing-grant"]; grant.Algorithm != "ml-dsa-65" || len(grant.PublicKey) != 2*pqcrypto.MLDSA65PublicKeySize {
+		t.Fatalf("the grant key is reported as %s with a %d-hex-char key, want ml-dsa-65 / %d bytes", grant.Algorithm, len(grant.PublicKey), pqcrypto.MLDSA65PublicKeySize)
+	}
 	if byPurpose["licensing-grant"].PublicKey == byPurpose["identity-signing"].PublicKey {
 		t.Fatal("the inventory reports the same public key for the grant lane and the update root")
 	}
 
 	// A REFUSED key is derivable but NOT signing. Reporting it as in-use would be
 	// a lie an operator would act on.
-	refused := &Node{
-		identity: collidingIdentity(t),
-		config: &config.Config{
-			Storage: config.StorageConfig{Path: filepath.Join(t.TempDir(), "data")},
-		},
-	}
+	refused := collidingNode(t)
 	for _, key := range refused.ServerManagedKeys() {
 		if key.Purpose != "licensing-grant" {
 			continue

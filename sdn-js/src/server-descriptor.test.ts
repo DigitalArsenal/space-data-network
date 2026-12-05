@@ -31,7 +31,8 @@ describe('server-descriptor.normalizeServerDescriptor', () => {
   });
 
   it('extracts the provider key and relay hints from EPM bytes', async () => {
-    const grantVerifierPublicKey = new Uint8Array(32).fill(6);
+    // An ML-DSA-65 grant verifier (1952 bytes, ADDRESS_TYPE "ml-dsa-65").
+    const grantVerifierPublicKey = new Uint8Array(1952).fill(6);
     const epmBytes = buildEPM({
       publicKeyHex: '03'.padEnd(66, 'a'),
       grantVerifierPublicKey,
@@ -48,6 +49,16 @@ describe('server-descriptor.normalizeServerDescriptor', () => {
     });
     expect(descriptor.rawEpmBytes).toEqual(epmBytes);
     expect(descriptor.grantVerifierPublicKeys).toEqual([grantVerifierPublicKey]);
+  });
+
+  it('never harvests a classical Ed25519 key as a grant verifier', async () => {
+    const descriptor = await normalizeServerDescriptor(buildEPM({
+      publicKeyHex: '03'.padEnd(66, 'a'),
+      grantVerifierPublicKey: new Uint8Array(32).fill(6),
+      grantVerifierAddressType: 'ed25519',
+      multiformatAddresses: ['/dns4/provider.example/tcp/443/wss/p2p/provider-peer-id'],
+    }));
+    expect(descriptor.grantVerifierPublicKeys).toEqual([]);
   });
 
   it('rejects descriptors that omit the provider public key', async () => {
@@ -85,6 +96,7 @@ describe('server-descriptor.normalizeServerDescriptor', () => {
 function buildEPM(input: {
   publicKeyHex: string;
   grantVerifierPublicKey?: Uint8Array;
+  grantVerifierAddressType?: string;
   multiformatAddresses?: string[];
 }): Uint8Array {
   const builder = new Builder(256);
@@ -101,7 +113,7 @@ function buildEPM(input: {
   const keyOffsets = [cryptoKeyOffset];
   if (input.grantVerifierPublicKey) {
     const verifierKeyOffset = builder.createString(bytesToHex(input.grantVerifierPublicKey));
-    const verifierAddressTypeOffset = builder.createString('ed25519');
+    const verifierAddressTypeOffset = builder.createString(input.grantVerifierAddressType ?? 'ml-dsa-65');
     builder.startObject(7);
     builder.addFieldOffset(0, verifierKeyOffset, 0);
     builder.addFieldOffset(5, verifierAddressTypeOffset, 0);

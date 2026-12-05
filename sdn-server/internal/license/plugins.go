@@ -1,9 +1,6 @@
 package license
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,8 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/curve25519"
-	"golang.org/x/crypto/hkdf"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // zeroBytes overwrites a byte slice with zeros to clear sensitive key material.
@@ -40,34 +36,19 @@ const (
 	pluginRuntimeStatusStopped = "stopped"
 	pluginRuntimeStatusRunning = "running"
 	pluginRuntimeStatusError   = "error"
-	pluginCryptoContext        = "orbpro-plugin-v1"
-	pluginBundleV2Format       = byte(0x02)
-	pluginBundleV2Header       = 61
-	pluginBundleV1Header       = 80
+
+	// ProtectedDeliveryScheme names the one encrypted-artifact envelope the node
+	// opens: space-data-module-sdk PROTECTED_DELIVERY_SCHEME (encryptBytesForRecipient),
+	// X25519+ML-KEM-768 -> HKDF-SHA256 -> AES-256-GCM with the $ENC record in a $REC trailer.
+	ProtectedDeliveryScheme = "x25519-mlkem768-hkdf-aes-256-gcm-rec"
 )
 
-var envelopeKeyWrapInfos = [][]byte{
-	[]byte("orbpro-key-server-artifact-wrap-v1"),
-	[]byte("plugin-key-server-artifact-wrap-v1"),
-}
-
-// stagedArtifactEnvelope represents the JSON envelope produced by OrbPro
-// key-server staging for encrypted-at-rest plugin artifacts.
-type stagedArtifactEnvelope struct {
-	KeyEncryption struct {
-		Scheme                string `json:"scheme"`
-		EphemeralPublicKeyHex string `json:"ephemeralPublicKeyHex"`
-		HKDFSaltB64           string `json:"hkdfSaltB64"`
-		WrapIvB64             string `json:"wrapIvB64"`
-		WrappedKeyB64         string `json:"wrappedKeyB64"`
-		WrappedKeyTagB64      string `json:"wrappedKeyTagB64"`
-	} `json:"keyEncryption"`
-	ContentEncryption struct {
-		Algorithm     string `json:"algorithm"`
-		IvB64         string `json:"ivB64"`
-		TagB64        string `json:"tagB64"`
-		CiphertextB64 string `json:"ciphertextB64"`
-	} `json:"contentEncryption"`
+// protectedDeliveryEnvelope is the JSON envelope space-data-module-sdk
+// encryptBytesForRecipient produces (createEncryptedEnvelopePayload): the
+// protected blob (ciphertext || $REC collection || trailer) in base64.
+type protectedDeliveryEnvelope struct {
+	Scheme              string `json:"scheme"`
+	ProtectedBlobBase64 string `json:"protectedBlobBase64"`
 }
 
 var pluginIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -485,23 +466,12 @@ func (r *PluginRegistry) ReadEncryptedBundle(id string) ([]byte, *PluginAsset, e
 // DecryptBundle reads a plugin artifact and decrypts it. Plain assets are
 // returned as-is.
 //
-// Three artifact generations live side by side in a plugin root and they are
-// distinguished STRUCTURALLY, never by length:
-//
-//  1. SDS protected publication — ends in the "$REC" footer. Sealed to the
-//     per-plugin `bundle.key` beside the artifact, which this method resolves
-//     itself via ReadBundleKey; recipientPrivateKey is not used and may be nil.
-//     This is what the module-SDK publication lane writes and what every
-//     artifact on the delivery fleet is.
-//  2. V2 — a 0x02 marker byte, sealed to recipientPrivateKey (node identity).
-//  3. V1 — raw ECIES eph||iv||hmac||ct, sealed to recipientPrivateKey.
-//
-// Ordering matters: the trailer is checked FIRST. Before this, a
-// protected-publication artifact matched neither marker, fell through to the V1
-// branch and MAC'd the wrong bytes with the wrong key, reporting
-// `failed to decrypt (V1): HMAC verification failed` for artifacts that were
-// never V1 — 42 plugins per boot, continuously since 2026-07-14.
-func (r *PluginRegistry) DecryptBundle(id string, recipientPrivateKey []byte) ([]byte, error) {
+// The only encrypted artifact is the SDS protected publication (space-data-module-sdk
+// encryptBytesForRecipient): it ends in the "$REC" footer and is sealed to the
+// per-plugin 96-byte X25519+ML-KEM-768 `bundle.key` beside it, which this method
+// resolves itself via ReadBundleKey. The classical X25519 bundles (the 0x02 "V2"
+// marker and the raw ECIES "V1" layout) are refused, never opened (#1652).
+func (r *PluginRegistry) DecryptBundle(id string) ([]byte, error) {
 	data, asset, err := r.ReadEncryptedBundle(id)
 	if err != nil {
 		return nil, err
@@ -515,157 +485,48 @@ func (r *PluginRegistry) DecryptBundle(id string, recipientPrivateKey []byte) ([
 	if len(data) == 0 {
 		return nil, fmt.Errorf("plugin %q bundle is empty", id)
 	}
-
-	// Generation 1: the SDS protected-publication envelope. Its recipient key is
-	// the artifact's own bundle.key, so it is resolved here rather than by the
-	// caller — the registry owns the directory both files live in.
-	if hasPublicationTrailer(data) {
-		bundleKey, keyErr := r.ReadBundleKey(id)
-		if keyErr != nil {
-			return nil, fmt.Errorf("plugin %q is a protected publication but its bundle key is unusable: %w", id, keyErr)
-		}
-		defer zeroBytes(bundleKey)
-		decrypted, decErr := decryptProtectedPublication(data, bundleKey)
-		if decErr != nil {
-			return nil, fmt.Errorf("plugin %q failed to decrypt (protected publication): %w", id, decErr)
-		}
-		return decrypted, nil
+	if !hasPublicationTrailer(data) {
+		return nil, fmt.Errorf("plugin %q is not a protected publication (re-encrypt it with encryptBytesForRecipient to its 1216-byte hybrid key): %w", id, pqcrypto.ErrClassicalRefused)
 	}
-
-	if len(recipientPrivateKey) == 0 {
-		return nil, fmt.Errorf("plugin %q requires a decryption key", id)
+	bundleKey, keyErr := r.ReadBundleKey(id)
+	if keyErr != nil {
+		return nil, fmt.Errorf("plugin %q is a protected publication but its bundle key is unusable: %w", id, keyErr)
 	}
-	if recipientPrivateKey == nil {
-		recipientPrivateKey = []byte{}
+	defer zeroBytes(bundleKey)
+	decrypted, decErr := decryptProtectedPublication(data, bundleKey)
+	if decErr != nil {
+		return nil, fmt.Errorf("plugin %q failed to decrypt (protected publication): %w", id, decErr)
 	}
-	if len(recipientPrivateKey) != 32 {
-		return nil, fmt.Errorf("invalid decryption key for plugin %q: expected 32 bytes, got %d", id, len(recipientPrivateKey))
-	}
-
-	if data[0] == pluginBundleV2Format {
-		if len(data) < pluginBundleV2Header {
-			return nil, fmt.Errorf("plugin %q invalid V2 payload: too short", id)
-		}
-		decrypted, err := decryptPluginBundleV2(data, recipientPrivateKey, []byte(pluginCryptoContext))
-		if err != nil {
-			return nil, fmt.Errorf("plugin %q failed to decrypt (V2): %w", id, err)
-		}
-		return decrypted, nil
-	}
-
-	if len(data) >= pluginBundleV1Header {
-		decrypted, err := decryptPluginBundleV1(data, recipientPrivateKey, []byte(pluginCryptoContext))
-		if err != nil {
-			return nil, fmt.Errorf("plugin %q failed to decrypt (V1): %w", id, err)
-		}
-		return decrypted, nil
-	}
-
-	return nil, fmt.Errorf("plugin %q has unrecognized encrypted format", id)
+	return decrypted, nil
 }
 
-// DecryptStagedArtifactEnvelope decrypts an OrbPro staged JSON artifact envelope
-// into raw WASM/plugin bytes using a 32-byte X25519 private key.
-func DecryptStagedArtifactEnvelope(envelopeJSON []byte, recipientPrivateKey []byte) ([]byte, error) {
-	if len(recipientPrivateKey) != 32 {
-		return nil, fmt.Errorf("invalid recipient private key: expected 32 bytes, got %d", len(recipientPrivateKey))
+// DecryptStagedArtifactEnvelope decrypts a staged JSON artifact envelope
+// (space-data-module-sdk encryptBytesForRecipient, ProtectedDeliveryScheme) into
+// raw WASM/plugin bytes with the recipient's 96-byte X25519+ML-KEM-768 seed.
+// Any other scheme, including the classical "ecies-x25519-hkdf-sha256-aes-256-gcm",
+// is refused.
+func DecryptStagedArtifactEnvelope(envelopeJSON []byte, recipientSeed []byte) ([]byte, error) {
+	if len(recipientSeed) != pqcrypto.HybridSeedSize {
+		return nil, fmt.Errorf("invalid recipient key: expected the %d-byte X25519+ML-KEM-768 seed, got %d bytes: %w", pqcrypto.HybridSeedSize, len(recipientSeed), pqcrypto.ErrClassicalRefused)
 	}
 	if len(envelopeJSON) == 0 {
 		return nil, errors.New("encrypted artifact envelope is empty")
 	}
-
-	var envelope stagedArtifactEnvelope
+	var envelope protectedDeliveryEnvelope
 	if err := json.Unmarshal(envelopeJSON, &envelope); err != nil {
 		return nil, fmt.Errorf("decode envelope json: %w", err)
 	}
-
-	scheme := strings.TrimSpace(envelope.KeyEncryption.Scheme)
-	if scheme != "ecies-x25519-hkdf-sha256-aes-256-gcm" {
-		return nil, fmt.Errorf("unsupported envelope scheme: %q", scheme)
+	if scheme := strings.TrimSpace(envelope.Scheme); scheme != ProtectedDeliveryScheme {
+		return nil, fmt.Errorf("unsupported envelope scheme %q (only %s): %w", scheme, ProtectedDeliveryScheme, pqcrypto.ErrClassicalRefused)
 	}
-	algorithm := strings.TrimSpace(envelope.ContentEncryption.Algorithm)
-	if algorithm != "" && algorithm != "aes-256-gcm" {
-		return nil, fmt.Errorf("unsupported envelope content algorithm: %q", algorithm)
+	blob, err := base64.StdEncoding.DecodeString(strings.TrimSpace(envelope.ProtectedBlobBase64))
+	if err != nil || len(blob) == 0 {
+		return nil, errors.New("envelope protectedBlobBase64 is missing or not base64")
 	}
-
-	ephemeralPub, err := hex.DecodeString(strings.TrimSpace(envelope.KeyEncryption.EphemeralPublicKeyHex))
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope ephemeral public key: %w", err)
-	}
-	if len(ephemeralPub) != 32 {
-		return nil, fmt.Errorf("invalid envelope ephemeral public key length: %d", len(ephemeralPub))
-	}
-
-	sharedSecret, err := curve25519.X25519(recipientPrivateKey, ephemeralPub)
-	if err != nil {
-		return nil, fmt.Errorf("derive envelope shared secret: %w", err)
-	}
-	defer zeroBytes(sharedSecret)
-
-	hkdfSalt, err := decodeBase64Loose(envelope.KeyEncryption.HKDFSaltB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope hkdf salt: %w", err)
-	}
-	wrapIV, err := decodeBase64Loose(envelope.KeyEncryption.WrapIvB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope wrap iv: %w", err)
-	}
-	wrappedKey, err := decodeBase64Loose(envelope.KeyEncryption.WrappedKeyB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope wrapped key: %w", err)
-	}
-	wrappedKeyTag, err := decodeBase64Loose(envelope.KeyEncryption.WrappedKeyTagB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope wrapped key tag: %w", err)
-	}
-
-	var contentKey []byte
-	var lastWrapErr error
-	for _, wrapInfo := range envelopeKeyWrapInfos {
-		candidateWrapKey, deriveErr := deriveHKDFSHA256(sharedSecret, hkdfSalt, wrapInfo, 32)
-		if deriveErr != nil {
-			lastWrapErr = deriveErr
-			continue
-		}
-
-		key, unwrapErr := decryptAESGCM(candidateWrapKey, wrapIV, wrappedKey, wrappedKeyTag, nil)
-		zeroBytes(candidateWrapKey)
-		if unwrapErr != nil {
-			lastWrapErr = unwrapErr
-			continue
-		}
-		contentKey = key
-		break
-	}
-	if len(contentKey) == 0 {
-		if lastWrapErr == nil {
-			lastWrapErr = errors.New("failed to unwrap content key")
-		}
-		return nil, fmt.Errorf("unwrap envelope content key: %w", lastWrapErr)
-	}
-	defer zeroBytes(contentKey)
-
-	contentIV, err := decodeBase64Loose(envelope.ContentEncryption.IvB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope content iv: %w", err)
-	}
-	contentTag, err := decodeBase64Loose(envelope.ContentEncryption.TagB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope content tag: %w", err)
-	}
-	contentCiphertext, err := decodeBase64Loose(envelope.ContentEncryption.CiphertextB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode envelope ciphertext: %w", err)
-	}
-
-	plaintext, err := decryptAESGCM(contentKey, contentIV, contentCiphertext, contentTag, nil)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt envelope ciphertext: %w", err)
-	}
-	return plaintext, nil
+	return DecryptProtectedPublication(blob, recipientSeed)
 }
 
-// ReadBundleKey reads and normalizes the plugin's symmetric content key.
+// ReadBundleKey reads and normalizes the plugin's 96-byte X25519+ML-KEM-768 content key.
 func (r *PluginRegistry) ReadBundleKey(id string) ([]byte, error) {
 	asset, ok := r.Get(id)
 	if !ok {
@@ -680,32 +541,6 @@ func (r *PluginRegistry) ReadBundleKey(id string) ([]byte, error) {
 		return nil, fmt.Errorf("invalid key material for plugin %q: %w", id, err)
 	}
 	return key, nil
-}
-
-// ParseX25519PublicKey accepts 32-byte X25519 public keys in hex or base64 form.
-func ParseX25519PublicKey(encoded string) ([]byte, error) {
-	raw := strings.TrimSpace(encoded)
-	raw = strings.TrimPrefix(raw, "0x")
-	if raw == "" {
-		return nil, errors.New("client_x25519_pubkey is required")
-	}
-	if len(raw) == 64 {
-		if decoded, err := hex.DecodeString(raw); err == nil && len(decoded) == 32 {
-			return decoded, nil
-		}
-	}
-	for _, dec := range []func(string) ([]byte, error){
-		base64.RawStdEncoding.DecodeString,
-		base64.StdEncoding.DecodeString,
-		base64.RawURLEncoding.DecodeString,
-		base64.URLEncoding.DecodeString,
-	} {
-		decoded, err := dec(raw)
-		if err == nil && len(decoded) == 32 {
-			return decoded, nil
-		}
-	}
-	return nil, errors.New("client_x25519_pubkey must decode to exactly 32 bytes")
 }
 
 func DefaultPluginRoot(baseDataPath string) string {
@@ -1227,10 +1062,14 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 func parseBundleKey(raw []byte) ([]byte, error) {
+	// The content key is the 96-byte X25519+ML-KEM-768 seed the module's
+	// protected publication is sealed to ("x25519-ml-kem-768", #1652). A 32-byte
+	// X25519 or AES key is classical and refused.
+	okLen := func(n int) bool { return n == pqcrypto.HybridSeedSize }
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed != "" {
 		trimmedNoPrefix := strings.TrimPrefix(trimmed, "0x")
-		if decoded, err := hex.DecodeString(trimmedNoPrefix); err == nil && len(decoded) == 32 {
+		if decoded, err := hex.DecodeString(trimmedNoPrefix); err == nil && okLen(len(decoded)) {
 			return decoded, nil
 		}
 		for _, dec := range []func(string) ([]byte, error){
@@ -1240,149 +1079,13 @@ func parseBundleKey(raw []byte) ([]byte, error) {
 			base64.URLEncoding.DecodeString,
 		} {
 			decoded, err := dec(trimmed)
-			if err == nil && len(decoded) == 32 {
+			if err == nil && okLen(len(decoded)) {
 				return decoded, nil
 			}
 		}
 	}
-	if len(raw) == 32 {
-		out := make([]byte, 32)
-		copy(out, raw)
-		return out, nil
+	if okLen(len(raw)) {
+		return append([]byte(nil), raw...), nil
 	}
-	return nil, errors.New("key must be 32-byte raw, hex, or base64")
-}
-
-func decryptPluginBundleV2(encrypted []byte, recipientPrivateKey []byte, context []byte) ([]byte, error) {
-	ephemeralPublic := encrypted[1:33]
-	iv := encrypted[33:45]
-	tag := encrypted[45:61]
-	ciphertext := encrypted[61:]
-
-	sharedSecret, err := curve25519.X25519(recipientPrivateKey, ephemeralPublic)
-	if err != nil {
-		return nil, fmt.Errorf("derive shared secret: %w", err)
-	}
-	defer zeroBytes(sharedSecret)
-
-	symmetricKey, err := derivePluginBundleKey(sharedSecret, context)
-	if err != nil {
-		return nil, fmt.Errorf("derive symmetric key: %w", err)
-	}
-	defer zeroBytes(symmetricKey)
-
-	block, err := aes.NewCipher(symmetricKey)
-	if err != nil {
-		return nil, fmt.Errorf("create AES cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("create GCM: %w", err)
-	}
-
-	sealed := make([]byte, len(ciphertext)+len(tag))
-	copy(sealed, ciphertext)
-	copy(sealed[len(ciphertext):], tag)
-
-	plaintext, err := gcm.Open(nil, iv, sealed, ephemeralPublic)
-	if err != nil {
-		return nil, fmt.Errorf("AES-GCM auth failed: %w", err)
-	}
-	return plaintext, nil
-}
-
-func decryptPluginBundleV1(encrypted []byte, recipientPrivateKey []byte, context []byte) ([]byte, error) {
-	ephemeralPublic := encrypted[:32]
-	iv := encrypted[32:48]
-	expectedMac := encrypted[48:80]
-	ciphertext := encrypted[80:]
-
-	sharedSecret, err := curve25519.X25519(recipientPrivateKey, ephemeralPublic)
-	if err != nil {
-		return nil, fmt.Errorf("derive shared secret: %w", err)
-	}
-	defer zeroBytes(sharedSecret)
-
-	symmetricKey, err := derivePluginBundleKey(sharedSecret, context)
-	if err != nil {
-		return nil, fmt.Errorf("derive symmetric key: %w", err)
-	}
-	defer zeroBytes(symmetricKey)
-
-	authData := make([]byte, len(encrypted)-48)
-	copy(authData, ephemeralPublic)
-	copy(authData[32:], iv)
-	copy(authData[48:], ciphertext)
-
-	mac := hmac.New(sha256.New, symmetricKey)
-	_, _ = mac.Write(authData)
-	if !hmac.Equal(mac.Sum(nil), expectedMac) {
-		return nil, errors.New("HMAC verification failed")
-	}
-
-	block, err := aes.NewCipher(symmetricKey)
-	if err != nil {
-		return nil, fmt.Errorf("create AES cipher: %w", err)
-	}
-
-	stream := cipher.NewCTR(block, iv)
-	plaintext := make([]byte, len(ciphertext))
-	stream.XORKeyStream(plaintext, ciphertext)
-	return plaintext, nil
-}
-
-func decodeBase64Loose(value string) ([]byte, error) {
-	normalized := strings.TrimSpace(value)
-	normalized = strings.ReplaceAll(normalized, "-", "+")
-	normalized = strings.ReplaceAll(normalized, "_", "/")
-	if normalized == "" {
-		return nil, errors.New("empty base64 value")
-	}
-	return base64.StdEncoding.DecodeString(normalized)
-}
-
-func deriveHKDFSHA256(secret []byte, salt []byte, info []byte, outLen int) ([]byte, error) {
-	if outLen <= 0 {
-		return nil, errors.New("invalid hkdf output length")
-	}
-	out := make([]byte, outLen)
-	kdf := hkdf.New(sha256.New, secret, salt, info)
-	if _, err := io.ReadFull(kdf, out); err != nil {
-		return nil, fmt.Errorf("hkdf read: %w", err)
-	}
-	return out, nil
-}
-
-func decryptAESGCM(key []byte, iv []byte, ciphertext []byte, tag []byte, aad []byte) ([]byte, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, fmt.Errorf("create aes cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("create gcm: %w", err)
-	}
-	if len(iv) != gcm.NonceSize() {
-		return nil, fmt.Errorf("invalid gcm iv length: expected %d, got %d", gcm.NonceSize(), len(iv))
-	}
-	if len(tag) != gcm.Overhead() {
-		return nil, fmt.Errorf("invalid gcm tag length: expected %d, got %d", gcm.Overhead(), len(tag))
-	}
-	sealed := make([]byte, 0, len(ciphertext)+len(tag))
-	sealed = append(sealed, ciphertext...)
-	sealed = append(sealed, tag...)
-	plaintext, err := gcm.Open(nil, iv, sealed, aad)
-	if err != nil {
-		return nil, fmt.Errorf("aes-gcm auth failed: %w", err)
-	}
-	return plaintext, nil
-}
-
-func derivePluginBundleKey(sharedSecret []byte, context []byte) ([]byte, error) {
-	k := make([]byte, 32)
-	kdf := hkdf.New(sha256.New, sharedSecret, make([]byte, 32), context)
-	if _, err := io.ReadFull(kdf, k); err != nil {
-		return nil, fmt.Errorf("hkdf read: %w", err)
-	}
-	return k, nil
+	return nil, fmt.Errorf("key must be the 96-byte X25519+ML-KEM-768 content seed (raw, hex, or base64): %w", pqcrypto.ErrClassicalRefused)
 }

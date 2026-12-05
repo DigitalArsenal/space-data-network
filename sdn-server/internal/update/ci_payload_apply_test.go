@@ -13,9 +13,6 @@ package update
 // applies what they produce through Apply.
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -26,6 +23,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 func TestCIShapedUpdatePayloadAppliesThroughApply(t *testing.T) {
@@ -44,20 +43,19 @@ func TestCIShapedUpdatePayloadAppliesThroughApply(t *testing.T) {
 	work := t.TempDir()
 
 	// The release key, a throwaway, and the roots the installed bundle trusts.
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(priv)
+	// An ML-DSA-65 key built at runtime (#1629), handed to the JS signer as
+	// a seed-form PKCS #8 PEM; nothing is committed.
+	key := newMLDSATestKey(t)
+	pkcs8, err := pqcrypto.MarshalMLDSA65PKCS8Seed(key.seed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(key.pub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyID := RootKeyID(pub)
+	keyID := RootKeyID(key.pub)
 	installedRoots := TrustedRoots{keyID: base64.StdEncoding.EncodeToString(spki)}
 	rootsFile := filepath.Join(work, "roots.json")
 	writeJSONFile(t, rootsFile, installedRoots)

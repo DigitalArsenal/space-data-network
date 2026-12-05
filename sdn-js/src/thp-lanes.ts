@@ -4,7 +4,7 @@
  * Threat profile lanes ($THP) encode default multi-phenomenology screening
  * parameters, companion record references (($SCHEMA_FILE_ID, RECORD_ID)),
  * parameter-level provenance (including NOT_PUBLIC power / kinematic values
- * and analyst what-if templates), and optional Ed25519 signatures.
+ * and analyst what-if templates), and optional pure ML-DSA-65 signatures.
  *
  * All 7 default lanes ship with ACCESS_TIER = OPEN.
  */
@@ -496,7 +496,7 @@ export async function signThreatProfileRecord(
 ): Promise<Uint8Array> {
   const ready = await initHDWallet();
   if (!ready) {
-    throw new Error('HD Wallet WASM unavailable for Ed25519 signing');
+    throw new Error('HD Wallet WASM unavailable for ML-DSA-65 signing');
   }
   const unpacked = decodeThreatProfileRecord(bytes);
   const payload = canonicalThreatProfilePayload(bytes);
@@ -526,7 +526,7 @@ export async function verifyThreatProfileSignature(
   }
   const ready = await initHDWallet();
   if (!ready) {
-    throw new Error('HD Wallet WASM unavailable for Ed25519 signature verification');
+    throw new Error('HD Wallet WASM unavailable for ML-DSA-65 signature verification');
   }
   const payload = canonicalThreatProfilePayload(bytes);
   const valid = await verify(publicKey, payload, sigBytes);

@@ -1,0 +1,23 @@
+{
+  "keyDerivation": "seed = SHA-512(L) || SHA-256(L), L = \"sdn-1629 protected-publication throwaway recipient\"",
+  "publicKeySha256": "8a8e697f79aa77ffc0b829647c806bd679161898b3005445b5dcba430fbd5045",
+  "sdk": "space-data-module-sdk 0.14.0",
+  "fixtures": [
+    {
+      "name": "pq-enc-only",
+      "blobLen": 1422,
+      "plaintextSha256": "6f3651db7a2ee54dde0b24b62a1f339ddcd58ac5853f1b45cddea42d51d942b0",
+      "plaintextLen": 30,
+      "aadSha256": "6d78b211c91e7983acf95a97dc2682cefd254beb1199ddc8186313c61ea26f6d",
+      "context": "orbpro.plugin/com.example.test"
+    },
+    {
+      "name": "pq-enc-full",
+      "blobLen": 1478,
+      "plaintextSha256": "6f3651db7a2ee54dde0b24b62a1f339ddcd58ac5853f1b45cddea42d51d942b0",
+      "plaintextLen": 30,
+      "aadSha256": "094244b790db38ba8ca36166b81403b3614bde55b52391e21df0788b467d3a61",
+      "context": "space-data-module-sdk/package"
+    }
+  ]
+}

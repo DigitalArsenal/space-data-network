@@ -1552,21 +1552,21 @@ jobs:
             echo "a CLI update payload failed to build" >&2
             exit 1
           fi
-      # An Ed25519 key that exists only in this job, and a roots file that
+      # An ML-DSA-65 key (#1629) that exists only in this job, and a roots file that
       # holds only its root (the key id derived as update.RootKeyID derives
       # it). The key id must not be a fleet root.
       - name: Make a throwaway update signing key
         run: |
           set -euo pipefail
           key="${RUNNER_TEMP}/dry-run-update-key.pem"
-          openssl genpkey -algorithm ed25519 -out "${key}"
+          openssl genpkey -algorithm ML-DSA-65 -out "${key}"
           mkdir -p "$(dirname "${DRY_RUN_ROOTS}")"
           key_id="$(node -e '
             const { createHash, createPrivateKey, createPublicKey } = require("node:crypto");
             const fs = require("node:fs");
             const [keyPath, rootsPath, fleetPath] = process.argv.slice(1);
             const spki = createPublicKey(createPrivateKey(fs.readFileSync(keyPath))).export({ type: "spki", format: "der" });
-            const id = createHash("sha256").update(spki.subarray(-32)).digest("hex").slice(0, 12);
+            const id = createHash("sha256").update(spki.subarray(22)).digest("hex").slice(0, 12);
             if (Object.hasOwn(JSON.parse(fs.readFileSync(fleetPath, "utf8")), id)) throw new Error(id + " is a fleet root");
             fs.writeFileSync(rootsPath, JSON.stringify({ [id]: spki.toString("base64") }) + "\n");
             console.log(id);

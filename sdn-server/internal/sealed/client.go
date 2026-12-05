@@ -3,8 +3,6 @@ package sealed
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,16 +12,15 @@ import (
 	"net/http"
 	"strings"
 
-	"golang.org/x/crypto/curve25519"
-
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // NodeKeys are a node's sealed-transport keys, as its /api/node/info
 // advertises them.
 type NodeKeys struct {
-	EncryptionKey []byte
-	SigningKey    ed25519.PublicKey
+	EncryptionKey []byte // 1216-byte X25519+ML-KEM-768 public key
+	SigningKey    []byte // 1952-byte ML-DSA-65 public key
 	Fingerprint   string
 }
 
@@ -57,13 +54,19 @@ func ReadNodeKeys(ctx context.Context, client *http.Client, baseURL, wantFingerp
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
 		return NodeKeys{}, fmt.Errorf("sealed: node info: %w", err)
 	}
-	if info.Sealed == nil || info.Sealed.KeyExchange != "Secp256k1" {
+	if info.Sealed == nil {
 		return NodeKeys{}, errors.New("sealed: this node does not offer the sealed admin transport")
+	}
+	if info.Sealed.KeyExchange != KeyExchangeName {
+		return NodeKeys{}, fmt.Errorf("sealed: the node advertises key exchange %q, not %s: %w", info.Sealed.KeyExchange, KeyExchangeName, ecies.ErrClassicalRefused)
 	}
 	enc, err1 := hex.DecodeString(info.Sealed.EncryptionKey)
 	sig, err2 := hex.DecodeString(info.Sealed.SigningKey)
-	if err1 != nil || err2 != nil || len(enc) != 33 || len(sig) != ed25519.PublicKeySize {
+	if err1 != nil || err2 != nil || len(enc) != pqcrypto.HybridPublicKeySize || len(sig) != SignerKeySize {
 		return NodeKeys{}, errors.New("sealed: node info carries malformed keys")
+	}
+	if err := pqcrypto.ValidateHybridPublicKey(enc); err != nil {
+		return NodeKeys{}, fmt.Errorf("sealed: node encryption key: %w", err)
 	}
 	// The fingerprint is recomputed from the key itself, never taken on the
 	// node's word.
@@ -83,18 +86,17 @@ type Result struct {
 // Call sends one admin request sealed to node and signed by signer, and opens
 // the reply. The reply must be signed by the node's advertised key and bound to
 // this exact request.
-func Call(ctx context.Context, client *http.Client, baseURL string, node NodeKeys, signer ed25519.PrivateKey, method, route string, body []byte, contentType string) (Result, error) {
-	replyPriv := make([]byte, 32)
-	if _, err := rand.Read(replyPriv); err != nil {
-		return Result{}, err
-	}
-	defer zeroBytes(replyPriv)
-	replyPub, err := curve25519.X25519(replyPriv, curve25519.Basepoint)
+//
+// signerSeed is the caller's 32-byte ML-DSA-65 seed. The reply key is a
+// one-use X25519+ML-KEM-768 keypair made for this call and wiped after it.
+func Call(ctx context.Context, client *http.Client, baseURL string, node NodeKeys, signerSeed []byte, method, route string, body []byte, contentType string) (Result, error) {
+	replyPriv, replyPub, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		return Result{}, err
 	}
+	defer zeroBytes(replyPriv)
 	envelope, err := Seal(Body{Method: method, Route: route, Body: body, BodyFileID: contentType, ReplyKey: replyPub}, SealOptions{
-		RecipientPub: node.EncryptionKey, KeyExchange: ecies.Secp256k1, Signer: signer,
+		RecipientPub: node.EncryptionKey, SignerSeed: signerSeed,
 	})
 	if err != nil {
 		return Result{}, err

@@ -13,8 +13,8 @@
  * this runtime stays free of WebCrypto (no-webcrypto-runtime.test.ts).
  */
 
-import { call, createSessionSigner, REVOKE_ROUTE, RPC_ROUTE, sessionSignerFromSeed, type NodeTransport, type RpcSigner } from '../../sealed-rpc';
-import { sha256, useHDWalletModule } from '../../crypto/hd-wallet';
+import { call, createSessionSigner, KEY_EXCHANGE_NAME, REVOKE_ROUTE, RPC_ROUTE, sessionSignerFromSeed, type NodeTransport, type RpcSigner } from '../../sealed-rpc';
+import { ClassicalRefusedError, HYBRID_PUBLIC_KEY_SIZE, MLDSA65_PUBLIC_KEY_SIZE, sha256, useHDWalletModule } from '../../crypto/hd-wallet';
 
 /** Use the wallet module the page already loaded (see useHDWalletModule). */
 export const useWalletModule = useHDWalletModule;
@@ -57,10 +57,20 @@ export async function readNodeTransport(origin: string, fetchImpl: typeof fetch 
   if (!response.ok) throw new Error(`node info: HTTP ${response.status}`);
   const info = await response.json();
   const t = info?.sealed_transport;
-  if (!t?.encryption_key || !t?.signing_key || t?.key_exchange !== 'Secp256k1') {
+  if (!t?.encryption_key || !t?.signing_key) {
     throw new Error('This node does not offer the sealed admin transport.');
   }
-  return { encryptionKey: fromHex(t.encryption_key), signingKey: fromHex(t.signing_key), fingerprint: String(t.fingerprint ?? '') };
+  // Post-quantum only (#1629): a node advertising a classical key exchange
+  // (the old secp256k1 transport) is refused, never spoken to.
+  if (t.key_exchange !== KEY_EXCHANGE_NAME) {
+    throw new ClassicalRefusedError(`sealed_transport.key_exchange ${JSON.stringify(t.key_exchange)}`);
+  }
+  const encryptionKey = fromHex(t.encryption_key);
+  const signingKey = fromHex(t.signing_key);
+  if (encryptionKey.length !== HYBRID_PUBLIC_KEY_SIZE || signingKey.length !== MLDSA65_PUBLIC_KEY_SIZE) {
+    throw new ClassicalRefusedError('a sealed transport key of the wrong size');
+  }
+  return { encryptionKey, signingKey, fingerprint: String(t.fingerprint ?? '') };
 }
 
 /** Compare the node's fingerprint with the one this browser pinned for it. */

@@ -38,8 +38,11 @@ export function collectRecipients({ nodesFile, platform = 'any', arch = 'any', r
     const info = ask('/api/node/info');
     const id = ask('/api/v1/id');
     const sealed = info.sealed_transport ?? {};
-    if (!/^0[23][0-9a-f]{64}$/.test(sealed.encryption_key ?? '') || !sealed.fingerprint) {
-      refuse(`${node.name} advertises no sealed-transport key at ${node.node_url}/api/node/info; it could not open the release`);
+    // #1629: a recipient key is the 1216-byte X25519+ML-KEM-768 hybrid key
+    // (2432 hex). A node advertising a classical key could not open what
+    // `update seal` now writes, and is refused here rather than at install.
+    if (sealed.key_exchange !== 'X25519_MLKEM768' || !/^[0-9a-f]{2432}$/.test(sealed.encryption_key ?? '') || !sealed.fingerprint) {
+      refuse(`${node.name} advertises no X25519_MLKEM768 sealed-transport key at ${node.node_url}/api/node/info; it could not open the release`);
     }
     if (!id.bundle_version) refuse(`${node.name} reports no bundle_version; it is not a bundle install the lane serves`);
     recipients.push({

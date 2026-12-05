@@ -29,8 +29,8 @@ const licensingMocks = vi.hoisted(() => ({
     expiresAtMs: 1_700_003_600_000,
     grantStatus: 'active',
     capabilityToken: new Uint8Array([1, 2, 3]),
-    grantVerifierPublicKey: new Uint8Array(32).fill(5),
-    providerSignature: new Uint8Array(64).fill(9),
+    grantVerifierPublicKey: new Uint8Array(1952).fill(5),
+    providerSignature: new Uint8Array(3309).fill(9),
   })),
   validateLicensingGrant: vi.fn((grant) => grant),
   verifyLicensingGrantProviderSignature: vi.fn(async () => undefined),
@@ -45,29 +45,34 @@ const licensingMocks = vi.hoisted(() => ({
     encrypted: true,
   })),
   extractWrappedContentKey: vi.fn(() => ({
-    wrappingAlgorithm: 'x25519',
-    keyBytes: new Uint8Array(32).fill(4),
-    requesterEphemeralPublicKey: new Uint8Array(32),
+    wrappingAlgorithm: 'x25519-mlkem768-hkdf-sha256-aes-256-gcm-rec',
+    keyBytes: new Uint8Array(0),
+    requesterEphemeralPublicKey: new Uint8Array(1216),
     providerEphemeralPublicKey: new Uint8Array(32),
     hkdfSalt: new Uint8Array(0),
     iv: new Uint8Array(12),
     ciphertext: new Uint8Array(4),
     tag: new Uint8Array(16),
     expiresAtMs: 1_700_003_600_000,
-    recipientPublicKey: new Uint8Array(32),
+    recipientPublicKey: new Uint8Array(0),
     ephemeralPublicKey: new Uint8Array(32),
     nonce: new Uint8Array(12),
+    kemCiphertext: new Uint8Array(1088),
     header: {
       version: 1,
-      keyExchange: 'x25519',
-      symmetric: 'aes-256-ctr',
-      keyDerivation: 'hkdf-sha256',
+      keyExchange: 'X25519_MLKEM768',
+      symmetric: 'AES_256_GCM',
+      keyDerivation: 'HKDF_SHA256',
       ephemeralPublicKey: new Uint8Array(32),
       nonceStart: new Uint8Array(12),
       recipientKeyId: new Uint8Array(0),
+      context: 'space-data-network/module-delivery/grant/v1',
       schemaHash: new Uint8Array(0),
+      rootType: '$KMF',
+      kemCiphertext: new Uint8Array(1088),
+      authTag: new Uint8Array(16),
     },
-    encryptedPayload: new Uint8Array(0),
+    encryptedPayload: new Uint8Array(96),
     recipientKeyIdBytes: new Uint8Array(0),
     schemaHash: new Uint8Array(0),
   })),
@@ -75,7 +80,7 @@ const licensingMocks = vi.hoisted(() => ({
 
 const cryptoMocks = vi.hoisted(() => ({
   derivePeerIdFromPublicKey: vi.fn(async () => 'provider-peer-id'),
-  sign: vi.fn(async () => new Uint8Array([0xaa, 0xbb, 0xcc])),
+  sign: vi.fn(async () => new Uint8Array(3309).fill(0xaa)),
   sha256: vi.fn(async (value: Uint8Array) => {
     return new Uint8Array(createHash('sha256').update(value).digest());
   }),
@@ -83,6 +88,12 @@ const cryptoMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('space-data-module-sdk/licensing', () => ({
+  LICENSING_ENCRYPTION_PUBLIC_KEY_LENGTH: 1216,
+  LICENSING_SIGNING_PUBLIC_KEY_LENGTH: 1952,
+  signLicensingChallenge: vi.fn(
+    async ({ challengeBytes, sign }: { challengeBytes: Uint8Array; sign: (m: Uint8Array) => Promise<Uint8Array> }) =>
+      sign(challengeBytes),
+  ),
   LicensingProtocolError: class LicensingProtocolError extends Error {
     code?: string;
 
@@ -102,12 +113,18 @@ vi.mock('space-data-module-sdk/licensing', () => ({
     licensingMocks.verifyLicensingGrantProviderSignature,
 }));
 
-vi.mock('./crypto/hd-wallet', () => ({
+vi.mock('./crypto/hd-wallet', async () => {
+  const actual = await vi.importActual<typeof import('./crypto/hd-wallet')>('./crypto/hd-wallet');
+  return {
+  MLDSA_SEED_SIZE: actual.MLDSA_SEED_SIZE,
+  HYBRID_SEED_SIZE: actual.HYBRID_SEED_SIZE,
+  ClassicalRefusedError: actual.ClassicalRefusedError,
   derivePeerIdFromPublicKey: cryptoMocks.derivePeerIdFromPublicKey,
   sign: cryptoMocks.sign,
   sha256: cryptoMocks.sha256,
   verify: cryptoMocks.verify,
-}));
+  };
+});
 
 import {
   fetchEncryptedModuleBundle,
@@ -156,11 +173,11 @@ describe('module-delivery observers', () => {
         xpub: 'xpub-requester',
         signingKey: {
           privateKey: new Uint8Array(32).fill(5),
-          publicKey: new Uint8Array(32).fill(6),
+          publicKey: new Uint8Array(1952).fill(6),
         },
         encryptionKey: {
-          privateKey: new Uint8Array(32).fill(7),
-          publicKey: new Uint8Array(32).fill(8),
+          privateKey: new Uint8Array(96).fill(7),
+          publicKey: new Uint8Array(1216).fill(8),
         },
       },
       moduleId: 'com.space-data-network.fastest-path',

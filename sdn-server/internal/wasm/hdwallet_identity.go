@@ -9,6 +9,8 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // HD wallet derivation constants — standard BIP-44 Bitcoin paths.
@@ -100,15 +102,16 @@ type DerivedIdentity struct {
 	// EncryptionPub is the X25519 public key (32 bytes)
 	EncryptionPub []byte
 
-	// GrantSigningPrivKey is the Ed25519 private key that signs LICENSING GRANTS.
-	// It is a hardened child of the same seed at LicensingGrantKeyPath and is
+	// GrantSigningPrivKey carries the SLIP-0010 hardened child at
+	// LicensingGrantKeyPath. Its 32-byte seed is the ML-DSA-65 seed (FIPS 204 xi)
+	// that signs LICENSING GRANTS (#1652) — see RawGrantSigningKey. It is
 	// deliberately NOT SigningPrivKey — see LicensingGrantKeyPath's doc and
 	// graph/tasks/sdn-grant-verifier-key-domain-separation.md.
 	GrantSigningPrivKey crypto.PrivKey
 
-	// GrantSigningPubKey is the Ed25519 public key clients verify grants against.
-	// Its bytes are what the host publishes in KRF.PUBLIC_KEY and what the key
-	// server stamps into every grant as GRANT_VERIFIER_PUBKEY.
+	// GrantSigningPubKey is the Ed25519 public half of the same SLIP-0010 child.
+	// It verifies nothing: grants are ML-DSA-65, and their verifier is
+	// GrantVerifierPublicKey (1,952 bytes).
 	GrantSigningPubKey crypto.PubKey
 
 	// PeerID is the libp2p peer ID derived from the secp256k1 identity key
@@ -367,13 +370,14 @@ func (id *DerivedIdentity) RawSigningKey() ([]byte, error) {
 	return raw, nil
 }
 
-// RawGrantSigningKey returns the raw 32-byte Ed25519 seed for the LICENSING GRANT
-// signing key (LicensingGrantKeyPath). This is the seed the host loads into the
-// "provider-signing" key slot, and the only key the licensing runtime may sign
-// grants with.
+// RawGrantSigningKey returns the 32-byte seed of the LICENSING GRANT signing
+// key: the SLIP-0010 child at LicensingGrantKeyPath, used as the ML-DSA-65 seed
+// (FIPS 204 xi). This is the seed the host loads into the "provider-signing"
+// key slot (KeySlotAlgorithmMLDSA65), and the only key the licensing runtime may
+// sign grants with.
 //
 // It is a sibling of the update root, never the update root itself. Callers that
-// want the publisher-of-record key want RawSigningKey.
+// want the publisher-of-record key want the node's PublicationSeed.
 func (id *DerivedIdentity) RawGrantSigningKey() ([]byte, error) {
 	if id == nil || id.GrantSigningPrivKey == nil {
 		return nil, errors.New("identity has no licensing grant signing key")
@@ -388,20 +392,20 @@ func (id *DerivedIdentity) RawGrantSigningKey() ([]byte, error) {
 	return raw, nil
 }
 
-// GrantSigningPublicKey returns the 32-byte Ed25519 verification key clients use
-// to verify licensing grants. Public material by construction.
-func (id *DerivedIdentity) GrantSigningPublicKey() (ed25519.PublicKey, error) {
-	if id == nil || id.GrantSigningPubKey == nil {
-		return nil, errors.New("identity has no licensing grant signing key")
-	}
-	raw, err := id.GrantSigningPubKey.Raw()
+// GrantVerifierPublicKey returns the 1,952-byte ML-DSA-65 public key clients
+// verify licensing grants against: the key of RawGrantSigningKey's seed.
+// Public material by construction.
+func (id *DerivedIdentity) GrantVerifierPublicKey() ([]byte, error) {
+	seed, err := id.RawGrantSigningKey()
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("grant signing public key must be %d bytes, got %d", ed25519.PublicKeySize, len(raw))
-	}
-	return ed25519.PublicKey(raw), nil
+	defer func() {
+		for i := range seed {
+			seed[i] = 0
+		}
+	}()
+	return pqcrypto.MLDSA65PublicKey(seed)
 }
 
 // MarshalPrivateKey serializes the identity's secp256k1 identity key for storage.
@@ -421,7 +425,7 @@ type IdentityInfo struct {
 	SigningKeyPath    string
 	EncryptionKeyPath string
 	// GrantSigningPubKeyHex / GrantSigningKeyPath describe the licensing grant
-	// verifier key. Both are PUBLIC by construction — the pubkey is what every
+	// verifier key (ML-DSA-65, 1,952 bytes). Both are PUBLIC by construction — the pubkey is what every
 	// client verifies grants against, and the path is a hardened SLIP-0010 path
 	// whose disclosure enables no derivation. Surfacing them here is what makes
 	// the update-root/grant-key separation checkable from a boot log.
@@ -435,9 +439,8 @@ func (id *DerivedIdentity) Info() IdentityInfo {
 	identityPubBytes, _ := id.IdentityPubKey.Raw()
 	signingPubBytes, _ := id.SigningPubKey.Raw()
 	var grantPubHex string
-	if id.GrantSigningPubKey != nil {
-		grantPubBytes, _ := id.GrantSigningPubKey.Raw()
-		grantPubHex = fmt.Sprintf("%x", grantPubBytes)
+	if grantPub, err := id.GrantVerifierPublicKey(); err == nil {
+		grantPubHex = fmt.Sprintf("%x", grantPub)
 	}
 	return IdentityInfo{
 		Account:               id.Account,
@@ -476,4 +479,19 @@ func (hw *HDWalletModule) GenerateNewIdentity(ctx context.Context, wordCount int
 // RecoverIdentity recovers an identity from an existing mnemonic.
 func (hw *HDWalletModule) RecoverIdentity(ctx context.Context, mnemonic, passphrase string) (*DerivedIdentity, error) {
 	return hw.IdentityFromMnemonic(ctx, mnemonic, passphrase, 0)
+}
+
+// PQIdentityScheme is the post-quantum identity every SDN runtime derives from
+// the same BIP-39 master seed (DigitalArsenal/spacedatanetwork-stack#1629).
+const PQIdentityScheme = pqcrypto.IdentityScheme
+
+// DerivePQIdentity derives the sdn-pq-hd-purpose-v2 identity of a 64-byte
+// BIP-39 master seed: purpose 0 ML-DSA-65 authentication, purpose 1 hybrid
+// X25519+ML-KEM-768 encryption, purpose 2 ML-DSA-65 licensing / publication
+// signing. Every byte matches hd-wallet-wasm 2.3.0's wallet.pqc.sdnV2
+// (internal/pqcrypto pins its frozen vectors); the derivation is HKDF-SHA512,
+// so it runs in Go and needs no WASM call. The caller zeroes the seeds with
+// Identity.Zero.
+func (hw *HDWalletModule) DerivePQIdentity(seed []byte, account uint32) (*pqcrypto.Identity, error) {
+	return pqcrypto.DeriveIdentity(seed, account)
 }

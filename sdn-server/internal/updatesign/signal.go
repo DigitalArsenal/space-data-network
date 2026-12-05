@@ -19,7 +19,6 @@ package updatesign
 // exists to prevent.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -57,7 +56,7 @@ type signalFacts struct {
 	Target   string
 }
 
-// SignSignal issues a detached Ed25519 signature over the domain-separated
+// SignSignal issues a detached ML-DSA-65 signature over the domain-separated
 // statement for a well-formed update signal.
 func (s *Signer) SignSignal(req SignalRequest) (*Result, error) {
 	at := s.now()
@@ -106,7 +105,10 @@ func (s *Signer) SignSignal(req SignalRequest) (*Result, error) {
 		return nil, refusal
 	}
 
-	signature := ed25519.Sign(s.key, statement)
+	signature, err := s.sign(statement)
+	if err != nil {
+		return nil, fmt.Errorf("sign update signal statement: %w", err)
+	}
 
 	// Audit BEFORE the signature leaves this function: there is no such thing
 	// as an issued-but-unrecorded signature over this key.
@@ -138,7 +140,7 @@ func (s *Signer) SignSignal(req SignalRequest) (*Result, error) {
 		SignatureHex:    hex.EncodeToString(signature),
 		PublicKeyB64:    s.PublicKeyB64(),
 		PublicKeyHex:    s.PublicKeyHex(),
-		Algorithm:       SignatureAlgorithm,
+		Algorithm:       s.algorithm(),
 		CanonicalBytes:  len(canonical),
 		SignedAt:        at,
 		UpdateID:        facts.UpdateID,
@@ -163,6 +165,8 @@ type submittedSignal struct {
 	ManifestURL string `json:"manifest_url"`
 	CarrierURL  string `json:"carrier_url"`
 	Signing     struct {
+		KeyID           string `json:"key_id"`
+		Algorithm       string `json:"algorithm"`
 		StatementDomain string `json:"statement_domain"`
 		Signature       string `json:"signature"`
 	} `json:"signing"`
@@ -186,6 +190,12 @@ func (s *Signer) validateSignal(body []byte) (signalFacts, []byte, *Refusal) {
 		return signalFacts{}, nil, refuse(CodeBadStatementScope,
 			"an update signal must declare signing.statement_domain %s, not %q",
 			sigdomain.DomainUpdateSignalV1, doc.Signing.StatementDomain)
+	}
+	// A signal names the algorithm it is signed with: ML-DSA-65 from the
+	// default signer, Ed25519 only from the explicit legacy bridge.
+	if algorithm := strings.TrimSpace(doc.Signing.Algorithm); algorithm != s.algorithm() && !(algorithm == "" && s.legacy == nil) {
+		return signalFacts{}, nil, refuse(CodeNotASignal,
+			"update signal signing.algorithm is %q; this signer signs %q", doc.Signing.Algorithm, s.algorithm())
 	}
 	if strings.TrimSpace(doc.Signing.Signature) != "" {
 		return signalFacts{}, nil, refuse(CodeNotASignal,

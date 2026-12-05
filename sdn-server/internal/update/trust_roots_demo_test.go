@@ -12,11 +12,15 @@ package update
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
 const (
@@ -59,9 +63,15 @@ func TestDefaultUpdateRootsMatchTheFleetRoots(t *testing.T) {
 			t.Fatalf("%s still trusts the SEC-001 leaked key %s", name, leakedRootKeyID)
 		}
 	}
-	key, err := decodeTrustedPublicKey(demoRootSPKI)
-	if err != nil {
-		t.Fatal(err)
+	// #1629: the demo root is an Ed25519 key, so since the post-quantum cut it
+	// verifies nothing — it is refused as classical wherever it is used. Its
+	// id is still its own (the SEC-001 and rotation bookkeeping key on it).
+	if _, err := decodeTrustedPublicKey(demoRootSPKI); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+		t.Fatalf("the Ed25519 demo root decoded as a verifier: %v", err)
+	}
+	key, ok := decodeClassicalRoot(demoRootSPKI)
+	if !ok {
+		t.Fatal("the demo root is not an Ed25519 key")
 	}
 	if got := RootKeyID(key); got != demoRootKeyID {
 		t.Fatalf("the demo root is listed as %s but its key id is %s", demoRootKeyID, got)
@@ -266,7 +276,7 @@ func TestSEC001KeyIsRefusedWhereverRootsAreLoaded(t *testing.T) {
 			"target":  map[string]any{"platform": "linux", "arch": "amd64", "kind": "cli-bundle"},
 			"bundle":  map[string]any{"hash": strings.Repeat("a", 64), "size": 1, "format": "tar.gz"},
 			"wasm":    map[string]any{"hash": strings.Repeat("b", 64)},
-			"signing": map[string]any{"key_id": leakedRootKeyID, "algorithm": "Ed25519", "signature": "AAAA"},
+			"signing": map[string]any{"key_id": leakedRootKeyID, "algorithm": UpdateSignatureAlgorithm, "statement_domain": sigdomain.DomainUpdateManifestV1, "signature": "AAAA"},
 		}
 		manifest, err := ParseManifest(sortedJSON(t, doc))
 		if err != nil {
@@ -291,13 +301,23 @@ func TestSEC001KeyIsRefusedWhereverRootsAreLoaded(t *testing.T) {
 			_, err := Stage(paths, manifestBytes, wasmBytes, HostVerifyOptions(signer.roots(t), 0, time.Now()), nil)
 			requireSEC001Refusal(t, "a release whose trust_roots are "+name, err)
 		}
-		// The control: the same release carrying only the demo root stages.
+		// The Ed25519 demo root alone is refused too — as classical (#1629).
 		manifestBytes := signer.signedManifest(t, func(doc map[string]any) {
 			doc["version"] = "2.0.0"
 			doc["trust_roots"] = map[string]any{demoRootKeyID: demoRootSPKI}
 		}, bundleBytes, wasmBytes)
+		if _, err := Stage(paths, manifestBytes, wasmBytes, HostVerifyOptions(signer.roots(t), 0, time.Now()), nil); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("a release carrying only the Ed25519 demo root: %v, want a classical refusal", err)
+		}
+		// The control: the same release carrying an ML-DSA-65 root stages.
+		next := newTestSigner(t)
+		next.keyID = RootKeyID(next.publicKey)
+		manifestBytes = signer.signedManifest(t, func(doc map[string]any) {
+			doc["version"] = "2.0.0"
+			doc["trust_roots"] = map[string]any{next.keyID: next.publicKeyBase64SPKI(t)}
+		}, bundleBytes, wasmBytes)
 		if _, err := Stage(paths, manifestBytes, wasmBytes, HostVerifyOptions(signer.roots(t), 0, time.Now()), nil); err != nil {
-			t.Fatalf("a release carrying only the demo root: %v", err)
+			t.Fatalf("a release carrying an ML-DSA-65 root: %v", err)
 		}
 	})
 }

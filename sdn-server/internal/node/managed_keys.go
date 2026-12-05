@@ -20,10 +20,10 @@ package node
 // signing with your node root key" instead of showing an opaque hex string.
 
 import (
-	"crypto/ed25519"
 	"encoding/hex"
 	"strings"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
 )
 
@@ -84,7 +84,7 @@ func (n *Node) ServerManagedKeys() []ManagedKey {
 
 	grantSeed, _, _ := n.moduleRuntimeKeySlots()
 	grantRefusal := ""
-	if len(grantSeed) == ed25519.SeedSize {
+	if len(grantSeed) == pqcrypto.MLDSASeedSize {
 		grantRefusal = grantSigningKeyDomainConflict(grantSeed, n.updateRootSigningSeed())
 	}
 
@@ -112,7 +112,7 @@ func (n *Node) ServerManagedKeys() []ManagedKey {
 				if grantRefusal != "" {
 					entry.InUse = false
 					entry.Note = "REFUSED at boot: " + grantRefusal
-				} else if len(grantSeed) != ed25519.SeedSize {
+				} else if len(grantSeed) != pqcrypto.MLDSASeedSize {
 					entry.InUse = false
 					entry.Note = "no grant signing seed is provisioned; this node issues no grants"
 				}
@@ -143,17 +143,17 @@ func (n *Node) ServerManagedKeys() []ManagedKey {
 			Note:         "legacy on-disk identity: generated from crypto/rand and stored, not derived from a mnemonic. It cannot be recovered from a seed phrase.",
 		})
 	}
-	if len(grantSeed) == ed25519.SeedSize {
+	if len(grantSeed) == pqcrypto.MLDSASeedSize {
 		entry := ManagedKey{
 			Purpose:      wasm.PurposeLicensingGrant.String(),
 			Description:  wasm.PurposeLicensingGrant.Description(),
-			Algorithm:    "ed25519",
+			Algorithm:    "ml-dsa-65",
 			Provenance:   string(wasm.ProvenanceDerivedFromNodeRootLegacyKDF),
 			KDFDomain:    legacyGrantSigningDomain,
 			Reproducible: true,
 			InUse:        grantRefusal == "",
 		}
-		if pub, perr := ed25519PublicFromSeed(grantSeed); perr == nil {
+		if pub, perr := grantVerifierFromSeed(grantSeed); perr == nil {
 			entry.PublicKey = hex.EncodeToString(pub)
 		}
 		if grantRefusal != "" {

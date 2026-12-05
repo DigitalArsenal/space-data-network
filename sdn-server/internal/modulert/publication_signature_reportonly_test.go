@@ -15,7 +15,6 @@ package modulert
 // once the single ReportOnly field is cleared.
 
 import (
-	"crypto/ed25519"
 	"encoding/hex"
 	"os"
 	"testing"
@@ -24,7 +23,7 @@ import (
 )
 
 // reportOnlyPolicy is the observe-stage policy: real trust set, nothing refused.
-func reportOnlyPolicy(trusted ...ed25519.PublicKey) *ModuleSignaturePolicy {
+func reportOnlyPolicy(trusted ...PublisherKey) *ModuleSignaturePolicy {
 	return &ModuleSignaturePolicy{
 		TrustedSigners:             trusted,
 		AllowUnsignedByContentHash: map[string]bool{},
@@ -34,14 +33,14 @@ func reportOnlyPolicy(trusted ...ed25519.PublicKey) *ModuleSignaturePolicy {
 
 // enforcingPolicy is the same policy after the flip — deliberately built from
 // the same inputs so the tests prove the flip is exactly one field.
-func enforcingPolicy(trusted ...ed25519.PublicKey) *ModuleSignaturePolicy {
+func enforcingPolicy(trusted ...PublisherKey) *ModuleSignaturePolicy {
 	p := reportOnlyPolicy(trusted...)
 	p.ReportOnly = false
 	return p
 }
 
 func TestReportOnlyAdmitsUnsignedArtifactAndStillReportsIt(t *testing.T) {
-	pub, _ := mustGenerateEd25519Key(t)
+	pub, _ := mustGeneratePQKey(t)
 	portable := []byte("\x00asm\x01\x00\x00\x00unsigned-artifact")
 
 	got, status, err := enforceModuleSignaturePolicy(reportOnlyPolicy(pub), portable)
@@ -69,8 +68,8 @@ func TestReportOnlyAdmitsUnsignedArtifactAndStillReportsIt(t *testing.T) {
 }
 
 func TestReportOnlyAdmitsUntrustedSignerAndObservesItsKeyID(t *testing.T) {
-	trustedPub, _ := mustGenerateEd25519Key(t)
-	foreignPub, foreignPriv := mustGenerateEd25519Key(t)
+	trustedPub, _ := mustGeneratePQKey(t)
+	foreignPub, foreignPriv := mustGeneratePQKey(t)
 	portable := []byte("\x00asm\x01\x00\x00\x00foreign-signed")
 	artifact := buildSignedModuleArtifact(t, portable, foreignPriv, "some-other-node-2026")
 
@@ -102,7 +101,7 @@ func TestReportOnlyAdmitsUntrustedSignerAndObservesItsKeyID(t *testing.T) {
 }
 
 func TestReportOnlyVerifiesTrustedSignerIdenticallyToEnforcement(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	portable := []byte("\x00asm\x01\x00\x00\x00properly-signed")
 	artifact := buildSignedModuleArtifact(t, portable, priv, "node-key-2026")
 
@@ -133,7 +132,7 @@ func TestReportOnlyVerifiesTrustedSignerIdenticallyToEnforcement(t *testing.T) {
 // still surfaces it, which is what makes the observe window able to detect
 // tampering before the flip.
 func TestEnforcementRejectsTamperedSignedBundle(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	portable := []byte("\x00asm\x01\x00\x00\x00original-payload")
 	artifact := buildSignedModuleArtifact(t, portable, priv, "node-key-2026")
 
@@ -169,7 +168,7 @@ func TestEnforcementRejectsTamperedSignedBundle(t *testing.T) {
 // artifact through report-only must leave the policy's allowlist untouched, so
 // nothing signed by the retired dev key can be laundered into policy.
 func TestReportOnlyIsNotAContentHashAllowlist(t *testing.T) {
-	pub, _ := mustGenerateEd25519Key(t)
+	pub, _ := mustGeneratePQKey(t)
 	policy := reportOnlyPolicy(pub)
 	portable := []byte("\x00asm\x01\x00\x00\x00unsigned-artifact")
 
@@ -198,6 +197,9 @@ func TestNewModuleReportOnlyAdmitsUnsignedAtRealLoadEntrypoint(t *testing.T) {
 		t.Fatalf("ReadFile(%q) failed: %v", wasmPath, err)
 	}
 
+	// The shipped core is signed; strip its trailer so this test loads the
+	// same module UNSIGNED.
+	wasmBytes = StripPublicationTrailer(wasmBytes)
 	moduleHash := ContentHashHex(wasmBytes)
 	capPolicy, err := NewCapabilityPolicyStore("")
 	if err != nil {
@@ -214,7 +216,7 @@ func TestNewModuleReportOnlyAdmitsUnsignedAtRealLoadEntrypoint(t *testing.T) {
 		}
 	}
 
-	trustedPub, _ := mustGenerateEd25519Key(t)
+	trustedPub, _ := mustGeneratePQKey(t)
 
 	// REPORT-ONLY: an UNSIGNED real module loads, and the module reports why.
 	mod, err := NewModule(wasmBytes, nil, &NodeContext{

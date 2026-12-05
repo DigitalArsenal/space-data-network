@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/auth"
-	"github.com/spacedatanetwork/sdn-server/internal/ecies"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // Route is where the node accepts sealed commands.
@@ -46,7 +46,9 @@ func AdmittedContext(ctx context.Context, session *auth.Session) context.Context
 	return context.WithValue(auth.ContextWithSession(ctx, session), admittedKey{}, true)
 }
 
-// Delegations is the session-key registry (auth/delegation.go).
+// Delegations is the session-key registry (auth/delegation.go). Session keys
+// are ML-DSA-65 public keys (1952 bytes) carried in the ed25519.PublicKey
+// byte-slice type the registry keys by.
 type Delegations interface {
 	DelegatedWallet(sessionPub ed25519.PublicKey) (wallet ed25519.PublicKey, root bool, ok bool)
 	RevokeDelegation(sessionPub ed25519.PublicKey)
@@ -64,15 +66,15 @@ type Admins interface {
 // signer is an admin, runs the inner request through Next as that admin, and
 // seals the response back to the reply key.
 type Handler struct {
-	// EncryptionPriv is the private half of the encryption key the node
-	// advertises; requests are sealed to it.
+	// EncryptionPriv is the 96-byte X25519+ML-KEM-768 seed of the encryption
+	// key the node advertises; requests are sealed to it.
 	EncryptionPriv []byte
-	// Signer signs every response.
-	Signer ed25519.PrivateKey
-	Admins Admins
-	// RootKeys are the node's own sign-in keys, admitted as admin like the
-	// ordinary sign-in admits them.
-	RootKeys []ed25519.PublicKey
+	// SignerSeed is the node's 32-byte ML-DSA-65 seed; it signs every response.
+	SignerSeed []byte
+	Admins     Admins
+	// RootKeys are the node's own ML-DSA-65 authentication keys
+	// (sdn-pq-hd-purpose-v2 purpose 0), admitted as admin.
+	RootKeys [][]byte
 	// RootAccount is the account a root-key signer acts as (the node's own
 	// account xpub, as root sign-in uses).
 	RootAccount string
@@ -128,8 +130,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sealed command refused", http.StatusBadRequest)
 		return
 	}
-	replyKX, ok := keyExchangeFor(body.ReplyKey)
-	if !ok {
+	if pqcrypto.ValidateHybridPublicKey(body.ReplyKey) != nil {
+		// A classical (32/33-byte) reply key is refused like a missing one.
 		http.Error(w, "sealed command has no usable reply key", http.StatusBadRequest)
 		return
 	}
@@ -152,8 +154,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}, SealOptions{
 		Response:     true,
 		RecipientPub: body.ReplyKey,
-		KeyExchange:  replyKX,
-		Signer:       h.Signer,
+		SignerSeed:   h.SignerSeed,
 		SessionID:    env.SessionID,
 		Now:          h.now(),
 	})
@@ -202,7 +203,7 @@ func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust
 // from this box with no proxy hop (the rule root sign-in already follows); the
 // leaked identity's xpub and keys get no trust at all, whatever rows the user
 // store holds.
-func (h *Handler) trustOfFor(r *http.Request, signer ed25519.PublicKey) (peers.TrustLevel, string) {
+func (h *Handler) trustOfFor(r *http.Request, signer []byte) (peers.TrustLevel, string) {
 	if auth.DeniedPublishPrincipal("", hex.EncodeToString(signer)) {
 		return peers.Never, ""
 	}
@@ -218,7 +219,7 @@ func (h *Handler) trustOfFor(r *http.Request, signer ed25519.PublicKey) (peers.T
 
 // trustOf is the signer's trust now: a sign-in key directly, or a delegated
 // session key at its delegating wallet's current trust.
-func (h *Handler) trustOf(signer ed25519.PublicKey) (peers.TrustLevel, string) {
+func (h *Handler) trustOf(signer []byte) (peers.TrustLevel, string) {
 	if h.Delegations != nil {
 		if wallet, root, ok := h.Delegations.DelegatedWallet(signer); ok {
 			if root {
@@ -230,7 +231,7 @@ func (h *Handler) trustOf(signer ed25519.PublicKey) (peers.TrustLevel, string) {
 	return h.keyTrust(signer)
 }
 
-func (h *Handler) keyTrust(signer ed25519.PublicKey) (peers.TrustLevel, string) {
+func (h *Handler) keyTrust(signer []byte) (peers.TrustLevel, string) {
 	for _, root := range h.RootKeys {
 		if bytes.Equal(root, signer) {
 			return peers.Admin, h.RootAccount
@@ -265,14 +266,4 @@ func (h *Handler) claimNonce(env Envelope) bool {
 	}
 	h.nonces[key] = now
 	return true
-}
-
-func keyExchangeFor(pub []byte) (ecies.KeyExchange, bool) {
-	switch len(pub) {
-	case 32:
-		return ecies.X25519, true
-	case 33:
-		return ecies.Secp256k1, true
-	}
-	return 0, false
 }

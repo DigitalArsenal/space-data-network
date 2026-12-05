@@ -11,32 +11,47 @@ package node
 // into one. Operator keys remain additive, for OTHER nodes' publisher keys.
 
 import (
-	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"testing"
 
-	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
-
-	"github.com/spacedatanetwork/sdn-server/internal/wasm"
+	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
-// nodeWithSigningKey builds the minimal Node the policy builder needs: just an
-// identity carrying an Ed25519 signing key, which is the publisher key of
-// record.
-func nodeWithSigningKey(t *testing.T) (*Node, ed25519.PublicKey) {
+// nodeWithSigningKey builds the minimal Node the policy builder needs: a
+// cached sdn-pq-hd-purpose-v2 identity (#1629) derived from a random master
+// seed at test time, whose ML-DSA-65 publication key (purpose 2) is the
+// publisher key of record.
+func nodeWithSigningKey(t *testing.T) (*Node, []byte) {
 	t.Helper()
-	priv, pub, err := libp2pcrypto.GenerateEd25519Key(nil)
-	if err != nil {
-		t.Fatalf("GenerateEd25519Key: %v", err)
+	master := make([]byte, 64)
+	if _, err := rand.Read(master); err != nil {
+		t.Fatal(err)
 	}
-	raw, err := pub.Raw()
+	id, err := pqcrypto.DeriveIdentity(master, 0)
 	if err != nil {
-		t.Fatalf("pub.Raw: %v", err)
+		t.Fatal(err)
 	}
-	return &Node{identity: &wasm.DerivedIdentity{SigningPrivKey: priv}}, ed25519.PublicKey(raw)
+	return &Node{pqIdentity: id}, append([]byte(nil), id.PublicationPublic...)
 }
 
-func hasKey(set []ed25519.PublicKey, want ed25519.PublicKey) bool {
+// mldsaPublic is a fresh ML-DSA-65 public key (another publisher's).
+func mldsaPublic(t *testing.T) []byte {
+	t.Helper()
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+func hasKey(set []modulert.PublisherKey, want []byte) bool {
 	for _, k := range set {
 		if hex.EncodeToString(k) == hex.EncodeToString(want) {
 			return true
@@ -89,10 +104,7 @@ func TestPolicyDefaultsToReportOnlyAndFlipsOnOneEnvVar(t *testing.T) {
 
 func TestPolicyAddsOperatorKeysAdditivelyAndDedupesSelf(t *testing.T) {
 	n, selfPub := nodeWithSigningKey(t)
-	otherPub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("GenerateKey: %v", err)
-	}
+	otherPub := mldsaPublic(t)
 
 	// Operator lists BOTH another node's key and (redundantly) this node's own.
 	t.Setenv(moduleSignatureEnforceEnv, "")
@@ -145,14 +157,7 @@ func TestPolicyWithoutNodeIdentityStillAttaches(t *testing.T) {
 // parsers disagree the operator cannot give them one value and get one trust
 // set, which is the divergence the council flagged.
 func TestParseTrustedPublisherKeysMatchesKuboSyntax(t *testing.T) {
-	a, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("GenerateKey: %v", err)
-	}
-	b, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("GenerateKey: %v", err)
-	}
+	a, b := mldsaPublic(t), mldsaPublic(t)
 	hexA, hexB := hex.EncodeToString(a), hex.EncodeToString(b)
 
 	// Comma, semicolon, whitespace and newline separated; mixed case; duplicated.
@@ -169,5 +174,13 @@ func TestParseTrustedPublisherKeysMatchesKuboSyntax(t *testing.T) {
 	}
 	if empty, err := parseTrustedPublisherKeys(""); err != nil || len(empty) != 0 {
 		t.Fatalf("empty input must yield no keys and no error, got %d keys err=%v", len(empty), err)
+	}
+}
+
+// An Ed25519 (32-byte) publisher key in the operator knob is refused as
+// classical (#1629): it can never widen trust.
+func TestParseTrustedPublisherKeysRefusesEd25519(t *testing.T) {
+	if _, err := parseTrustedPublisherKeys(hex.EncodeToString(make([]byte, 32))); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+		t.Fatalf("a 32-byte key: %v, want a classical refusal", err)
 	}
 }

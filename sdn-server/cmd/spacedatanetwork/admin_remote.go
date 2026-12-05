@@ -15,7 +15,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sealed"
 	"github.com/spacedatanetwork/sdn-server/internal/walletderive"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -74,9 +74,12 @@ func newRemoteAdminClient(cmd *cobra.Command) (*adminClient, error) {
 	}, nil
 }
 
-// remoteSigner derives the admin's sign-in key from the secret the operator
-// types (or pipes). The secret is dropped as soon as the key exists.
-func remoteSigner(ctx context.Context) (ed25519.PrivateKey, error) {
+// remoteSigner derives the admin's sealed-transport signing seed from the
+// secret the operator types (or pipes): the 32-byte ML-DSA-65 seed of
+// sdn-pq-hd-purpose-v2 purpose 0 (#1629). The secret is dropped as soon as the
+// key exists. A sealed command from the node's own recovery phrase is admitted
+// as root; other accounts need their ML-DSA-65 key on the node's user store.
+func remoteSigner(ctx context.Context) ([]byte, error) {
 	wp, err := resolveHDWalletWasmPath()
 	if err != nil {
 		return nil, err
@@ -115,7 +118,7 @@ func remoteSigner(ctx context.Context) (ed25519.PrivateKey, error) {
 			seed[i] = 0
 		}
 	}()
-	return walletderive.SignInPrivateKey(ctx, wallet, seed)
+	return pqcrypto.DeriveSeed(seed, 0, pqcrypto.PurposeAuthentication)
 }
 
 func readRemoteSecret(prompt string) ([]byte, error) {
@@ -140,7 +143,7 @@ func readRemoteSecret(prompt string) ([]byte, error) {
 type sealedTransport struct {
 	base   string
 	node   sealed.NodeKeys
-	signer ed25519.PrivateKey
+	signer []byte // ML-DSA-65 seed
 	inner  *http.Client
 }
 

@@ -25,6 +25,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/hostsvc"
 	"github.com/spacedatanetwork/sdn-server/internal/ops"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spf13/cobra"
 )
@@ -645,7 +646,7 @@ func helperLoopbackTransport(certPath, adminURL string) *http.Transport {
 	if !pool.AppendCertsFromPEM(pem) {
 		return daemonLoopbackTransport()
 	}
-	tlsCfg := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	tlsCfg := tlsmgr.ApplyPQPolicy(&tls.Config{RootCAs: pool})
 	host := strings.TrimPrefix(strings.TrimPrefix(strings.TrimRight(strings.TrimSpace(adminURL), "/"), "https://"), "http://")
 	if name := serverNameForCert(certPath, ExpectedCertHostFor(host)); name != "" {
 		tlsCfg.ServerName = name

@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { buildCarrier } from './build-update-carrier.mjs';
 import {
   buildUpdateManifest,
+  legacyBridgeKeyId,
   normalizeSigningKey,
   resolveSigningKeyPem,
   signUpdateManifest,
+  signUpdateManifestLegacyBridge,
 } from './sign-update-manifest.mjs';
 import { CLI_BUNDLE_KIND, EXPIRES_AFTER_DAYS } from './sign-cli-update-payload.mjs';
 
@@ -19,13 +21,60 @@ import { CLI_BUNDLE_KIND, EXPIRES_AFTER_DAYS } from './sign-cli-update-payload.m
 // staged swap.
 export { CLI_BUNDLE_KIND, EXPIRES_AFTER_DAYS };
 
+// THE EXPLICIT LEGACY Ed25519 BRIDGE (never the default; see
+// sign-update-manifest.mjs and publish-fleet-update.mjs, whose rules these
+// mirror):
+//
+//   Hop 1  legacyEd25519Bridge alone: Ed25519 by the legacy root, no
+//          trust_roots, so unmodified v1.1.x nodes install the PQ binary.
+//   Hop 2  plus pqCosignKey and trustRoots: the manifest carries trust_roots
+//          (ML-DSA-65/87 keys only, the co-signer among them) and is
+//          Ed25519-signed AND ML-DSA co-signed.
+//
+// From the CLI the three are file paths (--legacy-ed25519-bridge,
+// --pq-cosign-key, --trust-roots <roots.json>); a caller may instead pass the
+// keys (legacyPrivateKey, pqCoSignPrivateKey) and trustRoots as an object.
+// Without the bridge the payload is signed pure ML-DSA-65 by --key, and an
+// Ed25519 --key is refused.
+export async function resolveLegacyBridge(options) {
+  const legacyPrivateKey = options.legacyPrivateKey
+    ?? (options.legacyEd25519Bridge ? await readFile(resolve(options.legacyEd25519Bridge), 'utf8') : undefined);
+  const pqCoSignKey = options.pqCoSignPrivateKey
+    ?? (options.pqCosignKey ? await readFile(resolve(options.pqCosignKey), 'utf8') : undefined);
+  let trustRoots = options.trustRoots;
+  if (typeof trustRoots === 'string') {
+    trustRoots = JSON.parse(await readFile(resolve(trustRoots), 'utf8'));
+  }
+  if (trustRoots !== undefined && (!trustRoots || typeof trustRoots !== 'object' || Array.isArray(trustRoots) || !Object.keys(trustRoots).length)) {
+    throw new Error('--trust-roots must name at least one root as { key_id: spki_base64 }');
+  }
+  if (pqCoSignKey && !legacyPrivateKey) {
+    throw new Error('--pq-cosign-key belongs to --legacy-ed25519-bridge (Hop 2); the default signs pure ML-DSA-65');
+  }
+  if (!legacyPrivateKey) {
+    if (trustRoots) {
+      throw new Error('--trust-roots belongs to --legacy-ed25519-bridge Hop 2 (with --pq-cosign-key)');
+    }
+    return null;
+  }
+  if (!pqCoSignKey && trustRoots) {
+    throw new Error('legacy bridge Hop 1 carries no --trust-roots: replacing the roots needs --pq-cosign-key (Hop 2)');
+  }
+  if (pqCoSignKey && !trustRoots) {
+    throw new Error('legacy bridge Hop 2 needs --trust-roots naming the ML-DSA-65/87 roots');
+  }
+  return { legacyPrivateKey, pqCoSignKey, trustRoots };
+}
+
 export async function buildCliUpdatePayload(options) {
   const bundleArchive = required(options.bundleArchive, 'bundleArchive');
   const version = required(options.version, 'version');
   const channel = required(options.channel, 'channel');
   const platform = required(options.platform, 'platform');
   const arch = required(options.arch, 'arch');
-  const keyId = required(options.keyId, 'keyId');
+  const bridge = await resolveLegacyBridge(options);
+  // The bridge's key id is the legacy root's; the signer sets it.
+  const keyId = bridge ? legacyBridgeKeyId(bridge.legacyPrivateKey) : required(options.keyId, 'keyId');
   const outDir = resolve(required(options.outDir, 'outDir'));
   const createdAt = required(options.createdAt, 'createdAt');
   const createdAtMs = Date.parse(createdAt);
@@ -37,10 +86,10 @@ export async function buildCliUpdatePayload(options) {
     throw new Error('sequence must be an integer');
   }
 
-  const privateKey = normalizeSigningKey(
+  const privateKey = bridge ? null : normalizeSigningKey(
     options.privateKey ?? await resolveSigningKeyPem(options.key),
   );
-  const publicKey = createPublicKey(privateKey);
+  const publicKey = privateKey ? createPublicKey(privateKey) : undefined;
 
   const bundleFormat = bundleFormatForArchive(bundleArchive);
   const bundleBytes = await payloadArchiveBytes(resolve(bundleArchive), bundleFormat);
@@ -74,10 +123,22 @@ export async function buildCliUpdatePayload(options) {
     };
   }
 
-  const manifest = signUpdateManifest({
-    manifest: unsignedManifest,
-    privateKey,
-  });
+  let manifest;
+  if (bridge) {
+    if (bridge.trustRoots) {
+      unsignedManifest.trust_roots = { ...bridge.trustRoots };
+    }
+    manifest = signUpdateManifestLegacyBridge({
+      manifest: unsignedManifest,
+      legacyPrivateKey: bridge.legacyPrivateKey,
+      pqCoSignKey: bridge.pqCoSignKey,
+    });
+  } else {
+    manifest = signUpdateManifest({
+      manifest: unsignedManifest,
+      privateKey,
+    });
+  }
 
   await mkdir(outDir, { recursive: true });
   const manifestPath = join(outDir, 'manifest.json');

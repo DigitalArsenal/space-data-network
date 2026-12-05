@@ -65,7 +65,6 @@ const sharedBuildOptions = {
   format: 'esm',
   platform: 'browser',
   target: 'es2022',
-  minify: true,
   charset: 'ascii',
   banner: {
     js: 'var WebSocket = globalThis.WebSocket;',
@@ -169,7 +168,7 @@ const sharedBuildOptions = {
         pluginBuild.onResolve({ filter: /^\.\/runtime\/(node|browser)-host\.mjs$/ }, args =>
           args.importer.includes(`${path.sep}flatsql${path.sep}`) ? { path: args.path, external: true } : null);
         pluginBuild.onResolve({ filter: /^(node:.*|module|fs|path|url)$/ }, args =>
-          /[\\/]node_modules[\\/](flatsql|flatc-wasm)[\\/]/.test(args.importer)
+          /[\\/]node_modules[\\/](flatsql|flatc-wasm|hd-wallet-wasm)[\\/]/.test(args.importer)
             ? { path: args.path, external: true } : null);
       },
     },
@@ -200,7 +199,7 @@ const sharedBuildOptions = {
             );
             contents = contents.replace(
               'function getBinaryPromise(binaryFile){return Promise.resolve().then(()=>getBinarySync(binaryFile))}',
-              'function getBinaryPromise(binaryFile){if(!isDataURI(binaryFile)){if(typeof binaryFile==="string"&&binaryFile.startsWith("file://")){const n="node:"+"fs";return import(/* @vite-ignore */ n).then((m)=>new Uint8Array(m.readFileSync(new URL(binaryFile))));}if(typeof fetch==="function"){return fetch(binaryFile,{credentials:"same-origin"}).then((r)=>{if(!r.ok)throw new Error("Failed to load hd-wallet.wasm: HTTP "+r.status);return r.arrayBuffer();}).then((b)=>new Uint8Array(b));}}return Promise.resolve().then(()=>getBinarySync(binaryFile))}',
+              'function getBinaryPromise(binaryFile){if(!isDataURI(binaryFile)){if(typeof binaryFile==="string"&&binaryFile.startsWith("file://")){const url=new URL(binaryFile);if (url.protocol === "file:") {return import("node:fs/promises").then((m)=>m.readFile(url)).then((b)=>new Uint8Array(b));}}if(typeof fetch==="function"){return fetch(binaryFile,{credentials:"same-origin"}).then((r)=>{if(!r.ok)throw new Error("Failed to load hd-wallet.wasm: HTTP "+r.status);return r.arrayBuffer();}).then((b)=>new Uint8Array(b));}}return Promise.resolve().then(()=>getBinarySync(binaryFile))}',
             );
             return {
               contents: assertPatched(
@@ -227,7 +226,7 @@ const sharedBuildOptions = {
             );
             contents = contents.replace(
               'async function getWasmBinary(binaryFile){return getBinarySync(binaryFile)}',
-              'async function getWasmBinary(binaryFile){if(!isDataURI(binaryFile)){if(typeof binaryFile==="string"&&binaryFile.startsWith("file://")){const n="node:"+"fs";const m=await import(/* @vite-ignore */ n);return new Uint8Array(m.readFileSync(new URL(binaryFile)));}if(typeof fetch==="function"){const r=await fetch(binaryFile,{credentials:"same-origin"});if(!r.ok)throw new Error("Failed to load flatc.wasm: HTTP "+r.status);return new Uint8Array(await r.arrayBuffer());}}return getBinarySync(binaryFile)}',
+              'async function getWasmBinary(binaryFile){if(!isDataURI(binaryFile)){if(typeof binaryFile==="string"&&binaryFile.startsWith("file://")){const url=new URL(binaryFile);if (url.protocol === "file:") {const{readFile}=await import("node:fs/promises");return new Uint8Array(await readFile(url));}}if(typeof fetch==="function"){const r=await fetch(binaryFile,{credentials:"same-origin"});if(!r.ok)throw new Error("Failed to load flatc.wasm: HTTP "+r.status);return new Uint8Array(await r.arrayBuffer());}}return getBinarySync(binaryFile)}',
             );
             return {
               contents: assertPatched(
@@ -414,6 +413,21 @@ async function emitReferencedWasmSidecars(targetDir, entryFile) {
   }
 }
 
+// The bundles are not minified: the browser-import check in
+// src/package-build.test.ts reads guard text (`ENVIRONMENT_IS_NODE`,
+// `url.protocol === "file:"`) and helper names that minification renames.
+// Without minification esbuild keeps some JSDoc comments, and those hold
+// non-ASCII text; `charset: 'ascii'` also leaves regex literals as written.
+// Escape each remaining UTF-16 code unit as `\uXXXX` so every module stays
+// 7-bit ASCII (V8/JSC keep one-byte source strings). `\uXXXX` is inert in a
+// comment and means the same character in a string or in a regex with or
+// without the `u` flag (an escaped surrogate pair is one code point there).
+async function escapeNonAsciiCodeUnits(file) {
+  const code = await fs.readFile(file, 'utf8');
+  const ascii = code.replace(/[^\x00-\x7f]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  if (ascii !== code) await fs.writeFile(file, ascii);
+}
+
 async function buildPackageEntries({ outdir, walletPlugins }) {
   await build({
     ...sharedBuildOptions,
@@ -441,6 +455,7 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
     ['storefront', 'index.mjs'],
   ]) {
     const target = path.join(packageRoot, outdir, entryDir);
+    await escapeNonAsciiCodeUnits(path.join(target, fileName));
     for (const file of ['flatsql.wasm', 'integrity.json']) await fs.copyFile(path.join(flatsqlAssets, file), path.join(target, file));
     await fs.cp(path.join(flatsqlAssets, 'runtime'), path.join(target, 'runtime'), { recursive: true });
     await emitReferencedWasmSidecars(target, path.join(target, fileName));
@@ -468,6 +483,7 @@ await build({
     '.js': '.mjs',
   },
 });
+await escapeNonAsciiCodeUnits(path.join(packageRoot, 'dist/node/index.mjs'));
 await emitReferencedWasmSidecars(path.join(packageRoot, 'dist/node'), path.join(packageRoot, 'dist/node/index.mjs'));
 
 // The published `./external-wallet` subpath: the same entries with the HD

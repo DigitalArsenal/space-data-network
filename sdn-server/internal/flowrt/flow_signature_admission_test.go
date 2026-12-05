@@ -25,7 +25,6 @@ package flowrt
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -42,6 +41,8 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert/caps"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/plugins"
 )
 
@@ -64,7 +65,7 @@ const (
 	testFlowRECStandardMBL          string = "MBL"
 	testFlowRECRecordTypeMBLCurrent byte   = 80
 	testFlowSignatureMagic          string = "$REC"
-	testFlowSignatureAlgo           string = "ed25519"
+	testFlowSignatureAlgo           string = "ml-dsa-65"
 	testFlowSignatureHashAlgo       string = "sha256-canonical-module-hash"
 )
 
@@ -77,15 +78,22 @@ type flowSignaturePayload struct {
 	SignatureHex        string `json:"signatureHex"`
 	SignedHashHex       string `json:"signedHashHex"`
 	SignedHashAlgorithm string `json:"signedHashAlgorithm"`
+	StatementDomain     string `json:"statementDomain"`
 }
 
-func mustGenerateFlowSignerKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+// mustGenerateFlowSignerKey returns a fresh ML-DSA-65 public key and its
+// 32-byte seed (#1629: module signatures are post-quantum only).
+func mustGenerateFlowSignerKey(t *testing.T) ([]byte, []byte) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("ed25519.GenerateKey failed: %v", err)
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatalf("seed: %v", err)
 	}
-	return pub, priv
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		t.Fatalf("MLDSA65PublicKey: %v", err)
+	}
+	return pub, seed
 }
 
 // buildFlowRECTrailerWithMBLSignature hand-builds an SDS $REC record
@@ -163,15 +171,22 @@ func appendFlowPublicationTrailer(payload, rec []byte) []byte {
 // buildSignedFlowArtifact appends a publication trailer over portable,
 // signed by signer, in the same shape modulert.verifyPublicationSignature
 // expects (the module SDK's signModuleArtifact output shape).
-func buildSignedFlowArtifact(t *testing.T, portable []byte, signer ed25519.PrivateKey, keyID string) []byte {
+func buildSignedFlowArtifact(t *testing.T, portable []byte, signer []byte, keyID string) []byte {
 	t.Helper()
 
-	pub, ok := signer.Public().(ed25519.PublicKey)
-	if !ok {
-		t.Fatalf("signer.Public() did not return an ed25519.PublicKey")
+	pub, err := pqcrypto.MLDSA65PublicKey(signer)
+	if err != nil {
+		t.Fatalf("MLDSA65PublicKey: %v", err)
 	}
 	sum := sha256.Sum256(portable)
-	sig := ed25519.Sign(signer, sum[:])
+	statement, err := sigdomain.Statement(sigdomain.DomainModulePublicationV1, sum[:])
+	if err != nil {
+		t.Fatalf("statement: %v", err)
+	}
+	sig, err := pqcrypto.MLDSA65Sign(signer, statement)
+	if err != nil {
+		t.Fatalf("MLDSA65Sign: %v", err)
+	}
 
 	payload := flowSignaturePayload{
 		Algorithm:           testFlowSignatureAlgo,
@@ -180,6 +195,7 @@ func buildSignedFlowArtifact(t *testing.T, portable []byte, signer ed25519.Priva
 		SignatureHex:        hex.EncodeToString(sig),
 		SignedHashHex:       hex.EncodeToString(sum[:]),
 		SignedHashAlgorithm: testFlowSignatureHashAlgo,
+		StatementDomain:     sigdomain.DomainModulePublicationV1,
 	}
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
@@ -228,7 +244,7 @@ func newTestFlowManager(t *testing.T) *FlowManager {
 func TestFlowManagerDeployRejectsUnsignedWhenPolicyConfigured(t *testing.T) {
 	mgr := newTestFlowManager(t)
 	pub, _ := mustGenerateFlowSignerKey(t)
-	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}})
+	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []modulert.PublisherKey{pub}})
 
 	const programID = "test.flow.deploy.reject-unsigned"
 	unsigned := []byte("plain unsigned flow-bundle bytes, no publication trailer at all")
@@ -248,7 +264,7 @@ func TestFlowManagerDeployRejectsUnsignedWhenPolicyConfigured(t *testing.T) {
 func TestFlowManagerDeployRejectsTamperedArtifactWhenPolicyConfigured(t *testing.T) {
 	mgr := newTestFlowManager(t)
 	pub, priv := mustGenerateFlowSignerKey(t)
-	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}})
+	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []modulert.PublisherKey{pub}})
 
 	const programID = "test.flow.deploy.reject-tampered"
 	portable := []byte("portable flow-bundle payload for the tamper test")
@@ -270,7 +286,7 @@ func TestFlowManagerDeployRejectsTamperedArtifactWhenPolicyConfigured(t *testing
 func TestFlowManagerDeployAcceptsCorrectlySignedArtifact(t *testing.T) {
 	mgr := newTestFlowManager(t)
 	pub, priv := mustGenerateFlowSignerKey(t)
-	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}})
+	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []modulert.PublisherKey{pub}})
 
 	const programID = "test.flow.deploy.accept-signed"
 	portable := []byte("portable flow-bundle payload for the accept test")
@@ -321,7 +337,7 @@ func TestFlowManagerDeployNilPolicyAdmitsUnsignedArtifact(t *testing.T) {
 func TestFlowManagerLoadAndRegisterRejectsUnsignedWhenPolicyConfigured(t *testing.T) {
 	mgr := newTestFlowManager(t)
 	pub, _ := mustGenerateFlowSignerKey(t)
-	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}})
+	mgr.SetModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{TrustedSigners: []modulert.PublisherKey{pub}})
 
 	const programID = "test.flow.loadandregister.reject-unsigned"
 	unsigned := []byte("plain unsigned flow-bundle bytes installed directly (bypassing Deploy)")
@@ -388,7 +404,7 @@ func TestLoadMountedFlowRejectsUnsignedWhenPolicyConfigured(t *testing.T) {
 	_, err := LoadMountedFlow(dir, FlowMountDeps{
 		CapRegistry: modulert.NewCapabilityRegistry(),
 		NodeCtx: &modulert.NodeContext{
-			ModuleSignaturePolicy: &modulert.ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}},
+			ModuleSignaturePolicy: &modulert.ModuleSignaturePolicy{TrustedSigners: []modulert.PublisherKey{pub}},
 		},
 	})
 	if err == nil {
@@ -436,7 +452,7 @@ func TestLoadFlowServiceRejectsUnsignedWhenPolicyConfigured(t *testing.T) {
 	_, err := LoadFlowService(dir, nil, FlowMountDeps{
 		CapRegistry: modulert.NewCapabilityRegistry(),
 		NodeCtx: &modulert.NodeContext{
-			ModuleSignaturePolicy: &modulert.ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}},
+			ModuleSignaturePolicy: &modulert.ModuleSignaturePolicy{TrustedSigners: []modulert.PublisherKey{pub}},
 		},
 	})
 	if err == nil {
@@ -492,7 +508,7 @@ func TestHTTPMountedFlowSignatureLifecycle(t *testing.T) {
 	}
 
 	pub, priv := mustGenerateFlowSignerKey(t)
-	sigPolicy := &modulert.ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}}
+	sigPolicy := &modulert.ModuleSignaturePolicy{TrustedSigners: []modulert.PublisherKey{pub}}
 
 	policy := approvedCapabilityPolicy(t, dist, "storage_query")
 	store := newSeededMountStore(t,

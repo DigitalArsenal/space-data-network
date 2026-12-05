@@ -7,7 +7,16 @@ const require = createRequire(import.meta.url);
 const crypto = require('crypto');
 // Shared with the verification side so signing and verification always agree
 // on the canonical manifest bytes (sorted keys, signing.signature omitted).
-const { canonicalManifestBytes, sha256Hex } = require('./sdn-updater/manifest');
+const {
+  UPDATE_MANIFEST_STATEMENT_DOMAIN: STATEMENT_DOMAIN,
+  UPDATE_SIGNATURE_ALGORITHM,
+  UPDATE_SIGNING_KEY_TYPE,
+  canonicalManifestBytes,
+  decodeTrustedRoot,
+  rootKeyId,
+  sha256Hex,
+  signatureStatement,
+} = require('./sdn-updater/manifest');
 
 export const MANIFEST_SCHEMA = 'org.spacedatanetwork.update.v1';
 export const SIGNING_KEY_ENV = 'SDN_UPDATE_SIGNING_KEY_PEM';
@@ -19,8 +28,10 @@ export function normalizeSigningKey(privateKey) {
   const keyObject = privateKey instanceof crypto.KeyObject
     ? privateKey
     : crypto.createPrivateKey(privateKey);
-  if (keyObject.type !== 'private' || keyObject.asymmetricKeyType !== 'ed25519') {
-    throw new Error('update signing key must be an Ed25519 private key');
+  // #1629: ML-DSA-65 only. An Ed25519 (or any classical) key is refused:
+  // every node refuses what it would sign.
+  if (keyObject.type !== 'private' || keyObject.asymmetricKeyType !== UPDATE_SIGNING_KEY_TYPE) {
+    throw new Error(`update signing key must be an ML-DSA-65 private key, not ${keyObject.asymmetricKeyType} (classical keys are refused)`);
   }
   return keyObject;
 }
@@ -32,8 +43,8 @@ export function publicKeyBase64(publicKey) {
   const keyObject = publicKey instanceof crypto.KeyObject && publicKey.type === 'public'
     ? publicKey
     : crypto.createPublicKey(publicKey);
-  if (keyObject.asymmetricKeyType !== 'ed25519') {
-    throw new Error('update signing public key must be an Ed25519 key');
+  if (keyObject.asymmetricKeyType !== UPDATE_SIGNING_KEY_TYPE) {
+    throw new Error(`update signing public key must be an ML-DSA-65 key, not ${keyObject.asymmetricKeyType}`);
   }
   return keyObject.export({ type: 'spki', format: 'der' }).toString('base64');
 }
@@ -75,7 +86,10 @@ export function buildUpdateManifest(options) {
     wasm: { hash: sha256Hex(wasmBytes) },
     signing: {
       key_id: keyId,
-      algorithm: 'Ed25519',
+      algorithm: UPDATE_SIGNATURE_ALGORITHM,
+      // REQUIRED since #1629, and set before signing: the domain lives inside
+      // the canonical bytes, so the signature covers it.
+      statement_domain: STATEMENT_DOMAIN,
     },
   };
   if (options.publicKey) {
@@ -112,16 +126,175 @@ export function signUpdateManifest({ manifest, privateKey }) {
     throw new Error('manifest is required');
   }
   const keyObject = normalizeSigningKey(privateKey);
-  const signature = crypto
-    .sign(null, canonicalManifestBytes(manifest), keyObject)
-    .toString('base64');
-  return {
+  // Pure ML-DSA-65 (empty context) over
+  //   SDN-UPDATE-MANIFEST-V1 || 0x00 || sha256(canonical manifest bytes).
+  // The domain and algorithm are pinned on the document before the canonical
+  // bytes are taken, so they are covered by the signature.
+  const unsigned = {
     ...manifest,
     signing: {
       ...manifest.signing,
+      algorithm: UPDATE_SIGNATURE_ALGORITHM,
+      statement_domain: STATEMENT_DOMAIN,
+    },
+  };
+  delete unsigned.signing.signature;
+  const signature = crypto
+    .sign(null, signatureStatement(STATEMENT_DOMAIN, canonicalManifestBytes(unsigned)), keyObject)
+    .toString('base64');
+  return {
+    ...unsigned,
+    signing: {
+      ...unsigned.signing,
       signature,
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// THE EXPLICIT LEGACY Ed25519 BRIDGE (never the default; owner 2026-12-05: the
+// post-quantum cutover lands on every running v1.1.x node through the update
+// channel). sdn-server/internal/update/legacy_bridge.go is the verifier:
+//
+//   Hop 1  signUpdateManifestLegacyBridge({ manifest, legacyPrivateKey }):
+//          Ed25519 by the fleet's legacy root (12cb25de07c0), NO trust_roots,
+//          so unmodified v1.1.x nodes install the PQ binary.
+//   Hop 2  ... plus pqCoSignKey: trust_roots must name ML-DSA-65/87 keys only,
+//          among them the co-signing key; the manifest is Ed25519-signed AND
+//          co-signed (signing.pq_signature / pq_key_id / pq_algorithm) by the
+//          ML-DSA key over the same SDN-UPDATE-MANIFEST-V1 statement. A PQ node
+//          on legacy roots installs it and is ML-DSA-rooted from then on.
+//
+// signLegacyBridgeSignal signs the pub/sub signal for either hop with the
+// legacy root, byte-compatible with the Go feed signer's
+// --legacy-ed25519-bridge.
+export const LEGACY_BRIDGE_ALGORITHM = 'Ed25519';
+export const SIGNAL_SCHEMA = 'org.spacedatanetwork.update.signal.v1';
+export const SIGNAL_STATEMENT_DOMAIN = 'SDN-UPDATE-SIGNAL-V1';
+
+function legacyKeyObject(privateKey) {
+  if (!privateKey) {
+    throw new Error('legacyPrivateKey is required for the legacy Ed25519 bridge');
+  }
+  const keyObject = privateKey instanceof crypto.KeyObject ? privateKey : crypto.createPrivateKey(privateKey);
+  if (keyObject.type !== 'private' || keyObject.asymmetricKeyType !== 'ed25519') {
+    throw new Error(`the legacy Ed25519 bridge key must be the Ed25519 key of a legacy update root, not ${keyObject.asymmetricKeyType}`);
+  }
+  return keyObject;
+}
+
+function rawKeyId(publicKeyObject) {
+  return rootKeyId(publicKeyObject);
+}
+
+export function legacyBridgeKeyId(privateKey) {
+  return rawKeyId(crypto.createPublicKey(legacyKeyObject(privateKey)));
+}
+
+export function signUpdateManifestLegacyBridge({ manifest, legacyPrivateKey, pqCoSignKey }) {
+  if (!manifest || typeof manifest !== 'object') {
+    throw new Error('manifest is required');
+  }
+  const legacy = legacyKeyObject(legacyPrivateKey);
+  const legacyPublic = crypto.createPublicKey(legacy);
+  const unsigned = {
+    ...manifest,
+    signing: {
+      ...manifest.signing,
+      key_id: rawKeyId(legacyPublic),
+      algorithm: LEGACY_BRIDGE_ALGORITHM,
+      public_key: legacyPublic.export({ type: 'spki', format: 'der' }).toString('base64'),
+      statement_domain: STATEMENT_DOMAIN,
+    },
+  };
+  delete unsigned.signing.signature;
+  delete unsigned.signing.pq_signature;
+  delete unsigned.signing.pq_key_id;
+  delete unsigned.signing.pq_algorithm;
+  let cosign = null;
+  if (pqCoSignKey) {
+    cosign = normalizeSigningKey(pqCoSignKey);
+    const cosignId = rawKeyId(crypto.createPublicKey(cosign));
+    const roots = unsigned.trust_roots;
+    if (!roots || typeof roots !== 'object' || !Object.keys(roots).length) {
+      throw new Error('legacy bridge Hop 2 must carry trust_roots naming the ML-DSA-65/87 roots');
+    }
+    for (const [id, encoded] of Object.entries(roots)) {
+      const key = decodeTrustedRoot(encoded); // refuses a classical root
+      if (rawKeyId(key) !== id) {
+        throw new Error(`trust_roots ${id} is listed under the wrong key id (its key id is ${rawKeyId(key)})`);
+      }
+    }
+    if (!roots[cosignId]) {
+      throw new Error(`the ML-DSA co-signing key ${cosignId} is not one of the manifest's trust_roots`);
+    }
+    unsigned.signing.pq_key_id = cosignId;
+    unsigned.signing.pq_algorithm = UPDATE_SIGNATURE_ALGORITHM;
+  } else if (unsigned.trust_roots !== undefined) {
+    throw new Error('legacy bridge Hop 1 carries no trust_roots: replacing the roots needs an ML-DSA co-signing key (Hop 2)');
+  }
+  const statement = signatureStatement(STATEMENT_DOMAIN, canonicalManifestBytes(unsigned));
+  const signed = {
+    ...unsigned,
+    signing: { ...unsigned.signing, signature: crypto.sign(null, statement, legacy).toString('base64') },
+  };
+  if (cosign) {
+    signed.signing.pq_signature = crypto.sign(null, statement, cosign).toString('base64');
+  }
+  return signed;
+}
+
+// canonicalJSON is the Go canonical form of a signal (sorted keys, compact, no
+// HTML escaping, signing.signature omitted).
+function canonicalJSON(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJSON).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJSON(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+// signLegacyBridgeSignal builds and signs the signal for a served feed index
+// entry, as update.SignalFromFeedEntry + the Go feed signer do.
+export function signLegacyBridgeSignal({ entry, feedBaseUrl, legacyPrivateKey, rolloutWindowSeconds, now = new Date() }) {
+  const legacy = legacyKeyObject(legacyPrivateKey);
+  const legacyPublic = crypto.createPublicKey(legacy);
+  const published = new Date(Math.floor(now.getTime() / 1000) * 1000);
+  const rfc3339 = (date) => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const signal = {
+    schema: SIGNAL_SCHEMA,
+    update_id: requiredString(entry?.update_id, 'entry.update_id'),
+    version: requiredString(entry.version, 'entry.version'),
+    sequence: entry.sequence,
+    channel: requiredString(entry.channel, 'entry.channel'),
+    target: { platform: entry.target.platform, arch: entry.target.arch, kind: entry.target.kind },
+    feed_base_url: requiredString(feedBaseUrl, 'feedBaseUrl').trim(),
+    manifest_url: requiredString(entry.manifest_url, 'entry.manifest_url'),
+    carrier_url: requiredString(entry.carrier_url, 'entry.carrier_url'),
+    published_at: rfc3339(published),
+    expires_at: rfc3339(new Date(published.getTime() + 7 * 24 * 3600 * 1000)),
+    signing: {
+      key_id: rawKeyId(legacyPublic),
+      public_key: legacyPublic.export({ type: 'spki', format: 'der' }).toString('base64'),
+      algorithm: LEGACY_BRIDGE_ALGORITHM,
+      statement_domain: SIGNAL_STATEMENT_DOMAIN,
+    },
+  };
+  for (const field of ['bundle_hash', 'bundle_size', 'wasm_hash', 'wasm_size']) {
+    if (entry[field]) signal[field] = entry[field];
+  }
+  if (rolloutWindowSeconds !== undefined && rolloutWindowSeconds !== null) {
+    if (!Number.isInteger(rolloutWindowSeconds) || rolloutWindowSeconds < 0) {
+      throw new Error('rolloutWindowSeconds must be a non-negative integer');
+    }
+    signal.rollout_window_seconds = rolloutWindowSeconds;
+  }
+  const canonical = Buffer.from(canonicalJSON(signal));
+  const statement = signatureStatement(SIGNAL_STATEMENT_DOMAIN, canonical);
+  signal.signing.signature = crypto.sign(null, statement, legacy).toString('base64');
+  return signal;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,10 +307,10 @@ export function signUpdateManifest({ manifest, privateKey }) {
 // So the bytes travel to the key: this function POSTs the manifest DOCUMENT to
 // the node's content-bound endpoint, the node canonicalizes and hashes it
 // itself, signs the domain-separated statement, and returns a detached
-// signature. `signUpdateManifest` above (local Ed25519 key) remains for tests
-// and for the legacy form; it is not the lane for a shipped release.
+// signature. `signUpdateManifest` above (a local ML-DSA-65 key) serves the
+// CI feed lane and tests; it signs the same domain-separated statement.
 
-export const UPDATE_MANIFEST_STATEMENT_DOMAIN = 'SDN-UPDATE-MANIFEST-V1';
+export const UPDATE_MANIFEST_STATEMENT_DOMAIN = STATEMENT_DOMAIN;
 export const UPDATE_MANIFEST_SIGNING_PATH = '/api/v1/admin/updates/sign-manifest';
 
 /**
@@ -232,11 +405,11 @@ function assertNodeSignatureVerifies(signed, publicKeyB64) {
     Buffer.from([0x00]),
     Buffer.from(sha256Hex(canonical), 'hex'),
   ]);
-  const publicKey = crypto.createPublicKey({
-    key: Buffer.from(publicKeyB64, 'base64'),
-    type: 'spki',
-    format: 'der',
-  });
+  // decodeTrustedRoot refuses a classical (Ed25519) node key outright.
+  const publicKey = decodeTrustedRoot(publicKeyB64);
+  if (publicKey.asymmetricKeyType !== UPDATE_SIGNING_KEY_TYPE) {
+    throw new Error(`node signed with a ${publicKey.asymmetricKeyType} key; update manifests are ${UPDATE_SIGNATURE_ALGORITHM} only`);
+  }
   const ok = crypto.verify(null, statement, publicKey, Buffer.from(signed.signing.signature, 'base64'));
   if (!ok) {
     throw new Error(
@@ -325,8 +498,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     throw new Error('--out is required');
   }
   const manifest = JSON.parse(await readFile(resolve(options.manifest), 'utf8'));
-  const privateKey = await resolveSigningKeyPem(options.key);
-  const signed = signUpdateManifest({ manifest, privateKey });
+  let signed;
+  if (options.legacyEd25519Bridge) {
+    // --legacy-ed25519-bridge <ed25519.pem> [--pq-cosign-key <ml-dsa-65.pem>]:
+    // the explicit one-way migration (Hop 1 alone, Hop 2 with the co-signer).
+    const legacyPrivateKey = await readFile(resolve(options.legacyEd25519Bridge), 'utf8');
+    const pqCoSignKey = options.pqCosignKey ? await readFile(resolve(options.pqCosignKey), 'utf8') : undefined;
+    signed = signUpdateManifestLegacyBridge({ manifest, legacyPrivateKey, pqCoSignKey });
+  } else {
+    if (options.pqCosignKey) {
+      throw new Error('--pq-cosign-key belongs to --legacy-ed25519-bridge; the default signs pure ML-DSA-65');
+    }
+    const privateKey = await resolveSigningKeyPem(options.key);
+    signed = signUpdateManifest({ manifest, privateKey });
+  }
   const outPath = resolve(options.out);
   await mkdir(dirname(outPath), { recursive: true });
   await writeFile(outPath, `${JSON.stringify(signed, null, 2)}\n`);

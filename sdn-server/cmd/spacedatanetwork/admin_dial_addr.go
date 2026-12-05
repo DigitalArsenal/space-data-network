@@ -10,6 +10,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/adminaddr"
 	"github.com/spacedatanetwork/sdn-server/internal/config"
+	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
 )
 
 // The dial-address rules moved to internal/adminaddr when the in-daemon
@@ -116,7 +117,7 @@ func daemonTLSConfig(cfg *config.Config, res config.Resolution) (*tls.Config, st
 		return nil, certPath, fmt.Errorf(
 			"admin TLS certificate %s contains no usable PEM certificate", certPath)
 	}
-	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, certPath, nil
+	return tlsmgr.ApplyPQPolicy(&tls.Config{RootCAs: pool}), certPath, nil
 }
 
 // daemonCertPath returns the certificate the daemon serves: the explicit

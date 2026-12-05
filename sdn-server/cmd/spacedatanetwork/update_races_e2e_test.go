@@ -30,10 +30,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -53,6 +50,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spacedatanetwork/sdn-server/internal/walletderive"
@@ -67,7 +65,8 @@ type e2eUIPackage struct {
 }
 
 // nodeEnvelopeRecipient is d's sealed-transport key, as its /api/node/info
-// advertises it (what `update seal` reads).
+// advertises it (what `update seal` reads): the 1216-byte X25519+ML-KEM-768
+// hybrid key (#1629); a classical key is refused.
 func nodeEnvelopeRecipient(t *testing.T, d *pushDaemon) update.EnvelopeRecipient {
 	t.Helper()
 	response, err := http.Get(d.adminBase + "/api/node/info")
@@ -85,16 +84,16 @@ func nodeEnvelopeRecipient(t *testing.T, d *pushDaemon) update.EnvelopeRecipient
 		t.Fatalf("/api/node/info of %s has no sealed transport key (%v)", d.work, err)
 	}
 	pub, err := hex.DecodeString(info.Sealed.EncryptionKey)
-	if err != nil || walletderive.Fingerprint(pub) != info.Sealed.Fingerprint {
+	if err != nil || pqcrypto.ValidateHybridPublicKey(pub) != nil || walletderive.Fingerprint(pub) != info.Sealed.Fingerprint {
 		t.Fatalf("/api/node/info of %s: encryption key %q does not match fingerprint %q", d.work, info.Sealed.EncryptionKey, info.Sealed.Fingerprint)
 	}
-	return update.EnvelopeRecipient{KeyID: []byte(info.Sealed.Fingerprint), PublicKey: pub, KeyExchange: ecies.Secp256k1}
+	return update.EnvelopeRecipient{KeyID: []byte(info.Sealed.Fingerprint), PublicKey: pub, KeyExchange: ecies.X25519MLKEM768}
 }
 
 // publishUIPackage puts a UI package of sequence for build on the feed,
 // sealed for recipient and signed by key, the way publish-ui-update.mjs, `update
 // seal` and `update sign-manifest` make one, and returns its signal.
-func publishUIPackage(t *testing.T, f *realE2EFeed, key ed25519.PrivateKey, sequence int64, build string, recipient update.EnvelopeRecipient) e2eUIPackage {
+func publishUIPackage(t *testing.T, f *realE2EFeed, key []byte, sequence int64, build string, recipient update.EnvelopeRecipient) e2eUIPackage {
 	t.Helper()
 	version := fmt.Sprintf("ui.%d.e2e", sequence)
 	files := map[string][]byte{
@@ -142,8 +141,8 @@ func publishUIPackage(t *testing.T, f *realE2EFeed, key ed25519.PrivateKey, sequ
 	}
 	bundle := archive.Bytes()
 
-	pub := key.Public().(ed25519.PublicKey)
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	pub := e2eReleasePublic(t, key)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +155,7 @@ func publishUIPackage(t *testing.T, f *realE2EFeed, key ed25519.PrivateKey, sequ
 		"bundle": map[string]any{"hash": e2eSHA256(bundle), "size": len(bundle), "format": "tar.gz"},
 		"wasm":   map[string]any{"hash": strings.Repeat("0", 64)},
 		"signing": map[string]any{
-			"key_id": update.RootKeyID(pub), "algorithm": "Ed25519", "public_key": base64.StdEncoding.EncodeToString(spki),
+			"key_id": update.RootKeyID(pub), "algorithm": update.UpdateSignatureAlgorithm, "public_key": base64.StdEncoding.EncodeToString(spki),
 			"statement_domain": sigdomain.DomainUpdateManifestV1,
 		},
 		"modules":       modules,
@@ -188,7 +187,7 @@ func publishUIPackage(t *testing.T, f *realE2EFeed, key ed25519.PrivateKey, sequ
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(ed25519.Sign(key, statement))
+	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(e2eReleaseSign(t, key, statement))
 	manifest, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -280,11 +279,11 @@ func runRealRolloutRaces(t *testing.T) {
 	health := envInt(t, "SDN_E2E_REAL_DAEMON_HEALTH_SECONDS", 180)
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
 
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +293,7 @@ func runRealRolloutRaces(t *testing.T) {
 	if err := os.MkdirAll(feed.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	pkcs8, err := pqcrypto.MarshalMLDSA65PKCS8Seed(key)
 	if err != nil {
 		t.Fatal(err)
 	}

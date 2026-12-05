@@ -32,6 +32,7 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/spacedatanetwork/sdn-server/internal/chainsig"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/vcard"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -548,8 +549,12 @@ type Service struct {
 	profile      *Profile
 	// runtimeAddresses are non-profile addresses injected at runtime
 	// (for example deterministic onion URLs).
-	runtimeAddresses    []string
-	runtimeSigningKey   ed25519.PrivateKey
+	runtimeAddresses  []string
+	runtimeSigningKey ed25519.PrivateKey
+	// pq is the node's sdn-pq-hd-purpose-v2 identity (#1629): its ML-DSA-65
+	// authentication key signs the EPM and is the record's first signing key;
+	// its X25519+ML-KEM-768 key is the record's encryption key.
+	pq                  *pqcrypto.Identity
 	runtimeSigningPath  string
 	identityAttestation *IdentityAttestation
 
@@ -954,6 +959,38 @@ func (s *Service) SetRuntimeAddresses(addresses []string) error {
 		return fmt.Errorf("failed to rebuild EPM with runtime addresses: %w", err)
 	}
 	return nil
+}
+
+// SetPQIdentity installs the node's post-quantum identity (#1629). From then
+// on the EPM carries an ML-DSA-65 signing key (first, so it is the §21 sign
+// alias) and an X25519+ML-KEM-768 encryption key, and its SIGNATURE is pure
+// ML-DSA-65 under the authentication key. Call it before Init; a later call
+// rebuilds the record.
+func (s *Service) SetPQIdentity(id *pqcrypto.Identity) error {
+	if s == nil {
+		return fmt.Errorf("EPM service is nil")
+	}
+	if id == nil || len(id.AuthSeed) != pqcrypto.MLDSASeedSize || len(id.AuthPublicKey) != pqcrypto.MLDSA65PublicKeySize || len(id.EncryptionPublic) != pqcrypto.HybridPublicKeySize {
+		return fmt.Errorf("EPM: incomplete post-quantum identity")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pq = id.Clone()
+	if s.epmBytes == nil {
+		return nil
+	}
+	return s.rebuildEPMLocked()
+}
+
+// PQ key-slot labels: what KEY_ADDRESS, ADDRESS_TYPE and ALGORITHM say on the
+// two post-quantum CryptoKey entries.
+const (
+	PQSigningAlgorithm    = "ml-dsa-65"
+	PQEncryptionAlgorithm = "x25519-ml-kem-768"
+)
+
+func pqKeyAddress(account uint32, purpose pqcrypto.Purpose) string {
+	return fmt.Sprintf("%s/account/%d/purpose/%d", pqcrypto.IdentityScheme, account, purpose)
 }
 
 // SetRuntimeSigningKey updates a runtime Ed25519 signing key for node profiles
@@ -1626,12 +1663,20 @@ func (s *Service) rebuildEPMLocked() error {
 	}
 
 	signatureHex := ""
-	if s.identity != nil || len(s.runtimeSigningKey) == ed25519.PrivateKeySize {
+	if s.pq != nil || s.identity != nil || len(s.runtimeSigningKey) == ed25519.PrivateKeySize {
 		payload, err := EPMSigningPayload(unsigned)
 		if err != nil {
 			return fmt.Errorf("derive EPM signing payload: %w", err)
 		}
-		if s.identity != nil {
+		if s.pq != nil {
+			// #1629: pure ML-DSA-65 under the authentication key, which
+			// buildEPMBytesLocked lists as the FIRST signing key.
+			sig, err := pqcrypto.MLDSA65Sign(s.pq.AuthSeed, payload)
+			if err != nil {
+				return fmt.Errorf("ML-DSA-65 EPM signature: %w", err)
+			}
+			signatureHex = hex.EncodeToString(sig)
+		} else if s.identity != nil {
 			if sig, err := s.identity.SigningPrivKey.Sign(payload); err == nil {
 				signatureHex = hex.EncodeToString(sig)
 			}
@@ -1772,6 +1817,34 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	var keysOff flatbuffers.UOffsetT
 	var keyOffsets []flatbuffers.UOffsetT
 
+	// #1629: the ML-DSA-65 authentication key signs the record, so it is the
+	// FIRST signing key (§21 binds a card's sign alias, the first signing
+	// key, to SIGNATURE); the hybrid encryption key follows it.
+	if s.pq != nil {
+		account := s.pq.Account
+		for _, slot := range []struct {
+			pub     []byte
+			alg     string
+			purpose pqcrypto.Purpose
+			kind    EPM.KeyType
+		}{
+			{s.pq.AuthPublicKey, PQSigningAlgorithm, pqcrypto.PurposeAuthentication, EPM.KeyTypeSigning},
+			{s.pq.EncryptionPublic, PQEncryptionAlgorithm, pqcrypto.PurposeEncryption, EPM.KeyTypeEncryption},
+		} {
+			pubOff := builder.CreateString(hex.EncodeToString(slot.pub))
+			addrTypeOff := builder.CreateString(slot.alg)
+			algOff := builder.CreateString(slot.alg)
+			pathOff := builder.CreateString(pqKeyAddress(account, slot.purpose))
+			EPM.CryptoKeyStart(builder)
+			EPM.CryptoKeyAddPUBLIC_KEY(builder, pubOff)
+			EPM.CryptoKeyAddADDRESS_TYPE(builder, addrTypeOff)
+			EPM.CryptoKeyAddKEY_ADDRESS(builder, pathOff)
+			EPM.CryptoKeyAddKEY_TYPE(builder, slot.kind)
+			EPM.CryptoKeyAddALGORITHM(builder, algOff)
+			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
+		}
+	}
+
 	if s.identity != nil {
 		// The Ed25519 key that produces the EPM self-signature (and PNM and
 		// dataset-publication signatures) comes FIRST. §21 binds a card's
@@ -1880,7 +1953,7 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	// 2026-08-07, graph/tasks/sdn-grant-verifier-key-domain-separation.md.
 	//
 	// It MUST ride the EPM: a client that resolves this node's provider
-	// descriptor harvests every ed25519 Signing key here into
+	// descriptor harvests every ml-dsa-65 Signing key here into
 	// `trustedGrantVerifierPublicKeys` (sdn-js server-descriptor.ts) and
 	// then refuses any grant whose GRANT_VERIFIER_PUBKEY is not in that
 	// set. Splitting the grant key off the identity signing key WITHOUT
@@ -1899,10 +1972,13 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	// the vCard and the QR — the alias projection emits a path alias only
 	// for entries that are publicly derivable (vcard.go, owner report
 	// 2026-07-29) — which is the required outcome here.
-	if s.identity != nil && s.identity.GrantSigningPubKey != nil && strings.TrimSpace(s.identity.GrantSigningKeyPath) != "" {
-		if grantPubBytes, err := s.identity.GrantSigningPubKey.Raw(); err == nil && len(grantPubBytes) > 0 {
+	//
+	// The verifier is the 1,952-byte ML-DSA-65 key of the grant seed (#1652);
+	// sdn-js trusts only a Signing key whose ADDRESS_TYPE names "ml-dsa-65".
+	if s.identity != nil && s.identity.GrantSigningPrivKey != nil && strings.TrimSpace(s.identity.GrantSigningKeyPath) != "" {
+		if grantPubBytes, err := s.identity.GrantVerifierPublicKey(); err == nil && len(grantPubBytes) == pqcrypto.MLDSA65PublicKeySize {
 			grantPubOff := builder.CreateString(hex.EncodeToString(grantPubBytes))
-			grantAddrTypeOff := builder.CreateString("ed25519")
+			grantAddrTypeOff := builder.CreateString("ml-dsa-65")
 			grantPathOff := builder.CreateString(s.identity.GrantSigningKeyPath)
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, grantPubOff)

@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -26,9 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/decred/dcrd/dcrec/secp256k1/v4"
-
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spacedatanetwork/sdn-server/internal/walletderive"
@@ -45,16 +43,17 @@ type uiNode struct {
 
 func newUINode(t *testing.T) uiNode {
 	t.Helper()
-	key, err := secp256k1.GeneratePrivateKey()
+	// The node's update-envelope key is its X25519+ML-KEM-768 encryption key
+	// (sdn-pq-hd-purpose-v2 purpose 1, #1629), built at test time.
+	seed, pub, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatalf("keygen: %v", err)
 	}
-	pub := key.PubKey().SerializeCompressed()
 	fp := walletderive.Fingerprint(pub)
 	return uiNode{
-		priv:        key.Serialize(),
+		priv:        seed,
 		fingerprint: fp,
-		recipient:   update.EnvelopeRecipient{KeyID: []byte(fp), PublicKey: pub, KeyExchange: ecies.Secp256k1},
+		recipient:   update.EnvelopeRecipient{KeyID: []byte(fp), PublicKey: pub, KeyExchange: ecies.X25519MLKEM768},
 	}
 }
 
@@ -138,7 +137,7 @@ func buildUIPackage(t *testing.T, h *signalHarness, sequence int64, builds []str
 		"bundle":     map[string]any{"hash": hexSum(bundle), "size": len(bundle), "format": "tar.gz"},
 		"wasm":       map[string]any{"hash": strings.Repeat("0", 64)},
 		"signing": map[string]any{
-			"key_id": h.keyID, "algorithm": "Ed25519", "statement_domain": sigdomain.DomainUpdateManifestV1,
+			"key_id": h.keyID, "algorithm": update.UpdateSignatureAlgorithm, "statement_domain": sigdomain.DomainUpdateManifestV1,
 		},
 		"modules":       modules,
 		"compatibility": map[string]any{"bundle_versions": builds},
@@ -170,7 +169,7 @@ func buildUIPackage(t *testing.T, h *signalHarness, sequence int64, builds []str
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(ed25519.Sign(h.priv, statement))
+	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(h.mldsa(t, statement))
 	signed, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)

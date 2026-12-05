@@ -59,7 +59,8 @@ test('customer sealing retains the entire SDK bundle and hides auxiliary applica
   const wasmBytes = Uint8Array.from([0,97,115,109,1,0,0,0]);
   const secretPage = new TextEncoder().encode('private-editor-sentinel');
   const source = await sdk.createSingleFileBundle({ wasmBytes, manifest: {pluginId:'test.editor',name:'Test Editor',version:'1.0.0',pluginFamily:'analysis',capabilities:[],methods:[]}, entries:[{entryId:'app.app',role:'auxiliary',sectionName:'sdn.app.record',payloadEncoding:'raw',payload:secretPage}] });
-  const recipient = await sdk.generateX25519Keypair(), other = await sdk.generateX25519Keypair();
+  const recipient = await sdk.generateX25519Mlkem768Keypair(), other = await sdk.generateX25519Mlkem768Keypair();
+  assert.equal(recipient.publicKey.length, 1216);
   try {
     const encrypted = await sealVerifiedArtifact(source.wasmBytes, source.canonicalModuleHashHex, recipient.publicKey, sdk);
     const outside = sdk.extractPublicationRecordCollection(encrypted);

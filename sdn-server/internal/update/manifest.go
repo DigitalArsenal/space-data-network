@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
@@ -86,6 +87,17 @@ type ManifestSigning struct {
 	//
 	// There is no third case and no fallback: see assertSignature.
 	StatementDomain string `json:"statement_domain,omitempty"`
+
+	// The ML-DSA proof-of-possession co-signature of the one-way Ed25519 ->
+	// ML-DSA root rotation (legacy_bridge.go). Present ONLY on an Ed25519
+	// manifest that replaces legacy roots with ML-DSA-65/87 trust_roots:
+	// PQKeyID names one of those trust_roots, PQAlgorithm is ML-DSA-65 or
+	// ML-DSA-87, and PQSignature covers the same SDN-UPDATE-MANIFEST-V1
+	// statement as Signature. Like Signature, PQSignature is left out of the
+	// canonical bytes; PQKeyID and PQAlgorithm are covered by both signatures.
+	PQKeyID     string `json:"pq_key_id,omitempty"`
+	PQAlgorithm string `json:"pq_algorithm,omitempty"`
+	PQSignature string `json:"pq_signature,omitempty"`
 }
 
 type ManifestRollback struct {
@@ -242,6 +254,9 @@ func (m *Manifest) VerifySignature(roots TrustedRoots) error {
 	if err := m.assertRequiredShape(); err != nil {
 		return err
 	}
+	if err := m.assertAlgorithmAdmitted(roots); err != nil {
+		return err
+	}
 	return m.assertSignature(roots)
 }
 
@@ -255,7 +270,18 @@ func (m *Manifest) VerifySignature(roots TrustedRoots) error {
 // no object repeating a key. Decoding into a map would otherwise drop every
 // earlier copy of a repeated key from the bytes the signature covers, while
 // the struct the caller acts on still read them.
+//
+// signing.pq_signature, the ML-DSA co-signature of the one-way root rotation
+// (legacy_bridge.go), is removed as well: both signatures of a rotation cover
+// the same statement. A pure ML-DSA manifest that carries it is refused
+// (assertAlgorithmAdmitted), so the omission cannot hide an unsigned field.
 func CanonicalManifestBytes(raw []byte) ([]byte, error) {
+	return canonicalSignedBytes(raw, "signature", "pq_signature")
+}
+
+// canonicalSignedBytes is the canonical form with the named signing fields
+// removed.
+func canonicalSignedBytes(raw []byte, omit ...string) ([]byte, error) {
 	if err := assertStrictJSONDocument(raw); err != nil {
 		return nil, fmt.Errorf("parse update manifest: %w", err)
 	}
@@ -266,7 +292,9 @@ func CanonicalManifestBytes(raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("parse update manifest: %w", err)
 	}
 	if signing, ok := doc["signing"].(map[string]any); ok {
-		delete(signing, "signature")
+		for _, field := range omit {
+			delete(signing, field)
+		}
 	}
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -360,7 +388,13 @@ func (m *Manifest) assertRequiredShape() error {
 	if m.Signing.KeyID == "" {
 		return errors.New("missing update signing key id")
 	}
-	if m.Signing.Algorithm != "Ed25519" {
+	// ML-DSA-65, or exactly "Ed25519" for the one-way root rotation, which is
+	// judged against the active roots (assertAlgorithmAdmitted) before
+	// anything else.
+	if m.Signing.Algorithm != UpdateSignatureAlgorithm && m.Signing.Algorithm != LegacyBridgeAlgorithm {
+		if isClassicalAlgorithm(m.Signing.Algorithm) {
+			return fmt.Errorf("update signing algorithm %q: %w", m.Signing.Algorithm, pqcrypto.ErrClassicalRefused)
+		}
 		return errors.New("unsupported update signing algorithm")
 	}
 	if m.Signing.Signature == "" {
@@ -561,36 +595,66 @@ func (m *Manifest) assertSequence(currentSequence int64) error {
 	return nil
 }
 
-// TrustedRoots maps signing key ids to base64-encoded Ed25519 public keys.
-// Keys may be SPKI DER (as exported by the desktop tooling) or raw 32-byte
-// public keys.
+// UpdateSignatureAlgorithm is the one algorithm update manifests and signals
+// are signed with since DigitalArsenal/spacedatanetwork-stack#1629: pure
+// ML-DSA-65 (FIPS 204, empty context). Ed25519 is refused, with no fallback.
+const UpdateSignatureAlgorithm = pqcrypto.AlgMLDSA65
+
+// TrustedRoots maps signing key ids to base64-encoded ML-DSA-65 (or
+// ML-DSA-87) public keys: SPKI DER (OpenSSL / Node export form) or the raw
+// key. An Ed25519 root verifies nothing.
 type TrustedRoots map[string]string
 
-func decodeTrustedPublicKey(encoded string) (ed25519.PublicKey, error) {
+func decodeTrustedPublicKey(encoded string) ([]byte, error) {
 	der, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		// Allow hex for raw keys such as the dev wallet signing pubkey.
 		raw, hexErr := hex.DecodeString(encoded)
-		if hexErr != nil || len(raw) != ed25519.PublicKeySize {
+		if hexErr != nil {
 			return nil, errors.New("invalid trusted update root encoding")
 		}
-		return ed25519.PublicKey(raw), nil
+		der = raw
 	}
-	if len(der) == ed25519.PublicKeySize {
-		return ed25519.PublicKey(der), nil
+	switch len(der) {
+	case ed25519.PublicKeySize:
+		return nil, fmt.Errorf("trusted update root is a raw Ed25519 key: %w", pqcrypto.ErrClassicalRefused)
+	case pqcrypto.MLDSA65PublicKeySize, pqcrypto.MLDSA87PublicKeySize:
+		return der, nil
 	}
-	parsed, err := x509.ParsePKIXPublicKey(der)
+	pub, _, err := pqcrypto.ParseMLDSASPKI(der)
 	if err != nil {
 		return nil, fmt.Errorf("parse trusted update root: %w", err)
 	}
-	key, ok := parsed.(ed25519.PublicKey)
-	if !ok {
-		return nil, errors.New("trusted update root is not an Ed25519 key")
+	return pub, nil
+}
+
+// decodeClassicalRoot decodes an Ed25519 root (raw, hex or SPKI) only so the
+// SEC-001 denial check can recognise a leaked key; it is never a verifier.
+//
+// A 64-character hex key is also valid base64 (of 48 bytes), so the hex
+// reading is tried whenever the base64 reading is not an Ed25519 key.
+func decodeClassicalRoot(encoded string) (ed25519.PublicKey, bool) {
+	if der, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+		if len(der) == ed25519.PublicKeySize {
+			return der, true
+		}
+		if parsed, err := x509.ParsePKIXPublicKey(der); err == nil {
+			if key, ok := parsed.(ed25519.PublicKey); ok {
+				return key, true
+			}
+		}
 	}
-	return key, nil
+	raw, err := hex.DecodeString(encoded)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, false
+	}
+	return raw, true
 }
 
 func (m *Manifest) assertSignature(roots TrustedRoots) error {
+	if m.Signing.Algorithm != UpdateSignatureAlgorithm {
+		// Only the one-way Ed25519 -> ML-DSA rotation, only on legacy roots.
+		return m.assertBridgeSignature(roots)
+	}
 	trusted, ok := roots[m.Signing.KeyID]
 	if !ok || trusted == "" {
 		return errors.New("untrusted update signing key")
@@ -616,37 +680,26 @@ func (m *Manifest) assertSignature(roots TrustedRoots) error {
 		return err
 	}
 
-	// TWO ACCEPTED FORMS, selected by a field that is itself signed. This
-	// mirrors what internal/modulert already does for module artifacts, and it
-	// is additive in the same way: a manifest with no statement_domain verifies
-	// byte-for-byte as it did before this branch existed, so nothing previously
-	// admitted is now refused.
-	//
-	// The asymmetry that makes it safe is that there is no DOWNGRADE path. A
-	// manifest that names a domain is verified ONLY against that domain's
-	// statement — never retried in legacy mode — so an attacker cannot strip
-	// the field to change which preimage is checked: strip it and the canonical
-	// bytes change, which invalidates the signature outright.
-	//
-	// And the domain is matched by EQUALITY against the one constant this lane
-	// may use, deliberately NOT by sigdomain.Registered(). A registry lookup
-	// would accept SDN-MODULE-PUBLICATION-V1 here, which is precisely the
-	// cross-protocol replay the registry exists to prevent (Hermes CONCUR
-	// condition, Seal Council 2026-07-31).
-	preimage := canonical
-	if domain := strings.TrimSpace(m.Signing.StatementDomain); domain != "" {
-		if domain != sigdomain.DomainUpdateManifestV1 {
-			return fmt.Errorf("unsupported update signature statement domain %q", domain)
-		}
-		sum := sha256.Sum256(canonical)
-		statement, err := sigdomain.Statement(sigdomain.DomainUpdateManifestV1, sum[:])
-		if err != nil {
-			return fmt.Errorf("build update signature statement: %w", err)
-		}
-		preimage = statement
+	// ONE ACCEPTED FORM since #1629: the signature covers
+	// SDN-UPDATE-MANIFEST-V1 || 0x00 || sha256(canonical). The legacy
+	// bare-canonical form was only ever signed with Ed25519 and is gone with
+	// it. The domain is matched by EQUALITY, not by sigdomain.Registered(): a
+	// registry lookup would accept SDN-MODULE-PUBLICATION-V1 here, which is the
+	// cross-protocol replay the registry exists to prevent.
+	domain := strings.TrimSpace(m.Signing.StatementDomain)
+	if domain == "" {
+		return errors.New("update manifest names no statement_domain: the legacy bare-canonical form was Ed25519-only and is refused")
+	}
+	if domain != sigdomain.DomainUpdateManifestV1 {
+		return fmt.Errorf("unsupported update signature statement domain %q", domain)
+	}
+	sum := sha256.Sum256(canonical)
+	preimage, err := sigdomain.Statement(sigdomain.DomainUpdateManifestV1, sum[:])
+	if err != nil {
+		return fmt.Errorf("build update signature statement: %w", err)
 	}
 
-	if !ed25519.Verify(publicKey, preimage, signature) {
+	if _, err := pqcrypto.MLDSAVerify(publicKey, preimage, signature); err != nil {
 		return errors.New("invalid update signature")
 	}
 	return nil
@@ -694,6 +747,9 @@ type VerifyResult struct {
 // the desktop updater.
 func (m *Manifest) Validate(bundleHash string, opts VerifyOptions) (*VerifyResult, error) {
 	if err := m.assertRequiredShape(); err != nil {
+		return nil, err
+	}
+	if err := m.assertAlgorithmAdmitted(opts.TrustedRoots); err != nil {
 		return nil, err
 	}
 	if err := m.assertTarget(opts.Platform, opts.Arch); err != nil {

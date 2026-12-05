@@ -70,6 +70,9 @@ type WrapOptions struct {
 	// ephemeralPrivOverride pins the ephemeral private key for conformance
 	// vectors; nil = fresh random. 32 bytes.
 	ephemeralPrivOverride []byte
+	// encapsSeed pins the X25519_MLKEM768 encapsulation (ML-KEM m || X25519
+	// ephemeral sk, 64 bytes) for known-answer tests; nil = fresh random.
+	encapsSeed []byte
 }
 
 func (o WrapOptions) context() string {
@@ -198,6 +201,16 @@ func Wrap(recipientPub, contentKey []byte, opts WrapOptions) (encBytes, kmfBytes
 	if len(contentKey) != contentKeyBytes {
 		return nil, nil, fmt.Errorf("ecies: content key must be %d bytes, got %d", contentKeyBytes, len(contentKey))
 	}
+	if opts.KeyExchange == X25519MLKEM768 {
+		h, wrapped, err := sealFieldPQ(recipientPub, contentKey, kmfKeyBytesFieldID, WrapOptions{
+			KeyExchange: X25519MLKEM768, Context: opts.context(), RecipientKeyID: opts.RecipientKeyID,
+			rand: opts.rand, encapsSeed: opts.encapsSeed,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return BuildENC(h), buildKMF(wrapped), nil
+	}
 	ephPriv, ephPub, err := ephemeralKeypair(opts.KeyExchange, opts)
 	if err != nil {
 		return nil, nil, err
@@ -232,6 +245,17 @@ func Unwrap(recipientPriv, encBytes, kmfBytes []byte, context string) ([]byte, e
 	}
 	header := enc.GetRootAsENC(encBytes, 0)
 	kx := header.KEY_EXCHANGE()
+	if kx == X25519MLKEM768 {
+		h := HeaderFromENC(header)
+		if context != "" && h.Context != context {
+			return nil, fmt.Errorf("ecies: sealed for %q, not %q", h.Context, context)
+		}
+		wrapped := kmf.GetRootAsKMF(kmfBytes, 0).KeyBytesBytes()
+		if len(wrapped) != contentKeyBytes {
+			return nil, fmt.Errorf("ecies: KMF KEY_BYTES must be %d bytes, got %d", contentKeyBytes, len(wrapped))
+		}
+		return openFieldPQ(recipientPriv, h, wrapped, kmfKeyBytesFieldID)
+	}
 	ephPub := header.EPHEMERAL_PUBLIC_KEYBytes()
 	if len(ephPub) == 0 {
 		return nil, errors.New("ecies: ENC missing ephemeral public key")
@@ -266,10 +290,11 @@ func Unwrap(recipientPriv, encBytes, kmfBytes []byte, context string) ([]byte, e
 // Recipient identifies one wrap target for a one-to-many content-key delivery.
 // Each recipient may use a different curve, so KeyExchange is per-recipient.
 type Recipient struct {
-	// PublicKey is the recipient's encryption public key: X25519 (32 bytes) or
-	// secp256k1 compressed (33 bytes), matching KeyExchange.
+	// PublicKey is the recipient's 1216-byte hybrid X25519+ML-KEM-768 public
+	// key (32 B X25519 || 1184 B ML-KEM-768).
 	PublicKey []byte
-	// KeyExchange is the ECDH curve for THIS recipient.
+	// KeyExchange must be X25519_MLKEM768: WrapForRecipients refuses
+	// classical recipients.
 	KeyExchange KeyExchange
 	// KeyID is an optional recipient identifier stamped into the $ENC
 	// RECIPIENT_KEY_ID field (and echoed on the result) so a recipient can find
@@ -307,6 +332,11 @@ func WrapForRecipients(contentKey []byte, recipients []Recipient, ctx string) ([
 	for i, r := range recipients {
 		if len(r.PublicKey) == 0 {
 			return nil, fmt.Errorf("ecies: recipient %d has no public key", i)
+		}
+		// Multi-recipient delivery (channels, update envelopes) is a network
+		// contract: post-quantum only (#1629).
+		if err := RequirePQ(r.KeyExchange); err != nil {
+			return nil, fmt.Errorf("ecies: recipient %d: %w", i, err)
 		}
 		encBytes, kmfBytes, err := Wrap(r.PublicKey, contentKey, WrapOptions{
 			KeyExchange:    r.KeyExchange,

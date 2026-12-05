@@ -5,10 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -20,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/curve25519"
-
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
 
@@ -77,24 +75,30 @@ func (f *fakeUpdateTopicSubscriber) publish(msg []byte) {
 // testUpdateSigner is a minimal Ed25519 release-signer double, mirroring
 // internal/update's own test-only testSigner (update_test.go) since that
 // type is unexported and unavailable across the package boundary.
+// testUpdateSigner is a fresh ML-DSA-65 update root (seed generated at test
+// time; no key material is committed).
 type testUpdateSigner struct {
 	keyID string
-	pub   ed25519.PublicKey
-	priv  ed25519.PrivateKey
+	pub   []byte
+	seed  []byte
 }
 
 func newTestUpdateSigner(t *testing.T, keyID string) testUpdateSigner {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := io.ReadFull(rand.Reader, seed); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testUpdateSigner{keyID: keyID, pub: pub, priv: priv}
+	return testUpdateSigner{keyID: keyID, pub: pub, seed: seed}
 }
 
 func (s testUpdateSigner) roots(t *testing.T) update.TrustedRoots {
 	t.Helper()
-	der, err := x509.MarshalPKIXPublicKey(s.pub)
+	der, err := pqcrypto.MarshalMLDSASPKI(s.pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +152,9 @@ func (s testUpdateSigner) signManifest(t *testing.T, updateID, version string, s
 			"hash": testSHA256Hex(wasmBytes),
 		},
 		"signing": map[string]any{
-			"key_id":    s.keyID,
-			"algorithm": "Ed25519",
+			"key_id":           s.keyID,
+			"algorithm":        update.UpdateSignatureAlgorithm,
+			"statement_domain": sigdomain.DomainUpdateManifestV1,
 		},
 	}
 	if mutate != nil {
@@ -159,14 +164,22 @@ func (s testUpdateSigner) signManifest(t *testing.T, updateID, version string, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := ed25519.Sign(s.priv, canonical)
+	sum := sha256.Sum256(canonical)
+	statement, err := sigdomain.Statement(sigdomain.DomainUpdateManifestV1, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := pqcrypto.MLDSA65Sign(s.seed, statement)
+	if err != nil {
+		t.Fatal(err)
+	}
 	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(signature)
 	return marshalSortedJSON(t, doc)
 }
 
 // corruptManifestSignature returns manifestBytes with the signing.signature
 // field replaced by a well-formed but wrong signature, so the document
-// remains valid JSON/shape but fails Ed25519 verification.
+// remains valid JSON/shape but fails ML-DSA-65 verification.
 func corruptManifestSignature(t *testing.T, manifestBytes []byte) []byte {
 	t.Helper()
 	var doc map[string]any
@@ -177,7 +190,7 @@ func corruptManifestSignature(t *testing.T, manifestBytes []byte) []byte {
 	if !ok {
 		t.Fatal("manifest document has no signing object")
 	}
-	signing["signature"] = base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	signing["signature"] = base64.StdEncoding.EncodeToString(make([]byte, pqcrypto.MLDSA65SignatureSize))
 	out, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -185,22 +198,19 @@ func corruptManifestSignature(t *testing.T, manifestBytes []byte) []byte {
 	return out
 }
 
-// newX25519TestRecipient generates a fresh synthetic X25519 keypair (never
-// real seed/key material) and wraps it as an update.EnvelopeRecipient keyed
+// newHybridTestRecipient generates a fresh synthetic X25519+ML-KEM-768 hybrid
+// keypair (never real seed/key material) and wraps it as an
+// update.EnvelopeRecipient keyed
 // by keyID, mirroring internal/channelkeys' KeyID-is-a-stable-member-id
 // convention (channelkeys.go WrapForMembers) and internal/update's own
 // envelope_test.go recipient double.
-func newX25519TestRecipient(t *testing.T, keyID string) (update.EnvelopeRecipient, []byte) {
+func newHybridTestRecipient(t *testing.T, keyID string) (update.EnvelopeRecipient, []byte) {
 	t.Helper()
-	priv := make([]byte, 32)
-	if _, err := io.ReadFull(rand.Reader, priv); err != nil {
-		t.Fatal(err)
-	}
-	pub, err := curve25519.X25519(priv, curve25519.Basepoint)
+	priv, pub, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return update.EnvelopeRecipient{KeyID: []byte(keyID), PublicKey: pub, KeyExchange: ecies.X25519}, priv
+	return update.EnvelopeRecipient{KeyID: []byte(keyID), PublicKey: pub, KeyExchange: ecies.X25519MLKEM768}, priv
 }
 
 // sealTestBundle G2-encrypts bundleBytes for recipients.
@@ -335,7 +345,7 @@ func newTestUpdateSubscriber(t *testing.T, deps UpdateSubscriberDeps) *UpdateSub
 // (i.e. the running bundle) is left completely untouched.
 func TestUpdateSubscriberStagesOnlyWhenAutoApplyDisabled(t *testing.T) {
 	signer := newTestUpdateSigner(t, "release-key-1")
-	recipient, recipPriv := newX25519TestRecipient(t, "node-under-test")
+	recipient, recipPriv := newHybridTestRecipient(t, "node-under-test")
 	paths := update.PathsFor(t.TempDir())
 
 	bundleBytes := []byte("plaintext bundle payload for staging-only test")
@@ -390,7 +400,7 @@ func TestUpdateSubscriberStagesOnlyWhenAutoApplyDisabled(t *testing.T) {
 // (bin/spacedatanetwork) is observed to have actually swapped in place.
 func TestUpdateSubscriberAutoAppliesWhenEnabled(t *testing.T) {
 	signer := newTestUpdateSigner(t, "release-key-1")
-	recipient, recipPriv := newX25519TestRecipient(t, "node-under-test")
+	recipient, recipPriv := newHybridTestRecipient(t, "node-under-test")
 	paths, root := setupTestBundleRoot(t, signer.roots(t))
 
 	bundleBytes := makeTestBundleTarGz(t, "9.9.9", map[string]string{
@@ -472,7 +482,7 @@ func TestUpdateSubscriberRejectsUnverifiedAnnouncements(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			signer := newTestUpdateSigner(t, "release-key-1")
-			recipient, recipPriv := newX25519TestRecipient(t, "node-under-test")
+			recipient, recipPriv := newHybridTestRecipient(t, "node-under-test")
 			paths := update.PathsFor(t.TempDir())
 			bundleBytes := []byte("plaintext bundle payload for rejection test: " + tc.name)
 
@@ -515,8 +525,8 @@ func TestUpdateSubscriberRejectsUnverifiedAnnouncements(t *testing.T) {
 // ever attempting to stage anything, and even with auto-apply enabled.
 func TestUpdateSubscriberDropsAnnouncementForDifferentRecipient(t *testing.T) {
 	signer := newTestUpdateSigner(t, "release-key-1")
-	otherRecipient, _ := newX25519TestRecipient(t, "some-other-node")
-	_, thisNodePriv := newX25519TestRecipient(t, "node-under-test")
+	otherRecipient, _ := newHybridTestRecipient(t, "some-other-node")
+	_, thisNodePriv := newHybridTestRecipient(t, "node-under-test")
 	paths := update.PathsFor(t.TempDir())
 
 	bundleBytes := []byte("plaintext bundle payload addressed to someone else")
@@ -570,7 +580,7 @@ func TestUpdateSubscriberRecoverPendingDelegatesToUpdatePackage(t *testing.T) {
 	}
 
 	signer := newTestUpdateSigner(t, "release-key-1")
-	_, recipPriv := newX25519TestRecipient(t, "node-under-test")
+	_, recipPriv := newHybridTestRecipient(t, "node-under-test")
 	fakeSub := newFakeUpdateTopicSubscriber(testUpdateTopic)
 	sub := newTestUpdateSubscriber(t, UpdateSubscriberDeps{
 		Subscriber:          fakeSub,
@@ -610,7 +620,7 @@ func TestUpdateSubscriberRecoverPendingDelegatesToUpdatePackage(t *testing.T) {
 // canceled.
 func TestUpdateSubscriberRunProcessesFakeTopicMessages(t *testing.T) {
 	signer := newTestUpdateSigner(t, "release-key-1")
-	recipient, recipPriv := newX25519TestRecipient(t, "node-under-test")
+	recipient, recipPriv := newHybridTestRecipient(t, "node-under-test")
 	paths := update.PathsFor(t.TempDir())
 
 	bundleBytes := []byte("plaintext bundle payload for run-loop test")
@@ -669,7 +679,7 @@ func TestUpdateSubscriberRunProcessesFakeTopicMessages(t *testing.T) {
 // subscriber that silently accepts everything or panics later.
 func TestNewUpdateSubscriberRejectsIncompleteDeps(t *testing.T) {
 	signer := newTestUpdateSigner(t, "release-key-1")
-	_, recipPriv := newX25519TestRecipient(t, "node-under-test")
+	_, recipPriv := newHybridTestRecipient(t, "node-under-test")
 	paths := update.PathsFor(t.TempDir())
 	fakeSub := newFakeUpdateTopicSubscriber(testUpdateTopic)
 

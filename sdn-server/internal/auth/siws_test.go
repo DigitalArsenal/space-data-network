@@ -49,7 +49,7 @@ func TestSIWSMessageText(t *testing.T) {
 func TestSIWSDelegation(t *testing.T) {
 	mux, h, wallet := delegationFixture(t)
 	walletPub := wallet.Public().(ed25519.PublicKey)
-	session, _, _ := ed25519.GenerateKey(rand.Reader)
+	session := testSessionKey(t)
 	expires := time.Now().Add(time.Hour).Truncate(time.Millisecond)
 
 	send := func(host, origin string, issued time.Time, signText func(challenge []byte) []byte) int {

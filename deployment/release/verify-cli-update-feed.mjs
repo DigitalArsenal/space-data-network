@@ -14,7 +14,7 @@
 //   - the index entry agrees with the manifest, and its manifest and carrier
 //     URLs lie under the index's own feed base.
 // Exits non-zero on the first failure.
-import { createHash, createPublicKey } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -22,7 +22,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { archiveEntries, trustDirs } from './build-cli-update-payload.mjs';
 import { extractBundleBytes } from './build-update-carrier.mjs';
-import { DEFAULT_ROOTS_PATH, loadSec001Keys } from './check-update-signing-key.mjs';
+import { DEFAULT_ROOTS_PATH, classicalRootHex, loadSec001Keys } from './check-update-signing-key.mjs';
 
 const require = createRequire(import.meta.url);
 const { verifyDownloadedUpdatePayload } = require('./sdn-updater/manifest');
@@ -47,10 +47,11 @@ function underBase(base, raw) {
   return u.protocol === 'https:' && u.protocol === b.protocol && u.host === b.host && u.pathname.startsWith(`${basePath}/`) && !u.search && !u.hash;
 }
 
+// The SEC-001 denylist holds classical (Ed25519) keys; an ML-DSA root is never
+// one of them. A classical root that is not SEC-001 still verifies nothing:
+// sdn-updater/manifest.js refuses it when a manifest names it (#1629).
 function rawKeyHex(encoded) {
-  const der = Buffer.from(String(encoded), 'base64');
-  const key = der.length === 32 ? der : createPublicKey({ key: der, format: 'der', type: 'spki' }).export({ type: 'spki', format: 'der' }).subarray(-32);
-  return Buffer.from(key).toString('hex');
+  return classicalRootHex(encoded);
 }
 
 export async function verifyCliUpdateFeed({ feedDir, roots, denied, expectVersion, expectCount, now = new Date() }) {

@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spacedatanetwork/sdn-server/internal/walletderive"
 )
@@ -83,15 +84,15 @@ var updateSealCmd = &cobra.Command{
 		recipients := make([]update.EnvelopeRecipient, 0, len(rows))
 		for _, row := range rows {
 			pub, err := hex.DecodeString(strings.TrimSpace(row.EncryptionKey))
-			if err != nil || len(pub) != 33 {
-				return fmt.Errorf("recipient %s: encryption_key is not a compressed secp256k1 key in hex", row.Name)
+			if err != nil || pqcrypto.ValidateHybridPublicKey(pub) != nil {
+				return fmt.Errorf("recipient %s: encryption_key is not a 1216-byte X25519+ML-KEM-768 key in hex (classical keys are refused)", row.Name)
 			}
 			// The key must be the one the fingerprint names: a row that mixes
 			// two nodes' fields would seal for one and address the other.
 			if got := walletderive.Fingerprint(pub); got != row.Fingerprint {
 				return fmt.Errorf("recipient %s: fingerprint %s does not match its key (%s)", row.Name, row.Fingerprint, got)
 			}
-			recipients = append(recipients, update.EnvelopeRecipient{KeyID: []byte(row.Fingerprint), PublicKey: pub, KeyExchange: ecies.Secp256k1})
+			recipients = append(recipients, update.EnvelopeRecipient{KeyID: []byte(row.Fingerprint), PublicKey: pub, KeyExchange: ecies.X25519MLKEM768})
 		}
 
 		decoder := json.NewDecoder(bytes.NewReader(manifestBytes))

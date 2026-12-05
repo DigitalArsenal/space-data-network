@@ -28,6 +28,14 @@ const (
 	KeySlotAlgorithmEd25519   = "ed25519"
 	KeySlotAlgorithmSecp256k1 = "secp256k1"
 	KeySlotAlgorithmX25519    = "x25519"
+	// KeySlotAlgorithmMLDSA65 is a 32-byte ML-DSA-65 seed (FIPS 204 xi): keyslot.sign
+	// answers a 3,309-byte pure ML-DSA-65 signature (deterministic, empty context).
+	// HostOps cryptoAlgorithm 9; the licensing grant signer (#1652).
+	KeySlotAlgorithmMLDSA65 = "ml-dsa-65"
+	// KeySlotAlgorithmX25519MLKEM768 is a 96-byte X25519+ML-KEM-768 seed (X-Wing
+	// combiner). No keyslot operation opens it today; it is declared so the slot
+	// can never be driven through the X25519 keyslot.unwrap oracle.
+	KeySlotAlgorithmX25519MLKEM768 = "x25519-ml-kem-768"
 )
 
 // NodeContext holds node-level info that any module can access via hostcalls.

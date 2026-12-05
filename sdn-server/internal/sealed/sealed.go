@@ -11,12 +11,19 @@
 //	RPCBody  the size-prefixed plaintext inside CIPHERTEXT: method, route,
 //	         body, status, the signer key again, and the reply key
 //
-// Encrypt, then sign. $ENC is AES-256-CTR with no MAC, so integrity comes from
-// the signature, which covers the ciphertext and the header:
+// Post-quantum only (DigitalArsenal/spacedatanetwork-stack#1629, no classical
+// fallback): $ENC is KEY_EXCHANGE X25519_MLKEM768 + SYMMETRIC AES_256_GCM
+// (internal/ecies pq.go), so the ciphertext is authenticated, and the
+// envelope is then signed with pure ML-DSA-65 (FIPS 204, empty context):
 //
-//	SIGNATURE                 Ed25519 over the size-prefixed RPC buffer with
+//	SIGNATURE                 ML-DSA-65 over the size-prefixed RPC buffer with
 //	                          both signature vectors zeroed in place
-//	CANONICAL_JSON_SIGNATURE  Ed25519 over CanonicalJSON (see there)
+//	CANONICAL_JSON_SIGNATURE  ML-DSA-65 over CanonicalJSON (see there)
+//
+// Requests are sealed to the node's advertised 1216-byte hybrid key; the reply
+// is sealed to the one-use hybrid key the request carries in REPLY_KEY. An
+// envelope with a classical KEY_EXCHANGE (X25519, Secp256k1), the AES_256_CTR
+// symmetric, or an Ed25519 signature is refused before anything is opened.
 //
 // The signer key is repeated inside the ciphertext, so an envelope whose
 // signature was stripped and replaced by another key fails to open.
@@ -24,7 +31,6 @@ package sealed
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -37,6 +43,7 @@ import (
 	flatbuffers "github.com/google/flatbuffers/go"
 
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 const (
@@ -52,7 +59,15 @@ const (
 	NonceSize = 16
 
 	// SignatureType names the one algorithm both signatures use.
-	SignatureType = "Ed25519"
+	SignatureType = pqcrypto.AlgMLDSA65
+
+	// SignatureSize and SignerKeySize are ML-DSA-65's.
+	SignatureSize = pqcrypto.MLDSA65SignatureSize
+	SignerKeySize = pqcrypto.MLDSA65PublicKeySize
+
+	// KeyExchangeName is the one key exchange the transport speaks, as
+	// /api/node/info advertises it.
+	KeyExchangeName = "X25519_MLKEM768"
 
 	directionRequest  = 0
 	directionResponse = 1
@@ -80,7 +95,7 @@ type Envelope struct {
 	Timestamp   time.Time
 	Nonce       []byte
 	Ciphertext  []byte
-	Signer      ed25519.PublicKey
+	Signer      []byte // ML-DSA-65 public key, 1952 bytes
 	// Raw is the envelope exactly as received, for REQUEST_DIGEST.
 	Raw []byte
 }
@@ -93,28 +108,47 @@ func Digest(raw []byte) []byte {
 
 // SealOptions are what Seal needs beyond the body.
 type SealOptions struct {
-	Response     bool
+	Response bool
+	// RecipientPub is the recipient's 1216-byte hybrid X25519+ML-KEM-768 key.
 	RecipientPub []byte
-	KeyExchange  ecies.KeyExchange
-	Signer       ed25519.PrivateKey
-	SessionID    string
-	Now          time.Time
-	Rand         io.Reader
+	// SignerSeed is the 32-byte ML-DSA-65 seed (xi) that signs the envelope.
+	SignerSeed []byte
+	SessionID  string
+	Now        time.Time
+	Rand       io.Reader
+}
+
+// Signer is an ML-DSA-65 signing seed with its public key.
+type Signer struct {
+	Seed   []byte
+	Public []byte
+}
+
+// NewSigner derives the ML-DSA-65 public key of a 32-byte seed.
+func NewSigner(seed []byte) (Signer, error) {
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		return Signer{}, err
+	}
+	return Signer{Seed: append([]byte(nil), seed...), Public: pub}, nil
 }
 
 // Seal encrypts body for the recipient, then signs the envelope.
 func Seal(body Body, opts SealOptions) ([]byte, error) {
-	if len(opts.Signer) != ed25519.PrivateKeySize {
-		return nil, errors.New("sealed: an Ed25519 signing key is required")
+	signerPub, err := pqcrypto.MLDSA65PublicKey(opts.SignerSeed)
+	if err != nil {
+		return nil, fmt.Errorf("sealed: an ML-DSA-65 signing seed is required: %w", err)
 	}
-	signerPub := opts.Signer.Public().(ed25519.PublicKey)
+	if len(body.ReplyKey) != 0 && len(body.ReplyKey) != pqcrypto.HybridPublicKeySize {
+		return nil, fmt.Errorf("sealed: REPLY_KEY must be a %d-byte X25519+ML-KEM-768 key: %w", pqcrypto.HybridPublicKeySize, ecies.ErrClassicalRefused)
+	}
 	body.SignerKeyID = append([]byte(nil), signerPub...)
 	context := ContextRequest
 	if opts.Response {
 		context = ContextResponse
 	}
 	header, ciphertext, err := ecies.SealField(opts.RecipientPub, encodeBody(body), CiphertextField, ecies.WrapOptions{
-		KeyExchange: opts.KeyExchange,
+		KeyExchange: ecies.X25519MLKEM768,
 		Context:     context,
 	})
 	if err != nil {
@@ -143,8 +177,14 @@ func Seal(body Body, opts SealOptions) ([]byte, error) {
 		Signer:      signerPub,
 	}
 	buf := encodeEnvelope(env)
-	fbSig := ed25519.Sign(opts.Signer, buf)
-	jsonSig := ed25519.Sign(opts.Signer, CanonicalJSON(env))
+	fbSig, err := pqcrypto.MLDSA65Sign(opts.SignerSeed, buf)
+	if err != nil {
+		return nil, err
+	}
+	jsonSig, err := pqcrypto.MLDSA65Sign(opts.SignerSeed, CanonicalJSON(env))
+	if err != nil {
+		return nil, err
+	}
 	root := rpc.GetSizePrefixedRootAsRPC(buf, 0)
 	for i := range fbSig {
 		root.MutateSIGNATURE(i, fbSig[i])
@@ -174,31 +214,40 @@ func Open(raw []byte) (Envelope, error) {
 		return Envelope{}, fmt.Errorf("sealed: unsupported RPC version %d", root.VERSION())
 	}
 	if string(root.SIGNATURE_TYPE()) != SignatureType {
-		return Envelope{}, fmt.Errorf("sealed: unsupported signature type %q", root.SIGNATURE_TYPE())
+		return Envelope{}, fmt.Errorf("sealed: unsupported signature type %q (only %s): %w", root.SIGNATURE_TYPE(), SignatureType, ecies.ErrClassicalRefused)
 	}
-	if len(env.Signer) != ed25519.PublicKeySize || len(fbSig) != ed25519.SignatureSize || len(jsonSig) != ed25519.SignatureSize {
+	if err := ecies.RequirePQ(env.Header.KeyExchange); err != nil {
+		return Envelope{}, fmt.Errorf("sealed: %w", err)
+	}
+	if env.Header.Symmetric != ecies.AES256GCM {
+		return Envelope{}, errors.New("sealed: the $ENC header must name AES_256_GCM")
+	}
+	if len(env.Signer) != SignerKeySize || len(fbSig) != SignatureSize || len(jsonSig) != SignatureSize {
 		return Envelope{}, errors.New("sealed: signer key or signature has the wrong length")
 	}
 	if len(env.Nonce) != NonceSize || len(env.Ciphertext) == 0 {
 		return Envelope{}, errors.New("sealed: nonce or ciphertext missing")
 	}
-	for i := 0; i < ed25519.SignatureSize; i++ {
+	for i := 0; i < SignatureSize; i++ {
 		root.MutateSIGNATURE(i, 0)
 		root.MutateCANONICAL_JSON_SIGNATURE(i, 0)
 	}
-	if !ed25519.Verify(env.Signer, buf, fbSig) {
+	if err := pqcrypto.MLDSA65Verify(env.Signer, buf, fbSig); err != nil {
 		return Envelope{}, errors.New("sealed: FlatBuffer signature does not verify")
 	}
-	if !ed25519.Verify(env.Signer, CanonicalJSON(env), jsonSig) {
+	if err := pqcrypto.MLDSA65Verify(env.Signer, CanonicalJSON(env), jsonSig); err != nil {
 		return Envelope{}, errors.New("sealed: canonical JSON signature does not verify")
 	}
 	env.Raw = raw
 	return env, nil
 }
 
-// Decrypt opens the ciphertext with the recipient's private key. The body must
-// name the same signer the envelope was signed by.
+// Decrypt opens the ciphertext with the recipient's 96-byte hybrid seed. The
+// body must name the same signer the envelope was signed by.
 func (e Envelope) Decrypt(recipientPriv []byte) (Body, error) {
+	if err := ecies.RequirePQ(e.Header.KeyExchange); err != nil {
+		return Body{}, fmt.Errorf("sealed: %w", err)
+	}
 	context := ContextRequest
 	if e.Response {
 		context = ContextResponse
@@ -283,10 +332,12 @@ func encodeEnvelope(env Envelope) []byte {
 		rid = b.CreateByteVector(env.Header.RecipientKeyID)
 	}
 	ctx := b.CreateString(env.Header.Context)
+	kem := b.CreateByteVector(env.Header.KEMCiphertext)
+	tag := b.CreateByteVector(env.Header.AuthTag)
 	rpc.ENCStart(b)
 	rpc.ENCAddVERSION(b, 1)
 	rpc.ENCAddKEY_EXCHANGE(b, rpc.KeyExchange(env.Header.KeyExchange))
-	rpc.ENCAddSYMMETRIC(b, rpc.SymmetricAlgoAES_256_CTR)
+	rpc.ENCAddSYMMETRIC(b, rpc.SymmetricAlgo(env.Header.Symmetric))
 	rpc.ENCAddKEY_DERIVATION(b, rpc.KDFHKDF_SHA256)
 	rpc.ENCAddEPHEMERAL_PUBLIC_KEY(b, eph)
 	rpc.ENCAddNONCE_START(b, nonceStart)
@@ -294,6 +345,8 @@ func encodeEnvelope(env Envelope) []byte {
 		rpc.ENCAddRECIPIENT_KEY_ID(b, rid)
 	}
 	rpc.ENCAddCONTEXT(b, ctx)
+	rpc.ENCAddKEM_CIPHERTEXT(b, kem)
+	rpc.ENCAddAUTH_TAG(b, tag)
 	encOff := rpc.ENCEnd(b)
 
 	var session flatbuffers.UOffsetT
@@ -305,8 +358,8 @@ func encodeEnvelope(env Envelope) []byte {
 	ciphertext := b.CreateByteVector(env.Ciphertext)
 	signer := b.CreateByteVector(env.Signer)
 	sigType := b.CreateString(SignatureType)
-	sig := b.CreateByteVector(make([]byte, ed25519.SignatureSize))
-	jsonSig := b.CreateByteVector(make([]byte, ed25519.SignatureSize))
+	sig := b.CreateByteVector(make([]byte, SignatureSize))
+	jsonSig := b.CreateByteVector(make([]byte, SignatureSize))
 
 	rpc.RPCStart(b)
 	rpc.RPCAddVERSION(b, 1)
@@ -339,12 +392,15 @@ func readEnvelope(root *rpc.RPC) (Envelope, []byte, []byte) {
 		Timestamp:   time.UnixMilli(int64(root.TIMESTAMP())),
 		Nonce:       append([]byte(nil), root.NONCEBytes()...),
 		Ciphertext:  append([]byte(nil), root.CIPHERTEXTBytes()...),
-		Signer:      append(ed25519.PublicKey(nil), root.SIGNER_PUBLIC_KEYBytes()...),
+		Signer:      append([]byte(nil), root.SIGNER_PUBLIC_KEYBytes()...),
 	}
 	if e := root.ENCRYPTION(nil); e != nil {
 		env.Header = ecies.Header{
 			KeyExchange:    ecies.KeyExchange(e.KEY_EXCHANGE()),
+			Symmetric:      ecies.SymmetricAlgo(e.SYMMETRIC()),
 			EphemeralPub:   append([]byte(nil), e.EPHEMERAL_PUBLIC_KEYBytes()...),
+			KEMCiphertext:  append([]byte(nil), e.KEM_CIPHERTEXTBytes()...),
+			AuthTag:        append([]byte(nil), e.AUTH_TAGBytes()...),
 			NonceStart:     append([]byte(nil), e.NONCE_STARTBytes()...),
 			Context:        string(e.CONTEXT()),
 			RecipientKeyID: append([]byte(nil), e.RECIPIENT_KEY_IDBytes()...),
@@ -368,6 +424,8 @@ func CanonicalJSON(env Envelope) []byte {
 		NONCE_START          []byte `json:"NONCE_START"`
 		RECIPIENT_KEY_ID     []byte `json:"RECIPIENT_KEY_ID,omitempty"`
 		CONTEXT              string `json:"CONTEXT"`
+		KEM_CIPHERTEXT       []byte `json:"KEM_CIPHERTEXT"`
+		AUTH_TAG             []byte `json:"AUTH_TAG"`
 	}
 	type rpcDoc struct {
 		VERSION           int    `json:"VERSION"`
@@ -391,12 +449,14 @@ func CanonicalJSON(env Envelope) []byte {
 		ENCRYPTION: encDoc{
 			VERSION:              1,
 			KEY_EXCHANGE:         rpc.EnumNamesKeyExchange[rpc.KeyExchange(env.Header.KeyExchange)],
-			SYMMETRIC:            "AES_256_CTR",
+			SYMMETRIC:            rpc.EnumNamesSymmetricAlgo[rpc.SymmetricAlgo(env.Header.Symmetric)],
 			KEY_DERIVATION:       "HKDF_SHA256",
 			EPHEMERAL_PUBLIC_KEY: env.Header.EphemeralPub,
 			NONCE_START:          env.Header.NonceStart,
 			RECIPIENT_KEY_ID:     env.Header.RecipientKeyID,
 			CONTEXT:              env.Header.Context,
+			KEM_CIPHERTEXT:       env.Header.KEMCiphertext,
+			AUTH_TAG:             env.Header.AuthTag,
 		},
 		SESSION_ID:        env.SessionID,
 		SENDER_KEY_ID:     env.SenderKeyID,

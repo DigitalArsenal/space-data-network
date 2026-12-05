@@ -15,7 +15,12 @@ import {
 } from './sign-update-manifest.mjs';
 
 const require = createRequire(import.meta.url);
-const { canonicalManifestBytes, sha256Hex } = require('./sdn-updater/manifest');
+const { UPDATE_MANIFEST_STATEMENT_DOMAIN, canonicalManifestBytes, sha256Hex, signatureStatement } = require('./sdn-updater/manifest');
+
+// The one preimage (#1629): SDN-UPDATE-MANIFEST-V1 || 0x00 || sha256(canonical).
+function statementOf(manifest) {
+  return signatureStatement(UPDATE_MANIFEST_STATEMENT_DOMAIN, canonicalManifestBytes(manifest));
+}
 
 const cliPath = fileURLToPath(new URL('./sign-update-manifest.mjs', import.meta.url));
 
@@ -41,7 +46,7 @@ function fixtureManifest(keys) {
 }
 
 test('buildUpdateManifest computes hashes, sizes, and schema fields', () => {
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { manifest, bundleBytes, wasmBytes } = fixtureManifest(keys);
 
   assert.equal(manifest.schema, 'org.spacedatanetwork.update.v1');
@@ -53,20 +58,24 @@ test('buildUpdateManifest computes hashes, sizes, and schema fields', () => {
   assert.equal(manifest.bundle.format, 'tar.gz');
   assert.equal(manifest.wasm.hash, sha256Hex(wasmBytes));
   assert.equal(manifest.signing.key_id, 'sdn-test-root');
-  assert.equal(manifest.signing.algorithm, 'Ed25519');
+  assert.equal(manifest.signing.algorithm, 'ML-DSA-65');
+  assert.equal(manifest.signing.statement_domain, 'SDN-UPDATE-MANIFEST-V1');
   assert.equal(manifest.signing.public_key, publicKeyBase64(keys.publicKey));
   assert.equal(manifest.signing.signature, undefined);
 });
 
-test('signUpdateManifest signature verifies over canonical manifest bytes', () => {
-  const keys = generateKeyPairSync('ed25519');
+test('signUpdateManifest signature is ML-DSA-65 over the domain-separated statement', () => {
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { manifest } = fixtureManifest(keys);
   const signed = signUpdateManifest({ manifest, privateKey: keys.privateKey });
 
   assert.equal(typeof signed.signing.signature, 'string');
+  assert.equal(Buffer.from(signed.signing.signature, 'base64').length, 3309);
+  // The bare canonical bytes (the old Ed25519 form) are NOT what is signed.
+  assert.equal(verify(null, canonicalManifestBytes(signed), keys.publicKey, Buffer.from(signed.signing.signature, 'base64')), false);
   const valid = verify(
     null,
-    canonicalManifestBytes(signed),
+    statementOf(signed),
     keys.publicKey,
     Buffer.from(signed.signing.signature, 'base64'),
   );
@@ -75,32 +84,38 @@ test('signUpdateManifest signature verifies over canonical manifest bytes', () =
   const tampered = { ...signed, version: '9.9.9' };
   const tamperedValid = verify(
     null,
-    canonicalManifestBytes(tampered),
+    statementOf(tampered),
     keys.publicKey,
     Buffer.from(tampered.signing.signature, 'base64'),
   );
   assert.equal(tamperedValid, false);
 });
 
-test('signUpdateManifest accepts a PEM string and rejects non-Ed25519 keys', () => {
-  const keys = generateKeyPairSync('ed25519');
+test('signUpdateManifest accepts a PEM string and refuses classical keys', () => {
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { manifest } = fixtureManifest(keys);
   const pem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
   const signed = signUpdateManifest({ manifest, privateKey: pem });
   assert.equal(
-    verify(null, canonicalManifestBytes(signed), keys.publicKey, Buffer.from(signed.signing.signature, 'base64')),
+    verify(null, statementOf(signed), keys.publicKey, Buffer.from(signed.signing.signature, 'base64')),
     true,
   );
 
   const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
   assert.throws(
     () => signUpdateManifest({ manifest, privateKey: rsa.privateKey }),
-    /Ed25519 private key/,
+    /ML-DSA-65 private key[\s\S]*classical keys are refused/,
   );
+  const ed = generateKeyPairSync('ed25519');
+  assert.throws(
+    () => signUpdateManifest({ manifest, privateKey: ed.privateKey }),
+    /ML-DSA-65 private key, not ed25519/,
+  );
+  assert.throws(() => publicKeyBase64(ed.publicKey), /ML-DSA-65 key, not ed25519/);
 });
 
 test('signed manifest passes the desktop verifier and rollback fields round-trip', () => {
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { validateUpdateManifest } = require('./sdn-updater/manifest');
   const { manifest, bundleBytes } = fixtureManifest(keys);
   const rollback = buildUpdateManifest({
@@ -134,7 +149,7 @@ test('signed manifest passes the desktop verifier and rollback fields round-trip
 });
 
 test('CLI signs an unsigned manifest using --key and env fallback', async () => {
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { manifest } = fixtureManifest(keys);
   const root = await mkdtemp(join(tmpdir(), 'sdn-sign-manifest-'));
   const unsignedPath = join(root, 'unsigned.json');
@@ -147,7 +162,7 @@ test('CLI signs an unsigned manifest using --key and env fallback', async () => 
   await runNode([cliPath, '--manifest', unsignedPath, '--key', keyPath, '--out', outPath]);
   const signed = JSON.parse(await readFile(outPath, 'utf8'));
   assert.equal(
-    verify(null, canonicalManifestBytes(signed), keys.publicKey, Buffer.from(signed.signing.signature, 'base64')),
+    verify(null, statementOf(signed), keys.publicKey, Buffer.from(signed.signing.signature, 'base64')),
     true,
   );
 
@@ -156,7 +171,13 @@ test('CLI signs an unsigned manifest using --key and env fallback', async () => 
     env: { ...process.env, [SIGNING_KEY_ENV]: pem },
   });
   const envSigned = JSON.parse(await readFile(envOutPath, 'utf8'));
-  assert.equal(envSigned.signing.signature, signed.signing.signature);
+  // OpenSSL's ML-DSA is hedged (randomized), so the two signatures differ;
+  // both must verify over the same statement.
+  assert.equal(statementOf(envSigned).equals(statementOf(signed)), true);
+  assert.equal(
+    verify(null, statementOf(envSigned), keys.publicKey, Buffer.from(envSigned.signing.signature, 'base64')),
+    true,
+  );
 });
 
 function runNode(args, options) {

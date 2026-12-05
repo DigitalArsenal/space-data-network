@@ -62,9 +62,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -84,6 +81,7 @@ import (
 	libp2p "github.com/libp2p/go-libp2p"
 	ps "github.com/libp2p/go-libp2p-pubsub"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
 
@@ -211,7 +209,7 @@ type homeNode struct {
 	real     string // the install folder itself
 	homeRoot string
 	feed     *realE2EFeed
-	key      ed25519.PrivateKey
+	key      []byte
 	health   int
 	boot     time.Duration
 	pid      int
@@ -241,11 +239,11 @@ func newHomeNodeWith(t *testing.T, label string, installed realBuild, unreachabl
 		t.Fatal(err)
 	}
 	keepRealLogs(t, work)
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}

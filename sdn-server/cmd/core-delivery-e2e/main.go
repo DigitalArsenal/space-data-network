@@ -42,8 +42,10 @@ import (
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/multiformats/go-multiaddr"
 
+	"github.com/spacedatanetwork/sdn-server/internal/auth"
 	"github.com/spacedatanetwork/sdn-server/internal/license"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sealed"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
 )
@@ -106,10 +108,14 @@ func writeFixture(ctx context.Context) error {
 	}
 	entries := []license.PluginCatalogEntry{entry(openModule), entry(paidModule, requester), entry(retireModule, requester)}
 	for _, e := range entries {
-		if err := os.WriteFile(filepath.Join(root, e.EncryptedPath), []byte("encrypted-bundle-"+e.ID), 0o600); err != nil {
+		bundle, key, err := protectedModule(e.ID)
+		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(root, e.KeyPath), []byte(base64.RawStdEncoding.EncodeToString(random(32))), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, e.EncryptedPath), bundle, 0o600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(root, e.KeyPath), []byte(base64.RawStdEncoding.EncodeToString(key)), 0o600); err != nil {
 			return err
 		}
 	}
@@ -166,6 +172,19 @@ func writeFixture(ctx context.Context) error {
 	return os.WriteFile(*mnemonic, []byte(phrase+"\n"), 0o600)
 }
 
+// protectedModule is a module as the publish lane ships it (#1652): the
+// bytes sealed with encryptBytesForRecipient to a fresh 96-byte
+// X25519+ML-KEM-768 content seed, which is the module's bundle key.
+func protectedModule(label string) (bundle, seed []byte, err error) {
+	seed, pub, err := pqcrypto.GenerateHybrid()
+	if err != nil {
+		return nil, nil, err
+	}
+	body := append([]byte("\x00asm\x01\x00\x00\x00"), []byte(label)...)
+	bundle, err = license.EncryptProtectedPublication(body, pub, "")
+	return bundle, seed, err
+}
+
 // ---- run -----------------------------------------------------------------
 
 type result struct {
@@ -199,7 +218,33 @@ func run(ctx context.Context) int {
 		return 1
 	}
 	rootPub := hex.EncodeToString(rootPriv.Public().(ed25519.PublicKey))
-	add("fixture/root-is-the-node", strings.EqualFold(rootPub, id.PublisherKey), "the fixture key is the node's publisher key "+short(id.PublisherKey))
+	// The publisher key is the node's ML-DSA-65 publication key
+	// (sdn-pq-hd-purpose-v2 purpose 2, #1629); the Ed25519 root above still
+	// signs the admin sign-in.
+	pubSeed, perr := rootPQSeedFor(ctx, pqcrypto.PurposePublication)
+	var publisherPub []byte
+	if perr == nil {
+		publisherPub, perr = pqcrypto.MLDSA65PublicKey(pubSeed)
+	}
+	add("fixture/root-is-the-node", perr == nil && strings.EqualFold(hex.EncodeToString(publisherPub), id.PublisherKey), fmt.Sprintf("the fixture's ML-DSA-65 publication key is the node's publisher key %s (%v)", short(id.PublisherKey), perr))
+
+	// #1652: the grant verifier the node advertises is its 1,952-byte ML-DSA-65
+	// key, and the licensing runtime came up on the post-quantum config ($KRF
+	// MlDsa65Seed / HybridX25519MlKem768Seed): a classical core or config
+	// refuses to configure and no module is published.
+	var descriptor struct {
+		GrantVerifierPublicKeys []string `json:"grantVerifierPublicKeys"`
+	}
+	derr := getJSON(ctx, base+"/api/module-delivery/provider", nil, &descriptor)
+	verifierOK := derr == nil && len(descriptor.GrantVerifierPublicKeys) == 1 && len(descriptor.GrantVerifierPublicKeys[0]) == 2*pqcrypto.MLDSA65PublicKeySize
+	add("pq/grant-verifier-is-ml-dsa-65", verifierOK, fmt.Sprintf("err=%v keys=%d hex-chars=%v", derr, len(descriptor.GrantVerifierPublicKeys), func() []int {
+		var n []int
+		for _, k := range descriptor.GrantVerifierPublicKeys {
+			n = append(n, len(k))
+		}
+		return n
+	}()))
+	add("pq/no-classical-refusal", !logHas("ErrClassicalRefused") && !logHas("classical-only cryptography refused"), "the node refused no catalog module as classical")
 
 	// SEC-001 hotfix 1: root sign-in only from the box.
 	code, body := challenge(ctx, base, rootPub, true)
@@ -235,15 +280,24 @@ func run(ctx context.Context) int {
 	if err != nil {
 		add("hotfix3/sealed-keys", false, err.Error())
 	} else {
+		// $RPC is post-quantum (#1629): the root signs with the node's own
+		// ML-DSA-65 authentication seed; enrolled admins delegate an
+		// ML-DSA-65 session key with their wallet key and sign with it.
+		rootPQ, perr := rootPQSeed(ctx)
+		if perr != nil {
+			add("hotfix3/root-pq-seed", false, perr.Error())
+		}
 		hopClient := &http.Client{Transport: hopTransport{http.DefaultTransport}}
-		st := sealedStatus(ctx, hopClient, base, keys, rootPriv)
+		st := sealedStatus(ctx, hopClient, base, keys, rootPQ)
 		add("hotfix3/root-signer-through-hop", st == http.StatusForbidden || st == http.StatusUnauthorized, fmt.Sprintf("status %d", st))
-		st = sealedStatus(ctx, http.DefaultClient, base, keys, rootPriv)
+		st = sealedStatus(ctx, http.DefaultClient, base, keys, rootPQ)
 		add("hotfix3/root-signer-on-box", st == http.StatusOK, fmt.Sprintf("status %d", st))
-		st = sealedStatus(ctx, http.DefaultClient, base, keys, leakPriv)
-		add("hotfix3/leaked-account-refused", st == http.StatusForbidden || st == http.StatusUnauthorized, fmt.Sprintf("status %d", st))
-		st = sealedStatus(ctx, http.DefaultClient, base, keys, ctrlPriv)
-		add("hotfix3/control-admin-admitted", st == http.StatusOK, fmt.Sprintf("status %d", st))
+		leakSession, _ := delegateSession(ctx, base, leakPub, leakPriv)
+		st = sealedStatus(ctx, http.DefaultClient, base, keys, leakSession)
+		add("hotfix3/leaked-account-refused", st == http.StatusForbidden || st == http.StatusUnauthorized || st == 0, fmt.Sprintf("status %d", st))
+		ctrlSession, derr := delegateSession(ctx, base, ctrlPub, ctrlPriv)
+		st = sealedStatus(ctx, http.DefaultClient, base, keys, ctrlSession)
+		add("hotfix3/control-admin-admitted", st == http.StatusOK, fmt.Sprintf("status %d (delegation: %v)", st, derr))
 	}
 
 	target, err := dialTarget(ctx, base, id.PeerID)
@@ -370,6 +424,68 @@ func rootKey(ctx context.Context) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
+// rootPQSeed is the node's sdn-pq-hd-purpose-v2 authentication seed
+// (ML-DSA-65, purpose 0), from the fixture recovery phrase.
+func rootPQSeed(ctx context.Context) ([]byte, error) {
+	return rootPQSeedFor(ctx, pqcrypto.PurposeAuthentication)
+}
+
+// rootPQSeedFor is one sdn-pq-hd-purpose-v2 seed of the fixture node.
+func rootPQSeedFor(ctx context.Context, purpose pqcrypto.Purpose) ([]byte, error) {
+	phrase, err := os.ReadFile(*mnemonic)
+	if err != nil {
+		return nil, err
+	}
+	hw, err := wasm.NewHDWalletModuleFromBytes(ctx, wasm.EmbeddedHDWalletWasm())
+	if err != nil {
+		return nil, err
+	}
+	defer hw.Close(ctx)
+	seed, err := hw.MnemonicToSeed(ctx, strings.TrimSpace(string(phrase)), "")
+	if err != nil {
+		return nil, err
+	}
+	return pqcrypto.DeriveSeed(seed, 0, purpose)
+}
+
+// delegateSession has the wallet key delegate a fresh ML-DSA-65 session key
+// (POST /api/auth/delegate) and returns the session's seed.
+func delegateSession(ctx context.Context, base string, walletPub ed25519.PublicKey, walletPriv ed25519.PrivateKey) ([]byte, error) {
+	pubHex := hex.EncodeToString(walletPub)
+	code, body := challenge(ctx, base, pubHex, false)
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("challenge %d %s", code, clip(body))
+	}
+	var ch struct {
+		ChallengeID string `json:"challenge_id"`
+		Challenge   string `json:"challenge"`
+	}
+	if err := json.Unmarshal([]byte(body), &ch); err != nil {
+		return nil, err
+	}
+	raw, err := base64.RawStdEncoding.DecodeString(ch.Challenge)
+	if err != nil {
+		return nil, err
+	}
+	seed := make([]byte, 32)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, err
+	}
+	sessionPub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		return nil, err
+	}
+	expires := uint64(time.Now().Add(time.Hour).UnixMilli())
+	c, b := postJSON(ctx, base+"/api/auth/delegate", nil, map[string]any{
+		"challenge_id": ch.ChallengeID, "client_pubkey_hex": pubHex, "session_pubkey_hex": hex.EncodeToString(sessionPub),
+		"expires_at_ms": expires, "signature_hex": hex.EncodeToString(ed25519.Sign(walletPriv, auth.DelegationDigest(raw, sessionPub, expires))),
+	})
+	if c != http.StatusOK {
+		return seed, fmt.Errorf("delegate %d %s", c, clip(b))
+	}
+	return seed, nil
+}
+
 func challenge(ctx context.Context, base, pubHex string, throughHop bool) (int, string) {
 	hdr := map[string]string{}
 	if throughHop {
@@ -428,7 +544,10 @@ func (t hopTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // sealedStatus is the status a sealed admin read (GET /api/auth/users) ends
 // with: the outer status when the transport refused, else the inner one.
-func sealedStatus(ctx context.Context, client *http.Client, base string, keys sealed.NodeKeys, signer ed25519.PrivateKey) int {
+func sealedStatus(ctx context.Context, client *http.Client, base string, keys sealed.NodeKeys, signer []byte) int {
+	if len(signer) != 32 {
+		return 0
+	}
 	res, err := sealed.Call(ctx, client, base, keys, signer, http.MethodGet, "/api/auth/users", nil, "")
 	if err != nil {
 		fmt.Printf("  sealed call: %v\n", err)
@@ -484,15 +603,29 @@ func lchChallenge(ctx context.Context, h host.Host, to peer.ID, requestID, modul
 	return msg.MESSAGE_TYPE() == lch.EnumValueslicensingChallengeMessageType["Response"] && code == "", code
 }
 
+// The requester's 1,952-byte ML-DSA-65 signing key and 1,216-byte
+// X25519+ML-KEM-768 session key; licensing/core refuses any other size.
+var requesterSigningKey, requesterSessionKey = func() ([]byte, []byte) {
+	signing, err := pqcrypto.MLDSA65PublicKey(random(pqcrypto.MLDSASeedSize))
+	if err != nil {
+		panic(err)
+	}
+	_, session, err := pqcrypto.GenerateHybrid()
+	if err != nil {
+		panic(err)
+	}
+	return signing, session
+}()
+
 func challengeFrame(requestID, module, version, requesterPeer, providerPeer string) []byte {
-	b := flatbuffers.NewBuilder(512)
+	b := flatbuffers.NewBuilder(4096)
 	reqID := b.CreateString(requestID)
 	mod := b.CreateString(module)
 	ver := b.CreateString(version)
 	peerID := b.CreateString(requesterPeer)
 	xpub := b.CreateString(requester)
-	signing := b.CreateByteVector(random(32))
-	ephemeral := b.CreateByteVector(random(32))
+	signing := b.CreateByteVector(requesterSigningKey)
+	ephemeral := b.CreateByteVector(requesterSessionKey)
 	domain := b.CreateString("localhost")
 	provider := b.CreateString(providerPeer)
 	b.StartObject(17)
@@ -515,11 +648,15 @@ func challengeFrame(requestID, module, version, requesterPeer, providerPeer stri
 
 // publish sends one signed module-publish request: com.e2e.retire 2.0.0.
 func publish(ctx context.Context, h host.Host, to peer.ID, xpub string, pub ed25519.PublicKey, priv ed25519.PrivateKey) license.ModulePublishResponse {
+	bundle, key, err := protectedModule(retireModule + "@2.0.0")
+	if err != nil {
+		return license.ModulePublishResponse{Error: "fixture: " + err.Error()}
+	}
 	req := license.ModulePublishRequest{
 		Type: license.ModulePublishRequestType, IssuedAtMs: time.Now().UnixMilli(), Nonce: hex.EncodeToString(random(16)),
 		Modules: []license.ModulePublishEntry{{
 			ID: retireModule, Version: "2.0.0", RequiredScope: "orbpro.default",
-			EncryptedBundle: []byte("encrypted-bundle-2.0.0"), KeyMaterial: []byte(base64.RawStdEncoding.EncodeToString(random(32))),
+			EncryptedBundle: bundle, KeyMaterial: []byte(base64.RawStdEncoding.EncodeToString(key)),
 			ContentType: "application/wasm+encrypted", AllowedXpubs: []string{requester}, MaxGrantTimeoutMs: 30_000,
 		}},
 	}

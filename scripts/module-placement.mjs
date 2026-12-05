@@ -175,7 +175,7 @@ export async function stageArtifacts({ report, publicRoot, closedRoot, outputRoo
   if (fs.existsSync(outputRoot)) throw new Error('Choose a new staging directory; existing staged keys must not be overwritten');
   const require = createRequire(path.join(publicRoot, 'package.json'));
   const sdk = await import(pathToFileURL(require.resolve('space-data-module-sdk')));
-  const { generateX25519Keypair } = sdk;
+  const { generateX25519Mlkem768Keypair } = sdk;
   fs.mkdirSync(outputRoot, { recursive: true, mode: 0o700 });
   const staged = [];
   for (const [owner] of Object.entries(report.nodes)) {
@@ -186,7 +186,7 @@ export async function stageArtifacts({ report, publicRoot, closedRoot, outputRoo
       const repoRoot = row.sourceRepository === 'space-data-network-closed-modules' ? closedRoot : publicRoot;
       const disk = fs.readFileSync(path.join(repoRoot, row.artifact.path));
       if (hash(disk) !== row.artifact.sha256) throw new Error(`${row.pluginId}: artifact changed since verification`);
-      const keypair = await generateX25519Keypair();
+      const keypair = await generateX25519Mlkem768Keypair();
       try {
         const artifact = await sealVerifiedArtifact(disk, row.artifact.canonicalSha256, keypair.publicKey, sdk);
         const stem = hash(`${row.pluginId}@${row.version}`).slice(0, 24);
@@ -218,7 +218,8 @@ export async function sealVerifiedArtifact(disk, canonicalHash, publicKey, sdk) 
 // No-charge checkout fixture: the provider hosts ciphertext sealed directly to
 // the customer's real node key. No recipient private key is generated/exported.
 export async function stageCustomerArtifacts({ report, publicRoot, closedRoot, outputRoot, customerPublicKey }) {
-  if (!/^[0-9a-f]{64}$/i.test(customerPublicKey ?? '')) throw new Error('A 32-byte customer encryption public key is required');
+  // space-data-module-sdk 0.15.1 seals only to a 1216-byte hybrid X25519+ML-KEM-768 key (2432 hex).
+  if (!/^[0-9a-f]{2432}$/i.test(customerPublicKey ?? '')) throw new Error('A 1216-byte hybrid X25519+ML-KEM-768 customer encryption public key is required');
   if (fs.existsSync(outputRoot)) throw new Error('Customer staging directory already exists');
   const require = createRequire(path.join(publicRoot, 'package.json'));
   const sdk = await import(pathToFileURL(require.resolve('space-data-module-sdk')));

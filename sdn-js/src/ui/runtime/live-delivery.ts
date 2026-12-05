@@ -1,6 +1,10 @@
-import * as flatbuffers from 'flatbuffers';
+import { unwrapLicensingContentKey } from 'space-data-module-sdk/licensing';
+import type { LicensingGrantMessage } from 'space-data-module-sdk/licensing';
 import { createBrowserModuleHarness } from 'space-data-module-sdk/testing/browser';
-import { KMF } from 'spacedatastandards.org/lib/js/REC/KMF.js';
+import {
+  decryptProtectedBytes,
+  extractPublicationRecordCollection,
+} from 'space-data-module-sdk/transport';
 
 import { decryptPublicAesGcm } from '../../crypto/public-runtime';
 import type {
@@ -8,13 +12,32 @@ import type {
   ModuleDeliveryObserver,
 } from '../../module-delivery';
 
+/** The 96-byte HybridX25519MlKem768Seed content key and requester seed size. */
+const HYBRID_SEED_BYTES = 96;
+
+/**
+ * A grant's wrapped content key as requestModuleGrant returns it: an $ENC
+ * header (X25519_MLKEM768 + HKDF_SHA256 + AES_256_GCM, with KEM_CIPHERTEXT and
+ * AUTH_TAG) and the GCM-encrypted $KMF payload.
+ */
 export interface WrappedContentKeyLike {
   keyBytes: Uint8Array;
   encryptedPayload?: Uint8Array;
   providerEphemeralPublicKey: Uint8Array;
   header?: {
+    version?: number;
+    keyExchange?: string;
+    symmetric?: string;
+    keyDerivation?: string;
+    ephemeralPublicKey?: Uint8Array;
+    nonceStart?: Uint8Array;
+    recipientKeyId?: Uint8Array;
     context?: string;
+    schemaHash?: Uint8Array;
     rootType?: string;
+    timestamp?: number;
+    kemCiphertext?: Uint8Array;
+    authTag?: Uint8Array;
   };
   keyMaterialRootType?: string;
 }
@@ -63,6 +86,13 @@ function cloneBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes);
 }
 
+/**
+ * Open a grant's wrapped content key with the requester's 96-byte
+ * X25519+ML-KEM-768 seed (SDK unwrapLicensingContentKey: hybrid decapsulate,
+ * HKDF-SHA256, AES-256-GCM under the $ENC AAD) and return the 96-byte
+ * HybridX25519MlKem768Seed content key the bundle is sealed to. Classical
+ * (X25519 / AES-256-CTR) wraps and plaintext keys are refused.
+ */
 export async function unwrapGrantContentKey(
   wrappedContentKey: WrappedContentKeyLike,
   recipientPrivateKey: Uint8Array,
@@ -73,39 +103,47 @@ export async function unwrapGrantContentKey(
     timestamp: Date.now(),
   });
 
-  if (wrappedContentKey.keyBytes.length > 0) {
-    const keyBytes = wrappedContentKey.keyBytes.slice();
-    emit(observer, {
-      stage: 'unwrap-complete',
-      timestamp: Date.now(),
-      bytes: keyBytes.length,
-    });
-    return keyBytes;
+  if (recipientPrivateKey.length !== HYBRID_SEED_BYTES) {
+    throw new Error(
+      `grant content key unwrap requires the ${HYBRID_SEED_BYTES}-byte X25519+ML-KEM-768 requester seed, got ${recipientPrivateKey.length} bytes`,
+    );
   }
-
   const rootType = normalizeRootType(
     wrappedContentKey.header?.rootType ?? wrappedContentKey.keyMaterialRootType,
   );
-  if (rootType === 'KMF') {
-    const encryptedPayload = wrappedContentKey.encryptedPayload?.slice();
-    if (!encryptedPayload || encryptedPayload.length === 0) {
-      throw new Error('wrapped content key payload missing');
-    }
-    const keyBytes = decodeKmfKeyBytes(encryptedPayload);
-    emit(observer, {
-      stage: 'unwrap-complete',
-      timestamp: Date.now(),
-      bytes: keyBytes.length,
-    });
-    return keyBytes;
+  if (rootType !== 'KMF') {
+    throw new Error(`wrapped content key must carry a $KMF frame, got ${rootType || 'none'}`);
   }
-
-  void recipientPrivateKey;
-  throw new Error(
-    'Encrypted grant key unwrap must run through the WASM client-decrypt module; use decryptArtifact(grantResponseBytes, privateKey).',
+  const encryptedPayload = wrappedContentKey.encryptedPayload?.slice();
+  if (!encryptedPayload || encryptedPayload.length === 0) {
+    throw new Error('wrapped content key payload missing');
+  }
+  const keyMaterial = await unwrapLicensingContentKey(
+    { wrappedContentKey: { ...wrappedContentKey, encryptedPayload } } as unknown as LicensingGrantMessage,
+    { recipientPrivateKey: cloneBytes(recipientPrivateKey) },
   );
+  const keyBytes = keyMaterial.keyBytes.slice();
+  emit(observer, {
+    stage: 'unwrap-complete',
+    timestamp: Date.now(),
+    bytes: keyBytes.length,
+  });
+  return keyBytes;
 }
 
+/**
+ * Decrypt a fetched module bundle with the content key it was sealed under.
+ *
+ * - A 96-byte HybridX25519MlKem768Seed content key (the licensing grant lane,
+ *   stack #1652): the bundle is the SDK encryptBytesForRecipient protected blob
+ *   (AES-256-GCM payload followed by its $REC trailer carrying the
+ *   X25519_MLKEM768 $ENC record), opened with SDK decryptProtectedBytes. The
+ *   AAD is the $ENC record's own, so no caller AAD is accepted.
+ * - A 32-byte AES-256-GCM content key (the marketplace lane, whose key is
+ *   itself delivered under a hybrid X25519+ML-KEM-768 wrap): the bundle is
+ *   iv (12) || ciphertext || tag (16) under the caller's canonical AAD.
+ *   Symmetric AES-256 is not a classical public-key fallback.
+ */
 export async function decryptEncryptedModuleBundle(
   encryptedBundleBytes: Uint8Array,
   contentKey: Uint8Array,
@@ -120,21 +158,37 @@ export async function decryptEncryptedModuleBundle(
     bytes: encryptedBundleBytes.length,
   });
 
-  if (encryptedBundleBytes.length <= 28) {
-    throw new Error('encrypted bundle must contain iv and authentication tag');
+  let decryptedBundle: Uint8Array;
+  if (contentKey.length === HYBRID_SEED_BYTES) {
+    if (aadBytes) {
+      throw new Error('a hybrid-sealed bundle is bound by its $ENC record AAD; no caller AAD is accepted');
+    }
+    // decryptProtectedBytes returns its input unchanged when there is no
+    // $REC/$ENC trailer; an unprotected bundle is not a grant-protected module.
+    if (!extractPublicationRecordCollection(encryptedBundleBytes)?.enc) {
+      throw new Error('encrypted bundle carries no X25519_MLKEM768 $ENC record');
+    }
+    decryptedBundle = new Uint8Array(await decryptProtectedBytes({
+      protectedBytes: cloneBytes(encryptedBundleBytes),
+      recipientPrivateKey: cloneBytes(contentKey),
+    }));
+  } else if (contentKey.length === 32) {
+    if (encryptedBundleBytes.length <= 28) {
+      throw new Error('encrypted bundle must contain iv and authentication tag');
+    }
+    const iv = encryptedBundleBytes.subarray(0, 12);
+    const ciphertext = encryptedBundleBytes.subarray(12);
+    decryptedBundle = await decryptPublicAesGcm(
+      cloneBytes(contentKey),
+      cloneBytes(ciphertext),
+      cloneBytes(iv),
+      aadBytes ? cloneBytes(aadBytes) : undefined,
+    );
+  } else {
+    throw new Error(
+      `expected a ${HYBRID_SEED_BYTES}-byte X25519+ML-KEM-768 or 32-byte AES-256-GCM content key, got ${contentKey.length}`,
+    );
   }
-  if (contentKey.length !== 32) {
-    throw new Error(`expected 32-byte AES-GCM content key, got ${contentKey.length}`);
-  }
-
-  const iv = encryptedBundleBytes.subarray(0, 12);
-  const ciphertext = encryptedBundleBytes.subarray(12);
-  const decryptedBundle = await decryptPublicAesGcm(
-    cloneBytes(contentKey),
-    cloneBytes(ciphertext),
-    cloneBytes(iv),
-    aadBytes ? cloneBytes(aadBytes) : undefined,
-  );
   emit(deliveryObserver, {
     stage: 'decrypt-complete',
     timestamp: Date.now(),
@@ -156,8 +210,10 @@ export async function decryptGrantProtectedModuleBundle(
   if (input.grantResponseBytes.length === 0) {
     throw new Error('grant response bytes are required for client-decrypt');
   }
-  if (recipientPrivateKey.length === 0) {
-    throw new Error('recipient private key is required for client-decrypt');
+  if (recipientPrivateKey.length !== HYBRID_SEED_BYTES) {
+    throw new Error(
+      `client-decrypt requires the ${HYBRID_SEED_BYTES}-byte X25519+ML-KEM-768 requester seed, got ${recipientPrivateKey.length} bytes`,
+    );
   }
 
   emit(observer, {
@@ -299,15 +355,6 @@ function prepareInvokeRequest(harness: LoadedModuleHarnessLike, request: unknown
     ...(request as Record<string, unknown>),
     externalArena: harness.memory ? new Uint8Array(harness.memory.buffer) : new Uint8Array(0),
   };
-}
-
-function decodeKmfKeyBytes(bytes: Uint8Array): Uint8Array {
-  const kmf = KMF.getRootAsKMF(new flatbuffers.ByteBuffer(bytes));
-  const keyBytes = kmf.keyBytesArray();
-  if (!keyBytes || keyBytes.length === 0) {
-    throw new Error('wrapped content key KMF key bytes missing');
-  }
-  return keyBytes.slice();
 }
 
 function normalizeRootType(value: string | undefined): string {

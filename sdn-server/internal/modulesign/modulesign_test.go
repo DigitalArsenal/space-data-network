@@ -2,13 +2,13 @@ package modulesign
 
 import (
 	"bufio"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,9 +19,9 @@ import (
 
 var wasmHeader = []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
 
-func testSigner(t *testing.T) (*Signer, ed25519.PublicKey, string) {
+func testSigner(t *testing.T) (*Signer, []byte, string) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := testMLDSAKey()
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
@@ -78,18 +78,18 @@ func TestSignProducesDomainSeparatedSignature(t *testing.T) {
 	}
 
 	sig, err := hex.DecodeString(result.SignatureHex)
-	if err != nil || len(sig) != ed25519.SignatureSize {
+	if err != nil || len(sig) != pqcrypto.MLDSA65SignatureSize {
 		t.Fatalf("SignatureHex is not a 64-byte hex signature: %q (%v)", result.SignatureHex, err)
 	}
 	statement, err := sigdomain.Statement(sigdomain.DomainModulePublicationV1, sum[:])
 	if err != nil {
 		t.Fatalf("Statement: %v", err)
 	}
-	if !ed25519.Verify(pub, statement, sig) {
+	if !mldsaOK(pub, statement, sig) {
 		t.Fatal("signature does not verify over the domain-separated statement")
 	}
 	// The property the whole design exists for.
-	if ed25519.Verify(pub, sum[:], sig) {
+	if mldsaOK(pub, sum[:], sig) {
 		t.Fatal("signature ALSO verifies over the bare digest — the endpoint is a cross-protocol oracle")
 	}
 }
@@ -235,7 +235,7 @@ func TestSignHashesPortablePayloadOfAnAlreadyPublishedArtifact(t *testing.T) {
 // --- the audit is a gate, not a log
 
 func TestSignerRequiresAuditLog(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	_, priv, err := testMLDSAKey()
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestSignerRequiresAuditLog(t *testing.T) {
 }
 
 func TestSignDiscardsSignatureWhenAuditCannotBeWritten(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	_, priv, err := testMLDSAKey()
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
@@ -384,3 +384,15 @@ func TestDefaultAuditPathHonorsOverride(t *testing.T) {
 		t.Fatalf("DefaultAuditPath() = %q, want it under ~/.spacedatanetwork/logs", got)
 	}
 }
+
+// testMLDSAKey is a fresh ML-DSA-65 key made at test time: (public key, seed).
+func testMLDSAKey() ([]byte, []byte, error) {
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, nil, err
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	return pub, seed, err
+}
+
+func mldsaOK(pub, msg, sig []byte) bool { return pqcrypto.MLDSA65Verify(pub, msg, sig) == nil }

@@ -12,7 +12,7 @@ import (
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/MBL"
 	flatbuffers "github.com/google/flatbuffers/go"
-	"github.com/spacedatanetwork/sdn-server/internal/license"
+	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/testsupport"
 )
 
@@ -29,11 +29,11 @@ import (
 // spacedatastandards.org REC Go package fails to build on its own — see
 // findModuleSignatureEntry's doc comment in publication_signature.go.
 
-func mustGenerateEd25519Key(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+func mustGeneratePQKey(t *testing.T) (PublisherKey, testSeed) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := generateTestPQKey()
 	if err != nil {
-		t.Fatalf("ed25519.GenerateKey failed: %v", err)
+		t.Fatalf("ML-DSA-65 test key: %v", err)
 	}
 	return pub, priv
 }
@@ -110,18 +110,18 @@ func buildRECTrailerWithMBLSignatureAs(t *testing.T, signaturePayloadJSON []byte
 
 // buildSignedModuleArtifact appends a publication trailer over portable,
 // signed by signer, in the same shape verifyPublicationSignature expects.
-func buildSignedModuleArtifact(t *testing.T, portable []byte, signer ed25519.PrivateKey, keyID string) []byte {
+func buildSignedModuleArtifact(t *testing.T, portable []byte, signer testSeed, keyID string) []byte {
 	t.Helper()
 
-	pub, ok := signer.Public().(ed25519.PublicKey)
+	pub, ok := signer.Public().(PublisherKey)
 	if !ok {
-		t.Fatalf("signer.Public() did not return an ed25519.PublicKey")
+		t.Fatalf("signer.Public() did not return an PublisherKey")
 	}
 	sum := sha256.Sum256(portable)
-	sig := ed25519.Sign(signer, sum[:])
+	sig := testSign(signer, sum[:])
 
 	payload := moduleSignaturePayload{
-		Algorithm:           moduleSignatureAlgorithm,
+		Algorithm:           moduleSignatureAlgorithmMLDSA65,
 		KeyID:               keyID,
 		PublicKeyHex:        hex.EncodeToString(pub),
 		SignatureHex:        hex.EncodeToString(sig),
@@ -144,10 +144,10 @@ func buildSignedModuleArtifact(t *testing.T, portable []byte, signer ed25519.Pri
 // --- verifyPublicationSignature / enforceModuleSignaturePolicy -----------
 
 func TestVerifyPublicationSignatureAcceptsCorrectlySignedArtifact(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	artifact := buildSignedModuleArtifact(t, wasmHeader, priv, "test-key-1")
 
-	portable, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{pub})
+	portable, status, err := verifyPublicationSignature(artifact, []PublisherKey{pub})
 	if err != nil {
 		t.Fatalf("verifyPublicationSignature() error = %v", err)
 	}
@@ -202,7 +202,7 @@ func TestEnforceModuleSignaturePolicyRejectsUnsignedUnlessAllowlisted(t *testing
 }
 
 func TestVerifyPublicationSignatureRejectsTamperedPortable(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	portable := append([]byte(nil), wasmHeader...)
 	artifact := buildSignedModuleArtifact(t, portable, priv, "test-key-2")
 
@@ -211,7 +211,7 @@ func TestVerifyPublicationSignatureRejectsTamperedPortable(t *testing.T) {
 	tampered := append([]byte(nil), artifact...)
 	tampered[0] ^= 0xFF
 
-	_, status, err := verifyPublicationSignature(tampered, []ed25519.PublicKey{pub})
+	_, status, err := verifyPublicationSignature(tampered, []PublisherKey{pub})
 	if err == nil {
 		t.Fatal("verifyPublicationSignature() on tampered artifact = nil error, want rejection")
 	}
@@ -224,12 +224,12 @@ func TestVerifyPublicationSignatureRejectsTamperedPortable(t *testing.T) {
 }
 
 func TestVerifyPublicationSignatureRejectsWrongSigner(t *testing.T) {
-	_, signerPriv := mustGenerateEd25519Key(t)
-	trustedPub, _ := mustGenerateEd25519Key(t) // a different keypair entirely
+	_, signerPriv := mustGeneratePQKey(t)
+	trustedPub, _ := mustGeneratePQKey(t) // a different keypair entirely
 
 	artifact := buildSignedModuleArtifact(t, wasmHeader, signerPriv, "test-key-3")
 
-	_, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{trustedPub})
+	_, status, err := verifyPublicationSignature(artifact, []PublisherKey{trustedPub})
 	if err == nil {
 		t.Fatal("verifyPublicationSignature() with wrong-signer artifact = nil error, want rejection")
 	}
@@ -241,53 +241,29 @@ func TestVerifyPublicationSignatureRejectsWrongSigner(t *testing.T) {
 	}
 }
 
-// TestModuleSignatureReconcilesWithPublishProtocolSignerKey demonstrates
-// that publication-trailer verification here and
-// license.VerifyModulePublishRequest (publish_protocol.go) trust the same
-// signer-key model: one Ed25519 admin-wallet keypair is both (a) accepted
-// by VerifyModulePublishRequest as an authorized admin publisher and (b)
-// accepted here as a trusted module-artifact signer. This is the
-// reconciliation point the task calls for — not a shared wire format
-// (publish_protocol signs a batch publish *request*; the publication
-// trailer signs one module *artifact* — genuinely different objects) but a
-// shared identity and primitive: crypto/ed25519, 32-byte hex public keys,
-// 64-byte hex signatures, the same admin/publisher wallet key.
-func TestModuleSignatureReconcilesWithPublishProtocolSignerKey(t *testing.T) {
-	adminPub, adminPriv := mustGenerateEd25519Key(t)
-
-	// (a) publish_protocol.go's admin-wallet scheme accepts this key.
-	req := &license.ModulePublishRequest{
-		IssuedAtMs: 1,
-		Nonce:      "reconciliation-test-nonce",
-		Modules: []license.ModulePublishEntry{{
-			ID:              "com.example.reconciliation-test",
-			Version:         "1.0.0",
-			EncryptedBundle: []byte{0x01},
-			KeyMaterial:     []byte{0x02},
-		}},
-	}
-	if err := license.SignModulePublishRequest(req, "xpub-admin-test", adminPub, adminPriv); err != nil {
-		t.Fatalf("SignModulePublishRequest failed: %v", err)
-	}
-	authorizer := func(xpub string) (license.ModulePublishPrincipal, error) {
-		return license.ModulePublishPrincipal{
-			XPub:             xpub,
-			SigningPubKeyHex: hex.EncodeToString(adminPub),
-			Admin:            true,
-		}, nil
-	}
-	if err := license.VerifyModulePublishRequest(*req, authorizer); err != nil {
-		t.Fatalf("VerifyModulePublishRequest() with admin wallet key failed: %v", err)
-	}
-
-	// (b) the SAME keypair, trusted as a module-artifact signer here, loads.
-	artifact := buildSignedModuleArtifact(t, wasmHeader, adminPriv, "admin-wallet-key")
-	_, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{adminPub})
+// TestClassicalEd25519ModuleSignatureRefused: since #1629 the admin wallet's
+// Ed25519 publish key is no longer a module-artifact signer. A well-formed,
+// correctly signed Ed25519 entry from a key the policy lists is refused by name
+// ("classical_signature_refused"), before any signer or hash is consulted.
+func TestClassicalEd25519ModuleSignatureRefused(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		t.Fatalf("verifyPublicationSignature() with the publish_protocol admin key failed: %v", err)
+		t.Fatal(err)
 	}
-	if !status.Verified {
-		t.Fatalf("status.Verified = false, want true for the reconciled admin wallet key")
+	sum := sha256.Sum256(wasmHeader)
+	stmt, err := sigdomain.Statement(sigdomain.DomainModulePublicationV1, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := json.Marshal(map[string]any{
+		"algorithm": "ed25519", "keyId": "classical", "publicKeyHex": hex.EncodeToString(pub),
+		"signatureHex": hex.EncodeToString(ed25519.Sign(priv, stmt)), "signedHashHex": hex.EncodeToString(sum[:]),
+		"signedHashAlgorithm": "sha256-canonical-module-hash", "statementDomain": sigdomain.DomainModulePublicationV1,
+	})
+	artifact := appendPublicationTrailer(wasmHeader, buildRECTrailerWithMBLSignature(t, entry))
+	_, status, err := verifyPublicationSignature(artifact, []PublisherKey{PublisherKey(pub)})
+	if err == nil || status.Verified || status.Reason != "classical_signature_refused" {
+		t.Fatalf("Ed25519 module signature: verified=%t reason=%q err=%v", status.Verified, status.Reason, err)
 	}
 }
 
@@ -321,6 +297,8 @@ func TestNewModuleAppliesSignatureGateAtLoadEntrypoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(%q) failed: %v", wasmPath, err)
 	}
+	// The shipped artifact is already signed; re-sign its portable bytes.
+	wasmBytes = StripPublicationTrailer(wasmBytes)
 
 	moduleHash := ContentHashHex(wasmBytes)
 	capPolicy, err := NewCapabilityPolicyStore("")
@@ -338,8 +316,8 @@ func TestNewModuleAppliesSignatureGateAtLoadEntrypoint(t *testing.T) {
 		}
 	}
 
-	pub, priv := mustGenerateEd25519Key(t)
-	sigPolicy := &ModuleSignaturePolicy{TrustedSigners: []ed25519.PublicKey{pub}}
+	pub, priv := mustGeneratePQKey(t)
+	sigPolicy := &ModuleSignaturePolicy{TrustedSigners: []PublisherKey{pub}}
 
 	signedArtifact := buildSignedModuleArtifact(t, wasmBytes, priv, "licensing-test-key")
 	mod, err := NewModule(signedArtifact, nil, &NodeContext{

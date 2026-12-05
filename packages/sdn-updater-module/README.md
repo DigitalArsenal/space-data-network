@@ -22,8 +22,10 @@ roots and covers exactly the submitted release.
 
 ## An uploaded key
 
-An Ed25519 private key: a PKCS#8 PEM file (`openssl genpkey -algorithm
-ed25519`) or the 32-byte seed as 64 hex characters. It lives in this module's
+An ML-DSA-65 private key: a PKCS#8 PEM file holding its seed (`openssl genpkey
+-algorithm ML-DSA-65`, seed-only or seed + expanded key) or the 32-byte seed as
+64 hex characters. Ed25519 keys and documents naming Ed25519 are refused
+(post-quantum only, #1629). It lives in this module's
 memory between `openKey` and `closeKey`; the page wipes it after the signal,
 after 15 minutes without use, or when the page closes. Nodes accept what it
 signs only once it is one of their update roots: publish a release approved
@@ -38,7 +40,8 @@ with a trusted key and `--trust-roots roots.json` naming it
 | `signRelease` | `{kind: "manifest" \| "signal", document}` | the signed document |
 | `closeKey` | `{}` | `{closed: true}` |
 
-Signatures are Ed25519 over `DOMAIN || 0x00 || sha256(canonical document)`,
+Signatures are pure ML-DSA-65 (FIPS 204, deterministic, empty context) over
+`DOMAIN || 0x00 || sha256(canonical document)`,
 the canonical form Go's `update.CanonicalManifestBytes` writes. The key id is
 the first 12 hex characters of sha256 over the public key.
 
@@ -50,7 +53,11 @@ npm run build
 ```
 
 `dist/isomorphic/module.wasm` holds the module and its page (`$APP`).
-Monocypher 4.0.2 (Ed25519, SHA-512) is vendored in `third_party/monocypher`.
+PQClean's ML-DSA-65 `clean` implementation (CC0, commit in
+`third_party/pqclean-ml-dsa-65/PQCLEAN_COMMIT`) is vendored in
+`third_party/pqclean-ml-dsa-65`; `build.mjs` inlines it into one translation
+unit. Its signatures and keys are byte-identical to Go's circl and
+hd-wallet-wasm 2.3.0 for the same seed.
 
 The tests are in `sdn-server/internal/api/update_distribution_e2e_test.go`:
 they run this module from Go and distribute releases through the coordinator

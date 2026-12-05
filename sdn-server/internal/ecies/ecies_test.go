@@ -12,6 +12,8 @@ import (
 	enc "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ENC"
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"golang.org/x/crypto/curve25519"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 func x25519Keypair(t *testing.T) (priv, pub []byte) {
@@ -78,7 +80,7 @@ func TestWrapUnwrapRoundTrip(t *testing.T) {
 }
 
 // TestWrapForRecipients pins the one-to-many primitive: one content key wrapped
-// independently for a mixed-curve recipient set; every recipient recovers the
+// independently for a hybrid X25519+ML-KEM-768 recipient set; every recipient recovers the
 // SAME content key from its own envelope, envelopes are per-recipient distinct,
 // each is addressable by RECIPIENT_KEY_ID, and no recipient can open another's.
 func TestWrapForRecipients(t *testing.T) {
@@ -93,15 +95,13 @@ func TestWrapForRecipients(t *testing.T) {
 		kx        KeyExchange
 		keyID     []byte
 	}
-	xa1, xb1 := x25519Keypair(t)
-	xa2, xb2 := x25519Keypair(t)
-	sa1, sb1 := secp256k1Keypair(t)
-	sa2, sb2 := secp256k1Keypair(t)
-	parties := []party{
-		{xa1, xb1, X25519, []byte("buyer-x-1")},
-		{sa1, sb1, Secp256k1, []byte("buyer-s-1")},
-		{xa2, xb2, X25519, []byte("buyer-x-2")},
-		{sa2, sb2, Secp256k1, []byte("buyer-s-2")},
+	parties := make([]party, 4)
+	for i := range parties {
+		seed, pub, err := pqcrypto.GenerateHybrid()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parties[i] = party{seed, pub, X25519MLKEM768, []byte{'b', 'u', 'y', 'e', 'r', byte('0' + i)}}
 	}
 
 	recipients := make([]Recipient, len(parties))
@@ -152,7 +152,7 @@ func TestWrapForRecipients(t *testing.T) {
 	if _, err := WrapForRecipients(contentKey[:16], recipients, ctx); err == nil {
 		t.Fatal("expected error for short content key")
 	}
-	if _, err := WrapForRecipients(contentKey, []Recipient{{KeyExchange: X25519}}, ctx); err == nil {
+	if _, err := WrapForRecipients(contentKey, []Recipient{{KeyExchange: X25519MLKEM768}}, ctx); err == nil {
 		t.Fatal("expected error for recipient with no public key")
 	}
 }

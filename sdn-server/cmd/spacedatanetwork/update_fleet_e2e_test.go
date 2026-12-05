@@ -33,7 +33,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -61,6 +60,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/node"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
 
@@ -92,18 +92,21 @@ func statusesSeenFrom(id peer.ID) int {
 	return 0
 }
 
-// requirePublishedReceiverIgnoredNewMessages: while the published receiver
-// ran, the 1.2.0 publisher's status messages were on the topic, the signal it
-// installed carried rollout_window_seconds under its signature, and its
-// handler saw only that signal and acted on it at once.
+// requirePublishedReceiverIgnoredNewMessages: while the published 1.1.9
+// receiver ran, the publisher's status messages were on the topic, the Hop 1
+// bridge signal it installed carried rollout_window_seconds under its Ed25519
+// signature, and its handler saw only that signal and acted on it at once.
 func requirePublishedReceiverIgnoredNewMessages(t *testing.T, signal []byte, publisher peer.ID, receiverLog string) {
 	t.Helper()
 	parsed, err := update.ParseSignal(signal)
 	if err != nil || parsed.RolloutWindowSeconds == nil || *parsed.RolloutWindowSeconds != 600 {
 		t.Fatalf("the signal sent to the published receiver does not carry rollout_window_seconds 600 (%v)", err)
 	}
+	if parsed.Signing.Algorithm != update.LegacyBridgeAlgorithm {
+		t.Fatalf("the signal the published receiver installed is signed %q, want the %s legacy bridge", parsed.Signing.Algorithm, update.LegacyBridgeAlgorithm)
+	}
 	if statusesSeenFrom(publisher) == 0 {
-		t.Fatal("the 1.2.0 publisher published no update status message on the topic the published receiver follows")
+		t.Fatal("the publisher published no update status message on the topic the published receiver follows")
 	}
 	text := readFileString(receiverLog)
 	if got := strings.Count(text, "Update signal handler received a validated message"); got != 1 {
@@ -114,7 +117,7 @@ func requirePublishedReceiverIgnoredNewMessages(t *testing.T, signal []byte, pub
 			t.Fatalf("the published receiver logged %q:\n%s", bad, tailString(text, 40))
 		}
 	}
-	t.Logf("published receiver: %d status messages from the publisher on its topic, one signal handled, acted at once", statusesSeenFrom(publisher))
+	t.Logf("published 1.1.9 receiver: %d status messages from the publisher on its topic, one signal handled, acted at once", statusesSeenFrom(publisher))
 }
 
 // fleetOf reads d's GET /api/peers/versions.
@@ -189,11 +192,11 @@ func runRealRolloutFleet(t *testing.T) {
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
 	window := time.Duration(envInt(t, "SDN_E2E_ROLLOUT_WINDOW_SECONDS", 480)) * time.Second
 
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +206,7 @@ func runRealRolloutFleet(t *testing.T) {
 	if err := os.MkdirAll(feed.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	pkcs8, err := pqcrypto.MarshalMLDSA65PKCS8Seed(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,11 +569,11 @@ func runRealConfigFlagTLS(t *testing.T) {
 	v1, v2 := builds[0], builds[1]
 	health := envInt(t, "SDN_E2E_REAL_DAEMON_HEALTH_SECONDS", 180)
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}

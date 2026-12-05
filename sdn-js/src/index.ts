@@ -85,7 +85,13 @@ export type {
   ModuleGrantResult,
   RequesterIdentity,
 } from './module-delivery';
-export { buildModuleDeliveryRequesterEpm } from './module-delivery-epm';
+export {
+  MODULE_DELIVERY_KEY_MAX_VALIDITY_SECONDS,
+  MODULE_DELIVERY_KEY_STATEMENT_HEADER,
+  assertModuleDeliveryKeyProof,
+  buildModuleDeliveryKeyStatement,
+  buildModuleDeliveryRequesterEpm,
+} from './module-delivery-epm';
 export type { ModuleDeliveryKeyProof } from './module-delivery-epm';
 export {
   buildFieldStreamGrantSignaturePayload,

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqldrv"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
 )
@@ -70,7 +72,7 @@ func challengeFor(t *testing.T, mux *http.ServeMux, wallet ed25519.PublicKey) (s
 func TestSessionKeyDelegation(t *testing.T) {
 	mux, h, wallet := delegationFixture(t)
 	walletPub := wallet.Public().(ed25519.PublicKey)
-	session, _, _ := ed25519.GenerateKey(rand.Reader)
+	session := testSessionKey(t)
 	expires := uint64(time.Now().Add(time.Hour).UnixMilli())
 
 	delegate := func(id string, sessionKey ed25519.PublicKey, signedFor ed25519.PublicKey, challenge []byte, expiry uint64) int {
@@ -84,13 +86,20 @@ func TestSessionKeyDelegation(t *testing.T) {
 
 	// A substituted session key (what a party in the middle would send) fails:
 	// the wallet signed the page's own key.
-	attacker, _, _ := ed25519.GenerateKey(rand.Reader)
+	attacker := testSessionKey(t)
 	id, challenge := challengeFor(t, mux, walletPub)
 	if code := delegate(id, attacker, session, challenge, expires); code == http.StatusOK {
 		t.Fatal("delegated a key the wallet did not sign for")
 	}
 	if _, _, ok := h.DelegatedWallet(attacker); ok {
 		t.Fatal("attacker key recorded")
+	}
+
+	// A classical 32-byte (Ed25519) session key is refused (#1629).
+	classical, _, _ := ed25519.GenerateKey(rand.Reader)
+	id, challenge = challengeFor(t, mux, walletPub)
+	if code := delegate(id, classical, classical, challenge, expires); code != http.StatusBadRequest {
+		t.Fatalf("classical session key = %d, want 400", code)
 	}
 
 	// Longer than the ceiling is refused.
@@ -134,4 +143,18 @@ func TestDelegationDigestVector(t *testing.T) {
 	if got != "e99fd44556161b92b8a45f28428a516e960d4ec955c51405414e5da0f7eb47bf" {
 		t.Fatalf("digest %s", got)
 	}
+}
+
+// testSessionKey is an ML-DSA-65 session public key made at test time.
+func testSessionKey(t *testing.T) ed25519.PublicKey {
+	t.Helper()
+	seed := make([]byte, 32)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
 }

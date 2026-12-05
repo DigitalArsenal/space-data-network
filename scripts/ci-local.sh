@@ -253,6 +253,7 @@ run_preflight() {
     deployment/release/prepare-beta-release.test.mjs \
     deployment/release/publish-fleet-update.test.mjs \
     deployment/release/published-install-smoke.test.mjs \
+    deployment/release/legacy-bridge.test.mjs \
     deployment/release/sign-update-manifest.test.mjs \
     deployment/release/test-release-artifacts-docker.test.mjs \
     deployment/release/update-channel-docs.test.mjs \

@@ -45,6 +45,7 @@ import (
 	"strings"
 
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 const (
@@ -83,9 +84,11 @@ func (n *Node) buildModuleSignaturePolicy() *modulert.ModuleSignaturePolicy {
 		ReportOnly:                 !enforce,
 	}
 
-	// Trust root 1 (canonical): the node's own signing key.
+	// Trust root 1 (canonical): the node's own publisher key. Since #1629
+	// that is its ML-DSA-65 publication key (sdn-pq-hd-purpose-v2 purpose 2),
+	// the key internal/modulesign signs with.
 	selfHex := ""
-	if pub := n.signingPublicKey(); len(pub) == ed25519.PublicKeySize {
+	if pub := n.publicationPublicKey(); len(pub) == pqcrypto.MLDSA65PublicKeySize {
 		policy.TrustedSigners = append(policy.TrustedSigners, pub)
 		selfHex = hex.EncodeToString(pub)
 	}
@@ -122,26 +125,21 @@ func (n *Node) buildModuleSignaturePolicy() *modulert.ModuleSignaturePolicy {
 	return policy
 }
 
-// signingPublicKey returns the raw Ed25519 public half of the node's signing
-// key — the publisher key of record under the 2026-07-30 ruling — or nil.
-//
-// This is the public half of the same key SigningKey() exposes privately and
-// the same key logservice and dataset publication sign with; deriving the
-// trust root from it (rather than from a separately configured key) is what
-// makes "the publisher key is the node key" true by construction instead of
-// by operator convention.
-func (n *Node) signingPublicKey() ed25519.PublicKey {
-	if n == nil || n.identity == nil || n.identity.SigningPrivKey == nil {
+// publicationPublicKey is the node's ML-DSA-65 publication key — the
+// publisher key of record under the 2026-07-30 ruling, post-quantum since
+// #1629 — or nil when the identity cannot be derived.
+func (n *Node) publicationPublicKey() []byte {
+	id, err := n.PQIdentity()
+	if err != nil {
 		return nil
 	}
-	raw, err := n.identity.SigningPrivKey.GetPublic().Raw()
-	if err != nil || len(raw) != ed25519.PublicKeySize {
-		return nil
-	}
-	return ed25519.PublicKey(append([]byte(nil), raw...))
+	defer id.Zero()
+	return append([]byte(nil), id.PublicationPublic...)
 }
 
-// parseTrustedPublisherKeys decodes a list of hex Ed25519 public keys.
+// parseTrustedPublisherKeys decodes a list of hex ML-DSA-65 (1952-byte) or
+// ML-DSA-87 (2592-byte) public keys. A 32-byte (Ed25519) key is refused as
+// classical (#1629).
 //
 // The accepted syntax is byte-for-byte the kubo plugin's
 // (moduleSignaturePolicyFromText, sdnruntime.go:334-354): comma / semicolon /
@@ -149,8 +147,8 @@ func (n *Node) signingPublicKey() ed25519.PublicKey {
 // identical on purpose — an operator must be able to put the SAME
 // SDN_TRUSTED_PUBLISHER_KEYS value in front of both binaries and get the same
 // trust set, which is the divergence the council flagged.
-func parseTrustedPublisherKeys(raw string) ([]ed25519.PublicKey, error) {
-	var out []ed25519.PublicKey
+func parseTrustedPublisherKeys(raw string) ([]modulert.PublisherKey, error) {
+	var out []modulert.PublisherKey
 	seen := make(map[string]bool)
 	for _, encoded := range strings.FieldsFunc(raw, func(r rune) bool {
 		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\r' || r == '\n'
@@ -160,11 +158,14 @@ func parseTrustedPublisherKeys(raw string) ([]ed25519.PublicKey, error) {
 			continue
 		}
 		decoded, err := hex.DecodeString(encoded)
-		if err != nil || len(decoded) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("trusted publisher key %q must be exactly %d hexadecimal Ed25519 public-key bytes", encoded, ed25519.PublicKeySize)
+		if err != nil || (len(decoded) != pqcrypto.MLDSA65PublicKeySize && len(decoded) != pqcrypto.MLDSA87PublicKeySize) {
+			if err == nil && len(decoded) == ed25519.PublicKeySize {
+				return nil, fmt.Errorf("trusted publisher key %.16s… is a 32-byte classical (Ed25519) key: %w", encoded, pqcrypto.ErrClassicalRefused)
+			}
+			return nil, fmt.Errorf("trusted publisher key %.16s… must be a hex ML-DSA-65 (%d-byte) or ML-DSA-87 (%d-byte) public key", encoded, pqcrypto.MLDSA65PublicKeySize, pqcrypto.MLDSA87PublicKeySize)
 		}
 		seen[encoded] = true
-		out = append(out, ed25519.PublicKey(append([]byte(nil), decoded...)))
+		out = append(out, append([]byte(nil), decoded...))
 	}
 	return out, nil
 }

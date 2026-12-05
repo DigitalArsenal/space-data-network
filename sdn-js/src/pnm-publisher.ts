@@ -18,7 +18,9 @@
 
 import * as flatbuffers from 'flatbuffers';
 import { PNM } from 'spacedatastandards.org/lib/js/PNM/PNM.js';
-import { sign, verify } from './crypto/hd-wallet';
+// PNM announcements stay Ed25519 until the Go verifier (storefront
+// VerifyListingPNM, SIGNATURE_TYPE "Ed25519") moves to ML-DSA-65.
+import { ed25519Sign as sign, ed25519Verify as verify } from './crypto/hd-wallet';
 
 export const PNM_SCHEMA = 'PNM.fbs';
 export const PNM_TOPIC = `/spacedatanetwork/sds/${PNM_SCHEMA}`;
