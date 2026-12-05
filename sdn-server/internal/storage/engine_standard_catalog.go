@@ -1079,6 +1079,8 @@ const engineStandardCatalogGraph = `
     SCHEMA_HASH:[ubyte];
     ROOT_TYPE:string;
     TIMESTAMP:uint64;
+    KEM_CIPHERTEXT:[ubyte];
+    AUTH_TAG:[ubyte];
   }
   table ENT {
     ENTITLEMENT_ID:string;

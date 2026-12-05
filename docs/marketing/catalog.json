@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-08",
+  "updated": "2026-12-05",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -422,20 +422,23 @@
         "Ascent reconstruction with ground track, impact point and insertion orbit",
         "Projected insertion orbit for a scheduled launch",
         "Reentry trajectory analysis",
-        "Upcoming launch notices from a public launch registry"
+        "Upcoming launch notices from a public launch registry",
+        "Launch, reentry and hazard-area notices (NOTAMs, temporary flight restrictions, navigation warnings) as airspace volumes"
       ],
       "standards": [
         "SDS CQR",
-        "SDS LDM"
+        "SDS LDM",
+        "SDS AVL"
       ],
       "access": "free",
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13)",
+      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); data-source/notam 0.1.0 (modules 72232dc6a, stack #1649) publishes $AVL 1.191.1 volumes on the AVL.fbs notam/notices lane of the local NOTAM provider node (stack deployment/notam-provider-node, stack #1650); it is not yet in the live modules.pmm, and no host serves the lane yet",
       "plan": "analysis",
       "freeCapabilities": [
-        "Launch events and public launch data"
+        "Launch events and public launch data",
+        "Public NOTAM and navigation warning volumes"
       ],
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
     },
@@ -2140,6 +2143,42 @@
       "terms": "No data license stated; free up to 15 requests per hour; republished with credit to The Space Devs",
       "licenseClass": "Reproducible",
       "termsUrl": "https://thespacedevs.com/llapi"
+    },
+    {
+      "id": "faa-notices",
+      "name": "FAA temporary flight restrictions and ATCSCC advisories",
+      "provider": "Federal Aviation Administration",
+      "url": "https://tfr.faa.gov/",
+      "data": "Temporary flight restrictions with their published shapes, shapeless restrictions, and the ATCSCC operations plan's launch and reentry windows, as airspace volumes.",
+      "arrival": "sdn-lane",
+      "lane": "AVL.fbs · notam (NOTAM provider node)",
+      "via": [
+        "data-source/notam"
+      ],
+      "modules": [
+        "launch-reentry"
+      ],
+      "terms": "US Government work, public domain (17 U.S.C. 105); credited to the FAA",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.faa.gov/web_policies"
+    },
+    {
+      "id": "nga-msi-warnings",
+      "name": "NGA broadcast navigation warnings",
+      "provider": "National Geospatial-Intelligence Agency, Maritime Safety Information",
+      "url": "https://msi.nga.mil/NavWarnings",
+      "data": "HYDROLANT, HYDROPAC and NAVAREA warnings, including rocket launch and splashdown hazard areas, as airspace volumes.",
+      "arrival": "sdn-lane",
+      "lane": "AVL.fbs · notam (NOTAM provider node)",
+      "via": [
+        "data-source/notam"
+      ],
+      "modules": [
+        "launch-reentry"
+      ],
+      "terms": "US Government work, public domain (17 U.S.C. 105); credited to NGA Maritime Safety Information",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://msi.nga.mil/"
     },
     {
       "id": "itu-r",
