@@ -95,7 +95,7 @@ runs:
     # fork) fails here in a lane that needs the modules.
     #
     # Pinned to the post-quantum licensing core (stack #1652, modules commit
-    # 20b72b322: ML-DSA-65 grants, $KRF MlDsa65Seed / HybridX25519MlKem768Seed,
+    # dd8b48b04: ML-DSA-65 grants, $KRF MlDsa65Seed / HybridX25519MlKem768Seed,
     # 96-byte "x25519-ml-kem-768" content keys). This node refuses the classical
     # core on main, and main's core refuses this node's config. Move back to
     # main once that commit has landed there.
@@ -104,7 +104,7 @@ runs:
       uses: actions/checkout@v4
       with:
         repository: DigitalArsenal/space-data-network-modules
-        ref: 20b72b3220d61e9bdf6b9602d6d60547a66f75c6
+        ref: dd8b48b04970f2ffa35f510b5294b6bd76250cea
         ssh-key: ${{ inputs.modules-ssh-key }}
         token: ${{ inputs.modules-token || github.token }}
         path: .ci-artifacts/space-data-network-modules
