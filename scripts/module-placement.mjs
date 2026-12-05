@@ -175,7 +175,7 @@ export async function stageArtifacts({ report, publicRoot, closedRoot, outputRoo
   if (fs.existsSync(outputRoot)) throw new Error('Choose a new staging directory; existing staged keys must not be overwritten');
   const require = createRequire(path.join(publicRoot, 'package.json'));
   const sdk = await import(pathToFileURL(require.resolve('space-data-module-sdk')));
-  const { generateX25519Keypair } = sdk;
+  const { generateX25519Mlkem768Keypair } = sdk;
   fs.mkdirSync(outputRoot, { recursive: true, mode: 0o700 });
   const staged = [];
   for (const [owner] of Object.entries(report.nodes)) {
@@ -186,7 +186,7 @@ export async function stageArtifacts({ report, publicRoot, closedRoot, outputRoo
       const repoRoot = row.sourceRepository === 'space-data-network-closed-modules' ? closedRoot : publicRoot;
       const disk = fs.readFileSync(path.join(repoRoot, row.artifact.path));
       if (hash(disk) !== row.artifact.sha256) throw new Error(`${row.pluginId}: artifact changed since verification`);
-      const keypair = await generateX25519Keypair();
+      const keypair = await generateX25519Mlkem768Keypair();
       try {
         const artifact = await sealVerifiedArtifact(disk, row.artifact.canonicalSha256, keypair.publicKey, sdk);
         const stem = hash(`${row.pluginId}@${row.version}`).slice(0, 24);
