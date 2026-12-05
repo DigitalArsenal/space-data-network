@@ -912,6 +912,9 @@ func (r *PluginRegistry) AddEncryptedPlugin(upload EncryptedPluginUpload) (*Plug
 	if err != nil {
 		return nil, fmt.Errorf("grant_policy: %w", err)
 	}
+	if err := r.grantPolicy.CheckPublish(id, grantPolicy, allowedXpubs); err != nil {
+		return nil, err
+	}
 	uploadedAt := strings.TrimSpace(upload.UploadedAtOverride)
 	if uploadedAt == "" {
 		uploadedAt = time.Now().UTC().Format(time.RFC3339)
@@ -1012,6 +1015,9 @@ func (r *PluginRegistry) ChangeAllowedXpubs(moduleIDs, entitle, revoke []string)
 		}
 		changed := current.clone()
 		changed.AllowedXpubs = normalizeAllowedXpubs(append(allowed, added...))
+		if err := r.grantPolicy.CheckPublish(id, changed.GrantPolicy, changed.AllowedXpubs); err != nil {
+			return nil, err
+		}
 		if decision := EvaluatePublication(changed, r.grantPolicy); !decision.Publish {
 			return nil, fmt.Errorf(
 				"module %q would be left with no entitled account (grant policy %q from %s); "+

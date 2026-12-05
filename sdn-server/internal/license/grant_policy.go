@@ -1,7 +1,9 @@
 package license
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mr-tron/base58"
 
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
@@ -119,9 +123,16 @@ const GrantPolicyFileName = "grant-policy.json"
 // GrantPolicyRule maps a module-ID pattern to a policy. Match supports a single
 // trailing "*" wildcard ("com.orbpro.rf-*"), which is what a module FAMILY
 // needs; anything richer invites the ambiguity this file exists to remove.
+//
+// Pinned makes an allowlist rule a floor the publisher cannot lower: the
+// module's own catalog grant_policy no longer outranks it, a publish or
+// entitlement that declares another policy, lists "*" (any account) or lists
+// nobody is refused, and a catalog row that does any of these is not
+// provisioned. Only an allowlist rule may be pinned.
 type GrantPolicyRule struct {
 	Match  string `json:"match"`
 	Policy string `json:"policy"`
+	Pinned bool   `json:"pinned,omitempty"`
 	Note   string `json:"note,omitempty"`
 }
 
@@ -301,6 +312,9 @@ func (c *GrantPolicyConfig) Validate() error {
 		}
 		if policy == "" {
 			return fmt.Errorf("modules[%d] (%s): policy is required", i, rule.Match)
+		}
+		if rule.Pinned && policy != GrantPolicyAllowlist {
+			return fmt.Errorf("modules[%d] (%s): only an %q rule may be pinned, got %q", i, rule.Match, GrantPolicyAllowlist, policy)
 		}
 	}
 	if c.ComputeOffload != nil {
@@ -541,20 +555,24 @@ type ResolvedGrantPolicy struct {
 	Policy   string
 	Source   string
 	Note     string
+	// Pinned is true when the policy came from a pinned rule.
+	Pinned bool
 }
 
 // Resolve computes the effective policy for a module. Precedence, highest
 // first:
 //
 //  1. enforce_allowlist_only — the operator lockdown switch.
-//  2. the module's own catalog entry (the publisher's declaration).
-//  3. the first matching rule in grant-policy.json.
-//  4. default_policy in grant-policy.json.
-//  5. the built-in default, allowlist.
+//  2. the first matching rule in grant-policy.json, when it is pinned.
+//  3. the module's own catalog entry (the publisher's declaration).
+//  4. the first matching rule in grant-policy.json.
+//  5. default_policy in grant-policy.json.
+//  6. the built-in default, allowlist.
 //
-// The publisher outranks the rule list on purpose: a publisher that declared a
-// restriction must not be loosened by a wildcard someone else wrote. The
-// operator can still override everything at (1).
+// The publisher outranks an unpinned rule on purpose: a publisher that declared
+// a restriction must not be loosened by a wildcard someone else wrote. A pinned
+// rule is the operator's floor for one module or family, so the publisher
+// cannot loosen it either. The operator can still override everything at (1).
 func (c *GrantPolicyConfig) Resolve(moduleID, catalogPolicy string) ResolvedGrantPolicy {
 	resolved := ResolvedGrantPolicy{
 		ModuleID: strings.TrimSpace(moduleID),
@@ -565,25 +583,26 @@ func (c *GrantPolicyConfig) Resolve(moduleID, catalogPolicy string) ResolvedGran
 		resolved.Source = GrantPolicySourceLockdown
 		return resolved
 	}
+	rule, policy, matched := c.firstRule(resolved.ModuleID)
+	if matched && rule.Pinned {
+		resolved.Policy = policy
+		resolved.Source = grantPolicySourceRulePrefix + strings.TrimSpace(rule.Match) + "]"
+		resolved.Note = strings.TrimSpace(rule.Note)
+		resolved.Pinned = true
+		return resolved
+	}
 	if declared, err := NormalizeGrantPolicy(catalogPolicy); err == nil && declared != "" {
 		resolved.Policy = declared
 		resolved.Source = GrantPolicySourceCatalog
 		return resolved
 	}
+	if matched {
+		resolved.Policy = policy
+		resolved.Source = grantPolicySourceRulePrefix + strings.TrimSpace(rule.Match) + "]"
+		resolved.Note = strings.TrimSpace(rule.Note)
+		return resolved
+	}
 	if c != nil {
-		for _, rule := range c.Modules {
-			if !matchModulePattern(rule.Match, resolved.ModuleID) {
-				continue
-			}
-			policy, err := NormalizeGrantPolicy(rule.Policy)
-			if err != nil || policy == "" {
-				continue
-			}
-			resolved.Policy = policy
-			resolved.Source = grantPolicySourceRulePrefix + strings.TrimSpace(rule.Match) + "]"
-			resolved.Note = strings.TrimSpace(rule.Note)
-			return resolved
-		}
 		if fallback, err := NormalizeGrantPolicy(c.DefaultPolicy); err == nil && fallback != "" {
 			resolved.Policy = fallback
 			resolved.Source = GrantPolicySourceConfigDefault
@@ -591,6 +610,110 @@ func (c *GrantPolicyConfig) Resolve(moduleID, catalogPolicy string) ResolvedGran
 		}
 	}
 	return resolved
+}
+
+// firstRule returns the first rule matching moduleID with a valid policy.
+func (c *GrantPolicyConfig) firstRule(moduleID string) (GrantPolicyRule, string, bool) {
+	if c == nil {
+		return GrantPolicyRule{}, "", false
+	}
+	for _, rule := range c.Modules {
+		if !matchModulePattern(rule.Match, moduleID) {
+			continue
+		}
+		policy, err := NormalizeGrantPolicy(rule.Policy)
+		if err != nil || policy == "" {
+			continue
+		}
+		return rule, policy, true
+	}
+	return GrantPolicyRule{}, "", false
+}
+
+// CheckPublish rules on a publish or entitlement change before anything is
+// written: every allowed_xpubs entry must be one the key server can match, and
+// a module under a pinned rule must be published as that rule says, to named
+// accounts. A refusal names the rule, so the publisher sees why.
+func (c *GrantPolicyConfig) CheckPublish(moduleID, declaredPolicy string, allowedXpubs []string) error {
+	for _, xpub := range allowedXpubs {
+		if err := ValidateAllowedXpub(xpub); err != nil {
+			return fmt.Errorf("module %q: %w", moduleID, err)
+		}
+	}
+	resolved := c.Resolve(moduleID, declaredPolicy)
+	if !resolved.Pinned {
+		return nil
+	}
+	declared, err := NormalizeGrantPolicy(declaredPolicy)
+	if err != nil {
+		return err
+	}
+	if declared != "" && declared != resolved.Policy {
+		return fmt.Errorf("module %q is pinned to %q by %s: refusing a publish that declares %q",
+			moduleID, resolved.Policy, resolved.Source, declared)
+	}
+	if reason := pinnedAllowlistProblem(allowedXpubs); reason != "" {
+		return fmt.Errorf("module %q is pinned to %q by %s: refusing %s",
+			moduleID, resolved.Policy, resolved.Source, reason)
+	}
+	return nil
+}
+
+// pinnedAllowlistProblem says what a pinned allowlist cannot hold: nobody, or
+// "*" (any account that proves a key, which anyone can mint).
+func pinnedAllowlistProblem(allowedXpubs []string) string {
+	if len(allowedXpubs) == 0 {
+		return "an empty allowed_xpubs list (name the entitled account xpubs)"
+	}
+	for _, xpub := range allowedXpubs {
+		if strings.TrimSpace(xpub) == AnyAccountXpub {
+			return fmt.Sprintf("allowed_xpubs %q (any account); name the entitled account xpubs", AnyAccountXpub)
+		}
+	}
+	return ""
+}
+
+// ValidateAllowedXpub accepts what the licensing key server can match: "*" or
+// a checksum-valid BIP-32 extended public key ("xpub…", 82 bytes base58check,
+// version 0x0488B21E). The key server compares the entry with the account xpub
+// the requester's wallet proves, byte for byte, so anything else can never be
+// granted and is refused here instead of being published to nobody.
+func ValidateAllowedXpub(entry string) error {
+	trimmed := strings.TrimSpace(entry)
+	if trimmed == AnyAccountXpub {
+		return nil
+	}
+	if isLowerHex(trimmed) && len(trimmed) == 64 {
+		return fmt.Errorf("allowed_xpubs entry %s… is 64 hex characters, a 32-byte public key (an Ed25519 sign-in key), not an account xpub: "+
+			"the key server matches the account xpub (\"xpub…\", 111 characters) the wallet proves; "+
+			"the console's \"Copy account key\" gives it, and a node's /api/accounts lists it beside the sign-in key", trimmed[:8])
+	}
+	decoded, err := base58.Decode(trimmed)
+	if err != nil || len(decoded) != 82 {
+		return fmt.Errorf("allowed_xpubs entry %q is not an account xpub (\"xpub…\", base58check, 82 bytes) or %q", XpubFingerprint(trimmed), AnyAccountXpub)
+	}
+	body, checksum := decoded[:78], decoded[78:]
+	first := sha256.Sum256(body)
+	second := sha256.Sum256(first[:])
+	if !bytes.Equal(checksum, second[:4]) || binary.BigEndian.Uint32(body[:4]) != xpubMainnetPublicVersion {
+		return fmt.Errorf("allowed_xpubs entry %q is not a checksum-valid mainnet account xpub", XpubFingerprint(trimmed))
+	}
+	return nil
+}
+
+// xpubMainnetPublicVersion is the BIP-32 version of a mainnet "xpub…" key.
+const xpubMainnetPublicVersion uint32 = 0x0488B21E
+
+func isLowerHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range strings.ToLower(s) {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // matchModulePattern implements exact match plus a single trailing "*".
@@ -660,6 +783,14 @@ func EvaluatePublication(asset *PluginAsset, cfg *GrantPolicyConfig) Publication
 	if IsOpenGrantPolicy(decision.Policy) {
 		decision.Publish = true
 		return decision
+	}
+	if decision.Pinned {
+		if reason := pinnedAllowlistProblem(asset.AllowedXpubs); reason != "" {
+			decision.Publish = false
+			decision.Reason = fmt.Sprintf("pinned to %q by %s: REFUSING %s, so no grant can be issued for this module",
+				decision.Policy, decision.Source, reason)
+			return decision
+		}
 	}
 	if decision.AllowedXpubCount == 0 {
 		decision.Publish = false

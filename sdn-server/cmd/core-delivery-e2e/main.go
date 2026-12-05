@@ -52,7 +52,9 @@ const (
 	openModule   = "com.e2e.open"
 	paidModule   = "com.e2e.paid"
 	retireModule = "com.e2e.retire"
-	requester    = "xpub-test-requester"
+	// A checksum-valid account xpub of constant bytes (no key behind it): a
+	// publish refuses an allowed_xpubs entry the key server could never match.
+	requester = "xpub6BemYiVNp19ZzJTueGRntXKMmGmFBpX9PjdWVM6kV7tYZJjbvANcw1QrNgQLW9o1q8rocABk9B6PedenYvvNsH6f6PznKgfDrjKjM2JX7WG"
 	// The leaked SEC-001 identity's xpub (public; internal/auth denylist).
 	leakedXPub  = "xpub6DKCyLbCHZLFR4XpFg26royZdkxExSMHTjNorEgkn1kgvQbLF5sts9RfNt3PbGhphVUh7WsFQ5H6GJBh4LhmRL27oSPt1qDkJ5mAr6FZ3Wa"
 	controlXPub = "xpub-e2e-control-admin"

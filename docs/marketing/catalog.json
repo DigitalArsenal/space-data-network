@@ -2498,7 +2498,16 @@
     "TRK:OVERFLIGHT",
     "TRK:SAR COVERAGE",
     "TRK:COLLECT PLAN",
-    "TRK:SAR STRIP"
+    "TRK:SAR STRIP",
+    "TRK:CORRIDOR MONITOR",
+    "CNJ:SCREEN GROUP",
+    "MNV:CATALOG MANEUVERS",
+    "MNV:OPTIMAL CONTROL",
+    "MNV:INTERPLANETARY",
+    "MNV:ATTITUDE",
+    "ANL:SUBSYSTEMS",
+    "SOL:RETURN",
+    "SOL:ECLIPSE"
   ],
   "notListed": [
     {
@@ -2604,6 +2613,10 @@
     {
       "key": "source:planet-ephemerides",
       "reason": "Planet's operator states feed the open drag correction on the DCL.fbs open-dca lane, which the console does not read."
+    },
+    {
+      "key": "module:ai-assistant",
+      "reason": "com.spaceaware.ai-assistant holds the console assistant's harness and calling code. It is not sold: grant-policy.json pins it to the account xpubs its provider lists, and it is not yet in the live module catalog"
     }
   ],
   "plannedCapabilities": [
