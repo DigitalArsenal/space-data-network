@@ -22,7 +22,7 @@ func TestModulePublishRequestWalletSignatureRejectsTampering(t *testing.T) {
 				Version:         "1.0.0",
 				RequiredScope:   "orbpro:premium",
 				EncryptedBundle: []byte{0x01, 0x02, 0x03},
-				KeyMaterial:     []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+				KeyMaterial:     []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"),
 			},
 		},
 	}
@@ -63,7 +63,7 @@ func TestApplyModulePublishRequestStoresEncryptedModules(t *testing.T) {
 				Version:           "2026.04.28",
 				RequiredScope:     "orbpro:premium",
 				EncryptedBundle:   []byte{0xaa, 0xbb, 0xcc},
-				KeyMaterial:       []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+				KeyMaterial:       []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"),
 				ContentType:       "application/wasm",
 				MaxGrantTimeoutMs: 90000,
 			},
@@ -113,7 +113,7 @@ func TestServeModulePublishJSONWritesResponse(t *testing.T) {
 				ID:              "sgp4",
 				Version:         "2026.04.28",
 				EncryptedBundle: []byte{0x10, 0x20},
-				KeyMaterial:     []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+				KeyMaterial:     []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"),
 			},
 		},
 	}
@@ -154,7 +154,7 @@ func TestVerifyModulePublishRequestRejectsNonAdminSigner(t *testing.T) {
 				ID:              "sgp4",
 				Version:         "2026.04.28",
 				EncryptedBundle: []byte{0x10, 0x20},
-				KeyMaterial:     []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+				KeyMaterial:     []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"),
 			},
 		},
 	}

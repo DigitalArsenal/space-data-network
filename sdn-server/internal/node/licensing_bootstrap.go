@@ -3,7 +3,6 @@ package node
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/binary"
@@ -28,6 +27,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/keys"
 	"github.com/spacedatanetwork/sdn-server/internal/license"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	fil "github.com/spacedatanetwork/sdn-server/internal/typedfb/FIL"
 )
 
@@ -42,8 +42,11 @@ const (
 
 	keyReferenceRoleProviderSigning  = 1
 	keyReferenceRoleProviderWrapping = 2
-	keyReferenceAlgorithmEd25519Seed = 1
-	keyReferenceAlgorithmX25519      = 3
+	// SDS $KRF keyReferenceAlgorithm (lib/go v1.320.0): the grant signer is an
+	// ML-DSA-65 seed and the wrapping key an X25519+ML-KEM-768 seed. licensing/core
+	// refuses Ed25519Seed (1) and X25519 (3).
+	keyReferenceAlgorithmMlDsa65Seed              = 11
+	keyReferenceAlgorithmHybridX25519MlKem768Seed = 15
 
 	publicationTrailerFooterLength = 8
 	publicationTrailerMagicText    = "$REC"
@@ -209,7 +212,7 @@ func (n *Node) buildModuleNodeContext() (*modulert.NodeContext, error) {
 	// dev seed override (SDN_DEV_PROVIDER_SIGNING_SEED_HEX) can reintroduce the
 	// collision after boot, and because a guard that runs where the key is
 	// provisioned cannot be bypassed by a caller that skips boot.
-	if len(signingSeed) == 32 {
+	if len(signingSeed) == pqcrypto.MLDSASeedSize {
 		if reason := grantSigningKeyDomainConflict(signingSeed, n.updateRootSigningSeed()); reason != "" {
 			log.Errorf(
 				"REFUSING to provision licensing key slot %q: %s. The licensing grant signer and the fleet update/publisher root MUST be different keys (owner ruling 2026-08-07, graph/tasks/sdn-grant-verifier-key-domain-separation.md). Module-delivery grants are DISABLED on this node until the grant key is derived at %s. Nothing else is affected.",
@@ -223,82 +226,66 @@ func (n *Node) buildModuleNodeContext() (*modulert.NodeContext, error) {
 		}
 	}
 
-	if len(wrappingKey) > 0 {
+	if len(wrappingKey) == pqcrypto.HybridSeedSize {
 		nodeCtx.EncryptionKey = append([]byte(nil), wrappingKey...)
-	}
-	if len(wrappingKey) == 32 {
-		// The published half must be the X25519 public key OF THIS SCALAR: the
-		// slot below is declared KeySlotAlgorithmX25519 and caps/keyslot.go
-		// opens it with ecdh.X25519(). Publishing anything else (this line used
-		// to publish a P-256 point over sha256(scalar)) leaves the wrapping
-		// lane inert — nothing can seal to a key the unwrap oracle does not
-		// hold. Fail closed: on a derivation error PublicKeyHex stays empty
-		// rather than advertising a key that cannot open.
-		publicKeyHex, err := deriveX25519PublicKeyHex(wrappingKey)
-		if err != nil {
-			log.Errorf("provider wrapping key: X25519 public half unavailable, keyslot.unwrap will be unusable: %v", err)
+		// The published half is the 1,216-byte X25519+ML-KEM-768 public key OF
+		// THIS SEED (node.publicKey). Fail closed: on a derivation error
+		// PublicKeyHex stays empty rather than advertising a key nothing holds.
+		if pub, err := pqcrypto.HybridPublicKey(wrappingKey); err != nil {
+			log.Errorf("provider wrapping key: X25519+ML-KEM-768 public half unavailable: %v", err)
 		} else {
-			nodeCtx.PublicKeyHex = publicKeyHex
-			// Cross-check against the identity's own X25519 public half when
-			// there is one (hdwallet_identity.go derives EncryptionPub from
-			// this exact scalar). A mismatch means the scalar and the published
-			// key come from different derivations — refuse to publish rather
-			// than ship a wrapping lane that silently drops payloads.
-			if n != nil && n.identity != nil && len(n.identity.EncryptionPub) == 32 {
-				if expected := hex.EncodeToString(n.identity.EncryptionPub); !strings.EqualFold(expected, publicKeyHex) {
-					log.Errorf("provider wrapping key: derived X25519 public half does not match the node identity's EncryptionPub; not publishing")
-					nodeCtx.PublicKeyHex = ""
-				}
-			}
+			nodeCtx.PublicKeyHex = hex.EncodeToString(pub)
 		}
 	}
-	if len(signingSeed) == 32 || len(wrappingKey) == 32 {
+	if len(signingSeed) == pqcrypto.MLDSASeedSize || len(wrappingKey) == pqcrypto.HybridSeedSize {
 		nodeCtx.KeySlots = make(map[string][]byte, 2)
 		// Loop B9.5: each slot is declared for exactly one algorithm so the
-		// keyslot oracle rejects cross-protocol use (e.g. the Ed25519 signing
-		// seed driven through keyslot.unwrap as an X25519 scalar).
+		// keyslot oracle rejects cross-protocol use.
 		nodeCtx.KeySlotAlgorithms = make(map[string]string, 2)
 	}
-	if len(signingSeed) == 32 {
+	if len(signingSeed) == pqcrypto.MLDSASeedSize {
 		nodeCtx.KeySlots[providerSigningSlotID] = append([]byte(nil), signingSeed...)
-		nodeCtx.KeySlotAlgorithms[providerSigningSlotID] = modulert.KeySlotAlgorithmEd25519
+		nodeCtx.KeySlotAlgorithms[providerSigningSlotID] = modulert.KeySlotAlgorithmMLDSA65
 	}
-	if len(wrappingKey) == 32 {
+	if len(wrappingKey) == pqcrypto.HybridSeedSize {
 		nodeCtx.KeySlots[providerWrappingSlotID] = append([]byte(nil), wrappingKey...)
-		nodeCtx.KeySlotAlgorithms[providerWrappingSlotID] = modulert.KeySlotAlgorithmX25519
+		nodeCtx.KeySlotAlgorithms[providerWrappingSlotID] = modulert.KeySlotAlgorithmX25519MLKEM768
 	}
 
 	return nodeCtx, nil
 }
 
 // moduleRuntimeKeySlots resolves the two secrets the licensing runtime is given:
-// the GRANT signing seed (Ed25519, "provider-signing" slot) and the wrapping key
-// (X25519, "provider-wrapping" slot).
+// the GRANT signing seed (32-byte ML-DSA-65 seed, "provider-signing" slot) and
+// the wrapping key (96-byte X25519+ML-KEM-768 seed, "provider-wrapping" slot).
 //
 // The grant signing seed is the HD child at LicensingGrantKeyPath —
-// m/44'/0'/<account>'/2'/0' — NOT the node identity signing key at
-// m/44'/0'/<account>'/0'/0'. Owner ruling 2026-08-07, verbatim: "derive a
-// grant-signing child from the node identity, keep the update root isolated".
-// Before that ruling this function returned RawSigningKey(), which is why one
-// ed25519 key held both fleet code authority and every anonymous browser grant.
+// m/44'/0'/<account>'/2'/0' — used as the ML-DSA-65 seed, NOT the node's update
+// / publisher root. Owner ruling 2026-08-07, verbatim: "derive a grant-signing
+// child from the node identity, keep the update root isolated".
+//
+// The wrapping key is the node's sdn-pq-hd-purpose-v2 encryption seed
+// (purpose 1), the key the node advertises for X25519+ML-KEM-768. A legacy
+// on-disk identity has no mnemonic and so no hybrid key: it gets no wrapping
+// slot (licensing/core treats the wrapping key as optional).
 func (n *Node) moduleRuntimeKeySlots() ([]byte, []byte, error) {
-	envSigningSeed := readDevRuntimeKeySlotEnv("SDN_DEV_PROVIDER_SIGNING_SEED_HEX")
-	envWrappingKey := readDevRuntimeKeySlotEnv("SDN_DEV_NODE_ENCRYPTION_KEY_HEX")
+	envSigningSeed := readDevRuntimeKeySlotEnv("SDN_DEV_PROVIDER_SIGNING_SEED_HEX", pqcrypto.MLDSASeedSize)
+	envWrappingKey := readDevRuntimeKeySlotEnv("SDN_DEV_NODE_ENCRYPTION_KEY_HEX", pqcrypto.HybridSeedSize)
 
 	if n != nil && n.identity != nil {
 		rawSigningKey, err := n.identity.RawGrantSigningKey()
 		if err != nil {
 			return nil, nil, fmt.Errorf("derive licensing grant signing seed: %w", err)
 		}
-
-		var wrappingKey []byte
-		if len(n.identity.EncryptionKey) > 0 {
-			wrappingKey = append([]byte(nil), n.identity.EncryptionKey...)
-		}
-		if len(rawSigningKey) != 32 && len(envSigningSeed) == 32 {
+		if len(rawSigningKey) != pqcrypto.MLDSASeedSize && len(envSigningSeed) == pqcrypto.MLDSASeedSize {
 			rawSigningKey = append([]byte(nil), envSigningSeed...)
 		}
-		if len(wrappingKey) != 32 && len(envWrappingKey) == 32 {
+		var wrappingKey []byte
+		if id, err := n.PQIdentity(); err == nil {
+			wrappingKey = append([]byte(nil), id.EncryptionSeed...)
+			id.Zero()
+		}
+		if len(wrappingKey) != pqcrypto.HybridSeedSize && len(envWrappingKey) == pqcrypto.HybridSeedSize {
 			wrappingKey = append([]byte(nil), envWrappingKey...)
 		}
 		return append([]byte(nil), rawSigningKey...), wrappingKey, nil
@@ -321,19 +308,10 @@ func (n *Node) moduleRuntimeKeySlots() ([]byte, []byte, error) {
 	if identity.SigningKey != nil && len(identity.SigningKey.PrivateKey) >= 32 {
 		signingSeed = legacyGrantSigningSeed(identity.SigningKey.PrivateKey[:32])
 	}
-
-	var wrappingKey []byte
-	if identity.EncryptionKey != nil && len(identity.EncryptionKey.PrivateKey) > 0 {
-		wrappingKey = append([]byte(nil), identity.EncryptionKey.PrivateKey...)
-	}
-	if len(signingSeed) != 32 && len(envSigningSeed) == 32 {
+	if len(signingSeed) != pqcrypto.MLDSASeedSize && len(envSigningSeed) == pqcrypto.MLDSASeedSize {
 		signingSeed = append([]byte(nil), envSigningSeed...)
 	}
-	if len(wrappingKey) != 32 && len(envWrappingKey) == 32 {
-		wrappingKey = append([]byte(nil), envWrappingKey...)
-	}
-
-	return signingSeed, wrappingKey, nil
+	return signingSeed, envWrappingKey, nil
 }
 
 // licensingGrantKeyPathLabel is the account-independent shape of the grant key's
@@ -371,7 +349,7 @@ func legacyGrantSigningSeed(parent []byte) []byte {
 		return nil
 	}
 	reader := hkdf.New(sha512.New, parent[:32], nil, []byte(legacyGrantSigningDomain))
-	seed := make([]byte, ed25519.SeedSize)
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
 	if _, err := io.ReadFull(reader, seed); err != nil {
 		return nil
 	}
@@ -401,7 +379,7 @@ func (n *Node) logGrantKeyDomainSeparation(updateRootPath string) {
 		log.Warnf("Licensing grant signing key unavailable: %v. This node will issue NO module-delivery grants.", err)
 		return
 	}
-	if len(grantSeed) != ed25519.SeedSize {
+	if len(grantSeed) != pqcrypto.MLDSASeedSize {
 		// No error, just no key material — a node with neither an HD identity nor
 		// a legacy on-disk one. Say that plainly rather than reporting a nil error.
 		log.Warnf("No licensing grant signing key is provisioned (this node has no HD identity and no legacy signing identity). It will issue NO module-delivery grants.")
@@ -417,7 +395,7 @@ func (n *Node) logGrantKeyDomainSeparation(updateRootPath string) {
 		return
 	}
 
-	grantPub, err := ed25519PublicFromSeed(grantSeed)
+	grantPub, err := grantVerifierFromSeed(grantSeed)
 	if err != nil {
 		log.Warnf("Licensing grant signing key does not yield a usable verifier key: %v", err)
 		return
@@ -428,14 +406,14 @@ func (n *Node) logGrantKeyDomainSeparation(updateRootPath string) {
 	}
 
 	updateRoot := n.updateRootSigningSeed()
-	if len(updateRoot) != ed25519.SeedSize {
+	if len(updateRoot) != pqcrypto.MLDSASeedSize {
 		log.Infof(
 			"Key domain separation OK: licensing grant verifier %x (%s, %s). This node holds no fleet update/publisher root, so it signs no update manifests.",
 			grantPub, grantPath, scheme,
 		)
 		return
 	}
-	updateRootPub, err := ed25519PublicFromSeed(updateRoot)
+	updateRootPub, err := grantVerifierFromSeed(updateRoot)
 	if err != nil {
 		return
 	}
@@ -454,7 +432,7 @@ func (n *Node) logGrantKeyDomainSeparation(updateRootPath string) {
 // legacy on-disk ones). A host that does not say which one it used is
 // undiagnosable from a log — SEAL COUNCIL condition, HEPHAESTUS 2026-08-07.
 func (n *Node) grantSigningKeyScheme(seed []byte) string {
-	if len(seed) != ed25519.SeedSize {
+	if len(seed) != pqcrypto.MLDSASeedSize {
 		return grantKeySchemeNone
 	}
 	if n != nil && n.identity != nil {
@@ -462,7 +440,7 @@ func (n *Node) grantSigningKeyScheme(seed []byte) string {
 			return grantKeySchemeHD
 		}
 	}
-	if bytes.Equal(readDevRuntimeKeySlotEnv("SDN_DEV_PROVIDER_SIGNING_SEED_HEX"), seed) {
+	if bytes.Equal(readDevRuntimeKeySlotEnv("SDN_DEV_PROVIDER_SIGNING_SEED_HEX", pqcrypto.MLDSASeedSize), seed) {
 		return grantKeySchemeEnv
 	}
 	return grantKeySchemeLegacy
@@ -484,23 +462,22 @@ func (n *Node) grantSigningKeyScheme(seed []byte) string {
 // registered — see api.registerUpdateSigningRoutes) is not a conflict: there is no
 // second authority to collide with.
 func grantSigningKeyDomainConflict(grantSeed, updateRootSeed []byte) string {
-	if len(grantSeed) != ed25519.SeedSize {
+	if len(grantSeed) != pqcrypto.MLDSASeedSize {
 		return ""
 	}
-	if len(updateRootSeed) < ed25519.SeedSize {
+	if len(updateRootSeed) != pqcrypto.MLDSASeedSize {
 		return ""
 	}
-	updateRootSeed = updateRootSeed[:ed25519.SeedSize]
 
 	if subtle.ConstantTimeCompare(grantSeed, updateRootSeed) == 1 {
-		return "the licensing grant signing seed is BYTE-IDENTICAL to the fleet update/publisher root seed (the node identity Ed25519 key at m/44'/0'/<account>'/0'/0'); one key would hold both fleet code authority and every anonymous browser grant"
+		return "the licensing grant signing seed is BYTE-IDENTICAL to the fleet update/publisher root seed (the node's sdn-pq-hd-purpose-v2 publication key); one key would hold both fleet code authority and every anonymous browser grant"
 	}
 
-	grantPub, err := ed25519PublicFromSeed(grantSeed)
+	grantPub, err := grantVerifierFromSeed(grantSeed)
 	if err != nil {
-		return fmt.Sprintf("the licensing grant signing seed does not yield a usable ed25519 verification key: %v", err)
+		return fmt.Sprintf("the licensing grant signing seed does not yield a usable ML-DSA-65 verification key: %v", err)
 	}
-	updateRootPub, err := ed25519PublicFromSeed(updateRootSeed)
+	updateRootPub, err := grantVerifierFromSeed(updateRootSeed)
 	if err != nil {
 		// The update root is not this lane's to validate. If it is unusable the
 		// update lane refuses itself; there is no grant-side conflict.
@@ -508,40 +485,41 @@ func grantSigningKeyDomainConflict(grantSeed, updateRootSeed []byte) string {
 	}
 	if subtle.ConstantTimeCompare(grantPub, updateRootPub) == 1 {
 		return fmt.Sprintf(
-			"the licensing grant verifier key %x is the SAME ed25519 public key as the fleet update/publisher root; publishing it on the grant surface would publish the cluster's code-authority key",
+			"the licensing grant verifier key %x is the SAME ML-DSA-65 public key as the fleet update/publisher root; publishing it on the grant surface would publish the cluster's code-authority key",
 			grantPub,
 		)
 	}
 	return ""
 }
 
-// updateRootSigningSeed returns the 32-byte Ed25519 seed of the key that signs
+// updateRootSigningSeed returns the 32-byte ML-DSA-65 seed of the key that signs
 // update manifests and module publication statements — i.e. the OTHER side of the
-// domain-separation guard. nil when this node has no such key, which is also the
-// condition under which the update signing endpoint is not registered.
+// domain-separation guard: the node's sdn-pq-hd-purpose-v2 publication seed. nil
+// when this node has no such key, which is also the condition under which the
+// update signing endpoint is not registered.
 //
 // Deliberately reads through the same accessor the update lane uses
-// (Node.SigningKey, via api.nodeSigningKeyProvider) so the guard can never be
+// (Node.PublicationSeed, via api.nodeSigningKeyProvider) so the guard can never be
 // comparing against a key the update lane does not actually use.
 func (n *Node) updateRootSigningSeed() []byte {
 	if n == nil {
 		return nil
 	}
-	raw := n.SigningKey()
-	if len(raw) < ed25519.SeedSize {
+	raw := n.PublicationSeed()
+	if len(raw) != pqcrypto.MLDSASeedSize {
 		return nil
 	}
-	return raw[:ed25519.SeedSize]
+	return raw
 }
 
-func readDevRuntimeKeySlotEnv(name string) []byte {
+func readDevRuntimeKeySlotEnv(name string, size int) []byte {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
 		return nil
 	}
 	raw = strings.TrimPrefix(strings.ToLower(raw), "0x")
 	decoded, err := hex.DecodeString(raw)
-	if err != nil || len(decoded) != 32 {
+	if err != nil || len(decoded) != size {
 		return nil
 	}
 	return decoded
@@ -764,6 +742,13 @@ func publishCatalogAssets(mod *modulert.Module, reg *license.PluginRegistry, ids
 			fail(fmt.Errorf("read encrypted bundle for %q: %w", asset.ID, err))
 			continue
 		}
+		// licensing/core seals grants for X25519+ML-KEM-768 protected publications
+		// only; a classical bundle (no $ENC-bearing $REC trailer) is refused here,
+		// by name, rather than handed to the key server.
+		if !hasEncryptedPublicationRecordCollection(protectedContent) {
+			fail(fmt.Errorf("publish module %q: the artifact is not a protected publication ($REC trailer with $ENC); re-encrypt it with encryptBytesForRecipient: %w", asset.ID, pqcrypto.ErrClassicalRefused))
+			continue
+		}
 		contentKey, err := reg.ReadBundleKey(asset.ID)
 		if err != nil {
 			fail(fmt.Errorf("read bundle key for %q: %w", asset.ID, err))
@@ -777,7 +762,7 @@ func publishCatalogAssets(mod *modulert.Module, reg *license.PluginRegistry, ids
 		}
 		// The content key reaches the key server as a host-held secret: config content_keys names the secret
 		// for the descriptor's KEY_ID, the policy approves its lane for this artifact, and secrets.get answers it.
-		entry := publicationContentKey(asset, protectedContent)
+		entry := publicationContentKey(asset)
 		if err := approveLicensingSecretLane(nodeCtx.CapabilityPolicy, mod, entry["secret_id"].(string)); err != nil {
 			fail(fmt.Errorf("approve content key lane for %q: %w", asset.ID, err))
 			continue
@@ -1097,21 +1082,22 @@ func buildLicensingRuntimeConfigFrame(nodeCtx *modulert.NodeContext) ([]byte, er
 	if len(keySlots) == 0 {
 		return nil, fmt.Errorf("licensing node context key slots are required")
 	}
-	if raw := keySlots[providerSigningSlotID]; len(raw) != 32 {
-		return nil, fmt.Errorf("provider signing slot %q must contain a 32-byte Ed25519 seed", providerSigningSlotID)
+	if raw := keySlots[providerSigningSlotID]; len(raw) != pqcrypto.MLDSASeedSize {
+		return nil, fmt.Errorf("provider signing slot %q must contain a %d-byte ML-DSA-65 seed", providerSigningSlotID, pqcrypto.MLDSASeedSize)
 	}
-	if raw := keySlots[providerWrappingSlotID]; len(raw) != 32 {
-		return nil, fmt.Errorf("provider wrapping slot %q must contain a 32-byte X25519 private key", providerWrappingSlotID)
+	wrappingSlot, hasWrapping := keySlots[providerWrappingSlotID]
+	if hasWrapping && len(wrappingSlot) != pqcrypto.HybridSeedSize {
+		return nil, fmt.Errorf("provider wrapping slot %q must contain a %d-byte X25519+ML-KEM-768 seed", providerWrappingSlotID, pqcrypto.HybridSeedSize)
 	}
 
 	builder := flatbuffers.NewBuilder(256)
 
 	// The guest cannot derive this itself any more (keyslot.get was removed; only
-	// keyslot.sign / keyslot.unwrap remain), so the host must publish the ed25519
-	// verification key that corresponds to the seed held in the provider signing slot.
+	// keyslot.sign / keyslot.unwrap remain), so the host must publish the 1,952-byte
+	// ML-DSA-65 verification key of the seed held in the provider signing slot.
 	// This is a PUBLIC key by construction — it is what every client verifies grants
 	// against — and it never leaves the slot boundary as secret material.
-	providerSigningPublic, err := ed25519PublicFromSeed(keySlots[providerSigningSlotID])
+	providerSigningPublic, err := grantVerifierFromSeed(keySlots[providerSigningSlotID])
 	if err != nil {
 		return nil, fmt.Errorf("derive provider signing public key: %w", err)
 	}
@@ -1122,29 +1108,36 @@ func buildLicensingRuntimeConfigFrame(nodeCtx *modulert.NodeContext) ([]byte, er
 		providerSigningKeyID,
 		providerSigningSlotID,
 		keyReferenceRoleProviderSigning,
-		keyReferenceAlgorithmEd25519Seed,
+		keyReferenceAlgorithmMlDsa65Seed,
 		1,
 		providerSigningPublic,
 	)
-	// The X25519 wrapping key deliberately carries no PUBLIC_KEY: the key server reads
-	// PUBLIC_KEY only off PROVIDER_SIGNING_KEY (key_server.cpp:1112-1116) and never off
-	// the wrapping reference. Adding it here would publish a field nothing consumes.
-	wrappingKeyRefOffset := buildKeyReferenceFrame(
-		builder,
-		providerWrappingKeyID,
-		providerWrappingSlotID,
-		keyReferenceRoleProviderWrapping,
-		keyReferenceAlgorithmX25519,
-		1,
-		nil,
-	)
+	// The X25519+ML-KEM-768 wrapping key deliberately carries no PUBLIC_KEY: the key
+	// server reads PUBLIC_KEY only off PROVIDER_SIGNING_KEY and never off the
+	// wrapping reference. Adding it here would publish a field nothing consumes.
+	// licensing/core takes the wrapping reference as optional; a node without a
+	// hybrid key (legacy on-disk identity) names none.
+	wrappingKeyRefOffset := flatbuffers.UOffsetT(0)
+	if hasWrapping {
+		wrappingKeyRefOffset = buildKeyReferenceFrame(
+			builder,
+			providerWrappingKeyID,
+			providerWrappingSlotID,
+			keyReferenceRoleProviderWrapping,
+			keyReferenceAlgorithmHybridX25519MlKem768Seed,
+			1,
+			nil,
+		)
+	}
 
 	lcf.LCFStart(builder)
 	lcf.LCFAddMESSAGE_TYPE(builder, licensingConfigMessageTypeConfigure)
 	lcf.LCFAddROLE(builder, licensingConfigRoleProvider)
 	lcf.LCFAddPROVIDER_PEER_ID(builder, providerPeerIDOffset)
 	lcf.LCFAddPROVIDER_SIGNING_KEY(builder, signingKeyRefOffset)
-	lcf.LCFAddPROVIDER_WRAPPING_KEY(builder, wrappingKeyRefOffset)
+	if wrappingKeyRefOffset != 0 {
+		lcf.LCFAddPROVIDER_WRAPPING_KEY(builder, wrappingKeyRefOffset)
+	}
 	lcf.LCFAddACTIVE_KEY_VERSION(builder, 1)
 	lcf.LCFAddEXPIRES_AT(builder, 0)
 	lcf.LCFAddMAX_CLOCK_SKEW_MS(builder, licensingMaxClockSkewMS)
@@ -1154,27 +1147,25 @@ func buildLicensingRuntimeConfigFrame(nodeCtx *modulert.NodeContext) ([]byte, er
 	return builder.FinishedBytes(), nil
 }
 
-// ed25519PublicFromSeed derives the ed25519 verification key for a provider signing
-// seed. It MUST stay byte-identical to the derivation used by the signer, which is
-// ed25519.NewKeyFromSeed(slot) in internal/modulert/caps/keyslot.go:135-142 — if these
-// two ever diverge, every grant verifies against the wrong key and the failure is
-// indistinguishable from a corrupt signature.
-func ed25519PublicFromSeed(seed []byte) ([]byte, error) {
-	if len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("provider signing seed must be %d bytes, got %d", ed25519.SeedSize, len(seed))
+// grantVerifierFromSeed derives the 1,952-byte ML-DSA-65 verification key for a
+// provider signing seed. It MUST stay byte-identical to the derivation used by the
+// signer, which is pqcrypto.MLDSA65Sign(slot) in internal/modulert/caps/keyslot.go —
+// if these two ever diverge, every grant verifies against the wrong key and the
+// failure is indistinguishable from a corrupt signature.
+func grantVerifierFromSeed(seed []byte) ([]byte, error) {
+	if len(seed) != pqcrypto.MLDSASeedSize {
+		return nil, fmt.Errorf("provider signing seed must be %d bytes, got %d", pqcrypto.MLDSASeedSize, len(seed))
 	}
-	pub, ok := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("provider signing seed did not yield an ed25519 public key")
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		return nil, err
 	}
-	if len(pub) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("derived ed25519 public key must be %d bytes, got %d", ed25519.PublicKeySize, len(pub))
+	if len(pub) != pqcrypto.MLDSA65PublicKeySize {
+		return nil, fmt.Errorf("derived ML-DSA-65 public key must be %d bytes, got %d", pqcrypto.MLDSA65PublicKeySize, len(pub))
 	}
-	// Fail closed rather than publish a zero verifier key: an all-zero PUBLIC_KEY is
-	// exactly the defect this function exists to prevent (upstream-sdn-3), and it is
-	// silently accepted by both the key server and the client length check.
+	// Fail closed rather than publish a zero verifier key (upstream-sdn-3).
 	if isAllZero(pub) {
-		return nil, fmt.Errorf("derived ed25519 public key is all zero bytes")
+		return nil, fmt.Errorf("derived ML-DSA-65 public key is all zero bytes")
 	}
 	return pub, nil
 }
@@ -1192,12 +1183,12 @@ func isAllZero(b []byte) bool {
 //
 // publicKey may be nil. When it is non-empty it is written to KRF.PUBLIC_KEY, which is
 // the ONLY channel by which the licensing WASM key server can learn the provider's
-// ed25519 verification key: it holds only the SEED in a host key slot and, since
+// ML-DSA-65 verification key: it holds only the SEED in a host key slot and, since
 // space-data-network-modules 54bd4be removed the in-guest derivation, it copies
 // PUBLIC_KEY out of this frame and otherwise "leaves it zeroed when absent"
 // (licensing/core/src/cpp/src/key_server.cpp:1107-1118). That zero array is then stamped
 // into every issued grant as GRANT_VERIFIER_PUBKEY (:1158-1160), so omitting this field
-// makes ed25519 verification fail for EVERY browser client. Do not drop it again.
+// makes ML-DSA-65 verification fail for EVERY browser client. Do not drop it again.
 //
 // FlatBuffers requires vectors to be created BEFORE the table is started, hence the
 // CreateByteVector call above KRFStart.
@@ -1232,10 +1223,10 @@ func buildKeyReferenceFrame(
 		lcf.KRFAddROLE(builder, 0)
 	}
 	switch algorithm {
-	case keyReferenceAlgorithmEd25519Seed:
-		lcf.KRFAddALGORITHM(builder, 1)
-	case keyReferenceAlgorithmX25519:
-		lcf.KRFAddALGORITHM(builder, 3)
+	case keyReferenceAlgorithmMlDsa65Seed:
+		lcf.KRFAddALGORITHM(builder, keyReferenceAlgorithmMlDsa65Seed)
+	case keyReferenceAlgorithmHybridX25519MlKem768Seed:
+		lcf.KRFAddALGORITHM(builder, keyReferenceAlgorithmHybridX25519MlKem768Seed)
 	default:
 		lcf.KRFAddALGORITHM(builder, 0)
 	}
@@ -1252,15 +1243,16 @@ const licensingContentKeySecretPrefix = "licensing/content/"
 // licensingContentKeysMu serializes publications, which each extend the module's content_keys config.
 var licensingContentKeysMu sync.Mutex
 
+// publicationContentKeyAlgorithm is the one content_keys algorithm licensing/core
+// accepts: the 96-byte X25519+ML-KEM-768 seed the module's protected publication
+// (encryptBytesForRecipient) is sealed to. "aes-256-gcm" and "x25519" are refused.
+const publicationContentKeyAlgorithm = "x25519-ml-kem-768"
+
 // publicationContentKey is the content_keys config entry for an asset: its KEY_ID, the secret that holds its key,
-// and the key's algorithm (the X25519 decrypt key of a $REC-protected artifact, else the AES-256-GCM content key).
-func publicationContentKey(asset *license.PluginAsset, protectedContent []byte) map[string]any {
+// and the key's algorithm.
+func publicationContentKey(asset *license.PluginAsset) map[string]any {
 	keyID := publicationKeyID(asset)
-	algorithm := "aes-256-gcm"
-	if hasEncryptedPublicationRecordCollection(protectedContent) {
-		algorithm = "x25519"
-	}
-	return map[string]any{"key_id": keyID, "secret_id": licensingContentKeySecretPrefix + keyID, "algorithm": algorithm}
+	return map[string]any{"key_id": keyID, "secret_id": licensingContentKeySecretPrefix + keyID, "algorithm": publicationContentKeyAlgorithm}
 }
 
 // licensingContentKeyEntries is the content_keys list a module config already carries.

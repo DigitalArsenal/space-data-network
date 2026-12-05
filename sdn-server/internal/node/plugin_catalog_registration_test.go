@@ -76,7 +76,7 @@ func stagePlainCatalogModule(t *testing.T) (storagePath, catalogID, moduleHash s
 		t.Fatalf("WriteFile(catalog) failed: %v", err)
 	}
 
-	return storagePath, catalogID, modulert.ContentHashHex(wasmBytes)
+	return storagePath, catalogID, modulert.ContentHashHex(modulert.StripPublicationTrailer(wasmBytes))
 }
 
 func newCatalogTestNode(t *testing.T, storagePath string, policy *modulert.CapabilityPolicyStore) *Node {
@@ -123,18 +123,8 @@ func TestRegisterCatalogPluginsRegistersPlainModuleWithPluginManager(t *testing.
 	}
 	n.pluginRegistry = reg
 
-	// No node identity is staged, so there is no plugin decryption key. This
-	// is the plain_path path: DecryptBundle must return the bytes as-is and a
-	// nil recipient key must be accepted.
-	recipientKey, err := n.findPluginDecryptPrivateKey()
-	if err != nil {
-		t.Fatalf("findPluginDecryptPrivateKey failed: %v", err)
-	}
-	if recipientKey != nil {
-		t.Fatalf("expected nil recipient key with no staged identity, got %d bytes", len(recipientKey))
-	}
-
-	if err := n.registerCatalogPlugins(reg, plugins.RuntimeContext{}, recipientKey); err != nil {
+	// The plain_path path: DecryptBundle returns the bytes as-is.
+	if err := n.registerCatalogPlugins(reg, plugins.RuntimeContext{}); err != nil {
 		t.Fatalf("registerCatalogPlugins returned an unexpected error: %v", err)
 	}
 
@@ -178,14 +168,9 @@ func TestRegisterCatalogPluginsSkipsCapabilityDeniedModuleWithoutBlockingBoot(t 
 	}
 	n.pluginRegistry = reg
 
-	recipientKey, err := n.findPluginDecryptPrivateKey()
-	if err != nil {
-		t.Fatalf("findPluginDecryptPrivateKey failed: %v", err)
-	}
-
 	// registerCatalogPlugins surfaces the per-module denial as a joined error
 	// (which the node init call site logs and continues past — non-fatal).
-	err = n.registerCatalogPlugins(reg, plugins.RuntimeContext{}, recipientKey)
+	err = n.registerCatalogPlugins(reg, plugins.RuntimeContext{})
 	if err == nil {
 		t.Fatal("expected a non-nil joined error for the capability-denied module")
 	}

@@ -172,15 +172,9 @@ func writeGrantablePluginRegistry(t *testing.T, entries ...license.PluginCatalog
 }
 
 func testLicensingKeySlots() map[string][]byte {
-	signing := make([]byte, 32)
-	wrapping := make([]byte, 32)
-	for i := range signing {
-		signing[i] = byte(i + 1)
-		wrapping[i] = byte(32 - i)
-	}
 	return map[string][]byte{
-		providerSigningSlotID:  signing,
-		providerWrappingSlotID: wrapping,
+		providerSigningSlotID:  testGrantSeed(),
+		providerWrappingSlotID: testWrappingSeed(),
 	}
 }
 
@@ -189,21 +183,16 @@ func testLicensingKeySlots() map[string][]byte {
 // separate builder on purpose: the shared helper is used by tests that care
 // about other properties and must keep stamping "now".
 func buildChallengeRequestFrameStampedAt(requestID, moduleID string, requestedAtMs uint64) []byte {
-	builder := flatbuffers.NewBuilder(512)
+	builder := flatbuffers.NewBuilder(4096)
 
 	requestIDOffset := builder.CreateString(requestID)
 	moduleIDOffset := builder.CreateString(moduleID)
 	moduleVersionOffset := builder.CreateString("1.0.0")
 	requesterPeerIDOffset := builder.CreateString("requester.orbpro.test")
 	requesterXPubOffset := builder.CreateString("xpub-test-requester")
-	signingPub := make([]byte, 32)
-	ephemeralPub := make([]byte, 32)
-	for i := range signingPub {
-		signingPub[i] = byte(i + 11)
-		ephemeralPub[i] = byte(42 - i)
-	}
+	signingPub, sessionPub := testRequesterKeys()
 	requesterSigningPubKeyOffset := builder.CreateByteVector(signingPub)
-	requesterEphemeralPubKeyOffset := builder.CreateByteVector(ephemeralPub)
+	requesterEphemeralPubKeyOffset := builder.CreateByteVector(sessionPub)
 	requestedDomainOffset := builder.CreateString("localhost")
 	providerPeerIDOffset := builder.CreateString("provider.orbpro.test")
 

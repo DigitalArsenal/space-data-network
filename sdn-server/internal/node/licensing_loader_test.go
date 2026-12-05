@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/spacedatanetwork/sdn-server/internal/license"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/plugins"
 )
 
@@ -129,12 +130,15 @@ func writeTestPluginRegistryWithGrantPolicy(
 	root := t.TempDir()
 	for _, entry := range entries {
 		if encryptedPath := filepath.Join(root, entry.EncryptedPath); entry.EncryptedPath != "" {
-			if err := os.WriteFile(encryptedPath, []byte("encrypted-bundle"), 0o600); err != nil {
+			// A protected publication ($REC trailer carrying an $ENC record): the
+			// only artifact the licensing publish path hands to the key server.
+			if err := os.WriteFile(encryptedPath, buildRecProtectedContentFixture(t), 0o600); err != nil {
 				t.Fatalf("WriteFile(encrypted bundle) failed: %v", err)
 			}
 		}
 		if keyPath := filepath.Join(root, entry.KeyPath); entry.KeyPath != "" {
-			key := make([]byte, 32)
+			// The 96-byte X25519+ML-KEM-768 content seed ("x25519-ml-kem-768").
+			key := make([]byte, pqcrypto.HybridSeedSize)
 			if _, err := rand.Read(key); err != nil {
 				t.Fatal(err)
 			}

@@ -44,8 +44,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	encsds "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ENC"
+	recsds "github.com/DigitalArsenal/spacedatastandards.org/lib/go/REC"
 	flatbuffers "github.com/google/flatbuffers/go"
 	"golang.org/x/crypto/hkdf"
 
@@ -264,7 +266,7 @@ func encAAD(rec *publicationENC) []byte {
 }
 
 // derivePublicationKey is HKDF-SHA256 with an EMPTY salt and the ENC context
-// string as info. Note this is deliberately NOT derivePluginBundleKey, which
+// string as info. Note this is deliberately NOT the removed classical plugin-bundle KDF, which
 // uses a 32-zero-byte salt and the fixed "orbpro-plugin-v1" info — the two
 // schedules are different and conflating them is what produced three weeks of
 // "HMAC verification failed" on artifacts that were never V1.
@@ -344,4 +346,110 @@ func DecryptProtectedPublication(data, recipientPrivateKey []byte) (plain []byte
 		}
 	}()
 	return decryptProtectedPublication(data, recipientPrivateKey)
+}
+
+// ProtectedPublicationContext is the SDK's default encryptBytesForRecipient context.
+const ProtectedPublicationContext = "space-data-module-sdk/package"
+
+// EncryptProtectedPublication seals plaintext to a 1,216-byte X25519+ML-KEM-768
+// public key in the layout space-data-module-sdk encryptBytesForRecipient
+// writes: ciphertext || REC{$ENC} || uint32le(REC len) || "$REC", with
+// HKDF-SHA256(context) and AES-256-GCM over the re-encoded $ENC (AUTH_TAG
+// empty) as AAD. It is what decryptProtectedPublication opens with the
+// matching 96-byte seed.
+func EncryptProtectedPublication(plaintext, recipientPublicKey []byte, context string) ([]byte, error) {
+	if err := pqcrypto.ValidateHybridPublicKey(recipientPublicKey); err != nil {
+		return nil, fmt.Errorf("recipient key: %w", err)
+	}
+	if context == "" {
+		context = ProtectedPublicationContext
+	}
+	eseed := make([]byte, pqcrypto.HybridEncapsSeedSize)
+	nonce := make([]byte, pqcrypto.GCMNonceSize)
+	if _, err := io.ReadFull(pqcrypto.RandomReader, eseed); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(pqcrypto.RandomReader, nonce); err != nil {
+		return nil, err
+	}
+	ct, shared, err := pqcrypto.Encapsulate(recipientPublicKey, eseed)
+	zeroBytes(eseed)
+	if err != nil {
+		return nil, fmt.Errorf("encapsulate: %w", err)
+	}
+	defer zeroBytes(shared)
+	key, err := derivePublicationKey(shared, context)
+	if err != nil {
+		return nil, err
+	}
+	defer zeroBytes(key)
+
+	rec := &publicationENC{
+		Version:            1,
+		KeyExchange:        keyExchangeX25519MLKEM768,
+		Symmetric:          symmetricAES256GCM,
+		KeyDerivation:      kdfHKDFSHA256,
+		EphemeralPublicKey: ct[:pqcrypto.X25519Size],
+		NonceStart:         nonce,
+		Context:            context,
+		Timestamp:          uint64(time.Now().UnixMilli()),
+		KEMCiphertext:      ct[pqcrypto.X25519Size:],
+	}
+	ciphertext, tag, err := pqcrypto.GCMSeal(key, nonce, encAAD(rec), plaintext)
+	if err != nil {
+		return nil, err
+	}
+	rec.AuthTag = tag
+
+	// The $ENC table nested in a REC collection; readers key on Record.standard,
+	// the union ordinal is today's for completeness.
+	encBuf := encodeENCRecord(rec)
+	src := encsds.GetRootAsENC(encBuf, 0)
+	b := flatbuffers.NewBuilder(len(encBuf) + 256)
+	ephemeral := b.CreateByteVector(src.EPHEMERAL_PUBLIC_KEYBytes())
+	nonceOff := b.CreateByteVector(src.NONCE_STARTBytes())
+	recipient := b.CreateByteVector(src.RECIPIENT_KEY_IDBytes())
+	contextOff := b.CreateString(string(src.CONTEXT()))
+	schemaHash := b.CreateByteVector(src.SCHEMA_HASHBytes())
+	kem := b.CreateByteVector(src.KEM_CIPHERTEXTBytes())
+	authTag := b.CreateByteVector(src.AUTH_TAGBytes())
+	encsds.ENCStart(b)
+	b.PrependByteSlot(0, src.VERSION(), 1)
+	b.PrependInt8Slot(1, int8(src.KEY_EXCHANGE()), 0)
+	b.PrependInt8Slot(2, int8(src.SYMMETRIC()), 0)
+	b.PrependInt8Slot(3, int8(src.KEY_DERIVATION()), 0)
+	b.PrependUOffsetTSlot(4, ephemeral, 0)
+	b.PrependUOffsetTSlot(5, nonceOff, 0)
+	b.PrependUOffsetTSlot(6, recipient, 0)
+	b.PrependUOffsetTSlot(7, contextOff, 0)
+	b.PrependUOffsetTSlot(8, schemaHash, 0)
+	b.PrependUint64Slot(10, src.TIMESTAMP(), 0)
+	b.PrependUOffsetTSlot(11, kem, 0)
+	b.PrependUOffsetTSlot(12, authTag, 0)
+	encTable := encsds.ENCEnd(b)
+
+	standard := b.CreateString(encStandard)
+	b.StartObject(3)
+	b.PrependByteSlot(0, byte(recsds.RecordTypeENC), 0)
+	b.PrependUOffsetTSlot(1, encTable, 0)
+	b.PrependUOffsetTSlot(2, standard, 0)
+	record := b.EndObject()
+
+	b.StartVector(4, 1, 4)
+	b.PrependUOffsetT(record)
+	records := b.EndVector(1)
+	version := b.CreateString("1.0.0")
+	b.StartObject(2)
+	b.PrependUOffsetTSlot(0, version, 0)
+	b.PrependUOffsetTSlot(1, records, 0)
+	b.FinishWithFileIdentifier(b.EndObject(), []byte(publicationTrailerMagic))
+	collection := b.FinishedBytes()
+
+	out := make([]byte, 0, len(ciphertext)+len(collection)+publicationFooterLength)
+	out = append(out, ciphertext...)
+	out = append(out, collection...)
+	footer := make([]byte, publicationFooterLength)
+	binary.LittleEndian.PutUint32(footer, uint32(len(collection)))
+	copy(footer[4:], publicationTrailerMagic)
+	return append(out, footer...), nil
 }

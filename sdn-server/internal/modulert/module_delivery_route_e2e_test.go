@@ -39,7 +39,7 @@ func TestModuleDeliveryRoutesFramesToTheirLicensingPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, capability := range []string{"ipfs", "protocol_dial", "protocol_handle", "wallet_sign", "crypto_sign", "crypto_verify", "secrets", "logging"} {
-		if _, err := policy.Approve(modulert.CapabilityApproval{ModuleHash: modulert.ContentHashHex(wasm), Capability: capability, PluginID: "licensing", ApprovedBy: "test"}); err != nil {
+		if _, err := policy.Approve(modulert.CapabilityApproval{ModuleHash: modulert.ContentHashHex(modulert.StripPublicationTrailer(wasm)), Capability: capability, PluginID: "licensing", ApprovedBy: "test"}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -442,32 +442,32 @@ func TestDecryptBundleUsesTheArtifactsOwnKey(t *testing.T) {
 		t.Fatalf("load registry: %v", err)
 	}
 
-	wrongIdentityKey := make([]byte, 32)
-	for i := range wrongIdentityKey {
-		wrongIdentityKey[i] = 0xAB
+	got, err := registry.DecryptBundle(pluginID)
+	if err != nil {
+		t.Fatalf("DecryptBundle: %v", err)
+	}
+	if !bytes.HasPrefix(got, []byte("\x00asm")) {
+		t.Fatalf("decrypted bytes are not WASM: % x", got[:4])
+	}
+	if want := mustDecrypt(t, blob, key); !bytes.Equal(got, want) {
+		t.Fatal("DecryptBundle returned different bytes than the direct decrypt")
 	}
 
-	for _, tc := range []struct {
-		name string
-		key  []byte
-	}{
-		{"wrong node identity key", wrongIdentityKey},
-		{"nil key", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := registry.DecryptBundle(pluginID, tc.key)
-			if err != nil {
-				t.Fatalf("DecryptBundle: %v", err)
-			}
-			if !bytes.HasPrefix(got, []byte("\x00asm")) {
-				t.Fatalf("decrypted bytes are not WASM: % x", got[:4])
-			}
-			want := mustDecrypt(t, blob, key)
-			if !bytes.Equal(got, want) {
-				t.Fatal("DecryptBundle returned different bytes than the direct decrypt")
-			}
-		})
-	}
+	t.Run("a classical 32-byte bundle key is refused", func(t *testing.T) {
+		if _, err := parseBundleKey([]byte(hex.EncodeToString(make([]byte, 32)))); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("parseBundleKey(32 bytes) = %v, want ErrClassicalRefused", err)
+		}
+	})
+
+	t.Run("an artifact without the $REC trailer is refused as classical", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(pluginDir, "bundle.wasm.enc"), append([]byte{0x02}, make([]byte, 128)...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		defer os.WriteFile(filepath.Join(pluginDir, "bundle.wasm.enc"), blob, 0o600)
+		if _, err := registry.DecryptBundle(pluginID); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("DecryptBundle(0x02 V2 layout) = %v, want ErrClassicalRefused", err)
+		}
+	})
 
 	t.Run("unusable bundle key is a named failure, not an HMAC lie", func(t *testing.T) {
 		// The registry validates key_path at load, so corrupt the key in place
@@ -476,7 +476,7 @@ func TestDecryptBundleUsesTheArtifactsOwnKey(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(pluginDir, "bundle.key"), []byte("not-a-key"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := registry.DecryptBundle(pluginID, wrongIdentityKey)
+		_, err := registry.DecryptBundle(pluginID)
 		if err == nil {
 			t.Fatal("expected a failure with no bundle key")
 		}
@@ -562,4 +562,33 @@ func TestRealDeliveryArtifacts(t *testing.T) {
 		t.Fatal("no protected-publication artifacts found in SDN_PROTECTED_ARTIFACT_DIR")
 	}
 	t.Logf("protected-publication artifacts: %d checked, %d failed", checked, failed)
+}
+
+// TestEncryptProtectedPublicationRoundTrip: the Go writer produces what the
+// reader (and so licensing/core's delivery path) opens with the 96-byte seed,
+// and nothing else opens it.
+func TestEncryptProtectedPublicationRoundTrip(t *testing.T) {
+	seed, pub, err := pqcrypto.GenerateHybrid()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plaintext := []byte("\x00asm\x01\x00\x00\x00 module body")
+	blob, err := EncryptProtectedPublication(plaintext, pub, "")
+	if err != nil {
+		t.Fatalf("EncryptProtectedPublication: %v", err)
+	}
+	if !hasPublicationTrailer(blob) {
+		t.Fatal("no $REC trailer")
+	}
+	got, err := DecryptProtectedPublication(blob, seed)
+	if err != nil || !bytes.Equal(got, plaintext) {
+		t.Fatalf("round trip: %v", err)
+	}
+	other, _, _ := pqcrypto.GenerateHybrid()
+	if _, err := DecryptProtectedPublication(blob, other); err == nil {
+		t.Fatal("another seed opened the publication")
+	}
+	if _, err := EncryptProtectedPublication(plaintext, make([]byte, 32), ""); err == nil {
+		t.Fatal("a 32-byte X25519 recipient key was accepted")
+	}
 }

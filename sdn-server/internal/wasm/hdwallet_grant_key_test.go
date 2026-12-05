@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"testing"
 )
 
@@ -91,22 +92,26 @@ func TestDeriveIdentityGrantKeyIsSeparatedFromUpdateRoot(t *testing.T) {
 		t.Fatal("the licensing grant seed collides with the X25519 encryption key")
 	}
 
-	grantPub, err := identity.GrantSigningPublicKey()
+	grantPub, err := identity.GrantVerifierPublicKey()
 	if err != nil {
-		t.Fatalf("GrantSigningPublicKey() error = %v", err)
+		t.Fatalf("GrantVerifierPublicKey() error = %v", err)
 	}
-	updateRootPub, err := identity.SigningPubKey.Raw()
-	if err != nil {
-		t.Fatalf("SigningPubKey.Raw() error = %v", err)
-	}
-	if bytes.Equal(grantPub, updateRootPub) {
-		t.Fatal("the grant verifier public key IS the fleet update root public key")
+	if len(grantPub) != pqcrypto.MLDSA65PublicKeySize {
+		t.Fatalf("grant verifier is %d bytes, want the %d-byte ML-DSA-65 public key", len(grantPub), pqcrypto.MLDSA65PublicKeySize)
 	}
 
-	// The published verifier key must be the one the signer actually uses — the
-	// same equality the 02f012b1 fix depends on, now on the child.
-	if want := ed25519.NewKeyFromSeed(grantSeed).Public().(ed25519.PublicKey); !bytes.Equal(grantPub, want) {
-		t.Fatalf("GrantSigningPublicKey %x != ed25519.NewKeyFromSeed(grantSeed).Public() %x", grantPub, want)
+	// The published verifier key must be the one the signer actually uses: the
+	// ML-DSA-65 key of the grant seed (caps/keyslot.go signs with
+	// pqcrypto.MLDSA65Sign over the same slot).
+	if want, err := pqcrypto.MLDSA65PublicKey(grantSeed); err != nil || !bytes.Equal(grantPub, want) {
+		t.Fatalf("GrantVerifierPublicKey != MLDSA65PublicKey(grantSeed) (%v)", err)
+	}
+	sig, err := pqcrypto.MLDSA65Sign(grantSeed, []byte("grant"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pqcrypto.MLDSA65Verify(grantPub, []byte("grant"), sig); err != nil {
+		t.Fatalf("a grant signed with the grant seed does not verify against the published verifier: %v", err)
 	}
 
 	// Info() must surface both, so the separation is checkable from a boot log.

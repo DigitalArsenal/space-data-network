@@ -89,16 +89,22 @@ runs:
     #
     # The modules repository is private: it is read with its deploy key
     # (modules-ssh-key) or a token (modules-token). The job's own token does
-    # not read it. The branch is named, so the checkout asks the API nothing.
+    # not read it. The ref is named (a commit), so the checkout asks the API nothing.
     # A lane checks it out when it passes modules-token or needs-modules:
     # 'true'. A run without the repository's secrets (a pull request from a
     # fork) fails here in a lane that needs the modules.
+    #
+    # Pinned to the post-quantum licensing core (stack #1652, modules commit
+    # 20b72b322: ML-DSA-65 grants, $KRF MlDsa65Seed / HybridX25519MlKem768Seed,
+    # 96-byte "x25519-ml-kem-768" content keys). This node refuses the classical
+    # core on main, and main's core refuses this node's config. Move back to
+    # main once that commit has landed there.
     - name: Check out space-data-network-modules
       if: inputs.modules-token != '' || inputs.needs-modules == 'true'
       uses: actions/checkout@v4
       with:
         repository: DigitalArsenal/space-data-network-modules
-        ref: main
+        ref: 20b72b3220d61e9bdf6b9602d6d60547a66f75c6
         ssh-key: ${{ inputs.modules-ssh-key }}
         token: ${{ inputs.modules-token || github.token }}
         path: .ci-artifacts/space-data-network-modules

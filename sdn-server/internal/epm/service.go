@@ -1953,7 +1953,7 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	// 2026-08-07, graph/tasks/sdn-grant-verifier-key-domain-separation.md.
 	//
 	// It MUST ride the EPM: a client that resolves this node's provider
-	// descriptor harvests every ed25519 Signing key here into
+	// descriptor harvests every ml-dsa-65 Signing key here into
 	// `trustedGrantVerifierPublicKeys` (sdn-js server-descriptor.ts) and
 	// then refuses any grant whose GRANT_VERIFIER_PUBKEY is not in that
 	// set. Splitting the grant key off the identity signing key WITHOUT
@@ -1972,10 +1972,13 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	// the vCard and the QR — the alias projection emits a path alias only
 	// for entries that are publicly derivable (vcard.go, owner report
 	// 2026-07-29) — which is the required outcome here.
-	if s.identity != nil && s.identity.GrantSigningPubKey != nil && strings.TrimSpace(s.identity.GrantSigningKeyPath) != "" {
-		if grantPubBytes, err := s.identity.GrantSigningPubKey.Raw(); err == nil && len(grantPubBytes) > 0 {
+	//
+	// The verifier is the 1,952-byte ML-DSA-65 key of the grant seed (#1652);
+	// sdn-js trusts only a Signing key whose ADDRESS_TYPE names "ml-dsa-65".
+	if s.identity != nil && s.identity.GrantSigningPrivKey != nil && strings.TrimSpace(s.identity.GrantSigningKeyPath) != "" {
+		if grantPubBytes, err := s.identity.GrantVerifierPublicKey(); err == nil && len(grantPubBytes) == pqcrypto.MLDSA65PublicKeySize {
 			grantPubOff := builder.CreateString(hex.EncodeToString(grantPubBytes))
-			grantAddrTypeOff := builder.CreateString("ed25519")
+			grantAddrTypeOff := builder.CreateString("ml-dsa-65")
 			grantPathOff := builder.CreateString(s.identity.GrantSigningKeyPath)
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, grantPubOff)

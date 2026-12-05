@@ -3,7 +3,6 @@ package node
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/license"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert/caps"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/testsupport"
 )
 
@@ -142,13 +142,11 @@ func TestBuildModuleNodeContextFallsBackToServerIdentity(t *testing.T) {
 	}
 
 	// OWNER RULING 2026-08-07: the grant signer is a CHILD of the identity, never
-	// the identity signing key itself. Before that ruling this assertion read
-	// `bytes.Equal(got, identity.SigningKey.PrivateKey[:32])` — it asserted the
-	// collision.
+	// the identity signing key itself.
 	parentSeed := identity.SigningKey.PrivateKey[:32]
 	got := nodeCtx.KeySlots[providerSigningSlotID]
-	if len(got) != ed25519.SeedSize {
-		t.Fatalf("provider signing slot must be a %d-byte seed, got %d", ed25519.SeedSize, len(got))
+	if len(got) != pqcrypto.MLDSASeedSize {
+		t.Fatalf("provider signing slot must be a %d-byte ML-DSA-65 seed, got %d", pqcrypto.MLDSASeedSize, len(got))
 	}
 	if bytes.Equal(got, parentSeed) {
 		t.Fatalf("provider signing slot is the IDENTITY SIGNING KEY (%x) — grants and fleet code authority must not share a key", got)
@@ -156,21 +154,30 @@ func TestBuildModuleNodeContextFallsBackToServerIdentity(t *testing.T) {
 	if want := legacyGrantSigningSeed(parentSeed); !bytes.Equal(got, want) {
 		t.Fatalf("provider signing slot = %x, want the derived grant child %x", got, want)
 	}
-	if got := nodeCtx.KeySlots[providerWrappingSlotID]; !bytes.Equal(got, identity.EncryptionKey.PrivateKey) {
-		t.Fatalf("provider wrapping slot = %x, want %x", got, identity.EncryptionKey.PrivateKey)
+	// A legacy on-disk identity has only a classical X25519 key: it gets NO
+	// wrapping slot (#1652), never the X25519 scalar.
+	if got, ok := nodeCtx.KeySlots[providerWrappingSlotID]; ok {
+		t.Fatalf("legacy identity provisioned a %d-byte wrapping slot; a classical X25519 key must not be offered", len(got))
 	}
 	// Loop B9.5: every provisioned slot must carry an algorithm declaration,
 	// or the keyslot oracle fails closed and the slot is unusable.
-	if got := nodeCtx.KeySlotAlgorithms[providerSigningSlotID]; got != modulert.KeySlotAlgorithmEd25519 {
-		t.Fatalf("provider signing slot algorithm = %q, want %q", got, modulert.KeySlotAlgorithmEd25519)
+	if got := nodeCtx.KeySlotAlgorithms[providerSigningSlotID]; got != modulert.KeySlotAlgorithmMLDSA65 {
+		t.Fatalf("provider signing slot algorithm = %q, want %q", got, modulert.KeySlotAlgorithmMLDSA65)
 	}
-	if got := nodeCtx.KeySlotAlgorithms[providerWrappingSlotID]; got != modulert.KeySlotAlgorithmX25519 {
-		t.Fatalf("provider wrapping slot algorithm = %q, want %q", got, modulert.KeySlotAlgorithmX25519)
+	// The config frame still builds: licensing/core takes the wrapping key as optional.
+	nodeCtx.PeerID = "16Uiu2HAmTestPeerIDForLegacyIdentity" // no libp2p host in this unit
+	frame, err := buildLicensingRuntimeConfigFrame(nodeCtx)
+	if err != nil {
+		t.Fatalf("buildLicensingRuntimeConfigFrame(legacy identity): %v", err)
+	}
+	if cfg := lcf.GetRootAsLCF(frame, 0); cfg.PROVIDER_WRAPPING_KEY(nil) != nil {
+		t.Fatal("legacy identity config frame names a wrapping key")
 	}
 }
 
-// A $REC-protected artifact's key is the X25519 decrypt key; any other is the AES-256-GCM content key. Either is
-// named by the secret "licensing/content/<KEY_ID>".
+// Every content key is the 96-byte X25519+ML-KEM-768 seed, named by the secret
+// "licensing/content/<KEY_ID>" with algorithm "x25519-ml-kem-768" — the one
+// algorithm licensing/core accepts.
 func TestPublicationContentKeyNamesTheSecretAndAlgorithm(t *testing.T) {
 	t.Parallel()
 
@@ -178,16 +185,15 @@ func TestPublicationContentKeyNamesTheSecretAndAlgorithm(t *testing.T) {
 		ID:      "com.orbpro.rec-protected",
 		Version: "2.0.0",
 	}
-	rec := publicationContentKey(asset, buildRecProtectedContentFixture(t))
-	if rec["key_id"] != "com.orbpro.rec-protected:2.0.0" || rec["secret_id"] != "licensing/content/com.orbpro.rec-protected:2.0.0" || rec["algorithm"] != "x25519" {
-		t.Fatalf("REC-protected content key entry: %v", rec)
-	}
-	if plain := publicationContentKey(asset, []byte("encrypted-bundle")); plain["algorithm"] != "aes-256-gcm" {
-		t.Fatalf("content key entry: %v", plain)
+	rec := publicationContentKey(asset)
+	if rec["key_id"] != "com.orbpro.rec-protected:2.0.0" || rec["secret_id"] != "licensing/content/com.orbpro.rec-protected:2.0.0" || rec["algorithm"] != "x25519-ml-kem-768" {
+		t.Fatalf("content key entry: %v", rec)
 	}
 }
 
-func TestFindPluginDecryptPrivateKeyFallsBackToServerIdentity(t *testing.T) {
+// A legacy on-disk identity has no hybrid key, so there is no plugin decrypt key:
+// its classical X25519 scalar is never offered (#1652).
+func TestFindPluginDecryptPrivateKeyRefusesLegacyX25519(t *testing.T) {
 	t.Parallel()
 
 	basePath := t.TempDir()
@@ -195,8 +201,7 @@ func TestFindPluginDecryptPrivateKeyFallsBackToServerIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager() failed: %v", err)
 	}
-	identity, err := keyMgr.GenerateIdentity()
-	if err != nil {
+	if _, err := keyMgr.GenerateIdentity(); err != nil {
 		t.Fatalf("GenerateIdentity() failed: %v", err)
 	}
 
@@ -212,8 +217,8 @@ func TestFindPluginDecryptPrivateKeyFallsBackToServerIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("findPluginDecryptPrivateKey() failed: %v", err)
 	}
-	if !bytes.Equal(key, identity.EncryptionKey.PrivateKey) {
-		t.Fatalf("findPluginDecryptPrivateKey() = %x, want %x", key, identity.EncryptionKey.PrivateKey)
+	if key != nil {
+		t.Fatalf("findPluginDecryptPrivateKey() = %d bytes, want none for a legacy identity", len(key))
 	}
 }
 
@@ -238,7 +243,9 @@ func newLicensingTestModule(t *testing.T) *modulert.Module {
 	if err != nil {
 		t.Fatalf("NewCapabilityPolicyStore failed: %v", err)
 	}
-	moduleHash := modulert.ContentHashHex(wasmBytes)
+	// The policy is keyed on the portable (signature-trailer-stripped) bytes,
+	// the hash NewModule computes for a signed artifact.
+	moduleHash := modulert.ContentHashHex(modulert.StripPublicationTrailer(wasmBytes))
 	for _, capability := range []string{"ipfs", "protocol_dial", "wallet_sign"} {
 		if _, err := policy.Approve(modulert.CapabilityApproval{
 			ModuleHash: moduleHash,
@@ -255,18 +262,12 @@ func newLicensingTestModule(t *testing.T) *modulert.Module {
 		CapabilityPolicy: policy,
 		HostSecrets:      modulert.NewHostSecrets(),
 		KeySlots: map[string][]byte{
-			providerSigningSlotID: {
-				1, 2, 3, 4, 5, 6, 7, 8,
-				9, 10, 11, 12, 13, 14, 15, 16,
-				17, 18, 19, 20, 21, 22, 23, 24,
-				25, 26, 27, 28, 29, 30, 31, 32,
-			},
-			providerWrappingSlotID: {
-				32, 31, 30, 29, 28, 27, 26, 25,
-				24, 23, 22, 21, 20, 19, 18, 17,
-				16, 15, 14, 13, 12, 11, 10, 9,
-				8, 7, 6, 5, 4, 3, 2, 1,
-			},
+			providerSigningSlotID:  testGrantSeed(),
+			providerWrappingSlotID: testWrappingSeed(),
+		},
+		KeySlotAlgorithms: map[string]string{
+			providerSigningSlotID:  modulert.KeySlotAlgorithmMLDSA65,
+			providerWrappingSlotID: modulert.KeySlotAlgorithmX25519MLKEM768,
 		},
 	}
 
@@ -318,25 +319,16 @@ func buildChallengeRequestFrame(
 	requestedDomain string,
 	providerPeerID string,
 ) []byte {
-	builder := flatbuffers.NewBuilder(512)
+	builder := flatbuffers.NewBuilder(4096)
 
 	requestIDOffset := builder.CreateString(requestID)
 	moduleIDOffset := builder.CreateString(moduleID)
 	moduleVersionOffset := builder.CreateString(moduleVersion)
 	requesterPeerIDOffset := builder.CreateString(requesterPeerID)
 	requesterXPubOffset := builder.CreateString("xpub-test-requester")
-	requesterSigningPubKeyOffset := builder.CreateByteVector([]byte{
-		11, 12, 13, 14, 15, 16, 17, 18,
-		19, 20, 21, 22, 23, 24, 25, 26,
-		27, 28, 29, 30, 31, 32, 33, 34,
-		35, 36, 37, 38, 39, 40, 41, 42,
-	})
-	requesterEphemeralPubKeyOffset := builder.CreateByteVector([]byte{
-		42, 41, 40, 39, 38, 37, 36, 35,
-		34, 33, 32, 31, 30, 29, 28, 27,
-		26, 25, 24, 23, 22, 21, 20, 19,
-		18, 17, 16, 15, 14, 13, 12, 11,
-	})
+	requesterSigning, requesterSession := testRequesterKeys()
+	requesterSigningPubKeyOffset := builder.CreateByteVector(requesterSigning)
+	requesterEphemeralPubKeyOffset := builder.CreateByteVector(requesterSession)
 	requestedDomainOffset := builder.CreateString(requestedDomain)
 	providerPeerIDOffset := builder.CreateString(providerPeerID)
 
@@ -412,31 +404,55 @@ func buildRecProtectedContentFixture(t *testing.T) []byte {
 	return protectedContent
 }
 
-// TestLicensingRuntimeConfigFramePublishesProviderSigningPublicKey is the regression
-// guard for upstream-sdn-3. The node used to emit PROVIDER_SIGNING_KEY with no
-// PUBLIC_KEY at all; the licensing key server then "left it zeroed when absent"
-// (key_server.cpp:1107-1118) and stamped 32 zero bytes into every issued grant as
-// GRANT_VERIFIER_PUBKEY, so ed25519.verify(msg, sig, 0x00*32) failed for EVERY browser
-// client. Nothing on either side asserted the field was non-zero, which is why a
-// one-line omission cost a full debugging cycle. Assert all three properties: present,
-// correct length, and NOT all zero.
-func TestLicensingRuntimeConfigFramePublishesProviderSigningPublicKey(t *testing.T) {
-	t.Parallel()
+// testRequesterKeys is a requester's 1,952-byte ML-DSA-65 signing key and
+// 1,216-byte X25519+ML-KEM-768 session key (fixed test seeds): licensing/core
+// refuses any other size.
+func testRequesterKeys() (signing, session []byte) {
+	signing, err := pqcrypto.MLDSA65PublicKey(bytes.Repeat([]byte{0x5a}, pqcrypto.MLDSASeedSize))
+	if err != nil {
+		panic(err)
+	}
+	session, err = pqcrypto.HybridPublicKey(bytes.Repeat([]byte{0x3c}, pqcrypto.HybridSeedSize))
+	if err != nil {
+		panic(err)
+	}
+	return signing, session
+}
 
-	seed := make([]byte, ed25519.SeedSize)
+// testGrantSeed / testWrappingSeed are fixed, non-secret test keys: a 32-byte
+// ML-DSA-65 seed and a 96-byte X25519+ML-KEM-768 seed.
+func testGrantSeed() []byte {
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
 	for i := range seed {
 		seed[i] = byte(i + 1)
 	}
-	wrapping := make([]byte, 32)
-	for i := range wrapping {
-		wrapping[i] = byte(0xA0 + i%16)
-	}
+	return seed
+}
 
+func testWrappingSeed() []byte {
+	seed := make([]byte, pqcrypto.HybridSeedSize)
+	for i := range seed {
+		seed[i] = byte(0xA0 + i%16)
+	}
+	return seed
+}
+
+// TestLicensingRuntimeConfigFramePublishesProviderSigningPublicKey is the regression
+// guard for upstream-sdn-3. The node used to emit PROVIDER_SIGNING_KEY with no
+// PUBLIC_KEY at all; the licensing key server then "left it zeroed when absent" and
+// stamped zero bytes into every issued grant as GRANT_VERIFIER_PUBKEY, so grant
+// verification failed for EVERY browser client. Assert all three properties:
+// present, correct length (1,952-byte ML-DSA-65), and NOT all zero; and the $KRF
+// algorithms licensing/core requires (MlDsa65Seed 11, HybridX25519MlKem768Seed 15).
+func TestLicensingRuntimeConfigFramePublishesProviderSigningPublicKey(t *testing.T) {
+	t.Parallel()
+
+	seed := testGrantSeed()
 	frame, err := buildLicensingRuntimeConfigFrame(&modulert.NodeContext{
 		PeerID: "16Uiu2HAmTestPeerIDForLicensingConfigFrame",
 		KeySlots: map[string][]byte{
 			providerSigningSlotID:  seed,
-			providerWrappingSlotID: wrapping,
+			providerWrappingSlotID: testWrappingSeed(),
 		},
 	})
 	if err != nil {
@@ -448,44 +464,58 @@ func TestLicensingRuntimeConfigFramePublishesProviderSigningPublicKey(t *testing
 	if signingKey == nil {
 		t.Fatal("PROVIDER_SIGNING_KEY is absent from the licensing config frame")
 	}
+	if got := signingKey.ALGORITHM(); int(got) != keyReferenceAlgorithmMlDsa65Seed {
+		t.Fatalf("PROVIDER_SIGNING_KEY.ALGORITHM = %d, want %d (MlDsa65Seed)", got, keyReferenceAlgorithmMlDsa65Seed)
+	}
+	wrappingKey := cfg.PROVIDER_WRAPPING_KEY(nil)
+	if wrappingKey == nil {
+		t.Fatal("PROVIDER_WRAPPING_KEY is absent")
+	}
+	if got := wrappingKey.ALGORITHM(); int(got) != keyReferenceAlgorithmHybridX25519MlKem768Seed {
+		t.Fatalf("PROVIDER_WRAPPING_KEY.ALGORITHM = %d, want %d (HybridX25519MlKem768Seed)", got, keyReferenceAlgorithmHybridX25519MlKem768Seed)
+	}
 
 	got := signingKey.PUBLIC_KEYBytes()
 	if len(got) == 0 {
 		t.Fatal("PROVIDER_SIGNING_KEY.PUBLIC_KEY is absent — the key server will zero it and every grant will fail verification (upstream-sdn-3)")
 	}
-	if len(got) != ed25519.PublicKeySize {
-		t.Fatalf("PROVIDER_SIGNING_KEY.PUBLIC_KEY must be %d bytes, got %d", ed25519.PublicKeySize, len(got))
+	if len(got) != pqcrypto.MLDSA65PublicKeySize {
+		t.Fatalf("PROVIDER_SIGNING_KEY.PUBLIC_KEY must be %d bytes, got %d", pqcrypto.MLDSA65PublicKeySize, len(got))
 	}
 	if isAllZero(got) {
 		t.Fatal("PROVIDER_SIGNING_KEY.PUBLIC_KEY is all zero bytes — this is the exact upstream-sdn-3 defect")
 	}
 
-	// It must be the key the SIGNER will actually use, i.e. byte-identical to the
-	// derivation in internal/modulert/caps/keyslot.go.
-	want := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	if !bytes.Equal(got, want) {
-		t.Fatalf("PUBLIC_KEY does not match ed25519.NewKeyFromSeed(seed).Public()\n got: %x\nwant: %x", got, want)
+	// It must be the key the SIGNER will actually use (caps/keyslot.go signs with
+	// pqcrypto.MLDSA65Sign over the slot), and a grant signed by the slot must
+	// verify against it. This is the end-to-end property the browser depends on.
+	want, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("PUBLIC_KEY does not match MLDSA65PublicKey(seed) (%v)", err)
 	}
-
-	// A grant signed by the slot must verify against the published key. This is the
-	// end-to-end property the browser depends on.
 	msg := []byte("upstream-sdn-3 grant verification round trip")
-	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed), msg)
-	if !ed25519.Verify(ed25519.PublicKey(got), msg, sig) {
-		t.Fatal("signature made with the provider signing slot does not verify against the published PUBLIC_KEY")
+	sig, err := pqcrypto.MLDSA65Sign(seed, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pqcrypto.MLDSA65Verify(got, msg, sig); err != nil {
+		t.Fatalf("signature made with the provider signing slot does not verify against the published PUBLIC_KEY: %v", err)
 	}
 }
 
-func TestBuildLicensingRuntimeConfigFrameRejectsShortSigningSeed(t *testing.T) {
+func TestBuildLicensingRuntimeConfigFrameRejectsClassicalKeys(t *testing.T) {
 	t.Parallel()
 
-	if _, err := buildLicensingRuntimeConfigFrame(&modulert.NodeContext{
-		PeerID: "16Uiu2HAmTestPeerIDForLicensingConfigFrame",
-		KeySlots: map[string][]byte{
-			providerSigningSlotID:  make([]byte, 16),
-			providerWrappingSlotID: make([]byte, 32),
-		},
-	}); err == nil {
-		t.Fatal("expected a short provider signing seed to be rejected, got nil error")
+	for name, slots := range map[string]map[string][]byte{
+		"short signing seed":          {providerSigningSlotID: make([]byte, 16), providerWrappingSlotID: testWrappingSeed()},
+		"64-byte Ed25519 private key": {providerSigningSlotID: make([]byte, 64), providerWrappingSlotID: testWrappingSeed()},
+		"32-byte X25519 wrapping key": {providerSigningSlotID: testGrantSeed(), providerWrappingSlotID: make([]byte, 32)},
+	} {
+		if _, err := buildLicensingRuntimeConfigFrame(&modulert.NodeContext{
+			PeerID:   "16Uiu2HAmTestPeerIDForLicensingConfigFrame",
+			KeySlots: slots,
+		}); err == nil {
+			t.Errorf("%s: buildLicensingRuntimeConfigFrame accepted it", name)
+		}
 	}
 }

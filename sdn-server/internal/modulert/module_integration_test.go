@@ -54,7 +54,9 @@ func TestNewModuleLoadsUnifiedLicensingArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCapabilityPolicyStore failed: %v", err)
 	}
-	moduleHash := ContentHashHex(wasmBytes)
+	// A signed artifact is approved by its portable (trailer-stripped) hash,
+	// the one NewModule computes.
+	moduleHash := ContentHashHex(StripPublicationTrailer(wasmBytes))
 	for _, capability := range []string{"ipfs", "protocol_dial", "wallet_sign"} {
 		if _, err := policy.Approve(CapabilityApproval{
 			ModuleHash: moduleHash,

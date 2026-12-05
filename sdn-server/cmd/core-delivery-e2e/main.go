@@ -106,10 +106,14 @@ func writeFixture(ctx context.Context) error {
 	}
 	entries := []license.PluginCatalogEntry{entry(openModule), entry(paidModule, requester), entry(retireModule, requester)}
 	for _, e := range entries {
-		if err := os.WriteFile(filepath.Join(root, e.EncryptedPath), []byte("encrypted-bundle-"+e.ID), 0o600); err != nil {
+		bundle, key, err := protectedModule(e.ID)
+		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(root, e.KeyPath), []byte(base64.RawStdEncoding.EncodeToString(random(32))), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, e.EncryptedPath), bundle, 0o600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(root, e.KeyPath), []byte(base64.RawStdEncoding.EncodeToString(key)), 0o600); err != nil {
 			return err
 		}
 	}
@@ -166,6 +170,19 @@ func writeFixture(ctx context.Context) error {
 	return os.WriteFile(*mnemonic, []byte(phrase+"\n"), 0o600)
 }
 
+// protectedModule is a module as the publish lane ships it (#1652): the
+// bytes sealed with encryptBytesForRecipient to a fresh 96-byte
+// X25519+ML-KEM-768 content seed, which is the module's bundle key.
+func protectedModule(label string) (bundle, seed []byte, err error) {
+	seed, pub, err := pqcrypto.GenerateHybrid()
+	if err != nil {
+		return nil, nil, err
+	}
+	body := append([]byte("\x00asm\x01\x00\x00\x00"), []byte(label)...)
+	bundle, err = license.EncryptProtectedPublication(body, pub, "")
+	return bundle, seed, err
+}
+
 // ---- run -----------------------------------------------------------------
 
 type result struct {
@@ -199,7 +216,33 @@ func run(ctx context.Context) int {
 		return 1
 	}
 	rootPub := hex.EncodeToString(rootPriv.Public().(ed25519.PublicKey))
-	add("fixture/root-is-the-node", strings.EqualFold(rootPub, id.PublisherKey), "the fixture key is the node's publisher key "+short(id.PublisherKey))
+	// The publisher key is the node's ML-DSA-65 publication key
+	// (sdn-pq-hd-purpose-v2 purpose 2, #1629); the Ed25519 root above still
+	// signs the admin sign-in.
+	pubSeed, perr := rootPQSeedFor(ctx, pqcrypto.PurposePublication)
+	var publisherPub []byte
+	if perr == nil {
+		publisherPub, perr = pqcrypto.MLDSA65PublicKey(pubSeed)
+	}
+	add("fixture/root-is-the-node", perr == nil && strings.EqualFold(hex.EncodeToString(publisherPub), id.PublisherKey), fmt.Sprintf("the fixture's ML-DSA-65 publication key is the node's publisher key %s (%v)", short(id.PublisherKey), perr))
+
+	// #1652: the grant verifier the node advertises is its 1,952-byte ML-DSA-65
+	// key, and the licensing runtime came up on the post-quantum config ($KRF
+	// MlDsa65Seed / HybridX25519MlKem768Seed): a classical core or config
+	// refuses to configure and no module is published.
+	var descriptor struct {
+		GrantVerifierPublicKeys []string `json:"grantVerifierPublicKeys"`
+	}
+	derr := getJSON(ctx, base+"/api/module-delivery/provider", nil, &descriptor)
+	verifierOK := derr == nil && len(descriptor.GrantVerifierPublicKeys) == 1 && len(descriptor.GrantVerifierPublicKeys[0]) == 2*pqcrypto.MLDSA65PublicKeySize
+	add("pq/grant-verifier-is-ml-dsa-65", verifierOK, fmt.Sprintf("err=%v keys=%d hex-chars=%v", derr, len(descriptor.GrantVerifierPublicKeys), func() []int {
+		var n []int
+		for _, k := range descriptor.GrantVerifierPublicKeys {
+			n = append(n, len(k))
+		}
+		return n
+	}()))
+	add("pq/no-classical-refusal", !logHas("ErrClassicalRefused") && !logHas("classical-only cryptography refused"), "the node refused no catalog module as classical")
 
 	// SEC-001 hotfix 1: root sign-in only from the box.
 	code, body := challenge(ctx, base, rootPub, true)
@@ -382,6 +425,11 @@ func rootKey(ctx context.Context) (ed25519.PrivateKey, error) {
 // rootPQSeed is the node's sdn-pq-hd-purpose-v2 authentication seed
 // (ML-DSA-65, purpose 0), from the fixture recovery phrase.
 func rootPQSeed(ctx context.Context) ([]byte, error) {
+	return rootPQSeedFor(ctx, pqcrypto.PurposeAuthentication)
+}
+
+// rootPQSeedFor is one sdn-pq-hd-purpose-v2 seed of the fixture node.
+func rootPQSeedFor(ctx context.Context, purpose pqcrypto.Purpose) ([]byte, error) {
 	phrase, err := os.ReadFile(*mnemonic)
 	if err != nil {
 		return nil, err
@@ -395,7 +443,7 @@ func rootPQSeed(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pqcrypto.DeriveSeed(seed, 0, pqcrypto.PurposeAuthentication)
+	return pqcrypto.DeriveSeed(seed, 0, purpose)
 }
 
 // delegateSession has the wallet key delegate a fresh ML-DSA-65 session key
@@ -553,15 +601,29 @@ func lchChallenge(ctx context.Context, h host.Host, to peer.ID, requestID, modul
 	return msg.MESSAGE_TYPE() == lch.EnumValueslicensingChallengeMessageType["Response"] && code == "", code
 }
 
+// The requester's 1,952-byte ML-DSA-65 signing key and 1,216-byte
+// X25519+ML-KEM-768 session key; licensing/core refuses any other size.
+var requesterSigningKey, requesterSessionKey = func() ([]byte, []byte) {
+	signing, err := pqcrypto.MLDSA65PublicKey(random(pqcrypto.MLDSASeedSize))
+	if err != nil {
+		panic(err)
+	}
+	_, session, err := pqcrypto.GenerateHybrid()
+	if err != nil {
+		panic(err)
+	}
+	return signing, session
+}()
+
 func challengeFrame(requestID, module, version, requesterPeer, providerPeer string) []byte {
-	b := flatbuffers.NewBuilder(512)
+	b := flatbuffers.NewBuilder(4096)
 	reqID := b.CreateString(requestID)
 	mod := b.CreateString(module)
 	ver := b.CreateString(version)
 	peerID := b.CreateString(requesterPeer)
 	xpub := b.CreateString(requester)
-	signing := b.CreateByteVector(random(32))
-	ephemeral := b.CreateByteVector(random(32))
+	signing := b.CreateByteVector(requesterSigningKey)
+	ephemeral := b.CreateByteVector(requesterSessionKey)
 	domain := b.CreateString("localhost")
 	provider := b.CreateString(providerPeer)
 	b.StartObject(17)
@@ -584,11 +646,15 @@ func challengeFrame(requestID, module, version, requesterPeer, providerPeer stri
 
 // publish sends one signed module-publish request: com.e2e.retire 2.0.0.
 func publish(ctx context.Context, h host.Host, to peer.ID, xpub string, pub ed25519.PublicKey, priv ed25519.PrivateKey) license.ModulePublishResponse {
+	bundle, key, err := protectedModule(retireModule + "@2.0.0")
+	if err != nil {
+		return license.ModulePublishResponse{Error: "fixture: " + err.Error()}
+	}
 	req := license.ModulePublishRequest{
 		Type: license.ModulePublishRequestType, IssuedAtMs: time.Now().UnixMilli(), Nonce: hex.EncodeToString(random(16)),
 		Modules: []license.ModulePublishEntry{{
 			ID: retireModule, Version: "2.0.0", RequiredScope: "orbpro.default",
-			EncryptedBundle: []byte("encrypted-bundle-2.0.0"), KeyMaterial: []byte(base64.RawStdEncoding.EncodeToString(random(32))),
+			EncryptedBundle: bundle, KeyMaterial: []byte(base64.RawStdEncoding.EncodeToString(key)),
 			ContentType: "application/wasm+encrypted", AllowedXpubs: []string{requester}, MaxGrantTimeoutMs: 30_000,
 		}},
 	}

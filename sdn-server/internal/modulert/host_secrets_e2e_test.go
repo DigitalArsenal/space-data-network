@@ -3,7 +3,6 @@ package modulert_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -15,41 +14,53 @@ import (
 	kmf "github.com/DigitalArsenal/spacedatastandards.org/lib/go/KMF"
 	flatbuffers "github.com/google/flatbuffers/go"
 
-	"github.com/spacedatanetwork/sdn-server/internal/deliveryclient"
+	"github.com/spacedatanetwork/sdn-server/internal/license"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert/caps"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/testsupport"
 	fil "github.com/spacedatanetwork/sdn-server/internal/typedfb/FIL"
 )
 
-// A 32-byte key reaches a module through the typed secrets.get as its exact
-// bytes. The typed licensing artifact's decrypt_and_verify reads its DEK by the
-// ID its config names and opens AES-256-GCM content with it, so a key that
-// lost or changed one byte on the way fails authentication. The key is random
-// and starts with 0xff, which is not UTF-8 and did not survive the old string
-// round trip.
+// A 96-byte X25519+ML-KEM-768 seed reaches a module through the typed
+// secrets.get as its exact bytes. The typed licensing artifact's
+// decrypt_and_verify reads its DEK by the ID its config names, opens the
+// protected publication (encryptBytesForRecipient) sealed to that seed, and
+// verifies the ML-DSA-65 signature inside, so a key that lost or changed one
+// byte on the way fails. The seed starts with 0xff, which is not UTF-8 and did
+// not survive the old string round trip. The bundle is written by the Go
+// license.EncryptProtectedPublication, so this is also a Go-writer/C++-reader
+// cross-check.
 func TestSecretsGetCarriesTheExactKeyBytes(t *testing.T) {
 	wasmPath := testsupport.SkipIfNoLicensingModuleWasm(t)
 	wasm, err := os.ReadFile(wasmPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dek := make([]byte, 32)
+	dek := make([]byte, pqcrypto.HybridSeedSize)
 	if _, err := rand.Read(dek); err != nil {
 		t.Fatal(err)
 	}
 	dek[0] = 0xff
-	signerPublic, signerPrivate, err := ed25519.GenerateKey(rand.Reader)
+	dekPublic, err := pqcrypto.HybridPublicKey(dek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerSeed := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(signerSeed); err != nil {
+		t.Fatal(err)
+	}
+	signerPublic, err := pqcrypto.MLDSA65PublicKey(signerSeed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	content := []byte("signed module bytes")
-	signed := append(append(append([]byte(nil), content...), ed25519.Sign(signerPrivate, content)...), binary.LittleEndian.AppendUint32(nil, uint32(len(content)))...)
-	iv := make([]byte, 12)
-	if _, err := rand.Read(iv); err != nil {
+	signature, err := pqcrypto.MLDSA65Sign(signerSeed, content)
+	if err != nil {
 		t.Fatal(err)
 	}
-	protected, err := deliveryclient.EncryptBundleAESGCM(dek, iv, signed, nil)
+	signed := append(append(append([]byte(nil), content...), signature...), binary.LittleEndian.AppendUint32(nil, uint32(len(content)))...)
+	protected, err := license.EncryptProtectedPublication(signed, dekPublic, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +71,7 @@ func TestSecretsGetCarriesTheExactKeyBytes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hash := modulert.ContentHashHex(wasm)
+		hash := modulert.ContentHashHex(modulert.StripPublicationTrailer(wasm))
 		lanes := []string{"ipfs", "protocol_dial", "wallet_sign"}
 		if approve {
 			lanes = append(lanes, modulert.SecretsCapabilityPrefix+secretID)
@@ -70,7 +81,6 @@ func TestSecretsGetCarriesTheExactKeyBytes(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// The signature check is the crypto capability's (crypto.ed25519.verify).
 		capReg.Register("crypto_verify", caps.NewCryptoCapFactory())
 		secrets := modulert.NewHostSecrets()
 		secrets.Set("licensing/dek", dek)
@@ -154,8 +164,8 @@ func verificationKeyFrame(publicKey []byte) []byte {
 	kmf.KMFStart(b)
 	kmf.KMFAddKEY_ID(b, id)
 	kmf.KMFAddROLE(b, kmf.EnumValueskeyMaterialRole["VerificationKey"])
-	kmf.KMFAddALGORITHM(b, kmf.EnumValueskeyMaterialAlgorithm["Ed25519Public"])
-	kmf.KMFAddENCODING(b, kmf.EnumValueskeyMaterialEncoding["PublicKey32"])
+	kmf.KMFAddALGORITHM(b, kmf.EnumValueskeyMaterialAlgorithm["MlDsa65Public"])
+	kmf.KMFAddENCODING(b, kmf.EnumValueskeyMaterialEncoding["MlDsaPublic"])
 	kmf.KMFAddKEY_BYTES(b, key)
 	kmf.FinishKMFBuffer(b, kmf.KMFEnd(b))
 	return b.FinishedBytes()

@@ -32,9 +32,9 @@ func grantAdvertisementService(t *testing.T) (*Service, string, string) {
 		t.Fatalf("Init: %v", err)
 	}
 
-	grantRaw, err := identity.GrantSigningPubKey.Raw()
+	grantRaw, err := identity.GrantVerifierPublicKey()
 	if err != nil {
-		t.Fatalf("GrantSigningPubKey.Raw: %v", err)
+		t.Fatalf("GrantVerifierPublicKey: %v", err)
 	}
 	signingRaw, err := identity.SigningPubKey.Raw()
 	if err != nil {
@@ -68,8 +68,11 @@ func TestNodeEPMAdvertisesTheGrantVerifierKey(t *testing.T) {
 			if got, _ := key["key_type"].(string); got != "signing" {
 				t.Fatalf("grant verifier key_type = %q, want \"signing\" (that is what clients harvest)", got)
 			}
-			if got, _ := key["address_type"].(string); got != "ed25519" {
-				t.Fatalf("grant verifier address_type = %q, want \"ed25519\"", got)
+			if got, _ := key["address_type"].(string); got != "ml-dsa-65" {
+				t.Fatalf("grant verifier address_type = %q, want \"ml-dsa-65\"", got)
+			}
+			if len(pub) != 2*1952 {
+				t.Fatalf("grant verifier is %d hex chars, want the 1,952-byte ML-DSA-65 key", len(pub))
 			}
 			// §21: key_address (the derivation path) is private — suppressed
 			// from the published JSON. The grant verifier's PUBLIC_KEY is still

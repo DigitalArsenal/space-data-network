@@ -13,6 +13,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"golang.org/x/crypto/ed25519"
 	"golang.org/x/crypto/hkdf"
 )
@@ -118,7 +119,11 @@ func resolveKeySlot(nodeCtx *modulert.NodeContext, slotID, algorithm string) ([]
 // handleKeyslotSign performs a host-side signature over a guest-supplied
 // payload using the named slot's private key. Request:
 //
-//	{"slotId":"...", "payload":"base64", "algorithm":"ed25519|secp256k1"}
+//	{"slotId":"...", "payload":"base64", "algorithm":"ed25519|secp256k1|ml-dsa-65"}
+//
+// "ml-dsa-65" signs with pure ML-DSA-65 (FIPS 204, deterministic, empty
+// context) over a 32-byte seed slot and answers the 3,309-byte signature —
+// the licensing grant signer (HostOps cryptoAlgorithm 9).
 //
 // algorithm defaults to "ed25519" (the node identity / provider signing slot
 // algorithm). Response: {"signature":"base64","algorithm":"..."}. The slot's
@@ -138,7 +143,7 @@ func handleKeyslotSign(nodeCtx *modulert.NodeContext, payload []byte) []byte {
 		algo = modulert.KeySlotAlgorithmEd25519
 	}
 	switch algo {
-	case modulert.KeySlotAlgorithmEd25519, modulert.KeySlotAlgorithmSecp256k1:
+	case modulert.KeySlotAlgorithmEd25519, modulert.KeySlotAlgorithmSecp256k1, modulert.KeySlotAlgorithmMLDSA65:
 	default:
 		return errCapJSON(fmt.Sprintf("unsupported keyslot.sign algorithm: %s", algo))
 	}
@@ -159,6 +164,19 @@ func handleKeyslotSign(nodeCtx *modulert.NodeContext, payload []byte) []byte {
 		return okCapJSON(map[string]interface{}{
 			"signature": encodeBase64Cap(signature),
 			"algorithm": "ed25519",
+		})
+
+	case modulert.KeySlotAlgorithmMLDSA65:
+		if len(slotKey) != pqcrypto.MLDSASeedSize {
+			return errCapJSON(fmt.Sprintf("keyslot %q is not a %d-byte ml-dsa-65 seed", request.SlotID, pqcrypto.MLDSASeedSize))
+		}
+		signature, err := pqcrypto.MLDSA65Sign(slotKey, data)
+		if err != nil {
+			return errCapJSON("ml-dsa-65 sign: " + err.Error())
+		}
+		return okCapJSON(map[string]interface{}{
+			"signature": encodeBase64Cap(signature),
+			"algorithm": modulert.KeySlotAlgorithmMLDSA65,
 		})
 
 	case modulert.KeySlotAlgorithmSecp256k1:

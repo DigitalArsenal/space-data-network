@@ -276,13 +276,13 @@ func (id *DerivedIdentity) PurposeKeys() []PurposeKey {
 			Provenance: ProvenanceDerivedFromNodeRoot,
 		})
 	}
-	if id.GrantSigningPubKey != nil {
-		if raw, err := id.GrantSigningPubKey.Raw(); err == nil {
+	if id.GrantSigningPrivKey != nil {
+		if raw, err := id.GrantVerifierPublicKey(); err == nil {
 			keys = append(keys, PurposeKey{
 				Purpose:    PurposeLicensingGrant,
 				Path:       id.GrantSigningKeyPath,
 				PublicKey:  raw,
-				Algorithm:  "ed25519",
+				Algorithm:  "ml-dsa-65",
 				Provenance: ProvenanceDerivedFromNodeRoot,
 			})
 		}

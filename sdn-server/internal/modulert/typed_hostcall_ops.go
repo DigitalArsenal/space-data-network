@@ -27,6 +27,24 @@ type typedAdapter struct {
 var cryptoAlgorithmNames = map[string]string{
 	"Default": "", "Ed25519": "ed25519", "Secp256k1": "secp256k1", "X25519": "x25519",
 	"Sha256": "sha256", "Sha512": "sha512", "Aes256Gcm": "aes-256-gcm", "HkdfSha256": "hkdf-sha256",
+	"MlDsa65": KeySlotAlgorithmMLDSA65,
+}
+
+// cryptoAlgorithmMlDsa65 is the HostOps cryptoAlgorithm ordinal licensing/core sends for keyslot.sign
+// (space-data-network-modules licensing/core licensing_hostcalls.cpp kCryptoAlgorithmMlDsa65). The SDK's
+// HostOps.fbs enum (0.15.0) still ends at HkdfSha256 = 8, so the generated hostops.Enums cannot name it.
+const cryptoAlgorithmMlDsa65 = 9
+
+// cryptoAlgorithmEnumName is enumName for cryptoAlgorithm plus the ordinals the generated enum does not name yet.
+// An ordinal neither knows is "?" (never "" = Default), so a caller cannot mistake it for the host default.
+func cryptoAlgorithmEnumName(v any) string {
+	if v != nil && int(num(v)) == cryptoAlgorithmMlDsa65 {
+		return "MlDsa65"
+	}
+	if name := enumName("cryptoAlgorithm", v); name != "" || v == nil || int(num(v)) == 0 {
+		return name
+	}
+	return "?"
 }
 
 func enumName(enum string, v any) string {
@@ -39,7 +57,7 @@ func enumName(enum string, v any) string {
 }
 
 func cryptoAlgorithm(call *typedCall) (string, error) {
-	name := enumName("cryptoAlgorithm", call.params["ALGORITHM"])
+	name := cryptoAlgorithmEnumName(call.params["ALGORITHM"])
 	algorithm, ok := cryptoAlgorithmNames[name]
 	if !ok {
 		return "", typedErr("unsupported", "%s: algorithm %s is not served by this host", call.op, name)
@@ -737,7 +755,13 @@ var typedAdapters = map[string]typedAdapter{
 	// ---- keyslot, secrets ------------------------------------------------------------------------------------
 	"keyslot.sign": {in: func(call *typedCall) (map[string]any, error) {
 		request := map[string]any{"slotId": str(call.params["SLOT_ID"])}
-		if name := cryptoAlgorithmNames[enumName("cryptoAlgorithm", call.params["ALGORITHM"])]; name != "" {
+		// An ordinal this host does not name is refused, never signed with the default algorithm: a
+		// guest that asked for ML-DSA-65 must not get an Ed25519 signature back.
+		name, err := cryptoAlgorithm(call)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
 			request["algorithm"] = name
 		}
 		rawB64(request, "payload", call, "payload")

@@ -197,6 +197,9 @@ func TestNewModuleReportOnlyAdmitsUnsignedAtRealLoadEntrypoint(t *testing.T) {
 		t.Fatalf("ReadFile(%q) failed: %v", wasmPath, err)
 	}
 
+	// The shipped core is signed; strip its trailer so this test loads the
+	// same module UNSIGNED.
+	wasmBytes = StripPublicationTrailer(wasmBytes)
 	moduleHash := ContentHashHex(wasmBytes)
 	capPolicy, err := NewCapabilityPolicyStore("")
 	if err != nil {

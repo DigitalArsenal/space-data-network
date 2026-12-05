@@ -297,6 +297,8 @@ func TestNewModuleAppliesSignatureGateAtLoadEntrypoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(%q) failed: %v", wasmPath, err)
 	}
+	// The shipped artifact is already signed; re-sign its portable bytes.
+	wasmBytes = StripPublicationTrailer(wasmBytes)
 
 	moduleHash := ContentHashHex(wasmBytes)
 	capPolicy, err := NewCapabilityPolicyStore("")

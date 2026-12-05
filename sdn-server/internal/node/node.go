@@ -4,7 +4,6 @@ package node
 import (
 	"bytes"
 	"context"
-	crypto_ecdh "crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -1155,19 +1154,12 @@ func (n *Node) init() error {
 	}
 	if _, wrappingKey, err := n.moduleRuntimeKeySlots(); err != nil {
 		log.Warnf("Module runtime encryption key unavailable: %v", err)
-	} else if len(wrappingKey) == 32 {
+	} else if len(wrappingKey) == pqcrypto.HybridSeedSize {
 		pluginCtx.NodeEncryptionKey = wrappingKey
-	} else {
-		if envNodeEncKey := strings.TrimSpace(os.Getenv("SDN_DEV_NODE_ENCRYPTION_KEY_HEX")); envNodeEncKey != "" {
-			if decoded, err := hex.DecodeString(envNodeEncKey); err != nil {
-				log.Warnf("Invalid SDN_DEV_NODE_ENCRYPTION_KEY_HEX value, expected 64 hex chars: %v", err)
-			} else if len(decoded) != 32 {
-				log.Warnf("SDN_DEV_NODE_ENCRYPTION_KEY_HEX must be 32 bytes (got %d bytes)", len(decoded))
-			} else {
-				pluginCtx.NodeEncryptionKey = decoded
-				log.Warnf("Using development node encryption key from SDN_DEV_NODE_ENCRYPTION_KEY_HEX")
-			}
-		}
+	} else if envNodeEncKey := strings.TrimSpace(os.Getenv("SDN_DEV_NODE_ENCRYPTION_KEY_HEX")); envNodeEncKey != "" {
+		// moduleRuntimeKeySlots already takes a well-formed override; reaching
+		// here means it was not one.
+		log.Warnf("SDN_DEV_NODE_ENCRYPTION_KEY_HEX ignored: it must be the %d-byte X25519+ML-KEM-768 seed in hex", pqcrypto.HybridSeedSize)
 	}
 
 	// Register the unified licensing runtime, then publish encrypted catalog
@@ -1185,10 +1177,6 @@ func (n *Node) init() error {
 		// $PLG descriptor below, so the boot-time publication carries the same
 		// category the listings endpoint will later serve.
 		n.applyModuleCatalogPluginTypes(reg)
-		recipientKey, keyErr := n.findPluginDecryptPrivateKey()
-		if keyErr != nil {
-			log.Warnf("Plugin decryption key invalid: %v", keyErr)
-		}
 
 		if n.shouldLoadLicensingFromCatalog(reg) {
 			licensingAttempted = true
@@ -1197,7 +1185,7 @@ func (n *Node) init() error {
 				log.Warnf("Failed to build module node context: %v", err)
 			} else {
 				capReg := n.buildCapRegistry()
-				wasmBytes, err := reg.DecryptBundle(licensingModuleID, recipientKey)
+				wasmBytes, err := reg.DecryptBundle(licensingModuleID)
 				if err != nil {
 					n.recordModuleLoadFailure("catalog-decrypt", licensingModuleID, err)
 				} else if mod, err := modulert.NewModule(wasmBytes, capReg, nodeCtx); err != nil {
@@ -1283,11 +1271,7 @@ func (n *Node) init() error {
 	// per-module errors, marks each failing module's runtime status "error",
 	// and returns them joined; we log and continue).
 	if n.pluginRegistry != nil {
-		recipientKey, keyErr := n.findPluginDecryptPrivateKey()
-		if keyErr != nil {
-			log.Warnf("Plugin decryption key invalid: %v", keyErr)
-		}
-		if err := n.registerCatalogPlugins(n.pluginRegistry, pluginCtx, recipientKey); err != nil {
+		if err := n.registerCatalogPlugins(n.pluginRegistry, pluginCtx); err != nil {
 			log.Warnf("Plugin catalog runtime registration completed with errors: %v", err)
 		}
 	}
@@ -1398,7 +1382,7 @@ func (n *Node) findPluginDecryptPrivateKey() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(wrappingKey) == 32 {
+	if len(wrappingKey) == pqcrypto.HybridSeedSize {
 		return wrappingKey, nil
 	}
 
@@ -1428,7 +1412,7 @@ func upsertConfiguredTrustedPeer(registry *peers.Registry, configured *peers.Tru
 	return registry.UpdatePeer(existing)
 }
 
-func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plugins.RuntimeContext, recipientKey []byte) error {
+func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plugins.RuntimeContext) error {
 	if reg == nil {
 		return nil
 	}
@@ -1453,7 +1437,7 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 			continue
 		}
 
-		wasmBytes, err := reg.DecryptBundle(pluginID, recipientKey)
+		wasmBytes, err := reg.DecryptBundle(pluginID)
 		if err != nil {
 			errMsg := fmt.Errorf("plugin %q decryption failed: %w", pluginID, err)
 			_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
@@ -2267,31 +2251,6 @@ func executableRelativeWalletWasmPaths() []string {
 		filepath.Join(dir, "hd-wallet-wasi.wasm"),
 		filepath.Join(filepath.Dir(dir), "wasm", "hd-wallet-wasi.wasm"),
 	}
-}
-
-// deriveX25519PublicKeyHex derives the X25519 public half OF THE SCALAR ITSELF
-// and returns it as hex. It populates node.publicKey in the hostcall bridge —
-// the key a browser seals a payload to before a module opens it with
-// keyslot.unwrap.
-//
-// ⛔ IT MUST STAY THE SAME CURVE, AND THE SAME SCALAR, AS THE UNWRAP ORACLE.
-// This replaced deriveP256PublicKeyHex, which published
-// P256(sha256(scalar)).PublicKey — a different curve AND a different scalar —
-// while the provider-wrapping slot is declared KeySlotAlgorithmX25519
-// (licensing_bootstrap.go) and caps/keyslot.go opens it with ecdh.X25519().
-// One scalar, three curves: no browser could seal to the published key and no
-// module could open what it sealed, so keyslot.unwrap was unusable as shipped.
-// crypto/ecdh is deliberately the same package the unwrap path uses, so the
-// published half cannot drift from the half that opens.
-func deriveX25519PublicKeyHex(scalar []byte) (string, error) {
-	if len(scalar) != 32 {
-		return "", fmt.Errorf("x25519 scalar must be 32 bytes, got %d", len(scalar))
-	}
-	privKey, err := crypto_ecdh.X25519().NewPrivateKey(scalar)
-	if err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(privKey.PublicKey().Bytes()), nil
 }
 
 func (n *Node) findKeyBrokerWasmPath() string {
@@ -5887,7 +5846,7 @@ func (n *Node) GrantSigningKey() []byte {
 		return nil
 	}
 	grantSeed, _, err := n.moduleRuntimeKeySlots()
-	if err != nil || len(grantSeed) != ed25519.SeedSize {
+	if err != nil || len(grantSeed) != pqcrypto.MLDSASeedSize {
 		return nil
 	}
 	if reason := grantSigningKeyDomainConflict(grantSeed, n.updateRootSigningSeed()); reason != "" {
@@ -5897,9 +5856,9 @@ func (n *Node) GrantSigningKey() []byte {
 	return grantSeed
 }
 
-// GrantVerifierPublicKeyHex returns the lowercase hex Ed25519 PUBLIC key that
-// clients must verify licensing grants against, or "" when this node cannot sign
-// grants (including when the domain separation guard has refused).
+// GrantVerifierPublicKeyHex returns the lowercase hex of the 1,952-byte ML-DSA-65
+// PUBLIC key that clients must verify licensing grants against, or "" when this
+// node cannot sign grants (including when the domain separation guard has refused).
 //
 // This is the value advertised at /api/module-delivery/provider so a client can
 // cross-check LGR.GRANT_VERIFIER_PUBKEY against the provider it thinks it is
@@ -5910,10 +5869,10 @@ func (n *Node) GrantSigningKey() []byte {
 // became a dedicated key.
 func (n *Node) GrantVerifierPublicKeyHex() string {
 	seed := n.GrantSigningKey()
-	if len(seed) != ed25519.SeedSize {
+	if len(seed) != pqcrypto.MLDSASeedSize {
 		return ""
 	}
-	pub, err := ed25519PublicFromSeed(seed)
+	pub, err := grantVerifierFromSeed(seed)
 	if err != nil {
 		return ""
 	}

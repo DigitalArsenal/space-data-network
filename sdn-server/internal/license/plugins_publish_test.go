@@ -2,6 +2,7 @@ package license
 
 import (
 	"encoding/json"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,7 @@ func TestAddEncryptedPluginReplacesCatalogEntry(t *testing.T) {
 		Version:            "1.0.0",
 		RequiredScope:      "orbpro:premium",
 		EncryptedBundle:    []byte{0x01, 0x02, 0x03},
-		KeyMaterial:        []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+		KeyMaterial:        []byte("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"),
 		ContentType:        "application/wasm",
 		CacheControl:       "public, max-age=60",
 		MaxGrantTimeoutMs:  120000,
@@ -39,7 +40,7 @@ func TestAddEncryptedPluginReplacesCatalogEntry(t *testing.T) {
 		Version:            "2.0.0",
 		RequiredScope:      "orbpro:premium",
 		EncryptedBundle:    []byte{0x04, 0x05, 0x06, 0x07},
-		KeyMaterial:        []byte("1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100"),
+		KeyMaterial:        []byte("5f5e5d5c5b5a595857565554535251504f4e4d4c4b4a494847464544434241403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100"),
 		ContentType:        "application/wasm",
 		CacheControl:       "public, max-age=60",
 		MaxGrantTimeoutMs:  180000,
@@ -94,7 +95,7 @@ func TestAddEncryptedPluginReplacesCatalogEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadBundleKey failed: %v", err)
 	}
-	if len(key) != 32 || key[0] != 0x1f || key[31] != 0x00 {
+	if len(key) != pqcrypto.HybridSeedSize || key[0] != 0x5f || key[95] != 0x00 {
 		t.Fatalf("decoded key = %x", key)
 	}
 }
