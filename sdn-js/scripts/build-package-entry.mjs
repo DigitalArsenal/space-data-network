@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 
 /**
  * Assert that an in-place patch of a dependency's shipped source actually
@@ -170,6 +170,19 @@ const sharedBuildOptions = {
         pluginBuild.onResolve({ filter: /^(node:.*|module|fs|path|url)$/ }, args =>
           /[\\/]node_modules[\\/](flatsql|flatc-wasm|hd-wallet-wasm)[\\/]/.test(args.importer)
             ? { path: args.path, external: true } : null);
+        // Keep the Node host out of every BROWSER bundler's graph. flatsql picks
+        // its host at run time (`process.versions.node`), but a string-literal
+        // `import('./runtime/node-host.mjs')` makes a consumer's bundler (OrbPro's
+        // esbuild IIFE engine build, Vite, webpack) resolve and parse the
+        // Node-only file anyway. A computed specifier is not followed; Node
+        // still resolves it against this module's URL at run time.
+        pluginBuild.onLoad({ filter: /[\\/]flatsql[\\/]wasm[\\/]index\.js$/ }, async args => {
+          const source = await fs.readFile(args.path, 'utf8');
+          const literal = "import('./runtime/node-host.mjs')";
+          const computed =
+            "import(/* webpackIgnore: true */ /* @vite-ignore */ ['./runtime', 'node-host.mjs'].join('/'))";
+          return { contents: assertPatched(source.replace(literal, computed), [computed], args.path), loader: 'js' };
+        });
       },
     },
     {
@@ -428,6 +441,33 @@ async function escapeNonAsciiCodeUnits(file) {
   if (ascii !== code) await fs.writeFile(file, ascii);
 }
 
+// flatsql's runtime/node-host.mjs doubles as a CLI (`node node-host.mjs
+// cmd.wasm`), and its CLI block awaits at module top level. Top-level await
+// makes the module unbundlable for any IIFE/CJS consumer and turns every import
+// of it into an async module. Run the CLI block inside an async helper instead:
+// the exports (createNodeInstance, runCommand) are unchanged, and the CLI still
+// runs only when the file is the process entry point.
+async function copyNodeHostWithoutTopLevelAwait(runtimeDir) {
+  const file = path.join(runtimeDir, 'node-host.mjs');
+  const source = await fs.readFile(file, 'utf8');
+  const cli = /\bvar (\w+)=process\.argv\[1\]&&[^;]*?import\.meta\.url\);if\(\1\)\{([\s\S]*)\}export\{/.exec(source);
+  if (!cli) {
+    throw new Error(
+      `[sdn-js] ${path.relative(packageRoot, file)}: flatsql's CLI block changed shape; ` +
+        're-derive the top-level-await rewrite before shipping (see copyNodeHostWithoutTopLevelAwait).',
+    );
+  }
+  const body = cli[2];
+  const start = cli.index + cli[0].length - body.length - '}export{'.length;
+  const wrapped =
+    '(async()=>{' + body + '})().catch(e=>{process.stderr.write(`node-host: ${e?.stack??e}\\n`);process.exit(1)})';
+  const patched = source.slice(0, start) + wrapped + source.slice(start + body.length);
+  // Proof, not hope: the CJS transform rejects top-level await the same way the
+  // IIFE format does, so this throws if any top-level await remains.
+  await transform(patched, { format: 'cjs', loader: 'js', logLevel: 'silent' });
+  await fs.writeFile(file, patched);
+}
+
 async function buildPackageEntries({ outdir, walletPlugins }) {
   await build({
     ...sharedBuildOptions,
@@ -458,6 +498,7 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
     await escapeNonAsciiCodeUnits(path.join(target, fileName));
     for (const file of ['flatsql.wasm', 'integrity.json']) await fs.copyFile(path.join(flatsqlAssets, file), path.join(target, file));
     await fs.cp(path.join(flatsqlAssets, 'runtime'), path.join(target, 'runtime'), { recursive: true });
+    await copyNodeHostWithoutTopLevelAwait(path.join(target, 'runtime'));
     await emitReferencedWasmSidecars(target, path.join(target, fileName));
   }
 }
