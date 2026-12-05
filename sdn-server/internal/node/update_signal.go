@@ -206,6 +206,10 @@ type UpdateSignalSubscriber struct {
 	handlersRunning    int
 	copiesDropped      int
 	handlersReportedAt time.Time
+	// handlersReportDue is the pending trailing report: armed when a report
+	// was held back by handlerReportEvery, so the copies dropped at the end
+	// of a burst are logged even when no later message arrives.
+	handlersReportDue *time.Timer
 	// uiInstalling is the sequence of the UI package being installed and
 	// uiWaiting the one waiting for its turn (0: none). A UI signal at or
 	// below either is dropped before it waits.
@@ -673,14 +677,42 @@ func (s *UpdateSignalSubscriber) rememberSignalLocked(key [sha256.Size]byte, now
 
 // noteHandlersLocked logs, at most once per handlerReportEvery and only when
 // copies were dropped or more than one handler runs, how many signal handlers
-// run and how many copies were dropped since the last line. The caller holds
-// s.mu.
+// run and how many copies were dropped since the last line. A line held back
+// by handlerReportEvery is not lost: a trailing report is armed for when the
+// interval ends, so the last copies of a burst are logged even when no later
+// message arrives to trigger a line (before, a flood's last seconds of
+// dropped copies stayed unlogged until the next message on the topic). The
+// caller holds s.mu.
 func (s *UpdateSignalSubscriber) noteHandlersLocked(now time.Time) {
 	if s.copiesDropped == 0 && s.handlersRunning <= 1 {
 		return
 	}
-	if now.Sub(s.handlersReportedAt) < handlerReportEvery {
+	if wait := handlerReportEvery - now.Sub(s.handlersReportedAt); wait > 0 {
+		if s.handlersReportDue == nil {
+			s.handlersReportDue = time.AfterFunc(wait, s.reportHandlersDue)
+		}
 		return
+	}
+	s.reportHandlersLocked(now)
+}
+
+// reportHandlersDue is the trailing report noteHandlersLocked arms.
+func (s *UpdateSignalSubscriber) reportHandlersDue() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.handlersReportDue = nil
+	if s.copiesDropped == 0 && s.handlersRunning <= 1 {
+		return
+	}
+	s.reportHandlersLocked(time.Now())
+}
+
+// reportHandlersLocked writes the handler line and starts a new interval. The
+// caller holds s.mu.
+func (s *UpdateSignalSubscriber) reportHandlersLocked(now time.Time) {
+	if s.handlersReportDue != nil {
+		s.handlersReportDue.Stop()
+		s.handlersReportDue = nil
 	}
 	log.Infof("Update signal handlers running: %d; copies of signals being handled or just handled dropped: %d", s.handlersRunning, s.copiesDropped)
 	s.handlersReportedAt, s.copiesDropped = now, 0
