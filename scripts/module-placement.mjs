@@ -218,7 +218,8 @@ export async function sealVerifiedArtifact(disk, canonicalHash, publicKey, sdk) 
 // No-charge checkout fixture: the provider hosts ciphertext sealed directly to
 // the customer's real node key. No recipient private key is generated/exported.
 export async function stageCustomerArtifacts({ report, publicRoot, closedRoot, outputRoot, customerPublicKey }) {
-  if (!/^[0-9a-f]{64}$/i.test(customerPublicKey ?? '')) throw new Error('A 32-byte customer encryption public key is required');
+  // space-data-module-sdk 0.15.1 seals only to a 1216-byte hybrid X25519+ML-KEM-768 key (2432 hex).
+  if (!/^[0-9a-f]{2432}$/i.test(customerPublicKey ?? '')) throw new Error('A 1216-byte hybrid X25519+ML-KEM-768 customer encryption public key is required');
   if (fs.existsSync(outputRoot)) throw new Error('Customer staging directory already exists');
   const require = createRequire(path.join(publicRoot, 'package.json'));
   const sdk = await import(pathToFileURL(require.resolve('space-data-module-sdk')));

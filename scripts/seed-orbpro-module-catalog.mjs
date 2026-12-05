@@ -31,6 +31,11 @@ const staleManagedModuleIds = Object.freeze([
   "com.orbpro.wasm-engine-sdk",
 ]);
 let sdkRuntimePromise = null;
+// space-data-module-sdk >= 0.15.1 seals protected modules only to a hybrid
+// X25519 + ML-KEM-768 recipient: 1216-byte public key, 96-byte private seed
+// (X25519 sk || ML-KEM-768 d || z). The node's catalog key_path file holds the
+// seed as 192 hex characters; it refuses a classical 32-byte X25519 key.
+const HYBRID_RECIPIENT_SEED_HEX_LENGTH = 192;
 
 async function loadSdkRuntimeFromRoot(sdkRoot) {
   if (!sdkRoot) {
@@ -46,12 +51,16 @@ async function loadSdkRuntimeFromRoot(sdkRoot) {
     import(pathToFileURL(indexPath).href),
     import(pathToFileURL(transportPath).href),
   ]);
+  // A checkout older than 0.15.1 has no hybrid keypair; skip it.
+  if (typeof transport.generateX25519Mlkem768Keypair !== "function") {
+    return null;
+  }
   return {
     source: resolvedRoot,
     protectModuleArtifact: sdk.protectModuleArtifact,
     extractPublicationRecordCollection:
       transport.extractPublicationRecordCollection,
-    generateX25519Keypair: transport.generateX25519Keypair,
+    generateX25519Mlkem768Keypair: transport.generateX25519Mlkem768Keypair,
   };
 }
 
@@ -62,6 +71,9 @@ async function loadSdkRuntime() {
   sdkRuntimePromise = (async () => {
     const candidates = [
       process.env.SPACE_DATA_MODULE_SDK_ROOT,
+      // This repo's own pin wins over sibling checkouts: sdn-js pins
+      // space-data-module-sdk 0.15.1 (the repo root still pins 0.12.0).
+      path.join(packageRoot, "sdn-js", "node_modules", "space-data-module-sdk"),
       path.join(repoRoot, "ancillary-packages", "space-data-module-sdk"),
       path.join(workspaceRoot, "repos", "ancillary-packages", "space-data-module-sdk"),
       path.join(workspaceRoot, "..", "ancillary-packages", "space-data-module-sdk"),
@@ -85,7 +97,7 @@ async function loadSdkRuntime() {
       protectModuleArtifact: sdk.protectModuleArtifact,
       extractPublicationRecordCollection:
         transport.extractPublicationRecordCollection,
-      generateX25519Keypair: transport.generateX25519Keypair,
+      generateX25519Mlkem768Keypair: transport.generateX25519Mlkem768Keypair,
     };
   })();
   return sdkRuntimePromise;
@@ -95,7 +107,7 @@ function assertSdkRuntime(runtime) {
   for (const exportName of [
     "protectModuleArtifact",
     "extractPublicationRecordCollection",
-    "generateX25519Keypair",
+    "generateX25519Mlkem768Keypair",
   ]) {
     if (typeof runtime?.[exportName] !== "function") {
       throw new Error(
@@ -514,8 +526,15 @@ function normalizeRecipientPrivateKeyHex(value, context) {
   const normalized = String(value || "")
     .trim()
     .toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(normalized)) {
-    throw new Error(`${context} must export a 32-byte X25519 private key hex string.`);
+  if (normalized.length === 64 && /^[0-9a-f]+$/.test(normalized)) {
+    throw new Error(
+      `${context} is a classical 32-byte X25519 private key; space-data-module-sdk 0.15.1 and the node require the 96-byte hybrid X25519+ML-KEM-768 seed (${HYBRID_RECIPIENT_SEED_HEX_LENGTH} hex characters). Re-seal the module to a generateX25519Mlkem768Keypair() recipient.`,
+    );
+  }
+  if (!new RegExp(`^[0-9a-f]{${HYBRID_RECIPIENT_SEED_HEX_LENGTH}}$`).test(normalized)) {
+    throw new Error(
+      `${context} must export a 96-byte hybrid X25519+ML-KEM-768 seed as ${HYBRID_RECIPIENT_SEED_HEX_LENGTH} hex characters.`,
+    );
   }
   return normalized;
 }
@@ -793,7 +812,7 @@ export async function seedOrbproModuleCatalog({
     const [wasmBytes, manifest, keypair] = await Promise.all([
       fs.readFile(moduleSpec.wasmPath),
       loadModuleManifest(moduleSpec),
-      sdkRuntime.generateX25519Keypair(),
+      sdkRuntime.generateX25519Mlkem768Keypair(),
     ]);
     const resolvedVersion = resolveModuleVersion(moduleSpec, manifest);
     const normalizedManifest = {

@@ -9,11 +9,19 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-  decryptProtectedBytes,
-  extractPublicationRecordCollection,
-} from "space-data-module-sdk/transport";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+// The seeded keys are 96-byte hybrid seeds; only space-data-module-sdk >= 0.15.1
+// (pinned by sdn-js; the repo root still pins 0.12.0) can open what they seal.
+const sdkTransport = await import(
+  pathToFileURL(
+    createRequire(new URL("../../sdn-js/package.json", import.meta.url)).resolve(
+      "space-data-module-sdk/transport",
+    ),
+  ).href
+);
+const { decryptProtectedBytes, extractPublicationRecordCollection } = sdkTransport;
 
 import {
   DEFAULT_ORBPRO_MODULES,
@@ -97,7 +105,7 @@ await test("seedOrbproModuleCatalog upserts requested modules and preserves unre
 
   assert.equal(summary.seeded.length, 1);
   assert.equal(summary.seeded[0].moduleId, "com.orbpro.fastest-path");
-  assert.equal(summary.seeded[0].contentKeyHex.length, 64);
+  assert.equal(summary.seeded[0].contentKeyHex.length, 192);
   assert.equal(summary.seeded[0].hasMbl, true);
   assert.equal(summary.seeded[0].hasEnc, true);
   assert.equal(summary.seeded[0].hasPnm, true);
@@ -113,7 +121,7 @@ await test("seedOrbproModuleCatalog upserts requested modules and preserves unre
   const publication = extractPublicationRecordCollection(encryptedBytes);
 
   assert.ok(encryptedBytes.length > wasmBytes.length);
-  assert.equal(keyHex.trim().length, 64);
+  assert.equal(keyHex.trim().length, 192);
   assert.equal(catalog.plugins.length, 2);
   assert.equal(Boolean(publication?.mbl), true);
   assert.equal(Boolean(publication?.enc), true);
@@ -242,7 +250,7 @@ await test("seedOrbproModuleCatalog resolves relative artifacts from ORBPRO_ROOT
   );
   await fs.writeFile(
     secretsPath,
-    JSON.stringify({ RECIPIENT_PRIVATE_KEY_HEX: "11".repeat(32) }),
+    JSON.stringify({ RECIPIENT_PRIVATE_KEY_HEX: "11".repeat(96) }),
   );
 
   const previousOrbproRoot = process.env.ORBPRO_ROOT;
@@ -266,7 +274,7 @@ await test("seedOrbproModuleCatalog resolves relative artifacts from ORBPRO_ROOT
 
     assert.equal(summary.seeded.length, 1);
     assert.equal(summary.seeded[0].protectedModulePath, fixtureModule);
-    assert.equal(summary.seeded[0].contentKeyHex, "11".repeat(32));
+    assert.equal(summary.seeded[0].contentKeyHex, "11".repeat(96));
     assert.equal(
       (await fs.readFile(path.join(pluginRoot, "fixture-root.wasm.enc"))).toString(
         "utf8",
@@ -301,7 +309,7 @@ await test("seedOrbproModuleCatalog resolves recipient secrets from ORBPRO_ROOT 
     "orbpro-integration",
     ".secrets.json",
   );
-  const activeKey = "11".repeat(32);
+  const activeKey = "11".repeat(96);
 
   await fs.mkdir(path.dirname(fixtureModule), { recursive: true });
   await fs.mkdir(path.dirname(secretsPath), { recursive: true });
