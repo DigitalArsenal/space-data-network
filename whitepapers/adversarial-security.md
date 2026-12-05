@@ -159,7 +159,9 @@ Within an organizational hierarchy, shared reputation creates a **cooperative ga
 | **Insider threat** | Personnel misuses org-delegated authority | Certificate chain + org hierarchy | Org can revoke intermediate CA; accountability trace exists |
 | **Eclipse attack** | Isolate verifier from seeing real chain state | Multiple independent RPC endpoints per chain | Byzantine fault tolerance at the data layer |
 | **Long-con identity farming** | Build trust slowly, exploit once | Per-key minimums + ongoing concentration rules | Ongoing cost maintenance; large exploitation destroys large bond |
-| **Quantum threat** | Future quantum computer breaks ECDSA | Multi-curve requirements (NIST + blockchain curves) | Curve diversity ensures not all keys fall to the same attack |
+| **Quantum threat** | Future quantum computer runs Shor's algorithm to break ECDSA and ECDH | Post-quantum cryptography: ML-KEM hybrid key exchange, ML-DSA-65 or SLH-DSA signatures, quantum-calibrated Ring-LWE parameters | Curve diversity does not help: Shor's algorithm breaks every classical curve equally; only post-quantum primitives resist |
+
+The multi-curve requirements (NIST + blockchain curves) hedge only against a classical break specific to one curve, such as a flaw in one curve's parameters or implementation; an attacker who breaks one curve still cannot forge keys on the others. They provide no quantum resistance. Shor's algorithm <sup>[19](#ref-19)</sup> solves the elliptic curve discrete logarithm problem on P-256, P-384, secp256k1, and ed25519 alike, so a sufficiently large quantum computer breaks ECDSA signatures and ECDH key agreement on every classical curve at once. Quantum resistance requires post-quantum cryptography: hybrid key exchange using ML-KEM (NIST FIPS 203) <sup>[20](#ref-20)</sup>, pure ML-DSA-65 (FIPS 204) <sup>[21](#ref-21)</sup> or SLH-DSA (FIPS 205) <sup>[22](#ref-22)</sup> signatures, and Ring-LWE parameters calibrated for quantum attackers. This work is tracked under the SDN post-quantum cryptography (PQC) migration.
 
 ---
 
@@ -313,3 +315,11 @@ The security bond is not a replacement for traditional PKI but a complementary s
 <a id="ref-17"></a>**[17]** Protocol Labs. (2024). ["Immutability."](https://docs.ipfs.tech/concepts/immutability/) *IPFS Documentation*.
 
 <a id="ref-18"></a>**[18]** SEAL. ["Secure Multisig Best Practices."](https://frameworks.securityalliance.org/wallet-security/secure-multisig-best-practices/) *Security Alliance Frameworks*.
+
+<a id="ref-19"></a>**[19]** Shor, Peter W. (1997). ["Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer."](https://doi.org/10.1137/S0097539795293172) *SIAM Journal on Computing*, 26(5), 1484-1509.
+
+<a id="ref-20"></a>**[20]** NIST. (2024). ["FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism Standard."](https://doi.org/10.6028/NIST.FIPS.203)
+
+<a id="ref-21"></a>**[21]** NIST. (2024). ["FIPS 204: Module-Lattice-Based Digital Signature Standard."](https://doi.org/10.6028/NIST.FIPS.204)
+
+<a id="ref-22"></a>**[22]** NIST. (2024). ["FIPS 205: Stateless Hash-Based Digital Signature Standard."](https://doi.org/10.6028/NIST.FIPS.205)
