@@ -557,6 +557,8 @@ function createWrappedContentKeyHeader(builder: flatbuffers.Builder): flatbuffer
   const rootTypeOffset = builder.createString('$KMF');
   const schemaHashOffset = ENC.createSchemaHashVector(builder, new Uint8Array(32).fill(3));
 
+  // The last two offsets are KEM_CIPHERTEXT and AUTH_TAG, new in SDS 1.318.0:
+  // this X25519 / AES-256-CTR fixture carries neither.
   return ENC.createENC(
     builder,
     1,
@@ -570,6 +572,8 @@ function createWrappedContentKeyHeader(builder: flatbuffers.Builder): flatbuffer
     schemaHashOffset,
     rootTypeOffset,
     0n,
+    0,
+    0,
   );
 }
 

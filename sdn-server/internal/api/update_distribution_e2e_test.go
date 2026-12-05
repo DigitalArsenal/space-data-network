@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spacedatanetwork/sdn-server/internal/updatesign"
@@ -80,20 +81,26 @@ type keyReport struct {
 	Error     string `json:"error"`
 }
 
-// uploadKey loads a PKCS#8 PEM key file, as the page does with an uploaded one.
-func (u *updaterModule) uploadKey(priv ed25519.PrivateKey) keyReport {
+// uploadKey loads an ML-DSA-65 PKCS#8 PEM key file (built at runtime from the
+// seed), as the page does with an uploaded one.
+func (u *updaterModule) uploadKey(seed []byte) keyReport {
 	u.t.Helper()
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	der, err := pqcrypto.MarshalMLDSA65PKCS8Seed(seed)
 	if err != nil {
 		u.t.Fatal(err)
 	}
-	file := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	report := u.openKeyFile(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	if report.Error != "" {
+		u.t.Fatalf("openKey: %s", report.Error)
+	}
+	return report
+}
+
+func (u *updaterModule) openKeyFile(file []byte) keyReport {
+	u.t.Helper()
 	var report keyReport
 	if err := json.Unmarshal(u.call("openKey", map[string]string{"key_file": string(file)}), &report); err != nil {
 		u.t.Fatal(err)
-	}
-	if report.Error != "" {
-		u.t.Fatalf("openKey: %s", report.Error)
 	}
 	return report
 }
@@ -103,9 +110,9 @@ func (u *updaterModule) sign(kind string, document json.RawMessage) []byte {
 	return u.call("signRelease", map[string]any{"kind": kind, "document": document})
 }
 
-func spkiBase64(t *testing.T, pub ed25519.PublicKey) string {
+func spkiBase64(t *testing.T, pub []byte) string {
 	t.Helper()
-	der, err := x509.MarshalPKIXPublicKey(pub)
+	der, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +130,7 @@ type coordinator struct {
 	rootsPath string
 }
 
-func newCoordinator(t *testing.T, nodeKey ed25519.PrivateKey) *coordinator {
+func newCoordinator(t *testing.T, nodeKey []byte) *coordinator {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv(update.TrustRootsEnv, filepath.Join(dir, "update-roots.json"))
@@ -220,7 +227,7 @@ func unsignedRelease(t *testing.T, version string) []byte {
 		Target:  update.ManifestTarget{Platform: "linux", Arch: "amd64", Kind: "cli-bundle"},
 		Bundle:  update.ManifestBundle{Hash: strings.Repeat("ab", 32), Size: 1234, Format: "tar.gz"},
 		Wasm:    update.ManifestWasm{Hash: strings.Repeat("cd", 32)},
-		Signing: update.ManifestSigning{Algorithm: "Ed25519", StatementDomain: sigdomain.DomainUpdateManifestV1},
+		Signing: update.ManifestSigning{Algorithm: update.UpdateSignatureAlgorithm, StatementDomain: sigdomain.DomainUpdateManifestV1},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -228,13 +235,23 @@ func unsignedRelease(t *testing.T, version string) []byte {
 	return doc
 }
 
-func newKey(t *testing.T) ed25519.PrivateKey {
+// newKey is a fresh ML-DSA-65 seed.
+func newKey(t *testing.T) []byte {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	return seed
+}
+
+func mldsaPublic(t *testing.T, seed []byte) []byte {
+	t.Helper()
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return priv
+	return pub
 }
 
 func TestApprovedReleaseIsSignedWithTheNodeKeyByDefault(t *testing.T) {
@@ -271,7 +288,7 @@ func TestUploadedKeySignsOnlyOnceItIsAnUpdateRoot(t *testing.T) {
 	updater := loadUpdaterModule(t)
 	uploaded := newKey(t)
 	key := updater.uploadKey(uploaded)
-	if want := update.RootKeyID(uploaded.Public().(ed25519.PublicKey)); key.KeyID != want || key.PublicKey != spkiBase64(t, uploaded.Public().(ed25519.PublicKey)) {
+	if want := update.RootKeyID(mldsaPublic(t, uploaded)); key.KeyID != want || key.PublicKey != spkiBase64(t, mldsaPublic(t, uploaded)) {
 		t.Fatalf("the module reports key %s %s, want the uploaded key %s", key.KeyID, key.PublicKey, want)
 	}
 	release := unsignedRelease(t, "1.0.6-updatelane.feedface1")
@@ -309,4 +326,28 @@ func TestUploadedKeySignsOnlyOnceItIsAnUpdateRoot(t *testing.T) {
 		t.Fatalf("the uploaded key's signal: %d %s", code, body)
 	}
 	c.assertPublishedSignalVerifies(roots)
+}
+
+// Post-quantum only (#1629): the updater module refuses an uploaded Ed25519
+// key and a document naming Ed25519.
+func TestUpdaterModuleRefusesEd25519(t *testing.T) {
+	updater := loadUpdaterModule(t)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, _ := json.Marshal(map[string]string{"key_file": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))})
+	if out, err := updater.mod.InvokeMethod(context.Background(), "openKey", request); err == nil && !strings.Contains(string(out), "Ed25519") {
+		t.Fatalf("an Ed25519 key file: %s, want refused", out)
+	}
+	updater.uploadKey(newKey(t))
+	classical := bytes.Replace(unsignedRelease(t, "1.0.6-updatelane.feedface2"), []byte(`"`+update.UpdateSignatureAlgorithm+`"`), []byte(`"Ed25519"`), 1)
+	request, _ = json.Marshal(map[string]any{"kind": "manifest", "document": json.RawMessage(classical)})
+	if out, err := updater.mod.InvokeMethod(context.Background(), "signRelease", request); err == nil && !strings.Contains(string(out), "classical") {
+		t.Fatalf("signRelease of a document naming Ed25519: %s", out)
+	}
 }

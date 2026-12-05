@@ -2,26 +2,25 @@ package sealed
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
-	"golang.org/x/crypto/curve25519"
-
-	"github.com/spacedatanetwork/sdn-server/internal/ecies"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
-// Cross-runtime vectors with sdn-js src/sealed-rpc.ts. Fixed, test-only keys.
+// Cross-runtime vectors with sdn-js src/sealed-rpc.ts. Fixed, test-only
+// seeds: the node's 96-byte X25519+ML-KEM-768 seed, the node's and the
+// admin's 32-byte ML-DSA-65 seeds, the one-use 96-byte reply seed.
 var (
-	vecNodeEncPriv  = bytes.Repeat([]byte{0x11}, 32)
+	vecNodeEncPriv  = bytes.Repeat([]byte{0x11}, pqcrypto.HybridSeedSize)
 	vecNodeSignSeed = bytes.Repeat([]byte{0x22}, 32)
 	vecAdminSeed    = bytes.Repeat([]byte{0x33}, 32)
-	vecReplyPriv    = bytes.Repeat([]byte{0x44}, 32)
+	vecReplyPriv    = bytes.Repeat([]byte{0x44}, pqcrypto.HybridSeedSize)
 )
 
 type vector struct {
@@ -42,18 +41,40 @@ type vector struct {
 func TestGoVector(t *testing.T) {
 	path := filepath.Join("testdata", "go-vector.json")
 	if os.Getenv("SEALED_WRITE_VECTOR") == "" {
-		if _, err := os.Stat(path); err != nil {
-			t.Skip("no committed vector")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal("no committed Go vector")
+		}
+		// The committed Go vector must still open here.
+		var v vector
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		req, _ := hex.DecodeString(v.RequestHex)
+		env, err := Open(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := env.Decrypt(vecNodeEncPriv)
+		if err != nil || body.Route != v.Route {
+			t.Fatalf("committed Go vector: %v", err)
+		}
+		resp, _ := hex.DecodeString(v.ResponseHex)
+		renv, err := Open(resp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := renv.Decrypt(vecReplyPriv); err != nil {
+			t.Fatal(err)
 		}
 		return
 	}
-	nodePub := secp256k1.PrivKeyFromBytes(vecNodeEncPriv).PubKey().SerializeCompressed()
-	replyPub, _ := curve25519.X25519(vecReplyPriv, curve25519.Basepoint)
-	admin := ed25519.NewKeyFromSeed(vecAdminSeed)
-	nodeSign := ed25519.NewKeyFromSeed(vecNodeSignSeed)
+	nodePub, _ := pqcrypto.HybridPublicKey(vecNodeEncPriv)
+	replyPub, _ := pqcrypto.HybridPublicKey(vecReplyPriv)
+	nodeSignPub, _ := pqcrypto.MLDSA65PublicKey(vecNodeSignSeed)
 	now := time.UnixMilli(1_800_000_000_000)
 	req, err := Seal(Body{Method: "PUT", Route: "/api/node/epm", Body: []byte("hello <node> & co"), ReplyKey: replyPub},
-		SealOptions{RecipientPub: nodePub, KeyExchange: ecies.Secp256k1, Signer: admin, SessionID: "s-1", Now: now})
+		SealOptions{RecipientPub: nodePub, SignerSeed: vecAdminSeed, SessionID: "s-1", Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +83,13 @@ func TestGoVector(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, err := Seal(Body{Status: 200, Body: []byte("ok"), BodyFileID: "text/plain", RequestNonce: env.Nonce, RequestDigest: Digest(req)},
-		SealOptions{Response: true, RecipientPub: replyPub, KeyExchange: ecies.X25519, Signer: nodeSign, SessionID: "s-1", Now: now})
+		SealOptions{Response: true, RecipientPub: replyPub, SignerSeed: vecNodeSignSeed, SessionID: "s-1", Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, _ := json.MarshalIndent(vector{
 		NodeEncPrivHex: hex.EncodeToString(vecNodeEncPriv), NodeEncPubHex: hex.EncodeToString(nodePub),
-		NodeSignPubHex: hex.EncodeToString(nodeSign.Public().(ed25519.PublicKey)),
+		NodeSignPubHex: hex.EncodeToString(nodeSignPub),
 		AdminSeedHex:   hex.EncodeToString(vecAdminSeed), ReplyPrivHex: hex.EncodeToString(vecReplyPriv),
 		RequestHex: hex.EncodeToString(req), RequestJSON: string(CanonicalJSON(env)), ResponseHex: hex.EncodeToString(resp),
 		Method: "PUT", Route: "/api/node/epm", Body: "hello <node> & co",
@@ -82,7 +103,7 @@ func TestGoVector(t *testing.T) {
 func TestJSVectorOpensInGo(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "js-vector.json"))
 	if err != nil {
-		t.Skip("no committed JS vector yet")
+		t.Fatal("no committed JS vector")
 	}
 	var v struct {
 		NodeEncPrivHex      string `json:"nodeEncPrivHex"`
@@ -108,5 +129,25 @@ func TestJSVectorOpensInGo(t *testing.T) {
 	}
 	if body.Method != v.Method || body.Route != v.Route || string(body.Body) != v.Body {
 		t.Fatalf("body %+v", body)
+	}
+}
+
+// TestClassicalJSVectorRefused (#1629): classical-js-vector.json is the
+// envelope sdn-js wrote before the post-quantum cut (Ed25519 signature,
+// X25519 + AES-256-CTR $ENC). Go refuses it as classical before anything else.
+func TestClassicalJSVectorRefused(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "classical-js-vector.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		RequestHex string `json:"requestHex"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := hex.DecodeString(v.RequestHex)
+	if _, err := Open(req); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+		t.Fatalf("classical envelope: %v, want ErrClassicalRefused", err)
 	}
 }

@@ -73,13 +73,28 @@ func (m *Manager) Mode() string {
 	return m.mode
 }
 
+// PQCurvePreferences is the only key exchange the node's TLS offers or
+// accepts: the hybrid X25519+ML-KEM-768 group (#1629). A client that cannot
+// do it fails the handshake; there is no classical fallback.
+var PQCurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+
+// ApplyPQPolicy pins cfg to TLS 1.3 with X25519MLKEM768 as the only key
+// exchange, for every server and client config the node builds.
+func ApplyPQPolicy(cfg *tls.Config) *tls.Config {
+	if cfg == nil {
+		cfg = &tls.Config{}
+	}
+	cfg.MinVersion = tls.VersionTLS13
+	cfg.CurvePreferences = slices.Clone(PQCurvePreferences)
+	return cfg
+}
+
 func (m *Manager) TLSConfig() *tls.Config {
-	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
+	return ApplyPQPolicy(&tls.Config{
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			return m.GetCertificate(hello)
 		},
-	}
+	})
 }
 
 func (m *Manager) UsesNativeTLS() bool {

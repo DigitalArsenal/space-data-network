@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/modulesign"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
@@ -287,8 +287,14 @@ func (h *CoreAPIHandler) handleID(w http.ResponseWriter, r *http.Request) {
 	// The node's publisher key, which signs what it publishes: the dashboard
 	// checks the FlatSQL engine this node serves against it before running it.
 	if provider, ok := h.publisher.(nodeSigningKeyProvider); ok && provider != nil {
-		if raw := provider.SigningKey(); len(raw) == ed25519.PrivateKeySize {
-			body["publisher_key"] = hex.EncodeToString(ed25519.PrivateKey(raw).Public().(ed25519.PublicKey))
+		if seed := provider.PublicationSeed(); len(seed) == pqcrypto.MLDSASeedSize {
+			if pub, err := pqcrypto.MLDSA65PublicKey(seed); err == nil {
+				body["publisher_key"] = hex.EncodeToString(pub)
+				body["publisher_key_algorithm"] = pqcrypto.AlgMLDSA65
+			}
+			for i := range seed {
+				seed[i] = 0
+			}
 		}
 	}
 	// WHICH BUILD IS ANSWERING. The update helper's health gate passes only

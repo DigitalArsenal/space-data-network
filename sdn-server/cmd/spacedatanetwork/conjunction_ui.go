@@ -240,7 +240,7 @@ type browserEngine struct {
 
 func (e *browserEngine) artifact() ([]byte, string) {
 	e.once.Do(func() {
-		signer, err := modulesign.NewSigner(e.node.SigningKey(), e.node.PeerID().String(), modulesign.NewAuditLog(modulesign.DefaultAuditPath()))
+		signer, err := modulesign.NewSigner(e.node.PublicationSeed(), e.node.PeerID().String(), modulesign.NewAuditLog(modulesign.DefaultAuditPath()))
 		if err != nil {
 			log.Errorf("Dashboard engine not served: %v", err)
 			return

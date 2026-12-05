@@ -49,7 +49,7 @@ async function releaseShapedTree(root, name) {
 }
 
 async function buildPayload(root, archivePath, platform) {
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const result = await buildCliUpdatePayload({
     bundleArchive: archivePath,
     version: '1.2.3',

@@ -13,7 +13,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -32,6 +31,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/modulesign"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
@@ -42,10 +42,10 @@ var signingTestWasm = []byte{
 
 // signingNode is a node handle that can sign — the shape *node.Node presents to
 // internal/api.
-type signingNode struct{ key ed25519.PrivateKey }
+type signingNode struct{ key []byte } // ML-DSA-65 publication seed (#1629)
 
 func (n *signingNode) PublishToTopic(context.Context, string, []byte) error { return nil }
-func (n *signingNode) SigningKey() []byte {
+func (n *signingNode) PublicationSeed() []byte {
 	if n.key == nil {
 		return nil
 	}
@@ -57,11 +57,15 @@ type mutePublisher struct{}
 
 func (mutePublisher) PublishToTopic(context.Context, string, []byte) error { return nil }
 
-func newSigningTestHandler(t *testing.T) (*CoreAPIHandler, ed25519.PublicKey, string) {
+func newSigningTestHandler(t *testing.T) (*CoreAPIHandler, []byte, string) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(priv); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(priv)
 	if err != nil {
-		t.Fatalf("GenerateKey: %v", err)
+		t.Fatal(err)
 	}
 	auditPath := filepath.Join(t.TempDir(), "module-signing.audit.jsonl")
 	t.Setenv("SDN_MODULE_SIGNING_AUDIT_LOG", auditPath)
@@ -129,7 +133,7 @@ func TestModuleSignEndpointSignsPortableBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("signature_hex is not hex: %v", err)
 	}
-	if !ed25519.Verify(pub, statement, sig) {
+	if err := pqcrypto.MLDSA65Verify(pub, statement, sig); err != nil {
 		t.Fatal("returned signature does not verify over the domain-separated statement")
 	}
 }
@@ -385,7 +389,7 @@ func TestEndToEndSignedModuleLoadsAsVerified(t *testing.T) {
 	//    the node SELF-TRUSTS its own publisher key
 	//    (internal/node/module_signature_policy.go:86-91).
 	policy := &modulert.ModuleSignaturePolicy{
-		TrustedSigners:             []ed25519.PublicKey{nodePub},
+		TrustedSigners:             []modulert.PublisherKey{nodePub},
 		AllowUnsignedByContentHash: map[string]bool{},
 	}
 	portable, status, err := modulert.EnforceModuleSignaturePolicy(policy, artifact)
@@ -449,8 +453,8 @@ func TestEndToEndResigningAnAlreadyPublishedArtifact(t *testing.T) {
 	stale := appendSDKPublicationTrailer(t, signingTestWasm, modulesign.SignatureEntry{
 		Algorithm:           "ed25519",
 		KeyID:               "retired-dev-key",
-		PublicKeyHex:        hex.EncodeToString(make([]byte, ed25519.PublicKeySize)),
-		SignatureHex:        hex.EncodeToString(make([]byte, ed25519.SignatureSize)),
+		PublicKeyHex:        hex.EncodeToString(make([]byte, 32)),
+		SignatureHex:        hex.EncodeToString(make([]byte, 64)),
 		SignedHashHex:       "",
 		SignedHashAlgorithm: "sha256-canonical-module-hash",
 	})
@@ -464,7 +468,7 @@ func TestEndToEndResigningAnAlreadyPublishedArtifact(t *testing.T) {
 
 	resigned := appendSDKPublicationTrailer(t, signingTestWasm, resp.SignatureEntry)
 	_, status, err := modulert.EnforceModuleSignaturePolicy(&modulert.ModuleSignaturePolicy{
-		TrustedSigners: []ed25519.PublicKey{nodePub},
+		TrustedSigners: []modulert.PublisherKey{nodePub},
 	}, resigned)
 	if err != nil || !status.Verified {
 		t.Fatalf("re-signed artifact did not verify: status=%+v err=%v", status, err)

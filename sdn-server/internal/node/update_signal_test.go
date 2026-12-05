@@ -4,10 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -25,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
@@ -65,7 +64,7 @@ func (h *signalHarness) manifestFixture(t *testing.T, mutate func(*update.Manife
 		Target:  update.ManifestTarget{Platform: runtime.GOOS, Arch: runtime.GOARCH, Kind: "cli-bundle"},
 		Bundle:  update.ManifestBundle{Hash: fmt.Sprintf("%x", sha256.Sum256(archive.Bytes())), Size: int64(archive.Len()), Format: "zip"},
 		Wasm:    update.ManifestWasm{Hash: fmt.Sprintf("%x", sha256.Sum256(carrier))},
-		Signing: update.ManifestSigning{KeyID: h.keyID, Algorithm: "Ed25519", StatementDomain: sigdomain.DomainUpdateManifestV1},
+		Signing: update.ManifestSigning{KeyID: h.keyID, Algorithm: update.UpdateSignatureAlgorithm, StatementDomain: sigdomain.DomainUpdateManifestV1},
 	}
 	if mutate != nil {
 		mutate(&manifest)
@@ -83,7 +82,7 @@ func (h *signalHarness) manifestFixture(t *testing.T, mutate func(*update.Manife
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest.Signing.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(h.priv, statement))
+	manifest.Signing.Signature = base64.StdEncoding.EncodeToString(h.mldsa(t, statement))
 	raw, err = json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -193,11 +192,21 @@ func (f fakeSubscriber) Subscribe(string) (updateTopicSubscription, error) { ret
 type signalHarness struct {
 	paths     update.Paths
 	roots     update.TrustedRoots
-	priv      ed25519.PrivateKey
+	priv      []byte // ML-DSA-65 seed (#1629)
 	keyID     string
 	transport *countingTransport
 	launches  atomic.Int64
 	sub       *UpdateSignalSubscriber
+}
+
+// mldsa is pure ML-DSA-65 under the harness key.
+func (h *signalHarness) mldsa(t *testing.T, msg []byte) []byte {
+	t.Helper()
+	sig, err := pqcrypto.MLDSA65Sign(h.priv, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
 }
 
 func newSignalHarness(t *testing.T) *signalHarness {
@@ -209,11 +218,15 @@ func newSignalHarness(t *testing.T) *signalHarness {
 			t.Fatalf("mkdir: %v", err)
 		}
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(priv); err != nil {
+		t.Fatalf("keygen: %v", err)
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(priv)
 	if err != nil {
 		t.Fatalf("keygen: %v", err)
 	}
-	der, err := x509.MarshalPKIXPublicKey(pub)
+	der, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatalf("marshal key: %v", err)
 	}
@@ -298,7 +311,7 @@ func (h *signalHarness) sign(t *testing.T, mutate func(*update.Signal)) []byte {
 	if err != nil {
 		t.Fatalf("statement: %v", err)
 	}
-	signal.Signing.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(h.priv, statement))
+	signal.Signing.Signature = base64.StdEncoding.EncodeToString(h.mldsa(t, statement))
 	signed, err := json.Marshal(signal)
 	if err != nil {
 		t.Fatalf("marshal signed: %v", err)

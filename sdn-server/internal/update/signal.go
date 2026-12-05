@@ -38,7 +38,6 @@ package update
 // signal signature can never be replayed as authorization for bytes.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -47,6 +46,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
@@ -58,7 +58,7 @@ const (
 	// Both verifiers refuse anything else, and two spellings of one algorithm
 	// is how a fleet ends up with a signal it can verify and a manifest it
 	// cannot (or the reverse).
-	SignalSignatureAlgorithm = "Ed25519"
+	SignalSignatureAlgorithm = UpdateSignatureAlgorithm
 
 	// SignalMaxBytes bounds a signal on the wire. A pointer document is ~1 KB;
 	// this leaves generous headroom while keeping the topic cheap to police.
@@ -382,6 +382,14 @@ func (s *Signal) assertSignature(roots TrustedRoots) error {
 	if strings.TrimSpace(s.Signing.StatementDomain) != sigdomain.DomainUpdateSignalV1 {
 		return fmt.Errorf("update signal must be signed under %s, not %q", sigdomain.DomainUpdateSignalV1, s.Signing.StatementDomain)
 	}
+	// Post-quantum only (#1629), named like the manifest lane: an Ed25519
+	// signal is refused as classical, not merely as a bad signature.
+	if s.Signing.Algorithm != SignalSignatureAlgorithm {
+		if strings.EqualFold(strings.TrimSpace(s.Signing.Algorithm), "Ed25519") {
+			return fmt.Errorf("update signal signing algorithm Ed25519: %w", pqcrypto.ErrClassicalRefused)
+		}
+		return fmt.Errorf("unsupported update signal signing algorithm %q", s.Signing.Algorithm)
+	}
 	publicKey, err := decodeTrustedPublicKey(trusted)
 	if err != nil {
 		return err
@@ -397,7 +405,7 @@ func (s *Signal) assertSignature(roots TrustedRoots) error {
 	if err != nil {
 		return err
 	}
-	if !ed25519.Verify(publicKey, statement, signature) {
+	if _, err := pqcrypto.MLDSAVerify(publicKey, statement, signature); err != nil {
 		return errors.New("invalid update signal signature")
 	}
 	return nil

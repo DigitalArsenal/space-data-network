@@ -52,7 +52,6 @@ package modulert
 // the GO verifier accepts the real SDK envelope — not just a Go-built lookalike.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -71,7 +70,7 @@ const vectorsPath = "testdata/statement-domain-vectors.json"
 // pins the SAME constant against ITS copy (space-data-module-sdk
 // test/statement-domain-parity.test.js), so the two copies cannot diverge
 // without a red suite on at least one side.
-const vectorsSHA256 = "3f750e0def2b0d673578e91e7ec89c8917b98c84aa9ef2488618ae51677c312c"
+const vectorsSHA256 = "1e785d3a9b006a166b70f06eb391c10952c93c8e71761f341742f7a807509c10"
 
 type statementDomainVectors struct {
 	SchemaVersion int    `json:"schemaVersion"`
@@ -216,9 +215,9 @@ func TestStatementDomainVectors(t *testing.T) {
 	for _, vec := range v.Artifacts {
 		vec := vec
 		t.Run(vec.Name, func(t *testing.T) {
-			trusted := make([]ed25519.PublicKey, 0, len(vec.TrustedPublicKeysHex))
+			trusted := make([]PublisherKey, 0, len(vec.TrustedPublicKeysHex))
 			for _, keyHex := range vec.TrustedPublicKeysHex {
-				trusted = append(trusted, ed25519.PublicKey(mustHex(t, keyHex)))
+				trusted = append(trusted, PublisherKey(mustHex(t, keyHex)))
 			}
 			portable := mustHex(t, vec.PortableHex)
 
@@ -241,7 +240,7 @@ func checkStatementDomainVector(
 	vec statementDomainArtifactVector,
 	artifact []byte,
 	portable []byte,
-	trusted []ed25519.PublicKey,
+	trusted []PublisherKey,
 ) {
 	t.Helper()
 	gotPortable, status, err := verifyPublicationSignature(artifact, trusted)
@@ -295,8 +294,8 @@ func TestWriteStatementDomainSignatureMaterial(t *testing.T) {
 		seedHex += "00"
 	}
 	seed := mustHex(t, seedHex[:64])
-	priv := ed25519.NewKeyFromSeed(seed)
-	pub := priv.Public().(ed25519.PublicKey)
+	priv := testSeed(seed)
+	pub := priv.Public().(PublisherKey)
 	pubHex := hex.EncodeToString(pub)
 
 	// A minimal but real wasm module: preamble plus one non-sds custom section,
@@ -326,17 +325,17 @@ func TestWriteStatementDomainSignatureMaterial(t *testing.T) {
 	forged := append(append([]byte("SDN-MADE-UP-DOMAIN"), 0), sum[:]...)
 
 	entry := func(domain string, signedMessage []byte, signedHashHex string) map[string]any {
-		return entryWithAlgorithm(moduleSignatureAlgorithm, domain, signedMessage, signedHashHex, pubHex, priv)
+		return entryWithAlgorithm(moduleSignatureAlgorithmMLDSA65, domain, signedMessage, signedHashHex, pubHex, priv)
 	}
 	entryAlg := func(algorithm, domain string, signedMessage []byte, signedHashHex string) map[string]any {
 		return entryWithAlgorithm(algorithm, domain, signedMessage, signedHashHex, pubHex, priv)
 	}
 	_ = func(domain string, signedMessage []byte, signedHashHex string) map[string]any {
 		e := map[string]any{
-			"algorithm":           moduleSignatureAlgorithm,
+			"algorithm":           moduleSignatureAlgorithmMLDSA65,
 			"keyId":               "janus-vector-key",
 			"publicKeyHex":        pubHex,
-			"signatureHex":        hex.EncodeToString(ed25519.Sign(priv, signedMessage)),
+			"signatureHex":        hex.EncodeToString(testSign(priv, signedMessage)),
 			"signedHashHex":       signedHashHex,
 			"signedHashAlgorithm": "sha256-canonical-module-hash",
 		}
@@ -402,7 +401,7 @@ func TestWriteStatementDomainSignatureMaterial(t *testing.T) {
 			Name:                 "domain-signed-ok-uppercase-algorithm",
 			Why:                  "the node compares the algorithm with EqualFold after TrimSpace; an exact-match verifier would refuse what the node admits",
 			PortableHex:          hex.EncodeToString(portable),
-			SignatureEntry:       entryAlg("  ED25519 ", mod, statement(mod), contentHash),
+			SignatureEntry:       entryAlg("  ML-DSA-65 ", mod, statement(mod), contentHash),
 			TrustedPublicKeysHex: trusted,
 			Expect:               expect{Verified: true, Reason: "ok", StatementDomain: mod, ContentHashHex: contentHash},
 		},
@@ -516,12 +515,12 @@ func TestWriteStatementDomainSignatureMaterial(t *testing.T) {
 // entryWithAlgorithm builds one signature-entry payload. The algorithm is a
 // parameter so a vector can pin the node's EqualFold/TrimSpace tolerance rather
 // than assume it.
-func entryWithAlgorithm(algorithm, domain string, signedMessage []byte, signedHashHex, pubHex string, priv ed25519.PrivateKey) map[string]any {
+func entryWithAlgorithm(algorithm, domain string, signedMessage []byte, signedHashHex, pubHex string, priv testSeed) map[string]any {
 	e := map[string]any{
 		"algorithm":           algorithm,
 		"keyId":               "janus-vector-key",
 		"publicKeyHex":        pubHex,
-		"signatureHex":        hex.EncodeToString(ed25519.Sign(priv, signedMessage)),
+		"signatureHex":        hex.EncodeToString(testSign(priv, signedMessage)),
 		"signedHashHex":       signedHashHex,
 		"signedHashAlgorithm": "sha256-canonical-module-hash",
 	}

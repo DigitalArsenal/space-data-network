@@ -16,21 +16,31 @@ const read = (...parts) => readFile(resolve(packageRoot, ...parts), "utf8");
 const outputPath = resolve(packageRoot, "dist", "isomorphic", "module.wasm");
 const manifest = JSON.parse(await read("manifest.json"));
 
-// One translation unit: vendored Monocypher (its own #includes stripped), then
-// the module.
-const localInclude = /^#include "(monocypher|monocypher-ed25519)(\.h)?"\s*$/gm;
-const sourceCode = [
-  await read("third_party/monocypher/monocypher.h"),
-  await read("third_party/monocypher/monocypher.c"),
-  await read("third_party/monocypher/monocypher-ed25519.h"),
-  "#undef FOR",
-  await read("third_party/monocypher/monocypher-ed25519.c"),
-  "#undef FOR",
-  await read("src/module.cpp"),
-].join("\n").replace(localInclude, "");
+// One translation unit: vendored PQClean ML-DSA-65 (clean), each local
+// #include inlined once and the whole of it given C linkage, then the module.
+const pqcleanDir = "third_party/pqclean-ml-dsa-65";
+const included = new Set();
+const inline = async (file) => {
+  const parts = (await read(pqcleanDir, file)).split(/^#include "([^"]+)"[ \t]*$/m);
+  let text = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    if (!included.has(parts[i])) {
+      included.add(parts[i]);
+      text += await inline(parts[i]);
+    }
+    text += parts[i + 1];
+  }
+  return text;
+};
+const pqcleanOrder = ["fips202.c", "ntt.c", "packing.c", "poly.c", "polyvec.c", "reduce.c", "rounding.c", "symmetric-shake.c", "sign.c"];
+const pqclean = [];
+for (const file of pqcleanOrder) pqclean.push(`/* ---- ${pqcleanDir}/${file} ---- */`, await inline(file));
+const sourceCode = ['extern "C" {', ...pqclean, "}", await read("src/module.cpp")].join("\n");
 
 await mkdir(dirname(outputPath), { recursive: true });
-const result = await compileModuleFromSource({ manifest, sourceCode, language: "c++", outputPath, threadModel: "wasi-sequential" });
+// ML-DSA-65 signing keeps its matrix and vectors on the stack (~100 KiB);
+// wasm-ld's 64 KiB default would overflow into the module's data.
+const result = await compileModuleFromSource({ manifest, sourceCode, language: "c++", outputPath, threadModel: "wasi-sequential", stackSize: 1024 * 1024 });
 if (result.report && !result.report.ok) throw new Error(JSON.stringify(result.report.issues));
 
 // The page the dashboard's module loader opens (dashboard data/module-app.js):

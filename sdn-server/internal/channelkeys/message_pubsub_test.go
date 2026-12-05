@@ -50,7 +50,7 @@ func TestEncryptedChatOverGossipsub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alice := x25519Party(t, "alice")
+	alice := pqParty(t, "alice")
 	_ = ch.AddMember(alice.member())
 	envs, err := ch.WrapForMembers()
 	if err != nil {

@@ -21,6 +21,8 @@ import (
 
 	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/hkdf"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // zeroBytes overwrites a byte slice with zeros to clear sensitive key material.
@@ -1221,10 +1223,13 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 func parseBundleKey(raw []byte) ([]byte, error) {
+	// 32 bytes: a symmetric content key (the grant lane). 96 bytes: the
+	// X25519+ML-KEM-768 seed a protected publication is sealed to (#1629).
+	okLen := func(n int) bool { return n == 32 || n == pqcrypto.HybridSeedSize }
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed != "" {
 		trimmedNoPrefix := strings.TrimPrefix(trimmed, "0x")
-		if decoded, err := hex.DecodeString(trimmedNoPrefix); err == nil && len(decoded) == 32 {
+		if decoded, err := hex.DecodeString(trimmedNoPrefix); err == nil && okLen(len(decoded)) {
 			return decoded, nil
 		}
 		for _, dec := range []func(string) ([]byte, error){
@@ -1234,17 +1239,15 @@ func parseBundleKey(raw []byte) ([]byte, error) {
 			base64.URLEncoding.DecodeString,
 		} {
 			decoded, err := dec(trimmed)
-			if err == nil && len(decoded) == 32 {
+			if err == nil && okLen(len(decoded)) {
 				return decoded, nil
 			}
 		}
 	}
-	if len(raw) == 32 {
-		out := make([]byte, 32)
-		copy(out, raw)
-		return out, nil
+	if okLen(len(raw)) {
+		return append([]byte(nil), raw...), nil
 	}
-	return nil, errors.New("key must be 32-byte raw, hex, or base64")
+	return nil, errors.New("key must be a 32-byte content key or a 96-byte X25519+ML-KEM-768 seed (raw, hex, or base64)")
 }
 
 func decryptPluginBundleV2(encrypted []byte, recipientPrivateKey []byte, context []byte) ([]byte, error) {

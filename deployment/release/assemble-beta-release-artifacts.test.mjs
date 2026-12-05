@@ -423,7 +423,7 @@ test('ships the verified CLI update feed as it is and never builds its own', () 
   const tempRoot = mkdtempSync(join(tmpdir(), 'sdn-beta-release-feed-'));
   const distDir = join(tempRoot, 'dist');
   const releaseDir = join(distDir, 'release');
-  const { privateKey } = generateKeyPairSync('ed25519');
+  const { privateKey } = generateKeyPairSync('ml-dsa-65');
   const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
   const verifiedFeed = 'fixture: the verified feed from the cli-update-feed job';
   writeFixture(distDir, 'update-feed/spacedatanetwork-update-feed-1.0.3-beta.42.tar.gz', verifiedFeed);

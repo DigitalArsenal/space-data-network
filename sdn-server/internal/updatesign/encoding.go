@@ -1,9 +1,9 @@
 package updatesign
 
 import (
-	"crypto/ed25519"
-	"crypto/x509"
 	"encoding/base64"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // stdBase64 is the encoding both verifiers use for the signature field:
@@ -13,7 +13,7 @@ import (
 // bytes for any signature containing a '-' or '_' position.
 func stdBase64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
-// spkiBase64 renders an Ed25519 public key in the form the UPDATE TRUST STORE
+// spkiBase64 renders an ML-DSA-65 public key (RFC 9881 SPKI) in the form the UPDATE TRUST STORE
 // must hold.
 //
 // This is not cosmetic. The two verifiers accept different sets of encodings:
@@ -25,11 +25,11 @@ func stdBase64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 // a split-brain trust store that would look correct on whichever side an
 // operator happened to test. Emitting the strictest form keeps one value
 // working everywhere.
-func spkiBase64(pub ed25519.PublicKey) string {
-	der, err := x509.MarshalPKIXPublicKey(pub)
+func spkiBase64(pub []byte) string {
+	der, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
-		// MarshalPKIXPublicKey has no failure mode for a well-formed Ed25519
-		// key, and NewSigner has already established that this one is.
+		// No failure mode for a well-formed ML-DSA-65 key, and NewSigner has
+		// already established that this one is.
 		return ""
 	}
 	return base64.StdEncoding.EncodeToString(der)

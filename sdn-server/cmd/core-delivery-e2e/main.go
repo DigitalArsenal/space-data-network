@@ -42,8 +42,10 @@ import (
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/multiformats/go-multiaddr"
 
+	"github.com/spacedatanetwork/sdn-server/internal/auth"
 	"github.com/spacedatanetwork/sdn-server/internal/license"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sealed"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
 )
@@ -233,15 +235,24 @@ func run(ctx context.Context) int {
 	if err != nil {
 		add("hotfix3/sealed-keys", false, err.Error())
 	} else {
+		// $RPC is post-quantum (#1629): the root signs with the node's own
+		// ML-DSA-65 authentication seed; enrolled admins delegate an
+		// ML-DSA-65 session key with their wallet key and sign with it.
+		rootPQ, perr := rootPQSeed(ctx)
+		if perr != nil {
+			add("hotfix3/root-pq-seed", false, perr.Error())
+		}
 		hopClient := &http.Client{Transport: hopTransport{http.DefaultTransport}}
-		st := sealedStatus(ctx, hopClient, base, keys, rootPriv)
+		st := sealedStatus(ctx, hopClient, base, keys, rootPQ)
 		add("hotfix3/root-signer-through-hop", st == http.StatusForbidden || st == http.StatusUnauthorized, fmt.Sprintf("status %d", st))
-		st = sealedStatus(ctx, http.DefaultClient, base, keys, rootPriv)
+		st = sealedStatus(ctx, http.DefaultClient, base, keys, rootPQ)
 		add("hotfix3/root-signer-on-box", st == http.StatusOK, fmt.Sprintf("status %d", st))
-		st = sealedStatus(ctx, http.DefaultClient, base, keys, leakPriv)
-		add("hotfix3/leaked-account-refused", st == http.StatusForbidden || st == http.StatusUnauthorized, fmt.Sprintf("status %d", st))
-		st = sealedStatus(ctx, http.DefaultClient, base, keys, ctrlPriv)
-		add("hotfix3/control-admin-admitted", st == http.StatusOK, fmt.Sprintf("status %d", st))
+		leakSession, _ := delegateSession(ctx, base, leakPub, leakPriv)
+		st = sealedStatus(ctx, http.DefaultClient, base, keys, leakSession)
+		add("hotfix3/leaked-account-refused", st == http.StatusForbidden || st == http.StatusUnauthorized || st == 0, fmt.Sprintf("status %d", st))
+		ctrlSession, derr := delegateSession(ctx, base, ctrlPub, ctrlPriv)
+		st = sealedStatus(ctx, http.DefaultClient, base, keys, ctrlSession)
+		add("hotfix3/control-admin-admitted", st == http.StatusOK, fmt.Sprintf("status %d (delegation: %v)", st, derr))
 	}
 
 	target, err := dialTarget(ctx, base, id.PeerID)
@@ -368,6 +379,63 @@ func rootKey(ctx context.Context) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
+// rootPQSeed is the node's sdn-pq-hd-purpose-v2 authentication seed
+// (ML-DSA-65, purpose 0), from the fixture recovery phrase.
+func rootPQSeed(ctx context.Context) ([]byte, error) {
+	phrase, err := os.ReadFile(*mnemonic)
+	if err != nil {
+		return nil, err
+	}
+	hw, err := wasm.NewHDWalletModuleFromBytes(ctx, wasm.EmbeddedHDWalletWasm())
+	if err != nil {
+		return nil, err
+	}
+	defer hw.Close(ctx)
+	seed, err := hw.MnemonicToSeed(ctx, strings.TrimSpace(string(phrase)), "")
+	if err != nil {
+		return nil, err
+	}
+	return pqcrypto.DeriveSeed(seed, 0, pqcrypto.PurposeAuthentication)
+}
+
+// delegateSession has the wallet key delegate a fresh ML-DSA-65 session key
+// (POST /api/auth/delegate) and returns the session's seed.
+func delegateSession(ctx context.Context, base string, walletPub ed25519.PublicKey, walletPriv ed25519.PrivateKey) ([]byte, error) {
+	pubHex := hex.EncodeToString(walletPub)
+	code, body := challenge(ctx, base, pubHex, false)
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("challenge %d %s", code, clip(body))
+	}
+	var ch struct {
+		ChallengeID string `json:"challenge_id"`
+		Challenge   string `json:"challenge"`
+	}
+	if err := json.Unmarshal([]byte(body), &ch); err != nil {
+		return nil, err
+	}
+	raw, err := base64.RawStdEncoding.DecodeString(ch.Challenge)
+	if err != nil {
+		return nil, err
+	}
+	seed := make([]byte, 32)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, err
+	}
+	sessionPub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		return nil, err
+	}
+	expires := uint64(time.Now().Add(time.Hour).UnixMilli())
+	c, b := postJSON(ctx, base+"/api/auth/delegate", nil, map[string]any{
+		"challenge_id": ch.ChallengeID, "client_pubkey_hex": pubHex, "session_pubkey_hex": hex.EncodeToString(sessionPub),
+		"expires_at_ms": expires, "signature_hex": hex.EncodeToString(ed25519.Sign(walletPriv, auth.DelegationDigest(raw, sessionPub, expires))),
+	})
+	if c != http.StatusOK {
+		return seed, fmt.Errorf("delegate %d %s", c, clip(b))
+	}
+	return seed, nil
+}
+
 func challenge(ctx context.Context, base, pubHex string, throughHop bool) (int, string) {
 	hdr := map[string]string{}
 	if throughHop {
@@ -426,7 +494,10 @@ func (t hopTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // sealedStatus is the status a sealed admin read (GET /api/auth/users) ends
 // with: the outer status when the transport refused, else the inner one.
-func sealedStatus(ctx context.Context, client *http.Client, base string, keys sealed.NodeKeys, signer ed25519.PrivateKey) int {
+func sealedStatus(ctx context.Context, client *http.Client, base string, keys sealed.NodeKeys, signer []byte) int {
+	if len(signer) != 32 {
+		return 0
+	}
 	res, err := sealed.Call(ctx, client, base, keys, signer, http.MethodGet, "/api/auth/users", nil, "")
 	if err != nil {
 		fmt.Printf("  sealed call: %v\n", err)

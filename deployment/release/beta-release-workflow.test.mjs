@@ -772,7 +772,7 @@ test('a dry run signs its update feed with a throwaway key, through the reviewed
     .map((name) => job.steps.indexOf(step(name)));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(order.every((i) => i >= 0));
-  assert.match(step('Make a throwaway update signing key').run, /openssl genpkey -algorithm ed25519/);
+  assert.match(step('Make a throwaway update signing key').run, /openssl genpkey -algorithm ML-DSA-65/);
   assert.match(step('Make a throwaway update signing key').run, /is a fleet root/);
   const refuse = step('The fleet roots refuse the throwaway-signed feed').run;
   assert.match(refuse, /verify-cli-update-feed\.mjs[\s\S]*--roots deployment\/release\/fleet-trust-roots\.json[\s\S]*exit 1/);

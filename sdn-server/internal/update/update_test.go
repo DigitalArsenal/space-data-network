@@ -5,9 +5,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -16,30 +13,25 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
 type testSigner struct {
 	keyID      string
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
+	publicKey  []byte
+	privateKey []byte // ML-DSA-65 seed
 }
 
 func newTestSigner(t *testing.T) *testSigner {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &testSigner{keyID: "release-test", publicKey: pub, privateKey: priv}
+	k := newMLDSATestKey(t)
+	return &testSigner{keyID: "release-test", publicKey: k.pub, privateKey: k.seed}
 }
 
 func (s *testSigner) publicKeyBase64SPKI(t *testing.T) string {
 	t.Helper()
-	der, err := x509.MarshalPKIXPublicKey(s.publicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return base64.StdEncoding.EncodeToString(der)
+	return mldsaTestKey{seed: s.privateKey, pub: s.publicKey}.spkiBase64(t)
 }
 
 func (s *testSigner) roots(t *testing.T) TrustedRoots {
@@ -81,8 +73,9 @@ func (s *testSigner) signedManifest(t *testing.T, mutate func(map[string]any), b
 			"hash": sha256Hex(wasmBytes),
 		},
 		"signing": map[string]any{
-			"key_id":    s.keyID,
-			"algorithm": "Ed25519",
+			"key_id":           s.keyID,
+			"algorithm":        UpdateSignatureAlgorithm,
+			"statement_domain": sigdomain.DomainUpdateManifestV1,
 		},
 	}
 	if mutate != nil {
@@ -92,7 +85,7 @@ func (s *testSigner) signedManifest(t *testing.T, mutate func(map[string]any), b
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := ed25519.Sign(s.privateKey, canonical)
+	signature := mldsaTestKey{seed: s.privateKey, pub: s.publicKey}.sign(t, manifestTestStatement(t, canonical))
 	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(signature)
 	return sortedJSON(t, doc)
 }

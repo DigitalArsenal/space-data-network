@@ -71,12 +71,67 @@ function normalizeBytes (value, message) {
   throw new Error(message)
 }
 
-function publicKeyFromBase64 (publicKey) {
-  return crypto.createPublicKey({
-    key: Buffer.from(publicKey, 'base64'),
-    type: 'spki',
-    format: 'der'
-  })
+// #1629: update manifests are signed with pure ML-DSA-65 (FIPS 204, empty
+// context) over the domain-separated statement, and nothing else. There is no
+// classical fallback: an Ed25519 root, key or signature is refused.
+const UPDATE_SIGNATURE_ALGORITHM = 'ML-DSA-65'
+const UPDATE_SIGNING_KEY_TYPE = 'ml-dsa-65'
+
+// RFC 9881 SubjectPublicKeyInfo prefixes (22 bytes each) for raw ML-DSA keys.
+const MLDSA_SPKI_PREFIX = {
+  1952: Buffer.from('308207b2300b0609608648016503040312038207a100', 'hex'), // ML-DSA-65
+  2592: Buffer.from('30820a32300b060960864801650304031303820a2100', 'hex') // ML-DSA-87
+}
+
+// decodeTrustedRoot turns a trust-root value into a public KeyObject. Like the
+// Go verifier (update.decodeTrustedPublicKey) it accepts base64 SPKI, base64 raw
+// or hex raw ML-DSA keys. A classical key (Ed25519, raw 32 bytes, anything not
+// ML-DSA) is refused, never verified against.
+function decodeTrustedRoot (encoded) {
+  const text = String(encoded || '').trim()
+  let der
+  if (/^[0-9a-f]+$/i.test(text) && MLDSA_SPKI_PREFIX[text.length / 2]) {
+    der = Buffer.from(text, 'hex')
+  } else {
+    der = Buffer.from(text, 'base64')
+  }
+  if (der.length === 32) {
+    throw new Error('classical update root refused: a raw 32-byte (Ed25519) key cannot verify an update')
+  }
+  if (MLDSA_SPKI_PREFIX[der.length]) {
+    der = Buffer.concat([MLDSA_SPKI_PREFIX[der.length], der])
+  }
+  let key
+  try {
+    key = crypto.createPublicKey({ key: der, type: 'spki', format: 'der' })
+  } catch {
+    throw new Error('invalid trusted update root encoding')
+  }
+  if (key.asymmetricKeyType !== 'ml-dsa-65' && key.asymmetricKeyType !== 'ml-dsa-87') {
+    throw new Error(`classical update root refused: a ${key.asymmetricKeyType} key cannot verify an update`)
+  }
+  return key
+}
+
+// rawPublicKey is the raw public key inside a KeyObject's SPKI: the 1952/2592
+// bytes of an ML-DSA key, the 32 bytes of an Ed25519 key (the latter only so
+// the SEC-001 denylist can recognise a leaked classical root).
+function rawPublicKey (keyObject) {
+  const der = keyObject.export({ type: 'spki', format: 'der' })
+  switch (keyObject.asymmetricKeyType) {
+    case 'ml-dsa-65':
+    case 'ml-dsa-87':
+      return der.subarray(22)
+    case 'ed25519':
+      return der.subarray(-32)
+    default:
+      throw new Error(`unsupported update key type ${keyObject.asymmetricKeyType}`)
+  }
+}
+
+// rootKeyId is update.RootKeyID: sha256(raw public key), first 12 hex.
+function rootKeyId (keyObject) {
+  return crypto.createHash('sha256').update(rawPublicKey(keyObject)).digest('hex').slice(0, 12)
 }
 
 function assertRequiredShape (manifest) {
@@ -104,8 +159,8 @@ function assertRequiredShape (manifest) {
   assertString(manifest.bundle?.format, 'missing update bundle format')
   assertHash(manifest.wasm?.hash, 'missing update wasm hash')
   assertString(manifest.signing?.key_id, 'missing update signing key id')
-  if (manifest.signing?.algorithm !== 'Ed25519') {
-    throw new Error('unsupported update signing algorithm')
+  if (manifest.signing?.algorithm !== UPDATE_SIGNATURE_ALGORITHM) {
+    throw new Error(`unsupported update signing algorithm ${JSON.stringify(manifest.signing?.algorithm)}: update manifests are ${UPDATE_SIGNATURE_ALGORITHM} only (classical signatures are refused)`)
   }
   assertString(manifest.signing?.signature, 'missing update signature')
 }
@@ -166,21 +221,13 @@ function signatureStatement (domain, canonicalBytes) {
   ])
 }
 
-// TWO ACCEPTED FORMS, selected by a field that is itself signed.
+// ONE ACCEPTED FORM (#1629), selected by a field that is itself signed.
 //
 // signing.statement_domain lives INSIDE the canonical bytes (canonicalization
 // removes only signing.signature), so it is covered by the signature it
-// describes. That is what makes it a security control rather than a hint:
-//
-//   absent  -> LEGACY form, ed25519 over the canonical manifest bytes. Verifies
-//              byte-for-byte as it did before this branch existed, so no
-//              previously-installable release becomes uninstallable.
-//   present -> must be EXACTLY the update domain, and the signature covers the
-//              statement. Never retried in legacy mode.
-//
-// There is no downgrade in either direction: strip the field and the canonical
-// bytes change, which invalidates the signature outright; add it to a legacy
-// manifest and the same thing happens.
+// describes. It must be EXACTLY the update domain and the ML-DSA-65 signature
+// covers the statement. The old bare-canonical form (no statement_domain) was
+// only ever signed with Ed25519 and is refused with it.
 function assertSignature (manifest, trustedRoots) {
   const trustedPublicKey = trustedRoots?.[manifest.signing.key_id]
   if (!trustedPublicKey) {
@@ -190,25 +237,27 @@ function assertSignature (manifest, trustedRoots) {
     throw new Error('update signing key mismatch')
   }
 
-  const canonicalBytes = canonicalManifestBytes(manifest)
   const statementDomain = typeof manifest.signing.statement_domain === 'string'
     ? manifest.signing.statement_domain.trim()
     : ''
-
-  let preimage = canonicalBytes
-  if (statementDomain !== '') {
-    if (statementDomain !== UPDATE_MANIFEST_STATEMENT_DOMAIN) {
-      throw new Error('unsupported update signature statement domain')
-    }
-    preimage = signatureStatement(UPDATE_MANIFEST_STATEMENT_DOMAIN, canonicalBytes)
+  if (statementDomain === '') {
+    throw new Error('update manifest names no statement_domain: the bare-canonical form was Ed25519-only and is refused')
+  }
+  if (statementDomain !== UPDATE_MANIFEST_STATEMENT_DOMAIN) {
+    throw new Error('unsupported update signature statement domain')
   }
 
-  const valid = crypto.verify(
-    null,
-    preimage,
-    publicKeyFromBase64(trustedPublicKey),
-    Buffer.from(manifest.signing.signature, 'base64')
-  )
+  const publicKey = decodeTrustedRoot(trustedPublicKey)
+  if (publicKey.asymmetricKeyType !== UPDATE_SIGNING_KEY_TYPE) {
+    throw new Error(`update root ${manifest.signing.key_id} is ${publicKey.asymmetricKeyType}, but the manifest is signed with ${UPDATE_SIGNATURE_ALGORITHM}`)
+  }
+  const preimage = signatureStatement(UPDATE_MANIFEST_STATEMENT_DOMAIN, canonicalManifestBytes(manifest))
+  let valid = false
+  try {
+    valid = crypto.verify(null, preimage, publicKey, Buffer.from(manifest.signing.signature, 'base64'))
+  } catch {
+    valid = false
+  }
 
   if (!valid) {
     throw new Error('invalid update signature')
@@ -264,7 +313,12 @@ function verifyDownloadedUpdatePayload ({ manifest, wasmBytes, bundleBytes, ...o
 
 module.exports = {
   UPDATE_MANIFEST_STATEMENT_DOMAIN,
+  UPDATE_SIGNATURE_ALGORITHM,
+  UPDATE_SIGNING_KEY_TYPE,
   canonicalManifestBytes,
+  decodeTrustedRoot,
+  rawPublicKey,
+  rootKeyId,
   sha256Hex,
   signatureStatement,
   validateUpdateManifest,

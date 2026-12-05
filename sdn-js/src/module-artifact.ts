@@ -12,7 +12,7 @@
  * codes, with no WebCrypto and no wasm crypto runtime, so the engine worker
  * can check its engine before compiling it.
  */
-import { ed25519 } from '@noble/curves/ed25519.js';
+import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import * as flatbuffers from 'flatbuffers';
 import { MBL } from 'spacedatastandards.org/lib/js/MBL/MBL.js';
@@ -21,6 +21,12 @@ import { ModulePayloadEncoding } from 'spacedatastandards.org/lib/js/MBL/ModuleP
 
 /** The statement domain a node's module signature is bound to. */
 export const MODULE_PUBLICATION_DOMAIN = 'SDN-MODULE-PUBLICATION-V1';
+
+const CLASSICAL_ALGORITHMS = ['ed25519', 'secp256k1', 'ecdsa', 'es256k'];
+const PQ_ALGORITHMS: Record<string, { publicKeySize: number; signatureSize: number; verify: (sig: Uint8Array, msg: Uint8Array, pub: Uint8Array) => boolean }> = {
+  'ml-dsa-65': { publicKeySize: 1952, signatureSize: 3309, verify: (sig, msg, pub) => ml_dsa65.verify(sig, msg, pub) },
+  'ml-dsa-87': { publicKeySize: 2592, signatureSize: 4627, verify: (sig, msg, pub) => ml_dsa87.verify(sig, msg, pub) },
+};
 
 const TRAILER_MAGIC = '$REC';
 const FOOTER_LENGTH = 8;
@@ -120,14 +126,23 @@ export function verifyNodeSignedModule(bytes: Uint8Array, trustedKeys: readonly 
   const split = splitTrailer(bytes);
   const payload = split ? signaturePayload(split.collection) : null;
   if (!split || !payload) throw new ModuleArtifactError('missing_signature', 'The module carries no signature.');
-  if (text(payload.algorithm).toLowerCase() !== 'ed25519') {
+  const algorithm = text(payload.algorithm).toLowerCase();
+  if (CLASSICAL_ALGORITHMS.includes(algorithm)) {
+    throw new ModuleArtifactError('classical_signature_refused', `A ${algorithm} module signature is classical; modules are signed with ML-DSA-65.`);
+  }
+  const params = PQ_ALGORITHMS[algorithm];
+  if (!params) {
     throw new ModuleArtifactError('unsupported_algorithm', `Unsupported module signature algorithm: ${text(payload.algorithm)}`);
   }
   const signature = hexBytes(text(payload.signatureHex));
-  if (!signature || signature.length !== 64) throw new ModuleArtifactError('invalid_signature', 'The module signature must be 64 bytes.');
+  if (!signature || signature.length !== params.signatureSize) {
+    throw new ModuleArtifactError('invalid_signature', `The module signature must be ${params.signatureSize} bytes.`);
+  }
   const publicKeyHex = text(payload.publicKeyHex).toLowerCase();
   const publicKey = hexBytes(publicKeyHex);
-  if (!publicKey || publicKey.length !== 32) throw new ModuleArtifactError('invalid_public_key', 'The module signer key must be 32 bytes.');
+  if (!publicKey || publicKey.length !== params.publicKeySize) {
+    throw new ModuleArtifactError('invalid_public_key', `The module signer key must be ${params.publicKeySize} bytes.`);
+  }
   const trusted = trustedKeys.map((key) => key.trim().toLowerCase());
   if (!trusted.includes(publicKeyHex)) throw new ModuleArtifactError('untrusted_signer', 'The module is signed by a key this node does not publish with.');
   if (text(payload.statementDomain) !== MODULE_PUBLICATION_DOMAIN) {
@@ -141,7 +156,7 @@ export function verifyNodeSignedModule(bytes: Uint8Array, trustedKeys: readonly 
   const statement = new Uint8Array(label.length + 1 + contentHash.length);
   statement.set(label, 0);
   statement.set(contentHash, label.length + 1);
-  if (!ed25519.verify(signature, statement, publicKey)) {
+  if (!params.verify(signature, statement, publicKey)) {
     throw new ModuleArtifactError('invalid_signature', 'The module signature does not verify.');
   }
   return { module: split.module, publicKeyHex, keyId: text(payload.keyId) || null };

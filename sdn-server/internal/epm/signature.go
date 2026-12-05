@@ -13,6 +13,8 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 var (
@@ -178,6 +180,10 @@ func verifyEPMSignatureAgainstSignAlias(epmRecord *EPM.EPM, payload, signature, 
 // ECDSA-DER over sha256(payload).
 func verifySignatureForKey(pub []byte, algorithm string, payload, signature []byte) bool {
 	switch strings.ToLower(strings.TrimSpace(algorithm)) {
+	case "ml-dsa-65", "ml-dsa-87":
+		// #1629: pure ML-DSA; the key size selects the parameter set.
+		alg, err := pqcrypto.MLDSAVerify(pub, payload, signature)
+		return err == nil && strings.EqualFold(alg, algorithm)
 	case "", "ed25519":
 		return len(pub) == ed25519.PublicKeySize && len(signature) == ed25519.SignatureSize &&
 			ed25519.Verify(ed25519.PublicKey(pub), payload, signature)

@@ -10,9 +10,17 @@
 // JavaScript half reimplements it, and a reimplementation is exactly where a
 // silent divergence lives — a different NUL handling, a UTF-8 vs ASCII domain
 // encoding, base64 vs base64url. This test pins the JS verifier against a
-// GOLDEN VECTOR PRODUCED BY THE GO SIGNER (fixtures-update-manifest-golden.json,
-// generated from a fixed Ed25519 seed so it is reproducible), so a divergence
-// fails here rather than on every box in the cluster.
+// GOLDEN VECTOR PRODUCED BY THE GO SIGNER (fixtures-update-manifest-golden.json),
+// so a divergence fails here rather than on every box in the cluster.
+//
+// #1629: the vector is pure, deterministic ML-DSA-65 (cloudflare/circl
+// mldsa65.SignTo, empty context, randomized=false — what
+// sdn-server/internal/pqcrypto.MLDSA65Sign runs) from the test-only seed
+// xi = SHA-256("sdn-update-manifest-golden-v1"), which no root trusts. Go
+// computed the canonical bytes itself (encoding/json, sorted keys, no HTML
+// escaping). legacy_signed is the same key over the bare canonical bytes (the
+// old Ed25519-era form, now refused); classical_domain_signed is the previous
+// Ed25519 golden vector, kept verbatim to prove a classical signature is refused.
 //
 // Regenerate the fixture only when the statement construction itself changes,
 // and treat a regeneration as a wire-format change requiring Seal Council
@@ -55,10 +63,33 @@ test('the desktop verifier accepts a signature produced by the Go node signer', 
   assert.equal(result.updateId, 'sdn-cli-golden');
 });
 
-test('legacy manifests with no statement domain still verify — the change is additive', () => {
+test('the bare-canonical form (no statement domain) is refused, even under ML-DSA-65', () => {
   const manifest = clone(golden.legacy_signed);
   assert.equal(manifest.signing.statement_domain, undefined);
-  assert.equal(validateUpdateManifest(manifest, options(manifest)).ok, true);
+  assert.equal(manifest.signing.algorithm, 'ML-DSA-65');
+  assert.throws(() => validateUpdateManifest(manifest, options(manifest)), /names no statement_domain/);
+});
+
+test('a classical Ed25519 manifest or root is refused (no backward compatibility)', () => {
+  const manifest = clone(golden.classical_domain_signed);
+  assert.equal(manifest.signing.algorithm, 'Ed25519');
+  // Refused on its algorithm before any key is consulted...
+  assert.throws(
+    () => validateUpdateManifest(manifest, options(manifest, { trustedRoots: { goldenroot: golden.classical_root_spki_b64 } })),
+    /unsupported update signing algorithm "Ed25519"/,
+  );
+  // ...and relabelled as ML-DSA-65, the Ed25519 root itself is refused.
+  manifest.signing.algorithm = 'ML-DSA-65';
+  assert.throws(
+    () => validateUpdateManifest(manifest, options(manifest, { trustedRoots: { goldenroot: golden.classical_root_spki_b64 } })),
+    /classical update root refused/,
+  );
+  // The demo root the fleet still lists is Ed25519: it verifies nothing.
+  const pq = clone(golden.domain_signed);
+  assert.throws(
+    () => validateUpdateManifest(pq, options(pq, { trustedRoots: { goldenroot: 'MCowBQYDK2VwAyEAi0cVzY4ICSRzddR7HYHKgEPXmXXFh1uvFizfMb/V5ZM=' } })),
+    /classical update root refused/,
+  );
 });
 
 test('a foreign statement domain is refused, never resolved through the registry', () => {
@@ -79,11 +110,11 @@ test('a foreign statement domain is refused, never resolved through the registry
 });
 
 test('there is no downgrade path in either direction', () => {
-  // Domain-signed bytes with the label stripped: the canonical bytes change,
-  // so the signature no longer covers them.
+  // Domain-signed bytes with the label stripped: there is no bare form left
+  // to fall back to.
   const stripped = clone(golden.domain_signed);
   delete stripped.signing.statement_domain;
-  assert.throws(() => validateUpdateManifest(stripped, options(stripped)), /invalid update signature/);
+  assert.throws(() => validateUpdateManifest(stripped, options(stripped)), /names no statement_domain/);
 
   // Legacy-signed bytes with a label bolted on: same, mirrored.
   const relabeled = clone(golden.legacy_signed);

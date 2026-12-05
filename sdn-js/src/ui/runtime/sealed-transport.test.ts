@@ -3,8 +3,7 @@ import {
   activate, beginSession, checkPin, delegationDigest, installSealedFetch, isRemoteDashboard, pinFingerprint, revoke, sealedActive, toHex,
 } from './sealed-transport';
 import { decrypt, open, seal } from '../../sealed-rpc';
-import { EciesKeyExchange } from '../../ecies';
-import { ed25519PublicKey, initHDWallet, secp256k1PublicKey, sign } from '../../crypto/hd-wallet';
+import { hybridPublicKey, initHDWallet, mlDsa65PublicKey, mlDsa65Sign } from '../../crypto/hd-wallet';
 
 function memoryStorage() {
   const m = new Map<string, string>();
@@ -41,11 +40,11 @@ describe('sealed admin session', () => {
 
   it('seals same-origin /api/ calls and leaves everything else alone', async () => {
     // A stand-in node: opens the sealed command, answers sealed and signed.
-    const nodeEncPriv = new Uint8Array(32).fill(0x11);
+    const nodeEncPriv = new Uint8Array(96).fill(0x11);
     const nodeSignSeed = new Uint8Array(32).fill(0x22);
     const node = {
-      encryptionKey: await secp256k1PublicKey(nodeEncPriv),
-      signingKey: await ed25519PublicKey(nodeSignSeed),
+      encryptionKey: await hybridPublicKey(nodeEncPriv),
+      signingKey: await mlDsa65PublicKey(nodeSignSeed),
       fingerprint: 'x',
     };
     const seen: string[] = [];
@@ -59,7 +58,7 @@ describe('sealed admin session', () => {
         const body = await decrypt(env, nodeEncPriv);
         const reply = await seal(
           { status: 200, body: new TextEncoder().encode(`${body.method} ${body.route} ${new TextDecoder().decode(body.body ?? new Uint8Array())}`), bodyFileId: 'text/plain', requestNonce: env.nonce, requestDigest: new Uint8Array(await crypto.subtle.digest('SHA-256', env.raw)) },
-          { response: true, recipientPublicKey: body.replyKey!, keyExchange: EciesKeyExchange.X25519, signer: { publicKey: node.signingKey, sign: (m) => sign(nodeSignSeed, m) } },
+          { response: true, recipientPublicKey: body.replyKey!, signer: { publicKey: node.signingKey, sign: (m) => mlDsa65Sign(nodeSignSeed, m) } },
         );
         return new Response(reply, { status: 200 });
       },

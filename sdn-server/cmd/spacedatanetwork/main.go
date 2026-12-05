@@ -2871,35 +2871,39 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				serveAdminMuxRequest(w, r, adminMux, cfg.Admin.RequireAuth, assetOIDCCapabilityMounted, authHandler, publicAPIRequest, sealedHandler, cfg.Admin.RemoteAdminRequiresSealed())
 			}
 			if authHandler != nil {
-				var profile *epm.Profile
-				if p, perr := epm.LoadProfile(cfg.Storage.Path); perr == nil {
-					profile = p
-				}
-				_, encPath := epm.EffectiveKeyPaths(profile, 0)
-				encPriv, signer, kerr := n.SealedTransportKeys(encPath)
-				rootXPub, rootKeys, _ := n.RootAuthPublicKeys()
+				// Post-quantum only (#1629): the node's sdn-pq-hd-purpose-v2
+				// keys. Requests are sealed to its hybrid X25519+ML-KEM-768
+				// key (purpose 1); replies are signed with its ML-DSA-65
+				// authentication key (purpose 0), which is also the root key
+				// a sealed command from the node's own recovery phrase is
+				// admitted under.
+				pqID, kerr := n.SealedTransportKeys()
+				rootXPub, _, _ := n.RootAuthPublicKeys()
 				if kerr != nil {
 					log.Warnf("Sealed admin transport unavailable: %v", kerr)
 				} else {
 					sealedHandler = &sealed.Handler{
-						EncryptionPriv: encPriv,
-						Signer:         signer,
+						EncryptionPriv: append([]byte(nil), pqID.EncryptionSeed...),
+						SignerSeed:     append([]byte(nil), pqID.AuthSeed...),
 						Admins:         authHandler.UserStore(),
-						RootKeys:       rootKeys,
+						RootKeys:       [][]byte{append([]byte(nil), pqID.AuthPublicKey...)},
 						RootAccount:    rootXPub,
 						Delegations:    authHandler,
 						Next:           http.HandlerFunc(wall),
 					}
-					encPub := secp256k1.PrivKeyFromBytes(encPriv).PubKey().SerializeCompressed()
+					encPub := append([]byte(nil), pqID.EncryptionPublic...)
 					sealedTransportAdvert.Store(map[string]any{
 						"route":               sealed.Route,
-						"key_exchange":        "Secp256k1",
+						"key_exchange":        sealed.KeyExchangeName,
+						"symmetric":           "AES_256_GCM",
+						"signature_algorithm": sealed.SignatureType,
+						"identity_scheme":     wasm.PQIdentityScheme,
 						"encryption_key":      hex.EncodeToString(encPub),
-						"encryption_key_path": encPath,
 						"fingerprint":         walletderive.Fingerprint(encPub),
-						"signing_key":         hex.EncodeToString(signer.Public().(ed25519.PublicKey)),
+						"signing_key":         hex.EncodeToString(pqID.AuthPublicKey),
 					})
-					log.Infof("Sealed admin transport at %s://%s%s (encryption key path %s, fingerprint %s)", adminScheme, adminAddr, sealed.Route, encPath, walletderive.Fingerprint(encPub))
+					pqID.Zero()
+					log.Infof("Sealed admin transport at %s://%s%s (X25519_MLKEM768 + AES-256-GCM, ML-DSA-65; fingerprint %s)", adminScheme, adminAddr, sealed.Route, walletderive.Fingerprint(encPub))
 				}
 			}
 

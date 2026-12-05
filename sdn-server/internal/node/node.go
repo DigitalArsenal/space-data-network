@@ -72,11 +72,13 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/ops"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
 	"github.com/spacedatanetwork/sdn-server/internal/pinpolicy"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/protocol"
 	sdnpubsub "github.com/spacedatanetwork/sdn-server/internal/pubsub"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
 	"github.com/spacedatanetwork/sdn-server/plugins"
@@ -156,6 +158,10 @@ type Node struct {
 	mountedFlows   []*flowrt.MountedFlow
 	config         *config.Config
 	identityBundle *IdentityBundle
+	// pqIdentity caches the sdn-pq-hd-purpose-v2 identity (#1629) after its
+	// first derivation; PQIdentity hands out clones.
+	pqIdentityMu sync.Mutex
+	pqIdentity   *pqcrypto.Identity
 
 	// alerts is the node's OPERATIONAL ALERT registry (internal/ops): what
 	// is currently wrong with this node, kept in memory, rebuilt at boot from
@@ -803,7 +809,8 @@ func (n *Node) init() error {
 	n.bandwidthCounter = libp2pmetrics.NewBandwidthCounter()
 	var autoTLSTLSConfig *tls.Config
 	if autoTLSCertMgr != nil {
-		autoTLSTLSConfig = autoTLSCertMgr.TLSConfig()
+		// Secure WebSockets: TLS 1.3 with X25519MLKEM768 only (#1629).
+		autoTLSTLSConfig = tlsmgr.ApplyPQPolicy(autoTLSCertMgr.TLSConfig())
 	}
 	hostOptions := append([]libp2p.Option{
 		libp2p.UserAgent(kubo.AgentVersion(versioninfo.AgentVersion)),
@@ -1084,6 +1091,16 @@ func (n *Node) init() error {
 	n.epmService = epm.NewService(n.identity, n.peerRegistry, n.host.ID(), xpubStr, basePath)
 	if n.store != nil {
 		n.epmService.SetProfileStore(n.store)
+	}
+	// #1629: the EPM carries the ML-DSA-65 and X25519+ML-KEM-768 keys and is
+	// signed with ML-DSA-65.
+	if id, err := n.PQIdentity(); err == nil {
+		if err := n.epmService.SetPQIdentity(id); err != nil {
+			log.Warnf("EPM post-quantum identity: %v", err)
+		}
+		id.Zero()
+	} else if n.identity != nil {
+		log.Warnf("EPM post-quantum identity unavailable: %v", err)
 	}
 	if err := n.epmService.Init(); err != nil {
 		log.Warnf("EPM service initialization failed (non-fatal): %v", err)

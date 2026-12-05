@@ -29,8 +29,11 @@ import (
 // Header is the content of an $ENC table for one sealed field.
 type Header struct {
 	KeyExchange    KeyExchange
+	Symmetric      enc.SymmetricAlgo // AES_256_CTR (classical) or AES_256_GCM (X25519_MLKEM768)
 	EphemeralPub   []byte
+	KEMCiphertext  []byte // ML-KEM-768 ciphertext, X25519_MLKEM768 only
 	NonceStart     []byte
+	AuthTag        []byte // AES-256-GCM tag, X25519_MLKEM768 only
 	Context        string
 	RecipientKeyID []byte
 }
@@ -39,7 +42,10 @@ type Header struct {
 func HeaderFromENC(e *enc.ENC) Header {
 	return Header{
 		KeyExchange:    e.KEY_EXCHANGE(),
+		Symmetric:      e.SYMMETRIC(),
 		EphemeralPub:   append([]byte(nil), e.EPHEMERAL_PUBLIC_KEYBytes()...),
+		KEMCiphertext:  append([]byte(nil), e.KEM_CIPHERTEXTBytes()...),
+		AuthTag:        append([]byte(nil), e.AUTH_TAGBytes()...),
 		NonceStart:     append([]byte(nil), e.NONCE_STARTBytes()...),
 		Context:        string(e.CONTEXT()),
 		RecipientKeyID: append([]byte(nil), e.RECIPIENT_KEY_IDBytes()...),
@@ -51,6 +57,9 @@ func HeaderFromENC(e *enc.ENC) Header {
 func SealField(recipientPub, plaintext []byte, fieldID uint16, opts WrapOptions) (Header, []byte, error) {
 	if opts.Context == "" {
 		return Header{}, nil, errors.New("ecies: SealField needs an explicit context")
+	}
+	if opts.KeyExchange == X25519MLKEM768 {
+		return sealFieldPQ(recipientPub, plaintext, fieldID, opts)
 	}
 	ephPriv, ephPub, err := ephemeralKeypair(opts.KeyExchange, opts)
 	if err != nil {
@@ -75,6 +84,7 @@ func SealField(recipientPub, plaintext []byte, fieldID uint16, opts WrapOptions)
 	}
 	return Header{
 		KeyExchange:    opts.KeyExchange,
+		Symmetric:      enc.SymmetricAlgoAES_256_CTR,
 		EphemeralPub:   ephPub,
 		NonceStart:     nonceStart,
 		Context:        opts.Context,
@@ -91,6 +101,9 @@ func OpenField(recipientPriv []byte, h Header, ciphertext []byte, fieldID uint16
 	}
 	if h.Context == "" {
 		return nil, errors.New("ecies: sealed field has no context")
+	}
+	if h.KeyExchange == X25519MLKEM768 {
+		return openFieldPQ(recipientPriv, h, ciphertext, fieldID)
 	}
 	if len(h.EphemeralPub) == 0 {
 		return nil, errors.New("ecies: sealed field has no ephemeral public key")

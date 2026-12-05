@@ -196,7 +196,7 @@ const noSignalReason = arg('no-signal', '');
 // --unsealed takes its REASON as its value too, and the ledger records it: a
 // release in the clear is readable by anyone who fetches the feed.
 const unsealedReason = arg('unsealed', '');
-// --trust-roots <file>: a JSON object {key_id: Ed25519 SPKI base64} this
+// --trust-roots <file>: a JSON object {key_id: ML-DSA-65 SPKI base64} this
 // release installs as every recipient's update roots once it applies.
 const trustRootsFile = arg('trust-roots', '');
 const trustRoots = trustRootsFile ? JSON.parse(readFileSync(resolve(trustRootsFile), 'utf8')) : null;
@@ -449,7 +449,7 @@ try {
         schema: 'org.spacedatanetwork.bundle.v1',
         version,
         channel,
-        signature: 'ed25519:pending-bundle-signature',
+        signature: 'ml-dsa-65:pending-bundle-signature',
         os: platform,
         arch,
         update: {

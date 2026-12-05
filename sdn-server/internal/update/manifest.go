@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
@@ -360,7 +361,10 @@ func (m *Manifest) assertRequiredShape() error {
 	if m.Signing.KeyID == "" {
 		return errors.New("missing update signing key id")
 	}
-	if m.Signing.Algorithm != "Ed25519" {
+	if m.Signing.Algorithm != UpdateSignatureAlgorithm {
+		if strings.EqualFold(strings.TrimSpace(m.Signing.Algorithm), "Ed25519") {
+			return fmt.Errorf("update signing algorithm Ed25519: %w", pqcrypto.ErrClassicalRefused)
+		}
 		return errors.New("unsupported update signing algorithm")
 	}
 	if m.Signing.Signature == "" {
@@ -561,33 +565,58 @@ func (m *Manifest) assertSequence(currentSequence int64) error {
 	return nil
 }
 
-// TrustedRoots maps signing key ids to base64-encoded Ed25519 public keys.
-// Keys may be SPKI DER (as exported by the desktop tooling) or raw 32-byte
-// public keys.
+// UpdateSignatureAlgorithm is the one algorithm update manifests and signals
+// are signed with since DigitalArsenal/spacedatanetwork-stack#1629: pure
+// ML-DSA-65 (FIPS 204, empty context). Ed25519 is refused, with no fallback.
+const UpdateSignatureAlgorithm = pqcrypto.AlgMLDSA65
+
+// TrustedRoots maps signing key ids to base64-encoded ML-DSA-65 (or
+// ML-DSA-87) public keys: SPKI DER (OpenSSL / Node export form) or the raw
+// key. An Ed25519 root verifies nothing.
 type TrustedRoots map[string]string
 
-func decodeTrustedPublicKey(encoded string) (ed25519.PublicKey, error) {
+func decodeTrustedPublicKey(encoded string) ([]byte, error) {
 	der, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		// Allow hex for raw keys such as the dev wallet signing pubkey.
 		raw, hexErr := hex.DecodeString(encoded)
-		if hexErr != nil || len(raw) != ed25519.PublicKeySize {
+		if hexErr != nil {
 			return nil, errors.New("invalid trusted update root encoding")
 		}
-		return ed25519.PublicKey(raw), nil
+		der = raw
 	}
-	if len(der) == ed25519.PublicKeySize {
-		return ed25519.PublicKey(der), nil
+	switch len(der) {
+	case ed25519.PublicKeySize:
+		return nil, fmt.Errorf("trusted update root is a raw Ed25519 key: %w", pqcrypto.ErrClassicalRefused)
+	case pqcrypto.MLDSA65PublicKeySize, pqcrypto.MLDSA87PublicKeySize:
+		return der, nil
 	}
-	parsed, err := x509.ParsePKIXPublicKey(der)
+	pub, _, err := pqcrypto.ParseMLDSASPKI(der)
 	if err != nil {
 		return nil, fmt.Errorf("parse trusted update root: %w", err)
 	}
-	key, ok := parsed.(ed25519.PublicKey)
-	if !ok {
-		return nil, errors.New("trusted update root is not an Ed25519 key")
+	return pub, nil
+}
+
+// decodeClassicalRoot decodes an Ed25519 root (raw, hex or SPKI) only so the
+// SEC-001 denial check can recognise a leaked key; it is never a verifier.
+func decodeClassicalRoot(encoded string) (ed25519.PublicKey, bool) {
+	der, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		raw, hexErr := hex.DecodeString(encoded)
+		if hexErr != nil || len(raw) != ed25519.PublicKeySize {
+			return nil, false
+		}
+		return raw, true
 	}
-	return key, nil
+	if len(der) == ed25519.PublicKeySize {
+		return der, true
+	}
+	parsed, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return nil, false
+	}
+	key, ok := parsed.(ed25519.PublicKey)
+	return key, ok
 }
 
 func (m *Manifest) assertSignature(roots TrustedRoots) error {
@@ -616,37 +645,26 @@ func (m *Manifest) assertSignature(roots TrustedRoots) error {
 		return err
 	}
 
-	// TWO ACCEPTED FORMS, selected by a field that is itself signed. This
-	// mirrors what internal/modulert already does for module artifacts, and it
-	// is additive in the same way: a manifest with no statement_domain verifies
-	// byte-for-byte as it did before this branch existed, so nothing previously
-	// admitted is now refused.
-	//
-	// The asymmetry that makes it safe is that there is no DOWNGRADE path. A
-	// manifest that names a domain is verified ONLY against that domain's
-	// statement — never retried in legacy mode — so an attacker cannot strip
-	// the field to change which preimage is checked: strip it and the canonical
-	// bytes change, which invalidates the signature outright.
-	//
-	// And the domain is matched by EQUALITY against the one constant this lane
-	// may use, deliberately NOT by sigdomain.Registered(). A registry lookup
-	// would accept SDN-MODULE-PUBLICATION-V1 here, which is precisely the
-	// cross-protocol replay the registry exists to prevent (Hermes CONCUR
-	// condition, Seal Council 2026-07-31).
-	preimage := canonical
-	if domain := strings.TrimSpace(m.Signing.StatementDomain); domain != "" {
-		if domain != sigdomain.DomainUpdateManifestV1 {
-			return fmt.Errorf("unsupported update signature statement domain %q", domain)
-		}
-		sum := sha256.Sum256(canonical)
-		statement, err := sigdomain.Statement(sigdomain.DomainUpdateManifestV1, sum[:])
-		if err != nil {
-			return fmt.Errorf("build update signature statement: %w", err)
-		}
-		preimage = statement
+	// ONE ACCEPTED FORM since #1629: the signature covers
+	// SDN-UPDATE-MANIFEST-V1 || 0x00 || sha256(canonical). The legacy
+	// bare-canonical form was only ever signed with Ed25519 and is gone with
+	// it. The domain is matched by EQUALITY, not by sigdomain.Registered(): a
+	// registry lookup would accept SDN-MODULE-PUBLICATION-V1 here, which is the
+	// cross-protocol replay the registry exists to prevent.
+	domain := strings.TrimSpace(m.Signing.StatementDomain)
+	if domain == "" {
+		return errors.New("update manifest names no statement_domain: the legacy bare-canonical form was Ed25519-only and is refused")
+	}
+	if domain != sigdomain.DomainUpdateManifestV1 {
+		return fmt.Errorf("unsupported update signature statement domain %q", domain)
+	}
+	sum := sha256.Sum256(canonical)
+	preimage, err := sigdomain.Statement(sigdomain.DomainUpdateManifestV1, sum[:])
+	if err != nil {
+		return fmt.Errorf("build update signature statement: %w", err)
 	}
 
-	if !ed25519.Verify(publicKey, preimage, signature) {
+	if _, err := pqcrypto.MLDSAVerify(publicKey, preimage, signature); err != nil {
 		return errors.New("invalid update signature")
 	}
 	return nil

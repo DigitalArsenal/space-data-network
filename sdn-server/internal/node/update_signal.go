@@ -53,11 +53,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/decred/dcrd/dcrec/secp256k1/v4"
-
 	"github.com/spacedatanetwork/sdn-server/internal/adminaddr"
 	"github.com/spacedatanetwork/sdn-server/internal/bundle"
-	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/ops"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spacedatanetwork/sdn-server/internal/walletderive"
@@ -1489,16 +1486,15 @@ func readBundleUpdateMetadata(manifestPath string) (*bundleSelfDescription, erro
 // sealed-transport encryption key its /api/node/info advertises and its card
 // publishes, addressed by the same fingerprint, derived the way the sealed
 // admin transport derives it.
+//
+// Since #1629 that key is the node's hybrid X25519+ML-KEM-768 key
+// (sdn-pq-hd-purpose-v2 purpose 1); Private is its 96-byte seed.
 func (n *Node) updateEnvelopeKey() (*update.EnvelopeKey, error) {
-	var profile *epm.Profile
-	if p, err := epm.LoadProfile(n.config.Storage.Path); err == nil {
-		profile = p
-	}
-	_, encPath := epm.EffectiveKeyPaths(profile, 0)
-	priv, _, err := n.SealedTransportKeys(encPath)
+	id, err := n.SealedTransportKeys()
 	if err != nil {
 		return nil, err
 	}
-	pub := secp256k1.PrivKeyFromBytes(priv).PubKey().SerializeCompressed()
-	return &update.EnvelopeKey{KeyID: []byte(walletderive.Fingerprint(pub)), Private: priv}, nil
+	defer id.Zero()
+	priv := append([]byte(nil), id.EncryptionSeed...)
+	return &update.EnvelopeKey{KeyID: []byte(walletderive.Fingerprint(id.EncryptionPublic)), Private: priv}, nil
 }

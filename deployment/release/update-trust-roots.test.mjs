@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -18,6 +19,8 @@ import { checkUpdateSigningKey, loadSec001Keys, rootKeyId } from './check-update
 import { buildUpdateManifest, signUpdateManifest } from './sign-update-manifest.mjs';
 import { verifyCliUpdateFeed } from './verify-cli-update-feed.mjs';
 
+const require = createRequire(import.meta.url);
+const { decodeTrustedRoot } = require('./sdn-updater/manifest');
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..', '..');
 const DEMO_ROOT = { '12cb25de07c0': 'MCowBQYDK2VwAyEAi0cVzY4ICSRzddR7HYHKgEPXmXXFh1uvFizfMb/V5ZM=' };
@@ -41,6 +44,10 @@ test('fleet-trust-roots.json is exactly the demo root, and the compiled-in roots
   // Listed under its own key id.
   const raw = Buffer.from(DEMO_ROOT['12cb25de07c0'], 'base64').subarray(-32);
   assert.equal(createHash('sha256').update(raw).digest('hex').slice(0, 12), '12cb25de07c0');
+  // #1629: the demo root is Ed25519, so it now verifies nothing. A PQ
+  // (ML-DSA-65) release root has to be minted and rolled out before a signed
+  // feed can install anywhere again.
+  assert.throws(() => decodeTrustedRoot(DEMO_ROOT['12cb25de07c0']), /classical update root refused/);
 });
 
 test('the fleet and UI publishers default to the demo root', async () => {
@@ -69,7 +76,7 @@ test('check-update-signing-key: a stable release without the key fails; a beta w
 
 test('check-update-signing-key: the key id is derived from the PEM, must equal SDN_UPDATE_KEY_ID, and must be a fleet root', async () => {
   const denied = await loadSec001Keys();
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
   const id = rootKeyId(publicKey);
   const roots = { [id]: spkiBase64(publicKey) };
   const pem = pemOf(privateKey);
@@ -77,18 +84,23 @@ test('check-update-signing-key: the key id is derived from the PEM, must equal S
   assert.deepEqual(await checkUpdateSigningKey({ pem, keyId: id, maturity: 'stable', roots, denied }), { available: true, keyId: id });
   await assert.rejects(checkUpdateSigningKey({ pem, keyId: '', maturity: 'stable', roots, denied }), /SDN_UPDATE_KEY_ID is not set[\s\S]*no fallback/);
   await assert.rejects(checkUpdateSigningKey({ pem, keyId: 'sdn-beta-release', maturity: 'beta', roots, denied }), new RegExp(`is sdn-beta-release, but the signing key's id is ${id}`));
-  await assert.rejects(checkUpdateSigningKey({ pem, keyId: id, maturity: 'stable', roots: DEMO_ROOT, denied }), /is not an update root in fleet-trust-roots\.json/);
-  const other = generateKeyPairSync('ed25519');
+  const other = generateKeyPairSync('ml-dsa-65');
+  await assert.rejects(checkUpdateSigningKey({ pem, keyId: id, maturity: 'stable', roots: { [rootKeyId(other.publicKey)]: spkiBase64(other.publicKey) }, denied }), /is not an update root in fleet-trust-roots\.json/);
+  // The fleet's Ed25519 demo root is classical: refused, whatever else is listed.
+  await assert.rejects(checkUpdateSigningKey({ pem, keyId: id, maturity: 'stable', roots: DEMO_ROOT, denied }), /12cb25de07c0, a classical \(Ed25519\) root: classical root refused/);
+  await assert.rejects(checkUpdateSigningKey({ pem, keyId: id, maturity: 'stable', roots: { ...roots, ...DEMO_ROOT }, denied }), /classical root refused/);
   await assert.rejects(checkUpdateSigningKey({ pem, keyId: id, maturity: 'stable', roots: { [id]: spkiBase64(other.publicKey) }, denied }), /different public key/);
   await assert.rejects(checkUpdateSigningKey({ pem: 'not a key', keyId: id, maturity: 'stable', roots, denied }), /not a readable private key/);
   const rsa = generateKeyPairSync('rsa', { modulusLength: 1024 });
-  await assert.rejects(checkUpdateSigningKey({ pem: pemOf(rsa.privateKey), keyId: id, maturity: 'stable', roots, denied }), /Ed25519 only/);
+  await assert.rejects(checkUpdateSigningKey({ pem: pemOf(rsa.privateKey), keyId: id, maturity: 'stable', roots, denied }), /ML-DSA-65 only/);
+  const ed = generateKeyPairSync('ed25519');
+  await assert.rejects(checkUpdateSigningKey({ pem: pemOf(ed.privateKey), keyId: id, maturity: 'stable', roots, denied }), /is a ed25519 key; update manifests are signed with ML-DSA-65 only \(classical keys are refused\)/);
 });
 
 test('check-update-signing-key: a SEC-001 key is refused as the signer and as a root', async () => {
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
   const id = rootKeyId(publicKey);
-  const raw = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex');
+  const raw = publicKey.export({ type: 'spki', format: 'der' }).subarray(22).toString('hex');
   // The leaked key's private half is not used here (it must not be); a
   // throwaway key stands in by being added to the denylist.
   await assert.rejects(
@@ -103,7 +115,7 @@ test('check-update-signing-key: a SEC-001 key is refused as the signer and as a 
 
 test('check-update-signing-key CLI never prints the key and writes its outputs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-signing-key-check-'));
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
   const id = rootKeyId(publicKey);
   const rootsPath = join(root, 'roots.json');
   await writeFile(rootsPath, JSON.stringify({ [id]: spkiBase64(publicKey) }));
@@ -165,7 +177,7 @@ async function writeFeed(root, payloads) {
 
 test('verify-cli-update-feed: a feed the release lane builds verifies against the roots that sign it, and only those', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-feed-verify-'));
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
   const id = rootKeyId(publicKey);
   const denied = await loadSec001Keys();
   const payloads = [];
@@ -188,7 +200,7 @@ test('verify-cli-update-feed: a feed the release lane builds verifies against th
 
 test('verify-cli-update-feed: a payload that carries trust/ is refused', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-feed-verify-trust-'));
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
   const id = rootKeyId(publicKey);
   // Wrapped without the payload builder, the way the feed used to be built.
   const archive = await makeArchive(root, 'spacedatanetwork-1.1.2-linux-amd64', { trust: true });

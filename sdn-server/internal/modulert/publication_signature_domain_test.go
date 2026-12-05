@@ -18,7 +18,6 @@ package modulert
 //     byte-for-byte as before. Zero blast radius on the live admit path.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,15 +33,15 @@ import (
 //
 // signedMessage lets a test deliberately sign the WRONG bytes while keeping the
 // declared domain, which is how property 2 above is exercised.
-func buildDomainSignedArtifact(t *testing.T, portable []byte, signer ed25519.PrivateKey, domain string, signedMessage []byte) []byte {
+func buildDomainSignedArtifact(t *testing.T, portable []byte, signer testSeed, domain string, signedMessage []byte) []byte {
 	t.Helper()
 
-	pub, ok := signer.Public().(ed25519.PublicKey)
+	pub, ok := signer.Public().(PublisherKey)
 	if !ok {
-		t.Fatalf("signer.Public() did not return an ed25519.PublicKey")
+		t.Fatalf("signer.Public() did not return an PublisherKey")
 	}
 	sum := sha256.Sum256(portable)
-	sig := ed25519.Sign(signer, signedMessage)
+	sig := testSign(signer, signedMessage)
 
 	payload := struct {
 		Algorithm           string `json:"algorithm"`
@@ -53,7 +52,7 @@ func buildDomainSignedArtifact(t *testing.T, portable []byte, signer ed25519.Pri
 		SignedHashAlgorithm string `json:"signedHashAlgorithm"`
 		StatementDomain     string `json:"statementDomain"`
 	}{
-		Algorithm:           moduleSignatureAlgorithm,
+		Algorithm:           moduleSignatureAlgorithmMLDSA65,
 		KeyID:               "node-key",
 		PublicKeyHex:        hex.EncodeToString(pub),
 		SignatureHex:        hex.EncodeToString(sig),
@@ -80,12 +79,12 @@ func mustStatement(t *testing.T, domain string, portable []byte) []byte {
 
 // Property 1.
 func TestVerifyAcceptsDomainSeparatedSignature(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	artifact := buildDomainSignedArtifact(t, wasmHeader, priv,
 		sigdomain.DomainModulePublicationV1,
 		mustStatement(t, sigdomain.DomainModulePublicationV1, wasmHeader))
 
-	portable, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{pub})
+	portable, status, err := verifyPublicationSignature(artifact, []PublisherKey{pub})
 	if err != nil {
 		t.Fatalf("verifyPublicationSignature() error = %v", err)
 	}
@@ -105,14 +104,14 @@ func TestVerifyAcceptsDomainSeparatedSignature(t *testing.T) {
 
 // Property 2 — the regression gate on the whole design.
 func TestVerifyRefusesBareDigestSignatureLabeledWithDomain(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	sum := sha256.Sum256(wasmHeader)
 
 	artifact := buildDomainSignedArtifact(t, wasmHeader, priv,
 		sigdomain.DomainModulePublicationV1,
 		sum[:]) // signed the BARE digest while claiming the domain
 
-	_, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{pub})
+	_, status, err := verifyPublicationSignature(artifact, []PublisherKey{pub})
 	if err == nil {
 		t.Fatal("verifyPublicationSignature() error = nil, want a signature failure: a bare-digest signature must not pass as a domain-separated one")
 	}
@@ -126,13 +125,13 @@ func TestVerifyRefusesBareDigestSignatureLabeledWithDomain(t *testing.T) {
 
 // Property 3 — cross-domain replay, with a fully trusted signer.
 func TestVerifyRefusesForeignRegisteredDomain(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 
 	artifact := buildDomainSignedArtifact(t, wasmHeader, priv,
 		sigdomain.DomainUpdateManifestV1,
 		mustStatement(t, sigdomain.DomainUpdateManifestV1, wasmHeader))
 
-	_, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{pub})
+	_, status, err := verifyPublicationSignature(artifact, []PublisherKey{pub})
 	if err == nil {
 		t.Fatal("verifyPublicationSignature() error = nil, want refusal: an update-manifest signature must not be admissible as a module signature")
 	}
@@ -148,13 +147,13 @@ func TestVerifyRefusesForeignRegisteredDomain(t *testing.T) {
 }
 
 func TestVerifyRefusesUnregisteredDomain(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	sum := sha256.Sum256(wasmHeader)
 	forged := append(append([]byte("SDN-MADE-UP-DOMAIN"), 0), sum[:]...)
 
 	artifact := buildDomainSignedArtifact(t, wasmHeader, priv, "SDN-MADE-UP-DOMAIN", forged)
 
-	_, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{pub})
+	_, status, err := verifyPublicationSignature(artifact, []PublisherKey{pub})
 	if err == nil {
 		t.Fatal("verifyPublicationSignature() error = nil, want refusal of an unregistered statement domain")
 	}
@@ -166,10 +165,10 @@ func TestVerifyRefusesUnregisteredDomain(t *testing.T) {
 // Property 4 — backward compatibility. buildSignedModuleArtifact is the
 // pre-existing fixture: bare-digest signature, no statementDomain field.
 func TestVerifyStillAcceptsLegacySDKSignature(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	artifact := buildSignedModuleArtifact(t, wasmHeader, priv, "legacy-sdk-key")
 
-	_, status, err := verifyPublicationSignature(artifact, []ed25519.PublicKey{pub})
+	_, status, err := verifyPublicationSignature(artifact, []PublisherKey{pub})
 	if err != nil {
 		t.Fatalf("verifyPublicationSignature() error = %v — legacy SDK-signed artifacts must keep verifying", err)
 	}
@@ -184,7 +183,7 @@ func TestVerifyStillAcceptsLegacySDKSignature(t *testing.T) {
 // A tampered payload must fail even with a valid domain-separated signature over
 // the ORIGINAL bytes (acceptance 3, second half).
 func TestVerifyRefusesTamperedPayloadUnderDomainSeparation(t *testing.T) {
-	pub, priv := mustGenerateEd25519Key(t)
+	pub, priv := mustGeneratePQKey(t)
 	artifact := buildDomainSignedArtifact(t, wasmHeader, priv,
 		sigdomain.DomainModulePublicationV1,
 		mustStatement(t, sigdomain.DomainModulePublicationV1, wasmHeader))
@@ -193,7 +192,7 @@ func TestVerifyRefusesTamperedPayloadUnderDomainSeparation(t *testing.T) {
 	tampered := append([]byte(nil), artifact...)
 	tampered[len(wasmHeader)-1] ^= 0xff
 
-	_, status, err := verifyPublicationSignature(tampered, []ed25519.PublicKey{pub})
+	_, status, err := verifyPublicationSignature(tampered, []PublisherKey{pub})
 	if err == nil {
 		t.Fatal("verifyPublicationSignature() error = nil, want failure on a tampered payload")
 	}

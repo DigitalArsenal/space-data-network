@@ -7,7 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/modulesign"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spf13/cobra"
 )
@@ -156,12 +156,17 @@ func requestModuleSignature(ctx context.Context, client *adminClient, artifact [
 	return &result, nil
 }
 
-func modulePublicKey(value string) (ed25519.PublicKey, error) {
+// modulePublicKey decodes the trusted publisher key: a hex ML-DSA-65 public
+// key (1952 bytes). A 32-byte (Ed25519) key is refused as classical (#1629).
+func modulePublicKey(value string) ([]byte, error) {
 	key, err := hex.DecodeString(strings.TrimSpace(value))
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("expected a 32-byte Ed25519 public key in hex")
+	if err == nil && len(key) == 32 {
+		return nil, fmt.Errorf("the trusted publisher key is a 32-byte Ed25519 key: %w", pqcrypto.ErrClassicalRefused)
 	}
-	return ed25519.PublicKey(key), nil
+	if err != nil || len(key) != pqcrypto.MLDSA65PublicKeySize {
+		return nil, fmt.Errorf("expected a %d-byte ML-DSA-65 public key in hex", pqcrypto.MLDSA65PublicKeySize)
+	}
+	return key, nil
 }
 
 func verifyModuleSignResponse(artifact []byte, trustedKey string, result *moduleSignResponse) error {
@@ -188,7 +193,7 @@ func verifyModuleSignResponse(artifact []byte, trustedKey string, result *module
 		return err
 	}
 	signature, err := hex.DecodeString(result.SignatureHex)
-	if err != nil || !ed25519.Verify(pub, statement, signature) {
+	if err != nil || pqcrypto.MLDSA65Verify(pub, statement, signature) != nil {
 		return fmt.Errorf("node returned an invalid module signature")
 	}
 	return nil

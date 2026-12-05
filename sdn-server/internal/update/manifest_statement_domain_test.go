@@ -23,17 +23,10 @@ import (
 // that verified before must still verify — and the requirement is that there is
 // NO DOWNGRADE: a manifest naming a domain is never retried in legacy mode.
 
-func domainTestKey(t *testing.T) (ed25519.PrivateKey, string) {
+func domainTestKey(t *testing.T) (mldsaTestKey, string) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("GenerateKey: %v", err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		t.Fatalf("MarshalPKIXPublicKey: %v", err)
-	}
-	return priv, base64.StdEncoding.EncodeToString(der)
+	k := newMLDSATestKey(t)
+	return k, k.spkiBase64(t)
 }
 
 func domainTestManifest(t *testing.T, statementDomain string) map[string]any {
@@ -42,7 +35,7 @@ func domainTestManifest(t *testing.T, statementDomain string) map[string]any {
 	wasmSum := sha256.Sum256([]byte("carrier"))
 	signing := map[string]any{
 		"key_id":    "testroot",
-		"algorithm": "Ed25519",
+		"algorithm": UpdateSignatureAlgorithm,
 	}
 	if statementDomain != "" {
 		signing["statement_domain"] = statementDomain
@@ -62,7 +55,7 @@ func domainTestManifest(t *testing.T, statementDomain string) map[string]any {
 	}
 }
 
-func signDomainTestManifest(t *testing.T, doc map[string]any, key ed25519.PrivateKey, domain string) []byte {
+func signDomainTestManifest(t *testing.T, doc map[string]any, key mldsaTestKey, domain string) []byte {
 	t.Helper()
 	unsigned, err := json.Marshal(doc)
 	if err != nil {
@@ -81,7 +74,7 @@ func signDomainTestManifest(t *testing.T, doc map[string]any, key ed25519.Privat
 		}
 		preimage = statement
 	}
-	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(ed25519.Sign(key, preimage))
+	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(key.sign(t, preimage))
 	signed, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatalf("marshal signed: %v", err)
@@ -106,13 +99,38 @@ func validateDomainTestManifest(t *testing.T, raw []byte, root string) error {
 	return err
 }
 
-// A manifest with no statement_domain verifies exactly as it did before the
-// second form existed. Nothing previously admitted is now refused.
-func TestLegacyRawSignatureStillVerifies(t *testing.T) {
+// #1629: the bare-canonical form (no statement_domain) was Ed25519-only and
+// is refused, even when an ML-DSA-65 key signs those bytes.
+func TestLegacyRawSignatureRefused(t *testing.T) {
 	key, root := domainTestKey(t)
 	raw := signDomainTestManifest(t, domainTestManifest(t, ""), key, "")
-	if err := validateDomainTestManifest(t, raw, root); err != nil {
-		t.Fatalf("legacy manifest rejected: %v", err)
+	err := validateDomainTestManifest(t, raw, root)
+	if err == nil || !strings.Contains(err.Error(), "statement_domain") {
+		t.Fatalf("bare-canonical manifest: %v, want a statement_domain refusal", err)
+	}
+}
+
+// An Ed25519-signed manifest (and an Ed25519 root) is refused outright.
+func TestEd25519UpdateManifestRefused(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := domainTestManifest(t, sigdomain.DomainUpdateManifestV1)
+	doc["signing"].(map[string]any)["algorithm"] = "Ed25519"
+	unsigned, _ := json.Marshal(doc)
+	canonical, err := CanonicalManifestBytes(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, manifestTestStatement(t, canonical)))
+	raw, _ := json.Marshal(doc)
+	if err := validateDomainTestManifest(t, raw, base64.StdEncoding.EncodeToString(der)); err == nil {
+		t.Fatal("an Ed25519 update manifest verified")
 	}
 }
 
@@ -180,7 +198,7 @@ func TestForeignStatementDomainRefused(t *testing.T) {
 		if statement, err := sigdomain.Statement(domain, sum[:]); err == nil {
 			preimage = statement
 		}
-		doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(ed25519.Sign(key, preimage))
+		doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(key.sign(t, preimage))
 		raw, err := json.Marshal(doc)
 		if err != nil {
 			t.Fatalf("marshal signed: %v", err)

@@ -57,8 +57,10 @@ const ModuleSigningRoute = "/api/v1/admin/modules/sign"
 // (internal/node/node.go:4607). Asserting for it rather than importing the node
 // package keeps the dependency direction api <- node, which is the direction
 // that compiles.
+// nodeSigningKeyProvider exposes the node's publisher key: since #1629 the
+// 32-byte ML-DSA-65 publication seed (sdn-pq-hd-purpose-v2 purpose 2).
 type nodeSigningKeyProvider interface {
-	SigningKey() []byte
+	PublicationSeed() []byte
 }
 
 // digestQueryParams and digestHeaders are every position a caller might try to
@@ -81,7 +83,7 @@ func (h *CoreAPIHandler) registerModuleSigningRoutes(mux *http.ServeMux) {
 		log.Warnf("Module signing endpoint NOT registered at %s: this node handle exposes no signing key. Module re-signing is unavailable on this daemon.", ModuleSigningRoute)
 		return
 	}
-	rawKey := provider.SigningKey()
+	rawKey := provider.PublicationSeed()
 	if len(rawKey) == 0 {
 		log.Warnf("Module signing endpoint NOT registered at %s: the node has no signing key loaded. Module re-signing is unavailable on this daemon.", ModuleSigningRoute)
 		return

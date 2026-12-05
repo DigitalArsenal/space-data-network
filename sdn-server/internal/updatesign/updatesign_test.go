@@ -1,13 +1,13 @@
 package updatesign
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +18,9 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
 
-func newTestSigner(t *testing.T) (*Signer, ed25519.PublicKey, string) {
+func newTestSigner(t *testing.T) (*Signer, []byte, string) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := testMLDSAKey()
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
@@ -125,10 +125,10 @@ func TestIssuedSignatureVerifiesThroughTheRealVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode signature: %v", err)
 	}
-	if !ed25519.Verify(pub, statement, sig) {
+	if !mldsaOK(pub, statement, sig) {
 		t.Fatal("issued signature does not verify over its own domain statement")
 	}
-	if ed25519.Verify(pub, canonical, sig) {
+	if mldsaOK(pub, canonical, sig) {
 		t.Fatal("issued signature ALSO verifies over the bare canonical bytes — domain separation is not binding")
 	}
 }
@@ -229,7 +229,7 @@ func TestRefusesForeignAndMissingStatementDomain(t *testing.T) {
 
 // TestUnwritableAuditDiscardsSignature — property 3 is a GATE.
 func TestUnwritableAuditDiscardsSignature(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	_, priv, err := testMLDSAKey()
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
@@ -293,8 +293,8 @@ func TestKeyIDAndTrustRootFormAgree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("trust root is not base64: %v", err)
 	}
-	if len(der) != 44 {
-		t.Fatalf("SPKI DER length = %d, want 44 for Ed25519", len(der))
+	if len(der) != 1974 {
+		t.Fatalf("SPKI DER length = %d, want 1974 for ML-DSA-65", len(der))
 	}
 	if !strings.HasSuffix(hex.EncodeToString(der), hex.EncodeToString(pub)) {
 		t.Fatal("SPKI DER does not end with the raw public key")
@@ -321,3 +321,15 @@ func withSignature(t *testing.T, raw []byte, signature string) []byte {
 	}
 	return out
 }
+
+// testMLDSAKey is a fresh ML-DSA-65 key made at test time: (public key, seed).
+func testMLDSAKey() ([]byte, []byte, error) {
+	seed := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, nil, err
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	return pub, seed, err
+}
+
+func mldsaOK(pub, msg, sig []byte) bool { return pqcrypto.MLDSA65Verify(pub, msg, sig) == nil }

@@ -9,6 +9,8 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // HD wallet derivation constants — standard BIP-44 Bitcoin paths.
@@ -476,4 +478,19 @@ func (hw *HDWalletModule) GenerateNewIdentity(ctx context.Context, wordCount int
 // RecoverIdentity recovers an identity from an existing mnemonic.
 func (hw *HDWalletModule) RecoverIdentity(ctx context.Context, mnemonic, passphrase string) (*DerivedIdentity, error) {
 	return hw.IdentityFromMnemonic(ctx, mnemonic, passphrase, 0)
+}
+
+// PQIdentityScheme is the post-quantum identity every SDN runtime derives from
+// the same BIP-39 master seed (DigitalArsenal/spacedatanetwork-stack#1629).
+const PQIdentityScheme = pqcrypto.IdentityScheme
+
+// DerivePQIdentity derives the sdn-pq-hd-purpose-v2 identity of a 64-byte
+// BIP-39 master seed: purpose 0 ML-DSA-65 authentication, purpose 1 hybrid
+// X25519+ML-KEM-768 encryption, purpose 2 ML-DSA-65 licensing / publication
+// signing. Every byte matches hd-wallet-wasm 2.3.0's wallet.pqc.sdnV2
+// (internal/pqcrypto pins its frozen vectors); the derivation is HKDF-SHA512,
+// so it runs in Go and needs no WASM call. The caller zeroes the seeds with
+// Identity.Zero.
+func (hw *HDWalletModule) DerivePQIdentity(seed []byte, account uint32) (*pqcrypto.Identity, error) {
+	return pqcrypto.DeriveIdentity(seed, account)
 }

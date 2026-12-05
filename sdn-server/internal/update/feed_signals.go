@@ -1,8 +1,7 @@
 package update
 
 import (
-	"crypto/ed25519"
-	"crypto/x509"
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -14,6 +13,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // FeedSignalFile binds a stored signal to the index entry that announces it.
@@ -116,21 +117,23 @@ func VerifyFeedSignal(raw []byte, roots TrustedRoots, file FeedSignalFile) (*Sig
 	return signal, nil
 }
 
-// ParseSigningKeyPEM reads a PKCS8 PEM Ed25519 private key.
-func ParseSigningKeyPEM(raw []byte) (ed25519.PrivateKey, error) {
+// ParseSigningKeyPEM reads an ML-DSA-65 PKCS #8 PEM private key (RFC 9881,
+// seed-only or seed+expanded, as `openssl genpkey -algorithm ML-DSA-65`
+// writes) and returns its 32-byte seed. An Ed25519 key is refused as
+// classical (#1629).
+func ParseSigningKeyPEM(raw []byte) ([]byte, error) {
 	block, _ := pem.Decode(raw)
 	if block == nil {
 		return nil, errors.New("signing key must be a PKCS8 PEM private key")
 	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	seed, err := pqcrypto.ParseMLDSA65PKCS8Seed(block.Bytes)
 	if err != nil {
-		return nil, errors.New("invalid PKCS8 signing key")
+		if errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			return nil, fmt.Errorf("signal signing requires ML-DSA-65: %w", err)
+		}
+		return nil, fmt.Errorf("invalid ML-DSA-65 PKCS8 signing key: %w", err)
 	}
-	key, ok := parsed.(ed25519.PrivateKey)
-	if !ok {
-		return nil, errors.New("signal signing requires Ed25519")
-	}
-	return key, nil
+	return seed, nil
 }
 
 // VerifyFeedSignalDir verifies the signal of every entry of a feed against the
@@ -165,18 +168,21 @@ func VerifyFeedSignalDir(dir string, roots TrustedRoots) ([]string, error) {
 // SignFeedSignals uses the receiver's statement and verifier for each index
 // entry. A non-nil rolloutWindow is signed into every signal as
 // rollout_window_seconds.
-func SignFeedSignals(dir string, key ed25519.PrivateKey, roots TrustedRoots, rolloutWindow *int64) error {
+func SignFeedSignals(dir string, seed []byte, roots TrustedRoots, rolloutWindow *int64) error {
 	if rolloutWindow != nil && (*rolloutWindow < 0 || *rolloutWindow > MaxRolloutWindowSeconds) {
 		return fmt.Errorf("rollout window %d is outside 0..%d seconds", *rolloutWindow, MaxRolloutWindowSeconds)
 	}
-	pub := key.Public().(ed25519.PublicKey)
+	pub, err := pqcrypto.MLDSA65PublicKey(seed)
+	if err != nil {
+		return err
+	}
 	id := RootKeyID(pub)
 	trusted, ok := roots[id]
 	if !ok {
 		return errors.New("signal signing key is not an update root")
 	}
 	decoded, err := decodeTrustedPublicKey(trusted)
-	if err != nil || !pub.Equal(decoded) {
+	if err != nil || !bytes.Equal(pub, decoded) {
 		return errors.New("signal signing key does not match its update root")
 	}
 	files, err := FeedSignalFiles(dir, "", "")
@@ -191,7 +197,7 @@ func SignFeedSignals(dir string, key ed25519.PrivateKey, roots TrustedRoots, rol
 		return err
 	}
 	defer root.Close()
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		return err
 	}
@@ -209,7 +215,11 @@ func SignFeedSignals(dir string, key ed25519.PrivateKey, roots TrustedRoots, rol
 		if err != nil {
 			return err
 		}
-		signal.Signing.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, statement))
+		sig, err := pqcrypto.MLDSA65Sign(seed, statement)
+		if err != nil {
+			return err
+		}
+		signal.Signing.Signature = base64.StdEncoding.EncodeToString(sig)
 		raw, err := json.Marshal(signal)
 		if err != nil {
 			return err

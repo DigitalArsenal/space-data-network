@@ -75,7 +75,7 @@ func (s *UserStore) liveDelegations(now time.Time) (map[string]delegation, error
 		}
 		sessionPub, err1 := hex.DecodeString(sessionHex)
 		wallet, err2 := hex.DecodeString(walletHex)
-		if err1 != nil || err2 != nil || len(sessionPub) != ed25519.PublicKeySize || len(wallet) != ed25519.PublicKeySize {
+		if err1 != nil || err2 != nil || len(sessionPub) != SessionKeySize || len(wallet) != ed25519.PublicKeySize {
 			continue
 		}
 		live[string(sessionPub)] = delegation{wallet: ed25519.PublicKey(wallet), expiresAt: time.UnixMilli(expiresAtMs).UTC()}

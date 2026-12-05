@@ -30,9 +30,7 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -46,6 +44,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
@@ -229,13 +228,12 @@ func verifyNodeSignedManifest(signed []byte, publicKeyB64 string) error {
 	if err != nil {
 		return fmt.Errorf("decode node public key: %w", err)
 	}
-	parsed, err := x509.ParsePKIXPublicKey(der)
+	pub, alg, err := pqcrypto.ParseMLDSASPKI(der)
 	if err != nil {
 		return fmt.Errorf("parse node public key: %w", err)
 	}
-	pub, ok := parsed.(ed25519.PublicKey)
-	if !ok {
-		return errors.New("node public key is not Ed25519")
+	if alg != pqcrypto.AlgMLDSA65 {
+		return fmt.Errorf("node public key is %s, update manifests are signed with ML-DSA-65", alg)
 	}
 
 	canonical, err := update.CanonicalManifestBytes(signed)
@@ -260,7 +258,7 @@ func verifyNodeSignedManifest(signed []byte, publicKeyB64 string) error {
 	if err != nil {
 		return fmt.Errorf("decode signature: %w", err)
 	}
-	if !ed25519.Verify(pub, statement, sig) {
+	if pqcrypto.MLDSA65Verify(pub, statement, sig) != nil {
 		return errors.New(
 			"the signature the node returned does not verify over the manifest that was submitted — " +
 				"producer and node disagree about the canonical bytes; this release must NOT be published")

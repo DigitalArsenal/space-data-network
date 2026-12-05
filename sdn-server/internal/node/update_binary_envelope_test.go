@@ -11,7 +11,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -50,7 +49,7 @@ func (h *signalHarness) sealedRelease(t *testing.T, recipients ...update.Envelop
 		CreatedAt: "2026-01-01T00:00:00Z", ExpiresAt: "2030-01-01T00:00:00Z",
 		Target:  update.ManifestTarget{Platform: runtime.GOOS, Arch: runtime.GOARCH, Kind: "cli-bundle"},
 		Bundle:  update.ManifestBundle{Hash: hexSum(bundle), Size: int64(len(bundle)), Format: "zip"},
-		Signing: update.ManifestSigning{KeyID: h.keyID, Algorithm: "Ed25519", StatementDomain: sigdomain.DomainUpdateManifestV1},
+		Signing: update.ManifestSigning{KeyID: h.keyID, Algorithm: update.UpdateSignatureAlgorithm, StatementDomain: sigdomain.DomainUpdateManifestV1},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +77,7 @@ func (h *signalHarness) sealedRelease(t *testing.T, recipients ...update.Envelop
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(ed25519.Sign(h.priv, statement))
+	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(h.mldsa(t, statement))
 	if manifest, err = json.Marshal(doc); err != nil {
 		t.Fatal(err)
 	}

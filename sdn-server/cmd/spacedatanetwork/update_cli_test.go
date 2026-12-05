@@ -5,10 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +32,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/spacedatanetwork/sdn-server/internal/api"
 	"github.com/spacedatanetwork/sdn-server/internal/bundle"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format4/marker"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
@@ -456,7 +456,7 @@ type e2eBundle struct {
 	events string
 	addr   string
 	keyID  string
-	priv   ed25519.PrivateKey
+	priv   []byte // ML-DSA-65 seed (#1629)
 	roots  update.TrustedRoots
 	v1SHA  string
 }
@@ -481,11 +481,15 @@ func newE2EBundle(t *testing.T, v1 e2eBuild, v1LowerStamp int) *e2eBundle {
 	b.v1SHA = writeE2EDaemon(t, filepath.Join(b.paths.Root, "bin", "spacedatanetwork"), v1, v1LowerStamp)
 	writeE2EJSON(t, filepath.Join(b.paths.Root, "manifest.json"), e2eBundleManifest(e2eV1Version, b.v1SHA))
 
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv := make([]byte, pqcrypto.MLDSASeedSize)
+	if _, err := rand.Read(priv); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := pqcrypto.MLDSA65PublicKey(priv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(pub)
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,13 +595,22 @@ func (b *e2eBundle) stage(t *testing.T, build e2eBuild) string {
 		"target":     map[string]any{"platform": runtime.GOOS, "arch": runtime.GOARCH, "kind": "cli-bundle"},
 		"bundle":     map[string]any{"hash": e2eSHA256(bundleBytes), "size": int64(len(bundleBytes)), "format": "tar.gz"},
 		"wasm":       map[string]any{"hash": e2eSHA256(carrier)},
-		"signing":    map[string]any{"key_id": b.keyID, "algorithm": "Ed25519"},
+		"signing":    map[string]any{"key_id": b.keyID, "algorithm": update.UpdateSignatureAlgorithm, "statement_domain": sigdomain.DomainUpdateManifestV1},
 	}
 	canonical, err := update.CanonicalManifestBytes(e2eSortedJSON(t, doc))
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(ed25519.Sign(b.priv, canonical))
+	sum := sha256.Sum256(canonical)
+	statement, err := sigdomain.Statement(sigdomain.DomainUpdateManifestV1, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := pqcrypto.MLDSA65Sign(b.priv, statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc["signing"].(map[string]any)["signature"] = base64.StdEncoding.EncodeToString(signature)
 	if _, err := update.Stage(b.paths, e2eSortedJSON(t, doc), carrier, update.HostVerifyOptions(b.roots, 0, time.Now()), nil); err != nil {
 		t.Fatalf("stage v2: %v", err)
 	}

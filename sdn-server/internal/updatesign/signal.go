@@ -19,13 +19,13 @@ package updatesign
 // exists to prevent.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
@@ -106,7 +106,10 @@ func (s *Signer) SignSignal(req SignalRequest) (*Result, error) {
 		return nil, refusal
 	}
 
-	signature := ed25519.Sign(s.key, statement)
+	signature, err := pqcrypto.MLDSA65Sign(s.seed, statement)
+	if err != nil {
+		return nil, fmt.Errorf("sign update signal statement: %w", err)
+	}
 
 	// Audit BEFORE the signature leaves this function: there is no such thing
 	// as an issued-but-unrecorded signature over this key.

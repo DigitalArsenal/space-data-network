@@ -17,7 +17,7 @@
     {
       "methodId": "openKey",
       "displayName": "Load an uploaded key",
-      "description": "Loads an uploaded Ed25519 key (PKCS#8 PEM or a 64-hex seed) into this instance's memory. Returns its key id and public key.",
+      "description": "Loads an uploaded ML-DSA-65 key (PKCS#8 PEM or a 64-hex seed) into this instance's memory. Returns its key id and public key.",
       "inputPorts": [
         {
           "portId": "request",

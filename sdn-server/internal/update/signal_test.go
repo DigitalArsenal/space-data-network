@@ -1,18 +1,17 @@
 package update
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
@@ -21,24 +20,16 @@ import (
 // signature under its OWN domain, target/channel/sequence relevance, freshness,
 // and — the one that stops an infinite reinstall loop — the local quarantine.
 
-func signalTestKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey, TrustedRoots, string) {
+func signalTestKey(t *testing.T) ([]byte, mldsaTestKey, TrustedRoots, string) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		t.Fatalf("marshal key: %v", err)
-	}
-	encoded := base64.StdEncoding.EncodeToString(der)
+	k := newMLDSATestKey(t)
 	keyID := "testkey01234"
-	return pub, priv, TrustedRoots{keyID: encoded}, keyID
+	return k.pub, k, TrustedRoots{keyID: k.spkiBase64(t)}, keyID
 }
 
 // signTestSignal builds a signed signal, optionally under a different domain so
 // cross-domain replay can be exercised.
-func signTestSignal(t *testing.T, priv ed25519.PrivateKey, keyID string, mutate func(*Signal), domain string) []byte {
+func signTestSignal(t *testing.T, priv mldsaTestKey, keyID string, mutate func(*Signal), domain string) []byte {
 	t.Helper()
 	signal := &Signal{
 		Schema:      SignalSchema,
@@ -73,7 +64,7 @@ func signTestSignal(t *testing.T, priv ed25519.PrivateKey, keyID string, mutate 
 	if err != nil {
 		t.Fatalf("statement: %v", err)
 	}
-	signal.Signing.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, statement))
+	signal.Signing.Signature = base64.StdEncoding.EncodeToString(priv.sign(t, statement))
 	signed, err := json.Marshal(signal)
 	if err != nil {
 		t.Fatalf("marshal signed: %v", err)
@@ -118,19 +109,19 @@ func TestSignalRefusesAnotherSpellingOfItsSignature(t *testing.T) {
 	}
 	signing := doc["signing"].(map[string]any)
 	original := signing["signature"].(string)
-	if !strings.HasSuffix(original, "==") {
-		t.Fatalf("an ed25519 signature is 64 bytes, 88 characters ending ==: %q", original)
+	// An ML-DSA-65 signature is 3309 bytes: a multiple of three, so base64
+	// has no padding and no spare bits — the stray-bit respelling only exists
+	// for padded encodings and is checked when there is one.
+	spellings := map[string]string{
+		"line break inside": original[:10] + "\n" + original[10:],
+		"carriage return":   original[:40] + "\r\n" + original[40:],
+		"trailing padding":  original + "==",
 	}
-	last := len(original) - 3
-	stray := original[:last] + string(original[last]+1) + "=="
-	if decoded, err := base64.StdEncoding.DecodeString(stray); err != nil || base64.StdEncoding.EncodeToString(decoded) != original {
-		t.Fatalf("the stray-bit spelling must decode to the same signature (err=%v)", err)
+	if strings.HasSuffix(original, "==") {
+		last := len(original) - 3
+		spellings["stray trailing bit"] = original[:last] + string(original[last]+1) + "=="
 	}
-	for name, spelling := range map[string]string{
-		"line break inside":  original[:10] + "\n" + original[10:],
-		"carriage return":    original[:40] + "\r\n" + original[40:],
-		"stray trailing bit": stray,
-	} {
+	for name, spelling := range spellings {
 		signing["signature"] = spelling
 		respelled, err := json.Marshal(doc)
 		if err != nil {
@@ -310,5 +301,26 @@ func TestHelperRuntimeEnvCarriesRuntimeVarsAndNoSecrets(t *testing.T) {
 	}
 	if strings.Contains(joined, "RANDOM_UNRELATED") {
 		t.Fatal("helper env should be an allow-list, not a filter over everything")
+	}
+}
+
+// TestEd25519SignalRefusedByName (#1629): a signal declaring Ed25519 is refused
+// as classical before its signature is looked at; any other non-ML-DSA-65
+// algorithm is refused too.
+func TestEd25519SignalRefusedByName(t *testing.T) {
+	_, priv, roots, keyID := signalTestKey(t)
+	for _, alg := range []string{"Ed25519", "ed25519", "ML-DSA-44"} {
+		raw := signTestSignal(t, priv, keyID, func(s *Signal) { s.Signing.Algorithm = alg }, sigdomain.DomainUpdateSignalV1)
+		signal, err := ParseSignal(raw)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		err = signal.Verify(hostOpts(roots))
+		if err == nil {
+			t.Fatalf("%s signal accepted", alg)
+		}
+		if strings.EqualFold(alg, "Ed25519") != errors.Is(err, pqcrypto.ErrClassicalRefused) {
+			t.Fatalf("%s: %v", alg, err)
+		}
 	}
 }

@@ -13,10 +13,16 @@ import { publicKeyBase64 } from './sign-update-manifest.mjs';
 
 const require = createRequire(import.meta.url);
 const {
+  UPDATE_MANIFEST_STATEMENT_DOMAIN,
   canonicalManifestBytes,
   sha256Hex,
   verifyDownloadedUpdatePayload,
+  signatureStatement,
 } = require('./sdn-updater/manifest');
+
+function statementOf(manifest) {
+  return signatureStatement(UPDATE_MANIFEST_STATEMENT_DOMAIN, canonicalManifestBytes(manifest));
+}
 
 const cliPath = fileURLToPath(new URL('./build-cli-update-payload.mjs', import.meta.url));
 
@@ -58,7 +64,7 @@ function runTool(command, args, options = {}) {
 
 test('buildCliUpdatePayload writes a signed manifest and carrier for the bundle archive', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-cli-update-payload-'));
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { archivePath, archiveBytes } = await fixtureArchive(root);
   const outDir = join(root, 'dist', 'update');
 
@@ -101,9 +107,9 @@ test('buildCliUpdatePayload writes a signed manifest and carrier for the bundle 
   // Carrier embeds the exact archive bytes.
   assert.deepEqual(extractBundleBytes(wasmBytes), archiveBytes);
 
-  // Signature verifies over the canonical manifest bytes.
+  // ML-DSA-65 signature verifies over the domain-separated statement.
   assert.equal(
-    verify(null, canonicalManifestBytes(manifest), keys.publicKey, Buffer.from(manifest.signing.signature, 'base64')),
+    verify(null, statementOf(manifest), keys.publicKey, Buffer.from(manifest.signing.signature, 'base64')),
     true,
   );
 
@@ -125,7 +131,7 @@ test('buildCliUpdatePayload writes a signed manifest and carrier for the bundle 
 
 test('buildCliUpdatePayload records Windows ZIP bundles as zip format', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-cli-update-payload-zip-'));
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { archivePath, archiveBytes } = await fixtureZip(root);
   const outDir = join(root, 'dist', 'update');
 
@@ -152,7 +158,7 @@ test('buildCliUpdatePayload records Windows ZIP bundles as zip format', async ()
 
 test('buildCliUpdatePayload records wrapped upstream Kubo provenance inside the SDN-signed manifest', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-cli-update-payload-upstream-'));
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { archivePath } = await fixtureArchive(root);
   const outDir = join(root, 'dist', 'update');
 
@@ -178,14 +184,14 @@ test('buildCliUpdatePayload records wrapped upstream Kubo provenance inside the 
     },
   });
   assert.equal(
-    verify(null, canonicalManifestBytes(result.manifest), keys.publicKey, Buffer.from(result.manifest.signing.signature, 'base64')),
+    verify(null, statementOf(result.manifest), keys.publicKey, Buffer.from(result.manifest.signing.signature, 'base64')),
     true,
   );
 });
 
 test('buildCliUpdatePayload requires created-at and an integer sequence', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-cli-update-payload-invalid-'));
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { archivePath } = await fixtureArchive(root);
   const base = {
     bundleArchive: archivePath,
@@ -211,7 +217,7 @@ test('buildCliUpdatePayload requires created-at and an integer sequence', async 
 
 test('CLI builds the payload end to end with a key file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'sdn-cli-update-payload-cli-'));
-  const keys = generateKeyPairSync('ed25519');
+  const keys = generateKeyPairSync('ml-dsa-65');
   const { archivePath, archiveBytes } = await fixtureArchive(root);
   const keyPath = join(root, 'key.pem');
   await writeFile(keyPath, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }));
@@ -237,7 +243,7 @@ test('CLI builds the payload end to end with a key file', async () => {
   assert.deepEqual(manifest.target, { platform: 'darwin', arch: 'arm64', kind: 'cli-bundle' });
   assert.deepEqual(extractBundleBytes(wasmBytes), archiveBytes);
   assert.equal(
-    verify(null, canonicalManifestBytes(manifest), keys.publicKey, Buffer.from(manifest.signing.signature, 'base64')),
+    verify(null, statementOf(manifest), keys.publicKey, Buffer.from(manifest.signing.signature, 'base64')),
     true,
   );
 });

@@ -2,10 +2,20 @@
  * SDN unified cross-runtime ECIES (docs/UNIFIED_ECIES.md) — JS/browser side.
  *
  * Consumes/produces the same SDS `$ENC` header + `$KMF` payload as the Go
- * reference (sdn-server internal/ecies) and the C++/WASM path. The ECDH step
- * is parameterized by `ENC.KEY_EXCHANGE` (X25519 or Secp256k1); everything
- * after — HKDF-SHA256 key derivation and AES-256-CTR field encryption — is
- * curve-agnostic and byte-identical across runtimes.
+ * reference (sdn-server internal/ecies) and the C++/WASM path.
+ *
+ * POST-QUANTUM (DigitalArsenal/spacedatanetwork-stack#1629): KEY_EXCHANGE
+ * X25519_MLKEM768 (3) is the network contract — $RPC and multi-recipient
+ * delivery accept nothing else (eciesWrapForRecipients refuses classical
+ * recipients). Byte-identical to sdn-server internal/ecies/pq.go:
+ *
+ *   ss     = X-Wing(X25519 + ML-KEM-768)
+ *   K      = HKDF-SHA256(ikm = ss, salt = ∅, info = CONTEXT)
+ *   aad    = "sdn-enc-field-v1" || 0x00 || be16(fieldID) || RECIPIENT_KEY_ID
+ *   ct,tag = AES-256-GCM(K, nonce = NONCE_START (12 B), aad, plaintext)
+ *
+ * The classical X25519/Secp256k1 single-recipient path (HKDF-SHA256 +
+ * AES-256-CTR) remains only for the module-delivery grant lane.
  *
  * All crypto goes through the wasm wallet (native/WASM crypto boundary — no
  * WebCrypto, per the repo policy).
@@ -21,8 +31,18 @@ import {
   secp256k1PublicKey,
   hkdfSha256,
   aesCtrDecryptWithIv,
+  aesGcmEncryptWithIv,
+  aesGcmDecryptWithIv,
   randomBytes,
+  hybridEncapsulate,
+  hybridDecapsulate,
+  ClassicalRefusedError,
+  X25519_SIZE,
+  MLKEM768_CIPHERTEXT_SIZE,
+  HYBRID_CIPHERTEXT_SIZE,
 } from './crypto/hd-wallet';
+
+const textEncoder = new TextEncoder();
 
 /** Grant domain separator — matches the Go/C++ kGrantPayloadContext default. */
 export const DEFAULT_GRANT_CONTEXT = 'space-data-network/module-delivery/grant/v1';
@@ -31,6 +51,28 @@ export enum EciesKeyExchange {
   X25519 = 0,
   Secp256k1 = 1,
   P256 = 2,
+  X25519_MLKEM768 = 3,
+}
+
+/** SDS SymmetricAlgo values. */
+export const AES_256_CTR = 0;
+export const AES_256_GCM = 1;
+
+/** GCM additional-data label of a post-quantum field (Go ecies.FieldAADLabel). */
+export const FIELD_AAD_LABEL = 'sdn-enc-field-v1';
+const GCM_NONCE_BYTES = 12;
+const GCM_TAG_BYTES = 16;
+
+/** Refuse every key exchange but X25519_MLKEM768 (Go ecies.RequirePQ). */
+export function requirePQ(kx: EciesKeyExchange): void {
+  if (kx !== EciesKeyExchange.X25519_MLKEM768) {
+    throw new ClassicalRefusedError(`$ENC KEY_EXCHANGE ${EciesKeyExchange[kx] ?? kx}`);
+  }
+}
+
+/** GCM additional data for field fieldId (Go ecies.FieldAAD). */
+export function fieldAAD(fieldId: number, recipientKeyId?: Uint8Array): Uint8Array<ArrayBuffer> {
+  return concat(textEncoder.encode(FIELD_AAD_LABEL), new Uint8Array([0]), be16(fieldId), recipientKeyId ?? new Uint8Array(0));
 }
 
 const KMF_KEY_BYTES_FIELD_ID = 4;
@@ -39,7 +81,6 @@ const AES_KEY_BYTES = 32;
 const CTR_IV_BYTES = 16;
 const CONTENT_KEY_BYTES = 32;
 
-const textEncoder = new TextEncoder();
 
 function be16(value: number): Uint8Array {
   return new Uint8Array([(value >> 8) & 0xff, value & 0xff]);
@@ -52,7 +93,7 @@ function be32(value: number): Uint8Array {
     value & 0xff,
   ]);
 }
-function concat(...parts: Uint8Array[]): Uint8Array {
+function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   let total = 0;
   for (const p of parts) total += p.length;
   const out = new Uint8Array(total);
@@ -120,6 +161,15 @@ export async function eciesUnwrap(
 ): Promise<Uint8Array> {
   const header = ENC.getRootAsENC(new flatbuffers.ByteBuffer(encBytes));
   const kx = header.KEY_EXCHANGE() as number as EciesKeyExchange;
+  if (kx === EciesKeyExchange.X25519_MLKEM768) {
+    const h = headerFromENC(header);
+    if (context && h.context !== context) throw new Error(`ecies: sealed for "${h.context}", not "${context}"`);
+    const wrapped = KMF.getRootAsKMF(new flatbuffers.ByteBuffer(kmfBytes)).keyBytesArray();
+    if (!wrapped || wrapped.length !== CONTENT_KEY_BYTES) {
+      throw new Error(`ecies: KMF KEY_BYTES must be ${CONTENT_KEY_BYTES} bytes`);
+    }
+    return openFieldPQ(recipientPrivateKey, h, new Uint8Array(wrapped), KMF_KEY_BYTES_FIELD_ID);
+  }
   const ephPub = header.ephemeralPublicKeyArray();
   if (!ephPub || ephPub.length === 0) {
     throw new Error('ecies: ENC missing ephemeral public key');
@@ -146,12 +196,24 @@ export async function eciesWrap(
     ephemeralPrivateKey?: Uint8Array;
     recipientKeyId?: Uint8Array;
     nonceStart?: Uint8Array;
+    /** 64 B: makes a post-quantum wrap deterministic, for known-answer tests only. */
+    encapsulationSeed?: Uint8Array;
   },
 ): Promise<EciesWrapResult> {
   if (contentKey.length !== CONTENT_KEY_BYTES) {
     throw new Error(`ecies: content key must be ${CONTENT_KEY_BYTES} bytes`);
   }
   const context = options.context ?? DEFAULT_GRANT_CONTEXT;
+
+  if (options.keyExchange === EciesKeyExchange.X25519_MLKEM768) {
+    const { header, ciphertext } = await sealFieldPQ(recipientPublicKey, contentKey, KMF_KEY_BYTES_FIELD_ID, {
+      context,
+      recipientKeyId: options.recipientKeyId,
+      encapsulationSeed: options.encapsulationSeed,
+      nonceStart: options.nonceStart,
+    });
+    return { encBytes: buildENC(header), kmfBytes: buildKMFBytes(ciphertext) };
+  }
 
   let ephPriv: Uint8Array;
   let ephPub: Uint8Array;
@@ -192,21 +254,24 @@ export async function eciesWrap(
   ENC.addContext(encBuilder, ctxOff);
   ENC.finishENCBuffer(encBuilder, ENC.endENC(encBuilder));
 
+  return {
+    encBytes: encBuilder.asUint8Array().slice(),
+    kmfBytes: buildKMFBytes(wrapped),
+  };
+}
+
+function buildKMFBytes(wrapped: Uint8Array): Uint8Array {
   const kmfBuilder = new flatbuffers.Builder(128);
   const keyOff = KMF.createKeyBytesVector(kmfBuilder, wrapped);
   KMF.startKMF(kmfBuilder);
   KMF.addKeyBytes(kmfBuilder, keyOff);
   KMF.finishKMFBuffer(kmfBuilder, KMF.endKMF(kmfBuilder));
-
-  return {
-    encBytes: encBuilder.asUint8Array().slice(),
-    kmfBytes: kmfBuilder.asUint8Array().slice(),
-  };
+  return kmfBuilder.asUint8Array().slice();
 }
 
 /** One wrap target for a one-to-many content-key delivery. */
 export interface EciesRecipient {
-  /** X25519 (32 bytes) or secp256k1 compressed (33 bytes), matching keyExchange. */
+  /** The 1216-byte X25519+ML-KEM-768 public key: one-to-many delivery is post-quantum only (#1629). */
   publicKey: Uint8Array;
   keyExchange: EciesKeyExchange;
   /** Optional RECIPIENT_KEY_ID stamped into `$ENC` and echoed on the result. */
@@ -246,6 +311,7 @@ export async function eciesWrapForRecipients(
     if (!r.publicKey || r.publicKey.length === 0) {
       throw new Error(`ecies: recipient ${i} has no public key`);
     }
+    requirePQ(r.keyExchange);
     const { encBytes, kmfBytes } = await eciesWrap(r.publicKey, contentKey, {
       keyExchange: r.keyExchange,
       context,
@@ -270,6 +336,106 @@ export interface EciesFieldHeader {
   nonceStart: Uint8Array;
   context: string;
   recipientKeyId?: Uint8Array;
+  /** SDS SymmetricAlgo: AES_256_GCM (1) on the post-quantum path. */
+  symmetric?: number;
+  /** ML-KEM-768 ciphertext (1088 B), post-quantum only. */
+  kemCiphertext?: Uint8Array;
+  /** AES-256-GCM tag (16 B), post-quantum only. */
+  authTag?: Uint8Array;
+}
+
+/** Post-quantum seal of one field (Go ecies.sealFieldPQ). */
+async function sealFieldPQ(
+  recipientPublicKey: Uint8Array,
+  plaintext: Uint8Array,
+  fieldId: number,
+  options: { context: string; recipientKeyId?: Uint8Array; encapsulationSeed?: Uint8Array; nonceStart?: Uint8Array },
+): Promise<{ header: EciesFieldHeader; ciphertext: Uint8Array }> {
+  if (!options.context) throw new Error('ecies: a post-quantum seal needs an explicit context');
+  const { ciphertext: kemCt, sharedSecret } = await hybridEncapsulate(recipientPublicKey, options.encapsulationSeed);
+  const key = await deriveMasterKey(sharedSecret, options.context);
+  sharedSecret.fill(0);
+  const nonce = options.nonceStart ?? randomBytes(GCM_NONCE_BYTES);
+  const rid = options.recipientKeyId ? options.recipientKeyId.slice() : undefined;
+  const sealed = await aesGcmEncryptWithIv(key, plaintext, nonce, fieldAAD(fieldId, rid));
+  key.fill(0);
+  return {
+    header: {
+      keyExchange: EciesKeyExchange.X25519_MLKEM768,
+      symmetric: AES_256_GCM,
+      ephemeralPublicKey: kemCt.slice(0, X25519_SIZE),
+      kemCiphertext: kemCt.slice(X25519_SIZE),
+      nonceStart: nonce,
+      authTag: sealed.slice(sealed.length - GCM_TAG_BYTES),
+      context: options.context,
+      recipientKeyId: rid,
+    },
+    ciphertext: sealed.slice(0, sealed.length - GCM_TAG_BYTES),
+  };
+}
+
+/** Post-quantum open of one field (Go ecies.openFieldPQ). */
+async function openFieldPQ(
+  recipientSeed: Uint8Array,
+  header: EciesFieldHeader,
+  ciphertext: Uint8Array,
+  fieldId: number,
+): Promise<Uint8Array> {
+  if (header.symmetric !== AES_256_GCM) throw new Error('ecies: X25519_MLKEM768 requires AES_256_GCM');
+  if (header.ephemeralPublicKey.length !== X25519_SIZE || header.kemCiphertext?.length !== MLKEM768_CIPHERTEXT_SIZE) {
+    throw new Error('ecies: X25519_MLKEM768 header needs a 32-byte EPHEMERAL_PUBLIC_KEY and a 1088-byte KEM_CIPHERTEXT');
+  }
+  if (header.nonceStart.length !== GCM_NONCE_BYTES || header.authTag?.length !== GCM_TAG_BYTES) {
+    throw new Error('ecies: AES_256_GCM header needs a 12-byte NONCE_START and a 16-byte AUTH_TAG');
+  }
+  const ct = concat(header.ephemeralPublicKey, header.kemCiphertext);
+  if (ct.length !== HYBRID_CIPHERTEXT_SIZE) throw new Error('ecies: bad hybrid ciphertext');
+  const ss = await hybridDecapsulate(recipientSeed, ct);
+  const key = await deriveMasterKey(ss, header.context);
+  ss.fill(0);
+  try {
+    return await aesGcmDecryptWithIv(key, concat(ciphertext, header.authTag), header.nonceStart, fieldAAD(fieldId, header.recipientKeyId));
+  } finally {
+    key.fill(0);
+  }
+}
+
+/** Read an `$ENC` table into a field header (Go ecies.HeaderFromENC). */
+export function headerFromENC(enc: ENC): EciesFieldHeader {
+  return {
+    keyExchange: enc.KEY_EXCHANGE() as number as EciesKeyExchange,
+    symmetric: enc.SYMMETRIC() as number,
+    ephemeralPublicKey: (enc.ephemeralPublicKeyArray() ?? new Uint8Array()).slice(),
+    nonceStart: (enc.nonceStartArray() ?? new Uint8Array()).slice(),
+    context: enc.CONTEXT() ?? '',
+    recipientKeyId: enc.recipientKeyIdArray()?.slice(),
+    kemCiphertext: enc.kemCiphertextArray()?.slice(),
+    authTag: enc.authTagArray()?.slice(),
+  };
+}
+
+/** A standalone `$ENC` buffer for a header (Go ecies.BuildENC). */
+export function buildENC(h: EciesFieldHeader): Uint8Array {
+  const b = new flatbuffers.Builder(256 + (h.kemCiphertext?.length ?? 0));
+  const eph = ENC.createEphemeralPublicKeyVector(b, h.ephemeralPublicKey);
+  const nonce = ENC.createNonceStartVector(b, h.nonceStart);
+  const rid = h.recipientKeyId?.length ? ENC.createRecipientKeyIdVector(b, h.recipientKeyId) : 0;
+  const ctx = b.createString(h.context);
+  const kem = h.kemCiphertext?.length ? ENC.createKemCiphertextVector(b, h.kemCiphertext) : 0;
+  const tag = h.authTag?.length ? ENC.createAuthTagVector(b, h.authTag) : 0;
+  ENC.startENC(b);
+  ENC.addVersion(b, 1);
+  ENC.addKeyExchange(b, h.keyExchange as number);
+  ENC.addSymmetric(b, h.symmetric ?? AES_256_CTR);
+  ENC.addKeyDerivation(b, 0 /* HKDF_SHA256 */);
+  ENC.addEphemeralPublicKey(b, eph);
+  ENC.addNonceStart(b, nonce);
+  if (rid) ENC.addRecipientKeyId(b, rid);
+  ENC.addContext(b, ctx);
+  if (kem) ENC.addKemCiphertext(b, kem);
+  if (tag) ENC.addAuthTag(b, tag);
+  ENC.finishENCBuffer(b, ENC.endENC(b));
+  return b.asUint8Array().slice();
 }
 
 async function fieldXOR(master: Uint8Array, fieldId: number, data: Uint8Array): Promise<Uint8Array> {
@@ -283,9 +449,19 @@ export async function eciesSealField(
   recipientPublicKey: Uint8Array,
   plaintext: Uint8Array,
   fieldId: number,
-  options: { keyExchange: EciesKeyExchange; context: string; ephemeralPrivateKey?: Uint8Array },
+  options: {
+    keyExchange: EciesKeyExchange;
+    context: string;
+    ephemeralPrivateKey?: Uint8Array;
+    recipientKeyId?: Uint8Array;
+    encapsulationSeed?: Uint8Array;
+    nonceStart?: Uint8Array;
+  },
 ): Promise<{ header: EciesFieldHeader; ciphertext: Uint8Array }> {
   if (!options.context) throw new Error('ecies: eciesSealField needs an explicit context');
+  if (options.keyExchange === EciesKeyExchange.X25519_MLKEM768) {
+    return sealFieldPQ(recipientPublicKey, plaintext, fieldId, options);
+  }
   const ephPriv = options.ephemeralPrivateKey ?? randomBytes(32);
   const ephPub = options.keyExchange === EciesKeyExchange.X25519
     ? await x25519PublicKey(ephPriv)
@@ -311,6 +487,9 @@ export async function eciesOpenField(
     throw new Error(`ecies: sealed for "${header.context}", not "${wantContext}"`);
   }
   if (!header.context) throw new Error('ecies: sealed field has no context');
+  if (header.keyExchange === EciesKeyExchange.X25519_MLKEM768) {
+    return openFieldPQ(recipientPrivateKey, header, ciphertext, fieldId);
+  }
   const shared = await ecdh(header.keyExchange, recipientPrivateKey, header.ephemeralPublicKey);
   const master = await deriveMasterKey(shared, header.context);
   return fieldXOR(master, fieldId, new Uint8Array(ciphertext));

@@ -2,12 +2,12 @@ package channelkeys
 
 import (
 	"bytes"
-	"crypto/rand"
+	"errors"
 	"testing"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
-	"golang.org/x/crypto/curve25519"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 type party struct {
@@ -17,17 +17,15 @@ type party struct {
 	kx   ecies.KeyExchange
 }
 
-func x25519Party(t *testing.T, id string) party {
+// pqParty is an X25519+ML-KEM-768 member (#1629): 96-byte seed, 1216-byte
+// public key, generated at test time.
+func pqParty(t *testing.T, id string) party {
 	t.Helper()
-	priv := make([]byte, 32)
-	if _, err := rand.Read(priv); err != nil {
-		t.Fatal(err)
-	}
-	pub, err := curve25519.X25519(priv, curve25519.Basepoint)
+	priv, pub, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return party{id: id, priv: priv, pub: pub, kx: ecies.X25519}
+	return party{id: id, priv: priv, pub: pub, kx: ecies.X25519MLKEM768}
 }
 
 func secp256k1Party(t *testing.T, id string) party {
@@ -55,9 +53,9 @@ func TestChannelWrapForMembers(t *testing.T) {
 		t.Fatalf("content key len = %d", len(ch.ContentKey()))
 	}
 
-	alice := x25519Party(t, "alice")
-	bob := secp256k1Party(t, "bob") // mixed curve
-	carol := x25519Party(t, "carol")
+	alice := pqParty(t, "alice")
+	bob := pqParty(t, "bob")
+	carol := pqParty(t, "carol")
 	for _, p := range []party{alice, bob, carol} {
 		if err := ch.AddMember(p.member()); err != nil {
 			t.Fatalf("AddMember %s: %v", p.id, err)
@@ -96,7 +94,7 @@ func TestChannelWrapForMembers(t *testing.T) {
 	}
 
 	// A non-member cannot recover the content key from someone else's envelope.
-	mallory := x25519Party(t, "mallory")
+	mallory := pqParty(t, "mallory")
 	if bad, err := UnwrapForMember(mallory.priv, byID["alice"].ENC, byID["alice"].KMF, ch.Context()); err == nil && bytes.Equal(bad, want) {
 		t.Fatal("non-member recovered the content key")
 	}
@@ -107,8 +105,8 @@ func TestRemoveMemberRekeysForForwardSecrecy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alice := x25519Party(t, "alice")
-	bob := x25519Party(t, "bob")
+	alice := pqParty(t, "alice")
+	bob := pqParty(t, "bob")
 	_ = ch.AddMember(alice.member())
 	_ = ch.AddMember(bob.member())
 
@@ -190,4 +188,18 @@ func findEnv(envs []MemberEnvelope, id string) MemberEnvelope {
 		}
 	}
 	return MemberEnvelope{}
+}
+
+// A classical member (secp256k1 or X25519) makes the whole wrap fail: channel
+// keys are delivered only under X25519_MLKEM768 (#1629).
+func TestClassicalMemberRefused(t *testing.T) {
+	ch, err := New("chat-room-classical")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ch.AddMember(pqParty(t, "alice").member())
+	_ = ch.AddMember(secp256k1Party(t, "bob").member())
+	if _, err := ch.WrapForMembers(); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
+		t.Fatalf("WrapForMembers with a secp256k1 member: %v, want a classical refusal", err)
+	}
 }

@@ -1,7 +1,6 @@
 package modulert
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,15 +24,13 @@ import (
 // wasm payload — the exact identity ContentHashHex already computes for the
 // capability policy (capability_policy.go). This file recovers that
 // signature at load time and checks it against an operator-supplied trusted
-// signer set, using the same primitive (crypto/ed25519, 32-byte hex public
-// keys, 64-byte hex signatures) internal/license/publish_protocol.go
-// already uses to verify admin-wallet module-publish requests — this is a
-// second *gate* over the same key/algorithm family, not a second signing
-// scheme. See ModuleSignaturePolicy for how a node opts in and the
-// allowlist escape hatch.
+// signer set. Since #1629 the signature is post-quantum only: pure ML-DSA-65
+// (1952-byte public keys, 3309-byte signatures; ML-DSA-87 is accepted by the
+// verifier dispatch), as space-data-module-sdk 0.14.0 writes it; an Ed25519
+// signature entry is refused as classical (publication_signature_pq.go). See
+// ModuleSignaturePolicy for how a node opts in and the allowlist escape hatch.
 
 const (
-	moduleSignatureAlgorithm   = "ed25519"
 	moduleSignatureEntryID     = "signature"
 	moduleSignatureSectionName = "sds.signature"
 	// bundleSignatureHashAlgorithm labels the BUNDLE-SCOPE basis: the signature
@@ -78,11 +75,10 @@ type moduleSignaturePayload struct {
 //     refused here, which is what stops a signature minted for a signed update
 //     from being stapled into a module trailer and admitted as a module.
 //
-//   - statementDomain ABSENT — the legacy SDK-signed form
-//     (space-data-module-sdk/src/bundle/signing.js:361, ed25519Sign over the
-//     bare hash bytes). Verification is byte-identical to what it has always
-//     been, so every artifact already in the catalog keeps verifying and this
-//     change has zero blast radius on the admit path.
+//   - statementDomain ABSENT — the bare-hash form (the signature covers the
+//     raw content hash). It is still read, but only with an ML-DSA signature
+//     (#1629): the Ed25519 artifacts that used this form are refused as
+//     classical before this point.
 //
 // The asymmetry is intentional and is not a weakening: the legacy form remains
 // ACCEPTABLE to the verifier, but the node's signer never PRODUCES it. Closing
@@ -129,15 +125,11 @@ func signedMessageForPayload(payload moduleSignaturePayload, contentHash []byte)
 // two: nil = inert/no verification, ReportOnly = verified-and-logged, and
 // enforcing = fail closed.
 type ModuleSignaturePolicy struct {
-	// TrustedSigners is the set of Ed25519 publisher public keys a
-	// publication-trailer signature must chain to in order to be
-	// Verified. This is the same signer-key model
-	// publish_protocol.go uses for admin-wallet publish requests
-	// (Ed25519 keys bound to an admin xpub via ModulePublishAuthorizer) —
-	// an operator populates this with the same admin/publisher wallet
-	// key(s) so a publish_protocol-authorized signer and a load-time
-	// trusted signer are the same identity, not a parallel trust root.
-	TrustedSigners []ed25519.PublicKey
+	// TrustedSigners is the set of ML-DSA-65 / ML-DSA-87 publisher public
+	// keys (#1629) a publication-trailer signature must chain to in order to
+	// be Verified. The node self-trusts its own sdn-pq-hd-purpose-v2
+	// publication key (purpose 2); operators add other publishers' keys.
+	TrustedSigners []PublisherKey
 
 	// AllowUnsignedByContentHash is the explicit dev/local escape hatch:
 	// a module whose portable-payload content hash (ContentHashHex
@@ -268,7 +260,7 @@ func decodeModuleSignaturePayload(entryPayload []byte, out *moduleSignaturePaylo
 // (or the trailer itself) could not be trusted as-is; it is nil for the
 // "no policy configured, don't care" unsigned case so callers that ignore
 // enforcement never need to unwrap it.
-func verifyPublicationSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKey) (portable []byte, status ModuleSignatureStatus, err error) {
+func verifyPublicationSignature(wasmBytes []byte, trustedKeys []PublisherKey) (portable []byte, status ModuleSignatureStatus, err error) {
 	portable = StripPublicationTrailer(wasmBytes)
 	sum := sha256.Sum256(portable)
 	status.ContentHash = hex.EncodeToString(sum[:])
@@ -295,9 +287,10 @@ func verifyPublicationSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKe
 		status.Reason = "invalid_signature_payload"
 		return portable, status, decodeErr
 	}
-	if !strings.EqualFold(strings.TrimSpace(payload.Algorithm), moduleSignatureAlgorithm) {
-		status.Reason = "unsupported_algorithm"
-		return portable, status, fmt.Errorf("unsupported module signature algorithm %q", payload.Algorithm)
+	algorithm, refusal, algErr := checkModuleSignatureAlgorithm(payload.Algorithm)
+	if algErr != nil {
+		status.Reason = refusal
+		return portable, status, algErr
 	}
 	status.KeyID = payload.KeyID
 
@@ -326,21 +319,17 @@ func verifyPublicationSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKe
 		return verifyWholeBundleSignature(wasmBytes, trustedKeys)
 	}
 
-	sigBytes, decErr := hex.DecodeString(strings.TrimSpace(payload.SignatureHex))
-	if decErr != nil || len(sigBytes) != ed25519.SignatureSize {
+	sigBytes, decErr := decodePQSignature(algorithm, payload.SignatureHex)
+	if decErr != nil {
 		status.Reason = "invalid_signature"
-		return portable, status, errors.New("module signature must be a 64-byte hex Ed25519 signature")
-	}
-	if isAllZeroBytes(sigBytes) {
-		status.Reason = "invalid_signature"
-		return portable, status, errors.New("module signature must not be all zeroes")
+		return portable, status, decErr
 	}
 
 	pubKeyHex := strings.ToLower(strings.TrimSpace(payload.PublicKeyHex))
-	pubKeyBytes, decErr := hex.DecodeString(pubKeyHex)
-	if decErr != nil || len(pubKeyBytes) != ed25519.PublicKeySize {
+	pubKeyBytes, decErr := decodePQPublisherKey(algorithm, pubKeyHex)
+	if decErr != nil {
 		status.Reason = "invalid_public_key"
-		return portable, status, errors.New("module signer public key must be 32-byte hex")
+		return portable, status, decErr
 	}
 	status.SignerPubKeyHex = pubKeyHex
 
@@ -359,19 +348,12 @@ func verifyPublicationSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKe
 		return portable, status, domainErr
 	}
 
-	trustedSigner := false
-	for _, key := range trustedKeys {
-		if len(key) == ed25519.PublicKeySize && hex.EncodeToString(key) == pubKeyHex {
-			trustedSigner = true
-			break
-		}
-	}
-	if !trustedSigner {
+	if !trustedPublisher(trustedKeys, pubKeyHex) {
 		status.Reason = "untrusted_signer"
 		return portable, status, fmt.Errorf("module signer %s is not a trusted publisher key", pubKeyHex)
 	}
 
-	if !ed25519.Verify(ed25519.PublicKey(pubKeyBytes), signedMessage, sigBytes) {
+	if !verifyPQ(algorithm, pubKeyBytes, signedMessage, sigBytes) {
 		status.Reason = "invalid_signature"
 		return portable, status, errors.New("module publication signature verification failed")
 	}
@@ -387,7 +369,7 @@ func verifyPublicationSignature(wasmBytes []byte, trustedKeys []ed25519.PublicKe
 // once per NewModule/Load, before any wasm compilation or execution. See
 // ModuleSignaturePolicy's doc for the nil-policy / fail-closed semantics.
 func enforceModuleSignaturePolicy(policy *ModuleSignaturePolicy, wasmBytes []byte) ([]byte, ModuleSignatureStatus, error) {
-	var trusted []ed25519.PublicKey
+	var trusted []PublisherKey
 	if policy != nil {
 		trusted = policy.TrustedSigners
 	}

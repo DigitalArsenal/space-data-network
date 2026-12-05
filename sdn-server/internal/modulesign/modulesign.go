@@ -1,6 +1,9 @@
 // Package modulesign is the node's CONTENT-BOUND module signer: it takes
-// artifact BYTES, hashes them itself, and returns a detached Ed25519 signature
-// over a domain-separated statement made with the node's own signing key.
+// artifact BYTES, hashes them itself, and returns a detached pure ML-DSA-65
+// signature (FIPS 204, empty context, deterministic; since
+// DigitalArsenal/spacedatanetwork-stack#1629) over a domain-separated
+// statement made with the node's own publication key (sdn-pq-hd-purpose-v2
+// purpose 2). There is no Ed25519 signer any more.
 //
 // SEAL COUNCIL RULING 2026-07-30 (graph/tasks/sdn-module-signing-endpoint.md,
 // Hermes in-node + Hephaestus ship-time, JOINT CONCUR). Two owner laws collide
@@ -45,7 +48,6 @@
 package modulesign
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -53,6 +55,7 @@ import (
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 )
 
@@ -61,7 +64,7 @@ import (
 // so the entry this package emits drops straight into the SDK's existing
 // publication-trailer writer with no new writer on either side.
 const (
-	SignatureAlgorithm  = "ed25519"
+	SignatureAlgorithm  = "ml-dsa-65"
 	SignedHashAlgorithm = "sha256-canonical-module-hash"
 )
 
@@ -129,9 +132,9 @@ type SignatureEntry struct {
 type Result struct {
 	ContentHash     string    // lowercase hex SHA-256 of the PORTABLE payload
 	StatementDomain string    // the registered domain bound into the preimage
-	SignatureHex    string    // 64-byte detached Ed25519 signature, lowercase hex
+	SignatureHex    string    // 3309-byte detached ML-DSA-65 signature, lowercase hex
 	PublicKeyHex    string    // node signing public key, lowercase hex
-	Algorithm       string    // "ed25519"
+	Algorithm       string    // "ml-dsa-65"
 	PortableBytes   int       // size of the trailer-stripped payload that was hashed
 	TrailerStripped bool      // whether the submitted artifact carried a publication trailer
 	SignedAt        time.Time // UTC
@@ -141,14 +144,15 @@ type Result struct {
 // Signer holds the node's signing key. Construct one per node; it is safe for
 // concurrent use.
 type Signer struct {
-	key   ed25519.PrivateKey
-	pub   ed25519.PublicKey
+	seed  []byte // 32-byte ML-DSA-65 seed
+	pub   []byte // 1952-byte ML-DSA-65 public key
 	keyID string
 	audit *AuditLog
 	now   func() time.Time
 }
 
-// NewSigner wraps the node's raw Ed25519 private key (Node.SigningKey()).
+// NewSigner wraps the node's 32-byte ML-DSA-65 publication seed
+// (Node.PublicationSeed()). A 64-byte Ed25519 key is refused as classical.
 //
 // keyID is a non-secret label recorded in the emitted signature entry — the
 // node's peer id, in practice — so a downstream reader can say WHICH node
@@ -156,20 +160,22 @@ type Signer struct {
 // audit must not exist, so a nil audit log is a construction error rather than
 // a silently unaudited signer.
 func NewSigner(rawKey []byte, keyID string, audit *AuditLog) (*Signer, error) {
-	if len(rawKey) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("module signer requires a %d-byte ed25519 private key, got %d", ed25519.PrivateKeySize, len(rawKey))
+	if len(rawKey) != pqcrypto.MLDSASeedSize {
+		if len(rawKey) == 64 {
+			return nil, fmt.Errorf("module signer was handed a 64-byte Ed25519 key: %w", pqcrypto.ErrClassicalRefused)
+		}
+		return nil, fmt.Errorf("module signer requires a %d-byte ML-DSA-65 seed, got %d", pqcrypto.MLDSASeedSize, len(rawKey))
 	}
 	if audit == nil {
 		return nil, fmt.Errorf("module signer requires an audit log: an unauditable signature over the node publisher key is not permitted")
 	}
-	key := ed25519.PrivateKey(append([]byte(nil), rawKey...))
-	pub, ok := key.Public().(ed25519.PublicKey)
-	if !ok || len(pub) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("module signer key does not yield an ed25519 public half")
+	pub, err := pqcrypto.MLDSA65PublicKey(rawKey)
+	if err != nil {
+		return nil, err
 	}
 	return &Signer{
-		key:   key,
-		pub:   append(ed25519.PublicKey(nil), pub...),
+		seed:  append([]byte(nil), rawKey...),
+		pub:   pub,
 		keyID: strings.TrimSpace(keyID),
 		audit: audit,
 		now:   func() time.Time { return time.Now().UTC() },
@@ -242,7 +248,23 @@ func (s *Signer) Sign(req Request) (*Result, error) {
 		return nil, fmt.Errorf("build signing statement: %w", err)
 	}
 
-	signature := ed25519.Sign(s.key, statement)
+	signature, err := pqcrypto.MLDSA65Sign(s.seed, statement)
+	if err != nil {
+		_ = s.audit.Append(Entry{
+			Timestamp:       at,
+			Event:           EventFailed,
+			ContentHash:     contentHash,
+			StatementDomain: sigdomain.DomainModulePublicationV1,
+			SignerPubKeyHex: s.PublicKeyHex(),
+			SubmittedBytes:  len(req.Artifact),
+			PortableBytes:   len(portable),
+			Requester:       req.Requester,
+			RemoteIP:        req.RemoteIP,
+			Reason:          "SIGN_FAILED",
+			Detail:          err.Error(),
+		})
+		return nil, fmt.Errorf("sign statement: %w", err)
+	}
 	signatureHex := hex.EncodeToString(signature)
 
 	// Audit BEFORE the signature leaves this function. If this append fails the

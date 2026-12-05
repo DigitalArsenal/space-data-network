@@ -2,17 +2,20 @@
 //
 // Owner 2026-10-09: releases are approved in this module's page. By default the
 // coordinator node signs with its own key when an administrator approves; or
-// the administrator uploads another Ed25519 key, which is loaded into this
+// the administrator uploads another ML-DSA-65 key, which is loaded into this
 // module (openKey), signs the release's manifest and signal (signRelease) and
 // is wiped (closeKey). An uploaded key is never saved: it lives in this
 // instance's memory between openKey and closeKey and nowhere else.
 //
-// Signatures are what sdn-server/internal/update verifies: Ed25519 over
+// Signatures are what sdn-server/internal/update verifies: pure ML-DSA-65
+// (FIPS 204, deterministic, empty context) over
 // DOMAIN || 0x00 || sha256(canonical document), where the canonical document is
 // Go's encoding/json output of the document with signing.signature removed
-// (update.CanonicalManifestBytes).
+// (update.CanonicalManifestBytes). Post-quantum only (#1629): an Ed25519 key or
+// an Ed25519 document is refused as classical.
 //
-// This file is concatenated after the vendored Monocypher sources by build.mjs.
+// This file is concatenated after the vendored PQClean ML-DSA-65 sources
+// (third_party/pqclean-ml-dsa-65) by build.mjs.
 
 #include "space_data_module_invoke.h"
 
@@ -24,7 +27,23 @@
 #include <utility>
 #include <vector>
 
+// PQClean draws the key generation seed and the signing randomness from
+// randombytes(); this module hands it the uploaded seed (key generation from a
+// seed, FIPS 204 ML-DSA.KeyGen_internal) and 32 zero bytes when signing
+// (deterministic ML-DSA, as Go and hd-wallet-wasm sign).
+static uint8_t g_randombytes[32];
+extern "C" int PQCLEAN_randombytes(uint8_t *output, size_t n) {
+  if (n > sizeof(g_randombytes)) return -1;
+  memcpy(output, g_randombytes, n);
+  return 0;
+}
+
 namespace {
+
+void crypto_wipe(void *data, size_t size) {
+  volatile uint8_t *p = static_cast<volatile uint8_t *>(data);
+  while (size--) *p++ = 0;
+}
 
 // ---------------------------------------------------------------- SHA-256 --
 
@@ -404,16 +423,38 @@ bool hex_value(char c, int &out) {
   return false;
 }
 
-// The Ed25519 seed in an uploaded key file: a PKCS#8 PEM private key (as
-// `openssl genpkey -algorithm ed25519` writes it) or the 32-byte seed as 64 hex
-// characters.
-bool key_file_seed(const std::string &file, uint8_t seed[32], std::string &error) {
+constexpr size_t kSeedSize = 32;
+constexpr size_t kPublicKeySize = PQCLEAN_MLDSA65_CLEAN_CRYPTO_PUBLICKEYBYTES;   // 1952
+constexpr size_t kSecretKeySize = PQCLEAN_MLDSA65_CLEAN_CRYPTO_SECRETKEYBYTES;   // 4032
+constexpr size_t kSignatureSize = PQCLEAN_MLDSA65_CLEAN_CRYPTO_BYTES;            // 3309
+
+// RFC 9881 PKCS#8 for ML-DSA-65 (OID 2.16.840.1.101.3.4.3.18): the seed-only
+// form, then the seed + expanded-key form OpenSSL 3.5 writes by default.
+const uint8_t kPkcs8SeedPrefix[22] = {0x30, 0x34, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+                                      0x03, 0x04, 0x03, 0x12, 0x04, 0x22, 0x80, 0x20};
+const uint8_t kPkcs8BothPrefix[30] = {0x30, 0x82, 0x0f, 0xfe, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+                                      0x65, 0x03, 0x04, 0x03, 0x12, 0x04, 0x82, 0x0f, 0xea, 0x30, 0x82, 0x0f, 0xe6, 0x04, 0x20};
+const uint8_t kPkcs8BothExpanded[4] = {0x04, 0x82, 0x0f, 0xc0};
+// The Ed25519 PKCS#8 prefix (RFC 8410): recognized only to refuse it by name.
+const uint8_t kPkcs8Ed25519Prefix[16] = {0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20};
+
+void key_pair(const uint8_t seed[kSeedSize], uint8_t pub[kPublicKeySize], uint8_t secret[kSecretKeySize]) {
+  memcpy(g_randombytes, seed, kSeedSize);
+  PQCLEAN_MLDSA65_CLEAN_crypto_sign_keypair(pub, secret);
+  crypto_wipe(g_randombytes, sizeof(g_randombytes));
+}
+
+// The ML-DSA-65 seed in an uploaded key file: a PKCS#8 PEM private key (as
+// `openssl genpkey -algorithm ML-DSA-65` writes it, seed-only or seed +
+// expanded key) or the 32-byte seed as 64 hex characters. `expanded` is set to
+// the expanded key a seed + expanded file carries, for the caller to check.
+bool key_file_seed(const std::string &file, uint8_t seed[kSeedSize], std::vector<uint8_t> &expanded, std::string &error) {
   std::string text;
   for (const char c : file) if (c != ' ' && c != '\t' && c != '\r' && c != '\n') text += c;
-  if (text.size() == 64) {
-    for (int i = 0; i < 32; i++) {
+  if (text.size() == 2 * kSeedSize) {
+    for (size_t i = 0; i < kSeedSize; i++) {
       int hi, lo;
-      if (!hex_value(text[2 * i], hi) || !hex_value(text[2 * i + 1], lo)) { error = "the key is not 64 hex characters"; return false; }
+      if (!hex_value(text[2 * i], hi) || !hex_value(text[2 * i + 1], lo)) { crypto_wipe(&text[0], text.size()); error = "the key is not 64 hex characters"; return false; }
       seed[i] = uint8_t(hi << 4 | lo);
     }
     crypto_wipe(&text[0], text.size());
@@ -423,7 +464,7 @@ bool key_file_seed(const std::string &file, uint8_t seed[32], std::string &error
   const size_t b = text.find(begin), e = text.find(end);
   if (b != 0 || e == std::string::npos || e + strlen(end) != text.size()) {
     crypto_wipe(&text[0], text.size());
-    error = "upload an Ed25519 private key: a PKCS#8 PEM file or 64 hex characters";
+    error = "upload an ML-DSA-65 private key: a PKCS#8 PEM file or the 32-byte seed as 64 hex characters";
     return false;
   }
   std::vector<uint8_t> der;
@@ -431,18 +472,28 @@ bool key_file_seed(const std::string &file, uint8_t seed[32], std::string &error
   for (size_t i = strlen(begin); i < e; i++) {
     if (text[i] == '=') break;
     const int v = base64_value(text[i]);
-    if (v < 0) { crypto_wipe(&text[0], text.size()); error = "the PEM key is not base64"; return false; }
+    if (v < 0) { crypto_wipe(&text[0], text.size()); crypto_wipe(der.data(), der.size()); error = "the PEM key is not base64"; return false; }
     acc = (acc << 6) | uint32_t(v); bits += 6;
     if (bits >= 8) { bits -= 8; der.push_back(uint8_t(acc >> bits)); }
   }
   crypto_wipe(&text[0], text.size());
-  // PKCS#8 OneAsymmetricKey for Ed25519 (RFC 8410): a fixed 16-byte prefix,
-  // then the 32-byte seed.
-  static const uint8_t prefix[16] = {0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20};
-  const bool ok = der.size() == 48 && memcmp(der.data(), prefix, 16) == 0;
-  if (ok) memcpy(seed, der.data() + 16, 32);
+  bool ok = false;
+  if (der.size() == sizeof(kPkcs8SeedPrefix) + kSeedSize && memcmp(der.data(), kPkcs8SeedPrefix, sizeof(kPkcs8SeedPrefix)) == 0) {
+    memcpy(seed, der.data() + sizeof(kPkcs8SeedPrefix), kSeedSize);
+    ok = true;
+  } else if (der.size() == sizeof(kPkcs8BothPrefix) + kSeedSize + sizeof(kPkcs8BothExpanded) + kSecretKeySize &&
+             memcmp(der.data(), kPkcs8BothPrefix, sizeof(kPkcs8BothPrefix)) == 0 &&
+             memcmp(der.data() + sizeof(kPkcs8BothPrefix) + kSeedSize, kPkcs8BothExpanded, sizeof(kPkcs8BothExpanded)) == 0) {
+    memcpy(seed, der.data() + sizeof(kPkcs8BothPrefix), kSeedSize);
+    const uint8_t *x = der.data() + sizeof(kPkcs8BothPrefix) + kSeedSize + sizeof(kPkcs8BothExpanded);
+    expanded.assign(x, x + kSecretKeySize);
+    ok = true;
+  } else if (der.size() == 48 && memcmp(der.data(), kPkcs8Ed25519Prefix, sizeof(kPkcs8Ed25519Prefix)) == 0) {
+    error = "the PEM file is an Ed25519 key: classical keys are refused; update documents are signed with ML-DSA-65";
+  } else {
+    error = "the PEM file is not an ML-DSA-65 private key with its seed";
+  }
   crypto_wipe(der.data(), der.size());
-  if (!ok) error = "the PEM file is not an Ed25519 private key";
   return ok;
 }
 
@@ -450,13 +501,15 @@ bool key_file_seed(const std::string &file, uint8_t seed[32], std::string &error
 
 const char kManifestDomain[] = "SDN-UPDATE-MANIFEST-V1";
 const char kSignalDomain[] = "SDN-UPDATE-SIGNAL-V1";
-// DER prefix of an Ed25519 SubjectPublicKeyInfo.
-const uint8_t kSpkiPrefix[12] = {0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00};
+// DER prefix of an ML-DSA-65 SubjectPublicKeyInfo (RFC 9881).
+const uint8_t kSpkiPrefix[22] = {0x30, 0x82, 0x07, 0xb2, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48,
+                                 0x01, 0x65, 0x03, 0x04, 0x03, 0x12, 0x03, 0x82, 0x07, 0xa1, 0x00};
+const char kAlgorithm[] = "ML-DSA-65";
 
 struct Key {
   bool loaded = false;
-  uint8_t secret[64];  // Monocypher's seed || public key
-  uint8_t pub[32];
+  uint8_t secret[kSecretKeySize];  // FIPS 204 expanded signing key
+  uint8_t pub[kPublicKeySize];
 } g_key;
 
 void close_key() {
@@ -466,14 +519,14 @@ void close_key() {
 
 std::string key_id() {
   uint8_t digest[32];
-  sha256(g_key.pub, 32, digest);
+  sha256(g_key.pub, kPublicKeySize, digest);
   return hex(digest, 32).substr(0, 12);
 }
 
 std::string public_key_spki() {
-  uint8_t der[44];
-  memcpy(der, kSpkiPrefix, 12);
-  memcpy(der + 12, g_key.pub, 32);
+  uint8_t der[sizeof(kSpkiPrefix) + kPublicKeySize];
+  memcpy(der, kSpkiPrefix, sizeof(kSpkiPrefix));
+  memcpy(der + sizeof(kSpkiPrefix), g_key.pub, kPublicKeySize);
   return base64(der, sizeof(der));
 }
 
@@ -513,7 +566,7 @@ std::string key_report() {
 }  // namespace
 
 // openKey {"key_file": "<uploaded key file>"}
-//   -> {"key_id", "public_key" (Ed25519 SPKI, base64)}
+//   -> {"key_id", "public_key" (ML-DSA-65 SPKI, base64)}
 extern "C" int openKey(void) {
   close_key();
   Json request;
@@ -521,11 +574,18 @@ extern "C" int openKey(void) {
   if (!read_request(request, error)) return push_error(error);
   Json *file = request.member("key_file");
   if (!file || file->kind != Json::String) return push_error("upload a key file");
-  uint8_t seed[32];
-  const bool ok = key_file_seed(file->text, seed, error);
+  uint8_t seed[kSeedSize];
+  std::vector<uint8_t> expanded;
+  const bool ok = key_file_seed(file->text, seed, expanded, error);
   crypto_wipe(&file->text[0], file->text.size());
   if (!ok) return push_error(error);
-  crypto_ed25519_key_pair(g_key.secret, g_key.pub, seed);  // wipes seed
+  key_pair(seed, g_key.pub, g_key.secret);
+  crypto_wipe(seed, sizeof(seed));
+  if (!expanded.empty()) {
+    const bool same = memcmp(expanded.data(), g_key.secret, kSecretKeySize) == 0;
+    crypto_wipe(expanded.data(), expanded.size());
+    if (!same) { close_key(); return push_error("the PEM file's expanded key is not the one its seed expands to"); }
+  }
   g_key.loaded = true;
   return push("result", key_report());
 }
@@ -549,7 +609,12 @@ extern "C" int signRelease(void) {
     return push_error(std::string("the document must be signed under ") + domain);
   }
   const Json *algorithm = signing->member("algorithm");
-  if (!algorithm || algorithm->kind != Json::String || algorithm->text != "Ed25519") return push_error("the document must name Ed25519");
+  if (!algorithm || algorithm->kind != Json::String || algorithm->text != kAlgorithm) {
+    if (algorithm && algorithm->kind == Json::String && algorithm->text == "Ed25519") {
+      return push_error("the document names Ed25519: classical signatures are refused; update documents are signed with ML-DSA-65");
+    }
+    return push_error("the document must name ML-DSA-65");
+  }
   // The signer's identity is covered by the signature, so it goes in first.
   signing->set("key_id", key_id());
   signing->set("public_key", public_key_spki());
@@ -560,9 +625,14 @@ extern "C" int signRelease(void) {
   statement.push_back(0);
   statement.resize(statement.size() + 32);
   sha256(reinterpret_cast<const uint8_t *>(canonical.data()), canonical.size(), statement.data() + statement.size() - 32);
-  uint8_t signature[64];
-  crypto_ed25519_sign(signature, g_key.secret, statement.data(), statement.size());
-  signing->set("signature", base64(signature, sizeof(signature)));
+  uint8_t signature[kSignatureSize];
+  size_t signature_size = 0;
+  crypto_wipe(g_randombytes, sizeof(g_randombytes));  // deterministic signing
+  if (PQCLEAN_MLDSA65_CLEAN_crypto_sign_signature_ctx(signature, &signature_size, statement.data(), statement.size(), nullptr, 0, g_key.secret) != 0 ||
+      signature_size != kSignatureSize) {
+    return push_error("ML-DSA-65 signing failed");
+  }
+  signing->set("signature", base64(signature, signature_size));
   std::string signed_document;
   write_canonical(signed_document, *document);
   return push("result", signed_document);

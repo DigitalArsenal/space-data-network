@@ -1105,6 +1105,8 @@ function createWrappedContentKeyHeaderOffset(
   );
   const rootTypeOffset = builder.createString('$KMF');
 
+  // The last two offsets are KEM_CIPHERTEXT and AUTH_TAG, new in SDS 1.318.0:
+  // this X25519 / AES-256-CTR fixture carries neither.
   return ENC.createENC(
     builder,
     1,
@@ -1118,6 +1120,8 @@ function createWrappedContentKeyHeaderOffset(
     0,
     rootTypeOffset,
     options.expiresAtMs,
+    0,
+    0,
   );
 }
 

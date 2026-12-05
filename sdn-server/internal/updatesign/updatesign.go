@@ -53,7 +53,6 @@
 package updatesign
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -62,6 +61,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
@@ -70,7 +70,11 @@ import (
 // carry. It matches desktop/src/sdn-updater/manifest.js:103 and
 // internal/update/manifest.go:215 exactly — both verifiers refuse any other
 // value, so accepting one here would mint a signature nothing can check.
-const SignatureAlgorithm = "Ed25519"
+//
+// Since DigitalArsenal/spacedatanetwork-stack#1629 it is pure ML-DSA-65
+// (FIPS 204, empty context, deterministic), matching
+// space-data-module-sdk 0.14.0 signUpdateStatement byte for byte.
+const SignatureAlgorithm = "ML-DSA-65"
 
 // MaxManifestBytes caps a single signing request. An update manifest is a few
 // kilobytes of JSON; 1 MiB is orders of magnitude above any real one and far
@@ -109,11 +113,11 @@ var hexHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 type Result struct {
 	ContentHash     string    // lowercase hex SHA-256 of the CANONICAL manifest bytes
 	StatementDomain string    // the registered domain bound into the preimage
-	SignatureB64    string    // detached Ed25519 signature, standard base64 — the form
+	SignatureB64    string    // detached ML-DSA-65 signature (3309 B), standard base64 — the form
 	SignatureHex    string    // the same signature as lowercase hex, for the audit/log lane
 	PublicKeyB64    string    // node signing public key, SPKI DER base64 (trust-store form)
 	PublicKeyHex    string    // node signing public key, raw lowercase hex
-	Algorithm       string    // "Ed25519"
+	Algorithm       string    // "ML-DSA-65"
 	CanonicalBytes  int       // size of the canonical document that was hashed
 	Resigned        bool      // the submitted document already carried a signature
 	SignedAt        time.Time // UTC
@@ -130,31 +134,34 @@ type Result struct {
 // Signer holds the node's signing key. Construct one per node; it is safe for
 // concurrent use.
 type Signer struct {
-	key   ed25519.PrivateKey
-	pub   ed25519.PublicKey
+	seed  []byte // 32-byte ML-DSA-65 seed
+	pub   []byte // 1952-byte ML-DSA-65 public key
 	audit *AuditLog
 	now   func() time.Time
 }
 
-// NewSigner wraps the node's raw Ed25519 private key (Node.SigningKey()).
+// NewSigner wraps the node's 32-byte ML-DSA-65 publication seed
+// (Node.PublicationSeed()). A 64-byte Ed25519 key is refused as classical.
 //
 // audit is REQUIRED: a signer that cannot audit must not exist, so a nil audit
 // log is a construction error rather than a silently unaudited signer.
 func NewSigner(rawKey []byte, audit *AuditLog) (*Signer, error) {
-	if len(rawKey) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("update manifest signer requires a %d-byte ed25519 private key, got %d", ed25519.PrivateKeySize, len(rawKey))
+	if len(rawKey) != pqcrypto.MLDSASeedSize {
+		if len(rawKey) == 64 {
+			return nil, fmt.Errorf("update manifest signer was handed a 64-byte Ed25519 key: %w", pqcrypto.ErrClassicalRefused)
+		}
+		return nil, fmt.Errorf("update manifest signer requires a %d-byte ML-DSA-65 seed, got %d", pqcrypto.MLDSASeedSize, len(rawKey))
 	}
 	if audit == nil {
 		return nil, fmt.Errorf("update manifest signer requires an audit log: an unauditable signature over the node publisher key is not permitted")
 	}
-	key := ed25519.PrivateKey(append([]byte(nil), rawKey...))
-	pub, ok := key.Public().(ed25519.PublicKey)
-	if !ok || len(pub) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("update manifest signer key does not yield an ed25519 public half")
+	pub, err := pqcrypto.MLDSA65PublicKey(rawKey)
+	if err != nil {
+		return nil, err
 	}
 	return &Signer{
-		key:   key,
-		pub:   append(ed25519.PublicKey(nil), pub...),
+		seed:  append([]byte(nil), rawKey...),
+		pub:   pub,
 		audit: audit,
 		now:   func() time.Time { return time.Now().UTC() },
 	}, nil
@@ -240,7 +247,10 @@ func (s *Signer) Sign(req Request) (*Result, error) {
 		return nil, fmt.Errorf("build signing statement: %w", err)
 	}
 
-	signature := ed25519.Sign(s.key, statement)
+	signature, err := pqcrypto.MLDSA65Sign(s.seed, statement)
+	if err != nil {
+		return nil, fmt.Errorf("sign update statement: %w", err)
+	}
 
 	// Audit BEFORE the signature leaves this function. If this append fails the
 	// signature never reaches the caller, so there is no such thing as an

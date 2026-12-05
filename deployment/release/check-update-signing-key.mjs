@@ -8,16 +8,19 @@
 //   - FAILS a stable release that has no signing key: a stable release
 //     without its self-upgrade feed is not a stable release. A beta without
 //     the key still ships its binaries, with a warning, and no feed;
-//   - derives the key id from the key (sha256 of the raw Ed25519 public key,
-//     first 12 hex: update.RootKeyID) and fails if SDN_UPDATE_KEY_ID is unset
-//     or differs — there is no fallback id;
+//   - refuses any key but ML-DSA-65 (#1629: no classical update signatures);
+//   - derives the key id from the key (sha256 of the raw 1952-byte ML-DSA-65
+//     public key, first 12 hex: update.RootKeyID) and fails if
+//     SDN_UPDATE_KEY_ID is unset or differs — there is no fallback id;
 //   - fails unless that id is in the fleet roots with this key's public half,
 //     so CI cannot sign a feed no install trusts;
-//   - fails for a key of the SEC-001 leaked identity
-//     (sdn-server/internal/sec001/denylist.json).
+//   - fails when the roots file lists a classical (Ed25519) root, which no
+//     node verifies with, and names it as SEC-001 when it is the leaked
+//     identity (sdn-server/internal/sec001/denylist.json).
 // Writes available=true|false and key_id=<id> to --github-output.
-import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
+import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { appendFile, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,22 +28,26 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_ROOTS_PATH = join(here, 'fleet-trust-roots.json');
 export const SEC001_DENYLIST_PATH = join(here, '..', '..', 'sdn-server', 'internal', 'sec001', 'denylist.json');
 
-// rawEd25519 is the raw 32-byte public key of an Ed25519 key object.
-function rawEd25519(publicKey) {
-  return publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
-}
+const require = createRequire(import.meta.url);
+const { UPDATE_SIGNING_KEY_TYPE, decodeTrustedRoot, rawPublicKey, rootKeyId } = require('./sdn-updater/manifest');
 
 // rootKeyId is update.RootKeyID: sha256(raw public key), first 12 hex.
-export function rootKeyId(publicKey) {
-  return createHash('sha256').update(rawEd25519(publicKey)).digest('hex').slice(0, 12);
-}
+export { rootKeyId };
 
-function publicKeyFromRoot(encoded) {
+// classicalRootHex returns the raw hex of an Ed25519 root (raw 32 bytes or
+// SPKI), or '' when the value is not a classical key. It exists only so a
+// classical root can be refused, and named as SEC-001 when it is one.
+export function classicalRootHex(encoded) {
   const der = Buffer.from(String(encoded), 'base64');
   if (der.length === 32) {
-    return createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), der]), format: 'der', type: 'spki' });
+    return der.toString('hex');
   }
-  return createPublicKey({ key: der, format: 'der', type: 'spki' });
+  try {
+    const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
+    return key.asymmetricKeyType === 'ed25519' ? rawPublicKey(key).toString('hex') : '';
+  } catch {
+    return '';
+  }
 }
 
 export async function loadSec001Keys(path = SEC001_DENYLIST_PATH) {
@@ -66,14 +73,22 @@ export async function checkUpdateSigningKey({ pem, keyId, maturity, roots, denie
     // The parser's message is not echoed: it could quote the secret.
     throw new Error('SDN_UPDATE_SIGNING_KEY_PEM is not a readable private key');
   }
-  if (privateKey.asymmetricKeyType !== 'ed25519') {
-    throw new Error(`SDN_UPDATE_SIGNING_KEY_PEM is a ${privateKey.asymmetricKeyType} key; update manifests are signed with Ed25519 only`);
+  if (privateKey.asymmetricKeyType !== UPDATE_SIGNING_KEY_TYPE) {
+    throw new Error(`SDN_UPDATE_SIGNING_KEY_PEM is a ${privateKey.asymmetricKeyType} key; update manifests are signed with ML-DSA-65 only (classical keys are refused)`);
   }
   const publicKey = createPublicKey(privateKey);
   const derived = rootKeyId(publicKey);
-  const raw = rawEd25519(publicKey).toString('hex');
-  if (denied.has(raw)) {
+  if (denied.has(rawPublicKey(publicKey).toString('hex'))) {
     throw new Error(`the update signing key (key id ${derived}) is a key of the SEC-001 leaked identity, which anyone can sign as; it can never sign a release`);
+  }
+  for (const [id, encoded] of Object.entries(roots)) {
+    const classical = classicalRootHex(encoded);
+    if (classical && denied.has(classical)) {
+      throw new Error(`fleet-trust-roots.json lists ${id}, a key of the SEC-001 leaked identity`);
+    }
+    if (classical) {
+      throw new Error(`fleet-trust-roots.json lists ${id}, a classical (Ed25519) root: classical root refused, no node verifies an update with it`);
+    }
   }
   const named = String(keyId || '').trim();
   if (!named) {
@@ -85,14 +100,8 @@ export async function checkUpdateSigningKey({ pem, keyId, maturity, roots, denie
   if (!Object.hasOwn(roots, derived)) {
     throw new Error(`the signing key ${derived} is not an update root in fleet-trust-roots.json (${Object.keys(roots).join(', ') || 'none'}); installs would refuse every manifest it signs`);
   }
-  if (!publicKeyFromRoot(roots[derived]).equals(publicKey)) {
+  if (!decodeTrustedRoot(roots[derived]).equals(publicKey)) {
     throw new Error(`fleet-trust-roots.json lists ${derived} with a different public key than the signing key's`);
-  }
-  for (const [id, encoded] of Object.entries(roots)) {
-    const rootKey = publicKeyFromRoot(encoded);
-    if (denied.has(rawEd25519(rootKey).toString('hex'))) {
-      throw new Error(`fleet-trust-roots.json lists ${id}, a key of the SEC-001 leaked identity`);
-    }
   }
   return { available: true, keyId: derived };
 }
