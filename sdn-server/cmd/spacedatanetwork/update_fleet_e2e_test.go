@@ -92,57 +92,32 @@ func statusesSeenFrom(id peer.ID) int {
 	return 0
 }
 
-// publishedReceiverWatch is how long the published receiver is watched after
-// the signal reaches it. 1.1.9 does not know rollout_window_seconds and acts
-// on a signal it verifies at once, so an acceptance shows within seconds.
-const publishedReceiverWatch = 90 * time.Second
-
-// requirePublishedReceiverRefusedPQRelease: update manifests and signals are
-// ML-DSA-65 only since DigitalArsenal/spacedatanetwork-stack#1629, with no
-// Ed25519 fallback, and the published 1.1.9 receiver verifies Ed25519 only.
-// While it ran, the publisher's status messages were on its topic and the
-// ML-DSA-65 signal for v2 (rollout_window_seconds 600 under its signature)
-// reached it. It must neither accept nor stage that release: it keeps serving
-// 1.1.9 from its unchanged executable, under the same peer identity, and its
-// deploy ledger never names v2.
-func requirePublishedReceiverRefusedPQRelease(t *testing.T, b *pushDaemon, v2 realBuild, signal []byte, publisher, receiver peer.ID) {
+// requirePublishedReceiverIgnoredNewMessages: while the published 1.1.9
+// receiver ran, the publisher's status messages were on the topic, the Hop 1
+// bridge signal it installed carried rollout_window_seconds under its Ed25519
+// signature, and its handler saw only that signal and acted on it at once.
+func requirePublishedReceiverIgnoredNewMessages(t *testing.T, signal []byte, publisher peer.ID, receiverLog string) {
 	t.Helper()
 	parsed, err := update.ParseSignal(signal)
 	if err != nil || parsed.RolloutWindowSeconds == nil || *parsed.RolloutWindowSeconds != 600 {
 		t.Fatalf("the signal sent to the published receiver does not carry rollout_window_seconds 600 (%v)", err)
 	}
-	if parsed.Signing.Algorithm != update.UpdateSignatureAlgorithm {
-		t.Fatalf("the signal sent to the published receiver is signed %q, want %s", parsed.Signing.Algorithm, update.UpdateSignatureAlgorithm)
+	if parsed.Signing.Algorithm != update.LegacyBridgeAlgorithm {
+		t.Fatalf("the signal the published receiver installed is signed %q, want the %s legacy bridge", parsed.Signing.Algorithm, update.LegacyBridgeAlgorithm)
 	}
 	if statusesSeenFrom(publisher) == 0 {
 		t.Fatal("the publisher published no update status message on the topic the published receiver follows")
 	}
-	exe := filepath.Join(b.paths.Root, "runtime", "sdn", "spacedatanetwork")
-	before := e2eFileSHA256(exe)
-	deadline := time.Now().Add(publishedReceiverWatch)
-	for time.Now().Before(deadline) {
-		text := b.logs()
-		for _, bad := range []string{"Update signal accepted", "staggering", "staged and verified", "Self-upgrade to", "panicked"} {
-			if strings.Contains(text, bad) {
-				t.Fatalf("the published 1.1.9 receiver logged %q for an ML-DSA-65 release:\n%s", bad, tailString(text, 40))
-			}
+	text := readFileString(receiverLog)
+	if got := strings.Count(text, "Update signal handler received a validated message"); got != 1 {
+		t.Fatalf("the published receiver's handler received %d messages, want 1 (the signal only):\n%s", got, tailString(text, 40))
+	}
+	for _, bad := range []string{"panicked", "staggering"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("the published receiver logged %q:\n%s", bad, tailString(text, 40))
 		}
-		time.Sleep(time.Second)
 	}
-	identity, err := probeDaemonIdentity(context.Background(), &http.Client{Timeout: 5 * time.Second}, b.adminBase)
-	if err != nil || identity.BundleVersion != "1.1.9" {
-		t.Fatalf("the published receiver is not serving 1.1.9 after the ML-DSA-65 signal: %+v (%v)", identity, err)
-	}
-	if after := e2eFileSHA256(exe); after != before {
-		t.Fatalf("the published receiver's executable changed: sha256 %s, was %s", after, before)
-	}
-	if ledger := readFileString(filepath.Join(b.paths.Root, "deploy-ledger.jsonl")); strings.Contains(ledger, v2.updateID) {
-		t.Fatalf("the published receiver's deploy ledger names %s:\n%s", v2.updateID, ledger)
-	}
-	if got := pushPeer(t, b.adminBase).ID; got != receiver {
-		t.Fatalf("the published receiver's peer identity changed: %s, was %s", got, receiver)
-	}
-	t.Logf("published 1.1.9 receiver: %d status messages from the publisher on its topic; the ML-DSA-65 signal for %s was not accepted in %s and it still serves 1.1.9 (Ed25519-only receivers cannot take a post-quantum release, #1629)", statusesSeenFrom(publisher), v2.version, publishedReceiverWatch)
+	t.Logf("published 1.1.9 receiver: %d status messages from the publisher on its topic, one signal handled, acted at once", statusesSeenFrom(publisher))
 }
 
 // fleetOf reads d's GET /api/peers/versions.

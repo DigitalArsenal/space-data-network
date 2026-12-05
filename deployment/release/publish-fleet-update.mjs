@@ -79,6 +79,7 @@
  *     [--nodes deployment/release/fleet-nodes.json] \
  *     [--unsealed "<why this release goes out in the clear>"] \
  *     [--trust-roots roots.json] \
+ *     [--legacy-ed25519-bridge legacy-root.pem [--pq-cosign-key new-root.pem]] \
  *     [--ledger-path /opt/spacedatanetwork/publish-ledger.log] \
  *     [--dry-run] [--no-smoke (dry-run only)]
  *
@@ -88,6 +89,24 @@
  * --arch, so the carrier on the feed is ciphertext only those nodes open.
  * --unsealed is the recorded exception, for the release that first teaches the
  * fleet to open a sealed binary.
+ *
+ * --legacy-ed25519-bridge is the EXPLICIT one-way Ed25519 -> ML-DSA migration of
+ * running v1.1.x nodes (owner 2026-12-05: it lands through the update channel,
+ * no reinstall; sdn-server/internal/update/legacy_bridge.go). It is never the
+ * default, and it signs HERE with the legacy root's Ed25519 key instead of the
+ * coordinator's Updater approval:
+ *   Hop 1  --legacy-ed25519-bridge alone: the PQ binary, Ed25519-signed, no
+ *          --trust-roots. It must go --unsealed: a v1.1.x node advertises a
+ *          classical sealed-transport key, which `update seal` refuses, and it
+ *          could not open an X25519_MLKEM768 envelope anyway.
+ *   Hop 2  plus --pq-cosign-key and --trust-roots (ML-DSA-65/87 keys only, the
+ *          co-signing key among them): Ed25519-signed and ML-DSA co-signed.
+ *          Nodes that took Hop 1 advertise X25519_MLKEM768 keys, so Hop 2 may
+ *          be sealed as usual.
+ * Both hops push an Ed25519 signal built here from the served index entry,
+ * relayed by the publisher with `update signal --from-feed
+ * --legacy-ed25519-bridge`. Keep Hop 1 on the feed until every v1.1.x node
+ * has taken it: an unmodified v1.1.x node cannot verify Hop 2.
  *
  * --smoke-image should name an image carrying the SDN runtime libraries (the
  * build image, e.g. sdn-builder:<tag>) for the strongest check: the daemon
@@ -103,7 +122,12 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCarrier, extractBundleBytes } from './build-update-carrier.mjs';
 import { assertSealedFor, collectRecipients, recipientNodes, recipientsDocument, sealOnPublisher } from './update-seal.mjs';
-import { buildUpdateManifest } from './sign-update-manifest.mjs';
+import {
+  buildUpdateManifest,
+  legacyBridgeKeyId,
+  signLegacyBridgeSignal,
+  signUpdateManifestLegacyBridge,
+} from './sign-update-manifest.mjs';
 import {
   DAEMON_BINARY_MIN_BYTES,
   ReleaseBinaryRefusal,
@@ -203,6 +227,26 @@ const trustRoots = trustRootsFile ? JSON.parse(readFileSync(resolve(trustRootsFi
 const nodesFile = resolve(arg('nodes', join(repoRoot, 'deployment/release/fleet-nodes.json')));
 const dryRun = flag('dry-run');
 const noSmoke = flag('no-smoke');
+// --legacy-ed25519-bridge <legacy-root.pem> [--pq-cosign-key <new-root.pem>]:
+// the explicit one-way migration (see the header). Never the default.
+const legacyBridgeKeyFile = arg('legacy-ed25519-bridge', '');
+const pqCoSignKeyFile = arg('pq-cosign-key', '');
+const legacyBridgeKey = legacyBridgeKeyFile ? readFileSync(resolve(legacyBridgeKeyFile), 'utf8') : '';
+const pqCoSignKey = pqCoSignKeyFile ? readFileSync(resolve(pqCoSignKeyFile), 'utf8') : '';
+const bridgeRefusal = (() => {
+  if (pqCoSignKeyFile && !legacyBridgeKeyFile) return '--pq-cosign-key belongs to --legacy-ed25519-bridge (Hop 2)';
+  if (!legacyBridgeKeyFile) return '';
+  if (!pqCoSignKeyFile && trustRoots) return 'legacy bridge Hop 1 carries no --trust-roots: replacing the roots needs --pq-cosign-key (Hop 2)';
+  if (!pqCoSignKeyFile && !unsealedReason) {
+    return 'legacy bridge Hop 1 must go --unsealed "<reason>": v1.1.x nodes advertise classical sealed-transport keys and cannot open an X25519_MLKEM768 envelope';
+  }
+  if (pqCoSignKeyFile && !trustRoots) return 'legacy bridge Hop 2 needs --trust-roots naming the ML-DSA-65/87 roots';
+  return '';
+})();
+if (bridgeRefusal) {
+  console.error(`REFUSED: ${bridgeRefusal}`);
+  process.exit(2);
+}
 
 // --no-smoke exists so the regression tests can drive the real code path
 // without Docker. It is refused on a real publish: an artifact that has not
@@ -506,7 +550,7 @@ try {
     platform,
     arch,
     kind: 'cli-bundle',
-    keyId,
+    keyId: legacyBridgeKey ? legacyBridgeKeyId(legacyBridgeKey) : keyId,
     sequence,
     createdAt,
     expiresAt,
@@ -609,13 +653,28 @@ try {
   // Updater page: signed with the node key, or with an uploaded key (owner
   // 2026-10-09).
   let distributionId = '';
-  log('[fleet-update] waiting for approval: open Updater under the coordinator\'s modules in its dashboard and approve this release');
-  const distributed = run('ssh', [publisherSSH, `${publisherBin} update distribute --manifest ${remoteTmp}/${toSign} --out ${remoteTmp}/manifest.json`], { stdio: ['ignore', 'pipe', 'inherit'] }).toString();
-  distributionId = (distributed.match(/^distribution=(\w+)$/m) || [])[1] || '';
-  log(distributed.trim().replace(/^/gm, '[fleet-update] '));
-  if (!distributionId) refuse('the coordinator did not report a distribution id');
   const signedPath = join(work, 'manifest.json');
-  run('scp', ['-q', `${publisherSSH}:${remoteTmp}/manifest.json`, signedPath]);
+  if (legacyBridgeKey) {
+    // The explicit legacy bridge signs HERE with the legacy root (and, for
+    // Hop 2, the ML-DSA co-signing root): the coordinator's Updater signs
+    // ML-DSA-65 only.
+    const toSignLocal = join(work, `bridge-${toSign}`);
+    run('scp', ['-q', `${publisherSSH}:${remoteTmp}/${toSign}`, toSignLocal]);
+    const bridged = signUpdateManifestLegacyBridge({
+      manifest: JSON.parse(readFileSync(toSignLocal, 'utf8')),
+      legacyPrivateKey: legacyBridgeKey,
+      pqCoSignKey: pqCoSignKey || undefined,
+    });
+    writeFileSync(signedPath, `${JSON.stringify(bridged, null, 2)}\n`);
+    log(`[fleet-update] LEGACY Ed25519 BRIDGE ${pqCoSignKey ? `Hop 2 (co-signed by ${bridged.signing.pq_key_id})` : 'Hop 1'}: signed by legacy root ${bridged.signing.key_id}`);
+  } else {
+    log('[fleet-update] waiting for approval: open Updater under the coordinator\'s modules in its dashboard and approve this release');
+    const distributed = run('ssh', [publisherSSH, `${publisherBin} update distribute --manifest ${remoteTmp}/${toSign} --out ${remoteTmp}/manifest.json`], { stdio: ['ignore', 'pipe', 'inherit'] }).toString();
+    distributionId = (distributed.match(/^distribution=(\w+)$/m) || [])[1] || '';
+    log(distributed.trim().replace(/^/gm, '[fleet-update] '));
+    if (!distributionId) refuse('the coordinator did not report a distribution id');
+    run('scp', ['-q', `${publisherSSH}:${remoteTmp}/manifest.json`, signedPath]);
+  }
   // The carrier the fleet fetches: the ciphertext `update seal` wrote, or the
   // plain carrier of an unsealed release.
   let carrierBytes = wasmBytes;
@@ -874,6 +933,18 @@ print(f'index: {len(updates)} update(s)')
     log(`[fleet-update] push it later with: ssh ${publisherSSH} ${publisherBin} update signal --channel ${channel}`);
   } else {
     try {
+      let bridgeSignal = '';
+      if (legacyBridgeKey) {
+        // The Ed25519 signal, built from the served index entry and written
+        // where `update signal --from-feed` reads it.
+        const signal = signLegacyBridgeSignal({ entry: indexEntry, feedBaseUrl: pi.feed_base_url, legacyPrivateKey: legacyBridgeKey });
+        const signalLocal = join(work, 'signal.json');
+        writeFileSync(signalLocal, JSON.stringify(signal));
+        run('scp', ['-q', signalLocal, `${publisherSSH}:${payloadRemote}/signal.json`]);
+        bridgeSignal =
+          `SDN_UPDATE_FEED_DIR=${shellQuote(feedDir)} ${shellQuote(publisherBin)} update signal --from-feed --legacy-ed25519-bridge ` +
+          `--channel ${shellQuote(channel)} --version ${shellQuote(version)}`;
+      }
       const signalOut = run('ssh', [
         publisherSSH,
         // Deliberately NO --node-url: that routes the admin call through the
@@ -884,11 +955,12 @@ print(f'index: {len(updates)} update(s)')
         // loopback and anchors verification to the certificate the daemon's own
         // config declares (newAdminClient -> daemonTLSConfig), which is both
         // shorter and strictly better authenticated.
-        `${shellQuote(publisherBin)} update signal --channel ${shellQuote(channel)} ` +
-          `--update-id ${shellQuote(updateId)} --platform ${shellQuote(platform)} --arch ${shellQuote(arch)}` +
-          (distributionId ? ` --distribution ${shellQuote(distributionId)}` : ''),
+        bridgeSignal ||
+          `${shellQuote(publisherBin)} update signal --channel ${shellQuote(channel)} ` +
+            `--update-id ${shellQuote(updateId)} --platform ${shellQuote(platform)} --arch ${shellQuote(arch)}` +
+            (distributionId ? ` --distribution ${shellQuote(distributionId)}` : ''),
       ]).toString();
-      signalled = /published=true/.test(signalOut);
+      signalled = bridgeSignal ? /sent=/.test(signalOut) : /published=true/.test(signalOut);
       signalTopic = (signalOut.match(/^topic=(.+)$/m) || [])[1] || '';
       if (!signalled) {
         throw new Error(`the publisher did not report published=true:\n${signalOut}`);

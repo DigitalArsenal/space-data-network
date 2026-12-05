@@ -90,6 +90,7 @@ func sendFeedSignals(cmd *cobra.Command) error {
 	if updateSignalVersion == "" {
 		return errors.New("--from-feed requires --version")
 	}
+
 	if updateSignalTopic != "" || updateSignalDistribution != "" || updateSignalDryRun {
 		return errors.New("--from-feed does not accept topic, distribution, or dry-run overrides")
 	}
@@ -132,6 +133,9 @@ func sendFeedSignals(cmd *cobra.Command) error {
 		}
 		if err == nil {
 			request, requestErr := client.newRequest(cmd.Context(), http.MethodPost, "/api/v1/admin/updates/signal/signed", bytes.NewReader(raw))
+			if requestErr == nil && updateSignalLegacyBridge {
+				request.Header.Set(legacyBridgeHeader, "1")
+			}
 			err = requestErr
 			if err == nil {
 				response, sendErr := client.http.Do(request)
@@ -178,7 +182,15 @@ func newWithdrawCommand() *cobra.Command {
 
 func init() {
 	updateSignalCmd.Flags().BoolVar(&updateSignalFromFeed, "from-feed", false, "publish the pipeline-signed signals from SDN_UPDATE_FEED_DIR")
+	updateSignalCmd.Flags().BoolVar(&updateSignalLegacyBridge, "legacy-ed25519-bridge", false, "with --from-feed: relay Ed25519-signed legacy bridge signals (the one-way Ed25519 -> ML-DSA migration of v1.1.x nodes) even though this node's own roots are post-quantum; each is checked against the key it names, and only nodes on legacy roots act on it")
 	updateCmd.AddCommand(newSignSignalsCommand(), newWithdrawCommand())
 }
 
-var updateSignalFromFeed bool
+// legacyBridgeHeader asks the publisher to relay an Ed25519 legacy bridge
+// signal (internal/api/update_signed_signal.go).
+const legacyBridgeHeader = "X-SDN-Legacy-Ed25519-Bridge"
+
+var (
+	updateSignalFromFeed     bool
+	updateSignalLegacyBridge bool
+)

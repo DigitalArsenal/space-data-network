@@ -53,15 +53,20 @@
 package updatesign
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sec001"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 )
@@ -111,16 +116,23 @@ var hexHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 // Result is one issued signature.
 type Result struct {
-	ContentHash     string    // lowercase hex SHA-256 of the CANONICAL manifest bytes
-	StatementDomain string    // the registered domain bound into the preimage
-	SignatureB64    string    // detached ML-DSA-65 signature (3309 B), standard base64 — the form
-	SignatureHex    string    // the same signature as lowercase hex, for the audit/log lane
-	PublicKeyB64    string    // node signing public key, SPKI DER base64 (trust-store form)
-	PublicKeyHex    string    // node signing public key, raw lowercase hex
-	Algorithm       string    // "ML-DSA-65"
-	CanonicalBytes  int       // size of the canonical document that was hashed
-	Resigned        bool      // the submitted document already carried a signature
-	SignedAt        time.Time // UTC
+	ContentHash     string // lowercase hex SHA-256 of the CANONICAL manifest bytes
+	StatementDomain string // the registered domain bound into the preimage
+	SignatureB64    string // detached ML-DSA-65 signature (3309 B), standard base64 — the form
+	SignatureHex    string // the same signature as lowercase hex, for the audit/log lane
+	PublicKeyB64    string // node signing public key, SPKI DER base64 (trust-store form)
+	PublicKeyHex    string // node signing public key, raw lowercase hex
+	Algorithm       string // "ML-DSA-65" ("Ed25519" only from a legacy bridge signer)
+
+	// The ML-DSA proof-of-possession co-signature of a Hop 2 root rotation
+	// (SignerOptions.CoSignMLDSA): signing.pq_signature / pq_key_id /
+	// pq_algorithm. Empty otherwise.
+	PQSignatureB64 string
+	PQKeyID        string
+	PQAlgorithm    string
+	CanonicalBytes int       // size of the canonical document that was hashed
+	Resigned       bool      // the submitted document already carried a signature
+	SignedAt       time.Time // UTC
 
 	// Release identity, echoed back so a caller can log what it just shipped
 	// without re-parsing its own submission.
@@ -138,6 +150,35 @@ type Signer struct {
 	pub   []byte // 1952-byte ML-DSA-65 public key
 	audit *AuditLog
 	now   func() time.Time
+
+	// legacy is set ONLY by SignerOptions.AllowLegacyEd25519Bridge: the
+	// Ed25519 release root of the v1.1.x fleet, used for the one-way
+	// migration and nothing else (internal/update/legacy_bridge.go).
+	legacy ed25519.PrivateKey
+	// cosignSeed/cosignPub: the ML-DSA-65 key that co-signs a Hop 2 rotation.
+	cosignSeed []byte
+	cosignPub  []byte
+}
+
+// SignerOptions selects the explicit, never-default legacy bridge.
+//
+// The default (the zero value, and NewSigner) is pure ML-DSA-65: a 64-byte
+// Ed25519 key is refused as classical. The bridge exists for ONE purpose, the
+// owner's 2026-12-05 ruling that the post-quantum cutover lands on every
+// running v1.1.x node through the update channel, without a reinstall:
+//
+//   - Hop 1, AllowLegacyEd25519Bridge alone: the manifest is signed with the
+//     fleet's Ed25519 root and must carry NO trust_roots and no pq_* fields,
+//     so an unmodified v1.1.x node verifies and installs the PQ binary.
+//   - Hop 2, AllowLegacyEd25519Bridge + CoSignMLDSA: the manifest must carry
+//     trust_roots naming only ML-DSA-65/87 keys, among them the co-signing
+//     key; it is signed with the Ed25519 root AND co-signed (pq_signature)
+//     with the ML-DSA key over the same statement. A PQ node on legacy roots
+//     installs it and is ML-DSA-rooted from then on.
+type SignerOptions struct {
+	AllowLegacyEd25519Bridge bool
+	// CoSignMLDSA is the 32-byte ML-DSA-65 seed of one of the new roots.
+	CoSignMLDSA []byte
 }
 
 // NewSigner wraps the node's 32-byte ML-DSA-65 publication seed
@@ -146,6 +187,19 @@ type Signer struct {
 // audit is REQUIRED: a signer that cannot audit must not exist, so a nil audit
 // log is a construction error rather than a silently unaudited signer.
 func NewSigner(rawKey []byte, audit *AuditLog) (*Signer, error) {
+	return NewSignerWithOptions(rawKey, audit, SignerOptions{})
+}
+
+// NewSignerWithOptions is NewSigner with the explicit legacy bridge (see
+// SignerOptions). With AllowLegacyEd25519Bridge the key must be the 64-byte
+// Ed25519 private key of a legacy root (never a SEC-001 key).
+func NewSignerWithOptions(rawKey []byte, audit *AuditLog, opts SignerOptions) (*Signer, error) {
+	if opts.AllowLegacyEd25519Bridge {
+		return newLegacyBridgeSigner(rawKey, audit, opts.CoSignMLDSA)
+	}
+	if len(opts.CoSignMLDSA) != 0 {
+		return nil, errors.New("an ML-DSA co-signature is only for the legacy Ed25519 bridge (AllowLegacyEd25519Bridge)")
+	}
 	if len(rawKey) != pqcrypto.MLDSASeedSize {
 		if len(rawKey) == 64 {
 			return nil, fmt.Errorf("update manifest signer was handed a 64-byte Ed25519 key: %w", pqcrypto.ErrClassicalRefused)
@@ -167,6 +221,68 @@ func NewSigner(rawKey []byte, audit *AuditLog) (*Signer, error) {
 	}, nil
 }
 
+func newLegacyBridgeSigner(rawKey []byte, audit *AuditLog, cosign []byte) (*Signer, error) {
+	if len(rawKey) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("the legacy Ed25519 bridge signer requires the %d-byte Ed25519 private key of a legacy update root, got %d bytes", ed25519.PrivateKeySize, len(rawKey))
+	}
+	if audit == nil {
+		return nil, fmt.Errorf("update manifest signer requires an audit log: an unauditable signature over the node publisher key is not permitted")
+	}
+	key := ed25519.PrivateKey(append([]byte(nil), rawKey...))
+	pub := key.Public().(ed25519.PublicKey)
+	if !ed25519.PrivateKey(rawKey).Equal(ed25519.NewKeyFromSeed(key.Seed())) {
+		return nil, errors.New("the legacy Ed25519 bridge key is malformed")
+	}
+	if sec001.DeniedEd25519(pub) {
+		return nil, errors.New("the legacy Ed25519 bridge key is a SEC-001 leaked key and can never sign an update")
+	}
+	signer := &Signer{
+		pub:    append([]byte(nil), pub...),
+		audit:  audit,
+		now:    func() time.Time { return time.Now().UTC() },
+		legacy: key,
+	}
+	if len(cosign) != 0 {
+		if len(cosign) != pqcrypto.MLDSASeedSize {
+			return nil, fmt.Errorf("the ML-DSA co-signing key must be a %d-byte ML-DSA-65 seed, got %d bytes", pqcrypto.MLDSASeedSize, len(cosign))
+		}
+		cosignPub, err := pqcrypto.MLDSA65PublicKey(cosign)
+		if err != nil {
+			return nil, err
+		}
+		signer.cosignSeed = append([]byte(nil), cosign...)
+		signer.cosignPub = cosignPub
+	}
+	return signer, nil
+}
+
+// LegacyBridge reports whether this signer is the explicit Ed25519 bridge.
+func (s *Signer) LegacyBridge() bool { return s.legacy != nil }
+
+// CoSignKeyID is the key id of the ML-DSA co-signing key, or "".
+func (s *Signer) CoSignKeyID() string {
+	if s.cosignPub == nil {
+		return ""
+	}
+	return update.RootKeyID(s.cosignPub)
+}
+
+// algorithm is the signing.algorithm this signer issues.
+func (s *Signer) algorithm() string {
+	if s.legacy != nil {
+		return update.LegacyBridgeAlgorithm
+	}
+	return SignatureAlgorithm
+}
+
+// sign signs statement with this signer's key.
+func (s *Signer) sign(statement []byte) ([]byte, error) {
+	if s.legacy != nil {
+		return ed25519.Sign(s.legacy, statement), nil
+	}
+	return pqcrypto.MLDSA65Sign(s.seed, statement)
+}
+
 // PublicKeyHex is the node's advertised publisher key, raw lowercase hex — the
 // same value internal/node/module_signature_policy.go self-trusts.
 func (s *Signer) PublicKeyHex() string { return hex.EncodeToString(s.pub) }
@@ -175,7 +291,16 @@ func (s *Signer) PublicKeyHex() string { return hex.EncodeToString(s.pub) }
 // (internal/update/manifest.go decodeTrustedPublicKey accepts both, but the
 // desktop verifier's publicKeyFromBase64 accepts ONLY SPKI DER, so this is the
 // form an operator must install).
-func (s *Signer) PublicKeyB64() string { return spkiBase64(s.pub) }
+func (s *Signer) PublicKeyB64() string {
+	if s.legacy != nil {
+		der, err := x509.MarshalPKIXPublicKey(ed25519.PublicKey(s.pub))
+		if err != nil {
+			return ""
+		}
+		return base64.StdEncoding.EncodeToString(der)
+	}
+	return spkiBase64(s.pub)
+}
 
 // KeyID is the node key's fingerprint in the house convention: sha256 of the
 // raw public key, truncated to PrincipalFingerprintLen hex characters. It is
@@ -247,9 +372,20 @@ func (s *Signer) Sign(req Request) (*Result, error) {
 		return nil, fmt.Errorf("build signing statement: %w", err)
 	}
 
-	signature, err := pqcrypto.MLDSA65Sign(s.seed, statement)
+	signature, err := s.sign(statement)
 	if err != nil {
 		return nil, fmt.Errorf("sign update statement: %w", err)
+	}
+	var pqSignature []byte
+	detail := ""
+	if s.cosignSeed != nil {
+		pqSignature, err = pqcrypto.MLDSA65Sign(s.cosignSeed, statement)
+		if err != nil {
+			return nil, fmt.Errorf("co-sign update statement: %w", err)
+		}
+		detail = "legacy Ed25519 bridge, Hop 2: ML-DSA-65 co-signature by " + s.CoSignKeyID() + " pq_signature_hex=" + hex.EncodeToString(pqSignature)
+	} else if s.legacy != nil {
+		detail = "legacy Ed25519 bridge, Hop 1: no trust_roots"
 	}
 
 	// Audit BEFORE the signature leaves this function. If this append fails the
@@ -273,8 +409,13 @@ func (s *Signer) Sign(req Request) (*Result, error) {
 		Requester:       req.Requester,
 		RemoteIP:        req.RemoteIP,
 		Reason:          "ok",
+		Detail:          detail,
 	}); auditErr != nil {
 		return nil, fmt.Errorf("update manifest signature discarded: audit line could not be appended: %w", auditErr)
+	}
+	pqResult := Result{}
+	if pqSignature != nil {
+		pqResult = Result{PQSignatureB64: stdBase64(pqSignature), PQKeyID: s.CoSignKeyID(), PQAlgorithm: pqcrypto.AlgMLDSA65}
 	}
 
 	return &Result{
@@ -284,7 +425,10 @@ func (s *Signer) Sign(req Request) (*Result, error) {
 		SignatureHex:    hex.EncodeToString(signature),
 		PublicKeyB64:    s.PublicKeyB64(),
 		PublicKeyHex:    s.PublicKeyHex(),
-		Algorithm:       SignatureAlgorithm,
+		Algorithm:       s.algorithm(),
+		PQSignatureB64:  pqResult.PQSignatureB64,
+		PQKeyID:         pqResult.PQKeyID,
+		PQAlgorithm:     pqResult.PQAlgorithm,
 		CanonicalBytes:  len(canonical),
 		Resigned:        facts.Resigned,
 		SignedAt:        at,
@@ -342,7 +486,12 @@ type submitted struct {
 		Algorithm       string `json:"algorithm"`
 		StatementDomain string `json:"statement_domain"`
 		Signature       string `json:"signature"`
+		PQKeyID         string `json:"pq_key_id"`
+		PQAlgorithm     string `json:"pq_algorithm"`
+		PQSignature     string `json:"pq_signature"`
 	} `json:"signing"`
+
+	TrustRoots map[string]string `json:"trust_roots"`
 }
 
 // validate is the structural half of "never sign a caller-supplied digest".
@@ -406,9 +555,12 @@ func (s *Signer) validate(body []byte) (manifestFacts, []byte, *Refusal) {
 	if !hexHash.MatchString(doc.Wasm.Hash) {
 		return facts, nil, refuse(CodeNotAManifest, "wasm.hash is not a lowercase hex sha-256")
 	}
-	if doc.Signing.Algorithm != SignatureAlgorithm {
+	if doc.Signing.Algorithm != s.algorithm() {
 		return facts, nil, refuse(CodeNotAManifest,
-			"signing.algorithm is %q, want %q — both verifiers refuse anything else", doc.Signing.Algorithm, SignatureAlgorithm)
+			"signing.algorithm is %q, want %q — both verifiers refuse anything else", doc.Signing.Algorithm, s.algorithm())
+	}
+	if refusal := s.validateBridge(&doc); refusal != nil {
+		return facts, nil, refusal
 	}
 
 	// The domain must be stated by the caller and must be EXACTLY the reserved
@@ -441,4 +593,55 @@ func (s *Signer) validate(body []byte) (manifestFacts, []byte, *Refusal) {
 		Resigned: strings.TrimSpace(doc.Signing.Signature) != "",
 	}
 	return facts, canonical, nil
+}
+
+// CodeBridgeRefused marks a manifest the legacy bridge will not sign (or a
+// bridge-only field submitted to the default signer).
+const CodeBridgeRefused = "LEGACY_BRIDGE_REFUSED"
+
+// validateBridge enforces the ratchet's signing rules: the default signer
+// signs no pq_* fields; Hop 1 carries no trust_roots and no pq_* fields; Hop 2
+// carries ML-DSA-65/87 trust_roots only, among them the co-signing key, and
+// names that key as pq_key_id / ML-DSA-65 as pq_algorithm.
+func (s *Signer) validateBridge(doc *submitted) *Refusal {
+	pqFields := doc.Signing.PQKeyID != "" || doc.Signing.PQAlgorithm != "" || doc.Signing.PQSignature != ""
+	switch {
+	case s.legacy == nil:
+		if pqFields {
+			return refuse(CodeBridgeRefused, "signing.pq_* belongs only to the legacy Ed25519 bridge's Hop 2 root rotation")
+		}
+		return nil
+	case s.cosignSeed == nil:
+		if doc.TrustRoots != nil {
+			return refuse(CodeBridgeRefused, "legacy Ed25519 bridge Hop 1 carries no trust_roots: replacing the roots needs an ML-DSA co-signing key (Hop 2)")
+		}
+		if pqFields {
+			return refuse(CodeBridgeRefused, "legacy Ed25519 bridge Hop 1 carries no signing.pq_* fields")
+		}
+		return nil
+	}
+	if len(doc.TrustRoots) == 0 {
+		return refuse(CodeBridgeRefused, "legacy Ed25519 bridge Hop 2 must carry trust_roots naming the ML-DSA-65/87 roots")
+	}
+	for id, encoded := range doc.TrustRoots {
+		key, err := update.DecodeTrustedRootKey(encoded)
+		if err != nil {
+			return refuse(CodeBridgeRefused, "trust_roots %s is not an ML-DSA-65/87 key: %v", id, err)
+		}
+		if update.RootKeyID(key) != id {
+			return refuse(CodeBridgeRefused, "trust_roots %s is listed under the wrong key id (its key id is %s)", id, update.RootKeyID(key))
+		}
+	}
+	cosignID := s.CoSignKeyID()
+	encoded, ok := doc.TrustRoots[cosignID]
+	if !ok {
+		return refuse(CodeBridgeRefused, "the ML-DSA co-signing key %s is not one of the manifest's trust_roots", cosignID)
+	}
+	if key, err := update.DecodeTrustedRootKey(encoded); err != nil || string(key) != string(s.cosignPub) {
+		return refuse(CodeBridgeRefused, "trust_roots %s does not hold the co-signing key", cosignID)
+	}
+	if doc.Signing.PQKeyID != cosignID || doc.Signing.PQAlgorithm != pqcrypto.AlgMLDSA65 {
+		return refuse(CodeBridgeRefused, "set signing.pq_key_id=%q and signing.pq_algorithm=%q before signing, so both signatures cover them", cosignID, pqcrypto.AlgMLDSA65)
+	}
+	return nil
 }

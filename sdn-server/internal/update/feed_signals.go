@@ -2,6 +2,8 @@ package update
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -136,6 +138,24 @@ func ParseSigningKeyPEM(raw []byte) ([]byte, error) {
 	return seed, nil
 }
 
+// ParseLegacyEd25519SigningKeyPEM reads the PKCS #8 PEM Ed25519 private key of
+// a legacy update root, for the explicit legacy bridge only.
+func ParseLegacyEd25519SigningKeyPEM(raw []byte) (ed25519.PrivateKey, error) {
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return nil, errors.New("legacy bridge signing key must be a PKCS8 PEM private key")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("invalid PKCS8 legacy bridge signing key: %w", err)
+	}
+	key, ok := parsed.(ed25519.PrivateKey)
+	if !ok {
+		return nil, errors.New("the legacy bridge signing key must be the Ed25519 key of a legacy update root")
+	}
+	return key, nil
+}
+
 // VerifyFeedSignalDir verifies the signal of every entry of a feed against the
 // update roots and returns the signal paths.
 func VerifyFeedSignalDir(dir string, roots TrustedRoots) ([]string, error) {
@@ -169,9 +189,6 @@ func VerifyFeedSignalDir(dir string, roots TrustedRoots) ([]string, error) {
 // entry. A non-nil rolloutWindow is signed into every signal as
 // rollout_window_seconds.
 func SignFeedSignals(dir string, seed []byte, roots TrustedRoots, rolloutWindow *int64) error {
-	if rolloutWindow != nil && (*rolloutWindow < 0 || *rolloutWindow > MaxRolloutWindowSeconds) {
-		return fmt.Errorf("rollout window %d is outside 0..%d seconds", *rolloutWindow, MaxRolloutWindowSeconds)
-	}
 	pub, err := pqcrypto.MLDSA65PublicKey(seed)
 	if err != nil {
 		return err
@@ -185,6 +202,43 @@ func SignFeedSignals(dir string, seed []byte, roots TrustedRoots, rolloutWindow 
 	if err != nil || !bytes.Equal(pub, decoded) {
 		return errors.New("signal signing key does not match its update root")
 	}
+	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
+	if err != nil {
+		return err
+	}
+	return signFeedSignals(dir, roots, rolloutWindow, id, base64.StdEncoding.EncodeToString(spki), SignalSignatureAlgorithm,
+		func(statement []byte) ([]byte, error) { return pqcrypto.MLDSA65Sign(seed, statement) })
+}
+
+// SignFeedSignalsLegacyEd25519Bridge is SignFeedSignals for the explicit
+// legacy bridge (legacy_bridge.go): every signal is signed with the Ed25519
+// key of a legacy root, so unmodified v1.1.x nodes (Hop 1) and PQ nodes still
+// on legacy roots (Hop 2) fetch the manifest it points at. roots must be the
+// legacy Ed25519 set that holds the key; a PQ-rooted set refuses it.
+func SignFeedSignalsLegacyEd25519Bridge(dir string, key ed25519.PrivateKey, roots TrustedRoots, rolloutWindow *int64) error {
+	if len(key) != ed25519.PrivateKeySize {
+		return errors.New("legacy bridge signal key must be an Ed25519 private key")
+	}
+	if !roots.LegacyEd25519Only() {
+		return errClassicalOnPQRoots("legacy bridge signal")
+	}
+	pub := key.Public().(ed25519.PublicKey)
+	id := RootKeyID(pub)
+	trusted, ok := roots[id]
+	if !ok {
+		return errors.New("legacy bridge signal key is not one of the legacy update roots")
+	}
+	if decoded, ok := decodeClassicalRoot(trusted); !ok || !bytes.Equal(decoded, pub) {
+		return errors.New("legacy bridge signal key does not match its update root")
+	}
+	return signFeedSignals(dir, roots, rolloutWindow, id, trusted, LegacyBridgeAlgorithm,
+		func(statement []byte) ([]byte, error) { return ed25519.Sign(key, statement), nil })
+}
+
+func signFeedSignals(dir string, roots TrustedRoots, rolloutWindow *int64, id, publicKey, algorithm string, sign func([]byte) ([]byte, error)) error {
+	if rolloutWindow != nil && (*rolloutWindow < 0 || *rolloutWindow > MaxRolloutWindowSeconds) {
+		return fmt.Errorf("rollout window %d is outside 0..%d seconds", *rolloutWindow, MaxRolloutWindowSeconds)
+	}
 	files, err := FeedSignalFiles(dir, "", "")
 	if err != nil {
 		return err
@@ -197,16 +251,12 @@ func SignFeedSignals(dir string, seed []byte, roots TrustedRoots, rolloutWindow 
 		return err
 	}
 	defer root.Close()
-	spki, err := pqcrypto.MarshalMLDSASPKI(pub)
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC()
 	for _, file := range files {
 		signal := SignalFromFeedEntry(file.Entry, file.FeedBaseURL, now, false)
 		signal.ExpiresAt = now.Add(SignalMaxTTL).Format(time.RFC3339)
 		signal.RolloutWindowSeconds = rolloutWindow
-		signal.Signing.KeyID, signal.Signing.PublicKey = id, base64.StdEncoding.EncodeToString(spki)
+		signal.Signing.KeyID, signal.Signing.PublicKey, signal.Signing.Algorithm = id, publicKey, algorithm
 		unsigned, err := signal.Marshal()
 		if err != nil {
 			return err
@@ -215,7 +265,7 @@ func SignFeedSignals(dir string, seed []byte, roots TrustedRoots, rolloutWindow 
 		if err != nil {
 			return err
 		}
-		sig, err := pqcrypto.MLDSA65Sign(seed, statement)
+		sig, err := sign(statement)
 		if err != nil {
 			return err
 		}

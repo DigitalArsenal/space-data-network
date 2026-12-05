@@ -78,6 +78,9 @@ var updateSignalCmd = &cobra.Command{
 		if strings.TrimSpace(updateSignalChannel) == "" {
 			return errors.New("--channel is required: a signal names one feed lane")
 		}
+		if updateSignalLegacyBridge && !updateSignalFromFeed {
+			return errors.New("--legacy-ed25519-bridge relays pipeline-signed signals and needs --from-feed")
+		}
 		if updateSignalFromFeed {
 			return sendFeedSignals(cmd)
 		}

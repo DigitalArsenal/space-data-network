@@ -47,12 +47,18 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
+	"github.com/spacedatanetwork/sdn-server/internal/updatesign"
 )
 
 var (
 	updateSignManifestIn      string
 	updateSignManifestOut     string
 	updateSignManifestNodeURL string
+
+	// The explicit, never-default legacy bridge (internal/update/legacy_bridge.go).
+	updateSignManifestLegacyBridge bool
+	updateSignManifestKeyFile      string
+	updateSignManifestPQCoSignKey  string
 )
 
 // updateSignManifestResponse mirrors internal/api.updateManifestSignResponse.
@@ -91,6 +97,12 @@ var updateSignManifestCmd = &cobra.Command{
 		raw, err := os.ReadFile(updateSignManifestIn)
 		if err != nil {
 			return fmt.Errorf("read manifest: %w", err)
+		}
+		if updateSignManifestLegacyBridge {
+			return signManifestLegacyBridge(cmd, raw)
+		}
+		if updateSignManifestKeyFile != "" || updateSignManifestPQCoSignKey != "" {
+			return errors.New("--key-file and --pq-cosign-key belong to --legacy-ed25519-bridge; the default signs with the node's ML-DSA-65 key on the node")
 		}
 
 		// Set the statement domain HERE, before submission, because it is part
@@ -266,7 +278,117 @@ func verifyNodeSignedManifest(signed []byte, publicKeyB64 string) error {
 	return nil
 }
 
+// signManifestLegacyBridge signs LOCALLY with the Ed25519 key of a legacy
+// update root: Hop 1 (no --pq-cosign-key: the manifest must carry no
+// trust_roots) or Hop 2 (--pq-cosign-key: trust_roots of ML-DSA-65/87 keys
+// only, co-signed by one of them). The result is verified as a node on the
+// legacy roots verifies it before it is written.
+func signManifestLegacyBridge(cmd *cobra.Command, raw []byte) error {
+	if strings.TrimSpace(updateSignManifestKeyFile) == "" {
+		return errors.New("--legacy-ed25519-bridge needs --key-file: the PKCS8 PEM Ed25519 key of the legacy update root")
+	}
+	pemBytes, err := os.ReadFile(updateSignManifestKeyFile)
+	if err != nil {
+		return fmt.Errorf("read --key-file: %w", err)
+	}
+	legacy, err := update.ParseLegacyEd25519SigningKeyPEM(pemBytes)
+	if err != nil {
+		return err
+	}
+	opts := updatesign.SignerOptions{AllowLegacyEd25519Bridge: true}
+	if path := strings.TrimSpace(updateSignManifestPQCoSignKey); path != "" {
+		cosignPEM, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read --pq-cosign-key: %w", err)
+		}
+		if opts.CoSignMLDSA, err = update.ParseSigningKeyPEM(cosignPEM); err != nil {
+			return fmt.Errorf("--pq-cosign-key: %w", err)
+		}
+	}
+	signer, err := updatesign.NewSignerWithOptions(legacy, updatesign.NewAuditLog(updateSignManifestOut+".audit.jsonl"), opts)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&doc); err != nil {
+		return fmt.Errorf("parse manifest: %w", err)
+	}
+	signing, _ := doc["signing"].(map[string]any)
+	if signing == nil {
+		return errors.New("manifest has no signing block")
+	}
+	signing["statement_domain"] = sigdomain.DomainUpdateManifestV1
+	signing["algorithm"] = update.LegacyBridgeAlgorithm
+	signing["key_id"] = signer.KeyID()
+	signing["public_key"] = signer.PublicKeyB64()
+	delete(signing, "signature")
+	delete(signing, "pq_signature")
+	if id := signer.CoSignKeyID(); id != "" {
+		signing["pq_key_id"] = id
+		signing["pq_algorithm"] = pqcrypto.AlgMLDSA65
+	}
+	submitted, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	result, err := signer.Sign(updatesign.Request{Manifest: submitted, Requester: "update sign-manifest --legacy-ed25519-bridge"})
+	if err != nil {
+		return err
+	}
+	signing["signature"] = result.SignatureB64
+	if result.PQSignatureB64 != "" {
+		signing["pq_signature"] = result.PQSignatureB64
+	}
+	signed, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	// Hop 2 is verified exactly as a PQ node on the legacy roots verifies it.
+	// Hop 1 (for unmodified v1.1.x nodes) is refused by every PQ verifier by
+	// design, so only its Ed25519 signature is checked here.
+	manifest, err := update.ParseManifest(signed)
+	if err != nil {
+		return err
+	}
+	legacyRoots := update.TrustedRoots{signer.KeyID(): signer.PublicKeyB64()}
+	if signer.CoSignKeyID() != "" {
+		if err := manifest.VerifySignature(legacyRoots); err != nil {
+			return fmt.Errorf("the Hop 2 rotation manifest does not verify on legacy roots; NOT written: %w", err)
+		}
+	} else if err := update.VerifyLegacyHop1Manifest(signed, legacyRoots); err != nil {
+		return fmt.Errorf("the Hop 1 manifest does not verify; NOT written: %w", err)
+	}
+	if dir := filepath.Dir(updateSignManifestOut); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create output directory: %w", err)
+		}
+	}
+	if err := os.WriteFile(updateSignManifestOut, append(signed, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write signed manifest: %w", err)
+	}
+	out := cmd.OutOrStdout()
+	hop := "1"
+	if signer.CoSignKeyID() != "" {
+		hop = "2"
+	}
+	fmt.Fprintf(out, "signed_manifest=%s\n", updateSignManifestOut)
+	fmt.Fprintf(out, "legacy_ed25519_bridge=hop%s\n", hop)
+	fmt.Fprintf(out, "key_id=%s algorithm=%s\n", signer.KeyID(), result.Algorithm)
+	if result.PQKeyID != "" {
+		fmt.Fprintf(out, "pq_key_id=%s pq_algorithm=%s\n", result.PQKeyID, result.PQAlgorithm)
+	}
+	fmt.Fprintf(out, "content_hash=%s\n", result.ContentHash)
+	fmt.Fprintf(out, "verified_locally=yes\n")
+	return nil
+}
+
 func init() {
+	updateSignManifestCmd.Flags().BoolVar(&updateSignManifestLegacyBridge, "legacy-ed25519-bridge", false,
+		"EXPLICIT one-way migration only: sign LOCALLY with the Ed25519 key of a legacy update root (--key-file). Alone: Hop 1, the PQ binary for unmodified v1.1.x nodes (no trust_roots). With --pq-cosign-key: Hop 2, the rotation to ML-DSA trust_roots, co-signed by the new root. Never the default")
+	updateSignManifestCmd.Flags().StringVar(&updateSignManifestKeyFile, "key-file", "", "with --legacy-ed25519-bridge: PKCS8 PEM Ed25519 key of the legacy update root")
+	updateSignManifestCmd.Flags().StringVar(&updateSignManifestPQCoSignKey, "pq-cosign-key", "", "with --legacy-ed25519-bridge: PKCS8 PEM ML-DSA-65 key of a new root named in the manifest's trust_roots (Hop 2)")
 	updateSignManifestCmd.Flags().StringVar(&updateSignManifestIn, "manifest", "", "path of the unsigned manifest.json to sign")
 	updateSignManifestCmd.Flags().StringVar(&updateSignManifestOut, "out", "", "path to write the signed manifest.json")
 	updateSignManifestCmd.Flags().StringVar(&updateSignManifestNodeURL, "node-url", "",

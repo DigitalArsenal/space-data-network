@@ -142,7 +142,13 @@ func SignalTopic(channel string) string {
 // compact, no HTML escaping. It IS CanonicalManifestBytes — named separately
 // only because it now serves two document kinds and the manifest-specific name
 // would read as a bug at the signal call sites.
-func CanonicalSignedDocument(raw []byte) ([]byte, error) { return CanonicalManifestBytes(raw) }
+//
+// Only signing.signature is removed here: a signal has no co-signature, so a
+// signing.pq_signature on a signal stays under the signature like any other
+// field.
+func CanonicalSignedDocument(raw []byte) ([]byte, error) {
+	return canonicalSignedBytes(raw, "signature")
+}
 
 // SignalStatement builds the domain-separated preimage a signal signature
 // covers: SDN-UPDATE-SIGNAL-V1 || 0x00 || sha256(canonical signal bytes).
@@ -364,6 +370,11 @@ func (s *Signal) assertSignature(roots TrustedRoots) error {
 	if len(roots) == 0 {
 		return errors.New("no trusted update roots: an update signal cannot be verified")
 	}
+	// The ratchet first (legacy_bridge.go): on a PQ-rooted node an Ed25519
+	// signal is refused as classical, whichever key it names.
+	if s.legacyAlgorithm() && !roots.LegacyEd25519Only() {
+		return errClassicalOnPQRoots("update signal")
+	}
 	trusted, ok := roots[s.Signing.KeyID]
 	if !ok || trusted == "" {
 		return errors.New("untrusted update signal signing key")
@@ -383,7 +394,13 @@ func (s *Signal) assertSignature(roots TrustedRoots) error {
 		return fmt.Errorf("update signal must be signed under %s, not %q", sigdomain.DomainUpdateSignalV1, s.Signing.StatementDomain)
 	}
 	// Post-quantum only (#1629), named like the manifest lane: an Ed25519
-	// signal is refused as classical, not merely as a bad signature.
+	// signal is refused as classical, not merely as a bad signature, except
+	// on a node whose roots are still the legacy Ed25519 set
+	// (legacy_bridge.go). A signal authorizes only a fetch; the manifest it
+	// points at must then be the one-way rotation to ML-DSA roots.
+	if s.legacyAlgorithm() {
+		return s.assertLegacySignalSignature(roots)
+	}
 	if s.Signing.Algorithm != SignalSignatureAlgorithm {
 		if strings.EqualFold(strings.TrimSpace(s.Signing.Algorithm), "Ed25519") {
 			return fmt.Errorf("update signal signing algorithm Ed25519: %w", pqcrypto.ErrClassicalRefused)
@@ -438,4 +455,10 @@ func SignalFromFeedEntry(entry ProviderFeedUpdate, feedBaseURL string, published
 			StatementDomain: sigdomain.DomainUpdateSignalV1,
 		},
 	}
+}
+
+// legacyAlgorithm reports whether the signal is Ed25519-signed: algorithm
+// "Ed25519", or omitted as v1.1.x publishers could.
+func (s *Signal) legacyAlgorithm() bool {
+	return s.Signing.Algorithm == LegacyBridgeAlgorithm || strings.TrimSpace(s.Signing.Algorithm) == ""
 }

@@ -30,6 +30,14 @@ func (h *CoreAPIHandler) handleSignedUpdateSignal(w http.ResponseWriter, r *http
 	if err == nil {
 		err = signal.Verify(update.SignalVerifyOptions{TrustedRoots: roots})
 	}
+	// The explicit legacy bridge (`update signal --from-feed
+	// --legacy-ed25519-bridge`): a PQ-rooted publisher refuses an Ed25519
+	// signal under its own roots, so the administrator says so and the
+	// publisher relays it after checking it against the key it names. The
+	// RECEIVERS judge it: only a node on legacy Ed25519 roots acts on it.
+	if err != nil && r.Header.Get("X-SDN-Legacy-Ed25519-Bridge") == "1" && signal.Signing.Algorithm == update.LegacyBridgeAlgorithm {
+		err = update.VerifyLegacyBridgeSignalSelf(signal)
+	}
 	if err != nil {
 		writeCoreAPIError(w, http.StatusBadRequest, "INVALID_SIGNAL", err.Error())
 		return

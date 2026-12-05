@@ -27,6 +27,7 @@ func run(args []string) error {
 	dir := flags.String("feed-dir", "", "update feed directory")
 	rootsPath := flags.String("roots", "", "trusted update roots file")
 	verifyOnly := flags.Bool("verify-only", false, "verify the signals without signing")
+	legacyBridge := flags.Bool("legacy-ed25519-bridge", false, "EXPLICIT one-way migration only: --key-env holds the Ed25519 key of a legacy update root and --roots the legacy Ed25519 roots; the signals reach v1.1.x nodes (Hop 1) and PQ nodes still on legacy roots (Hop 2). Never the default")
 	rolloutWindow := flags.Int64("rollout-window-seconds", -1, "sign this rollout window into every signal (0 acts at once; unset leaves each node's update.rollout_window_seconds)")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -50,7 +51,15 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !*verifyOnly {
+	if !*verifyOnly && *legacyBridge {
+		key, err := update.ParseLegacyEd25519SigningKeyPEM([]byte(os.Getenv(*keyEnv)))
+		if err != nil {
+			return err
+		}
+		if err := update.SignFeedSignalsLegacyEd25519Bridge(*dir, key, roots, window); err != nil {
+			return err
+		}
+	} else if !*verifyOnly {
 		key, err := update.ParseSigningKeyPEM([]byte(os.Getenv(*keyEnv)))
 		if err != nil {
 			return err

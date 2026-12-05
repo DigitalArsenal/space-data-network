@@ -24,11 +24,15 @@ function canonicalize (value) {
   return value
 }
 
+// signing.pq_signature is the ML-DSA co-signature of the one-way Ed25519 ->
+// ML-DSA root rotation (sdn-server/internal/update/legacy_bridge.go): both
+// signatures of a rotation cover the same statement, so it is omitted like
+// signing.signature. The Go verifier refuses it on a pure ML-DSA manifest.
 function manifestWithoutSignature (manifest) {
   return {
     ...manifest,
     signing: Object.keys(manifest.signing || {})
-      .filter(key => key !== 'signature')
+      .filter(key => key !== 'signature' && key !== 'pq_signature')
       .sort()
       .reduce((next, key) => {
         next[key] = manifest.signing[key]

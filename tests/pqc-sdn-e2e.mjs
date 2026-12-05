@@ -334,6 +334,39 @@ try {
   const sdkEd = await refusedWith(() => sdk.verifyUpdateStatement({ ...sSdk, algorithm: 'Ed25519', signatureHex: crypto.randomBytes(64).toString('hex') }, { trustedPublicKeys: [pubHex], contentHash: sHash }), /classical_signature_refused/);
   check(goEd.status !== 0 && sdkEd === true, `Ed25519 update signals refused: Go (exit ${goEd.status}: ${goEd.stderr.trim().split('\n').pop()}), SDK ${sdkVersion} (${sdkEd})`);
 
+  // 4d. The one-way Ed25519 -> ML-DSA-65 upgrade-channel ratchet (sdn-server/internal/update/legacy_bridge.go),
+  //     through the release workflow's real signer: the default refuses an Ed25519 key; the explicit
+  //     --legacy-ed25519-bridge signs only against a pure legacy Ed25519 root set, and what it signs is refused by
+  //     every PQ-rooted verifier.
+  const ratchetLegacy = crypto.generateKeyPairSync('ed25519');
+  const legacySpki = ratchetLegacy.publicKey.export({ type: 'spki', format: 'der' });
+  const legacyId = sha256(legacySpki.subarray(-32)).toString('hex').slice(0, 12);
+  const legacyRootsFile = path.join(work, 'legacy-update-roots.json');
+  writeFileSync(legacyRootsFile, JSON.stringify({ [legacyId]: legacySpki.toString('base64') }));
+  const legacyEnv = { ...process.env, SDN_E2E_LEGACY_KEY: ratchetLegacy.privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+  const bridgeFeed = path.join(work, 'feed-bridge');
+  cpSync(feed, bridgeFeed, { recursive: true });
+  const goDefaultEd = spawnSync(SDN_SIGNAL_SIGNER_BINARY, ['--key-env', 'SDN_E2E_LEGACY_KEY', '--feed-dir', bridgeFeed, '--roots', legacyRootsFile], { env: legacyEnv, encoding: 'utf8' });
+  const goBridgeOnPQ = spawnSync(SDN_SIGNAL_SIGNER_BINARY, ['--legacy-ed25519-bridge', '--key-env', 'SDN_E2E_LEGACY_KEY', '--feed-dir', bridgeFeed, '--roots', rootsFile], { env: legacyEnv, encoding: 'utf8' });
+  check(goDefaultEd.status !== 0 && goBridgeOnPQ.status !== 0 && /classical/i.test(goBridgeOnPQ.stderr),
+    `ratchet: the default signer refuses an Ed25519 key (exit ${goDefaultEd.status}); the bridge refuses PQ roots (exit ${goBridgeOnPQ.status}: ${goBridgeOnPQ.stderr.trim().split('\n').pop()})`);
+  const goBridge = spawnSync(SDN_SIGNAL_SIGNER_BINARY, ['--legacy-ed25519-bridge', '--key-env', 'SDN_E2E_LEGACY_KEY', '--feed-dir', bridgeFeed, '--roots', legacyRootsFile, '--rollout-window-seconds', '0'], { env: legacyEnv, encoding: 'utf8' });
+  let bridgeSignal = {};
+  try { bridgeSignal = JSON.parse(readFileSync(path.join(bridgeFeed, lane, '9.9.9-pqc', 'signal.json'), 'utf8')); } catch { /* checked below */ }
+  const unsignedBridge = JSON.parse(JSON.stringify(bridgeSignal));
+  if (unsignedBridge.signing) delete unsignedBridge.signing.signature;
+  const bridgeStatement = Buffer.concat([Buffer.from('SDN-UPDATE-SIGNAL-V1'), Buffer.from([0]), sha256(Buffer.from(JSON.stringify(canon(unsignedBridge))))]);
+  const bridgeVerifies = bridgeSignal.signing?.algorithm === 'Ed25519'
+    && crypto.verify(null, bridgeStatement, ratchetLegacy.publicKey, Buffer.from(String(bridgeSignal.signing.signature), 'base64'));
+  check(goBridge.status === 0 && /verified=/.test(goBridge.stdout) && bridgeVerifies && bridgeSignal.signing?.key_id === legacyId,
+    `ratchet: --legacy-ed25519-bridge signs the Ed25519 signal a node on legacy root ${legacyId} takes (it verifies here over SDN-UPDATE-SIGNAL-V1)${goBridge.status === 0 ? '' : `; signer: ${goBridge.stderr.trim()}`}`);
+  const pqRefusesBridge = spawnSync(SDN_SIGNAL_SIGNER_BINARY, ['--verify-only', '--feed-dir', bridgeFeed, '--roots', rootsFile], { encoding: 'utf8' });
+  const mixedRoots = path.join(work, 'mixed-update-roots.json');
+  writeFileSync(mixedRoots, JSON.stringify({ [keyId]: spki.toString('base64'), [legacyId]: legacySpki.toString('base64') }));
+  const mixedRefusesBridge = spawnSync(SDN_SIGNAL_SIGNER_BINARY, ['--verify-only', '--feed-dir', bridgeFeed, '--roots', mixedRoots], { encoding: 'utf8' });
+  check(pqRefusesBridge.status !== 0 && /classical/i.test(pqRefusesBridge.stderr) && mixedRefusesBridge.status !== 0 && /classical/i.test(mixedRefusesBridge.stderr),
+    `ratchet: a PQ-rooted node refuses the Ed25519 bridge signal as classical, with ML-DSA roots only (exit ${pqRefusesBridge.status}) and with an ML-DSA root beside the legacy one (exit ${mixedRefusesBridge.status})`);
+
   // 5. TLS on the live admin listener.
   const handshake = (opts) => new Promise((resolve) => {
     const s = tls.connect({ host: '127.0.0.1', port: port.admin, ca, servername: undefined, ...opts }, () => {

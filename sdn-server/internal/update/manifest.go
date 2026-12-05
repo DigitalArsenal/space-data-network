@@ -87,6 +87,17 @@ type ManifestSigning struct {
 	//
 	// There is no third case and no fallback: see assertSignature.
 	StatementDomain string `json:"statement_domain,omitempty"`
+
+	// The ML-DSA proof-of-possession co-signature of the one-way Ed25519 ->
+	// ML-DSA root rotation (legacy_bridge.go). Present ONLY on an Ed25519
+	// manifest that replaces legacy roots with ML-DSA-65/87 trust_roots:
+	// PQKeyID names one of those trust_roots, PQAlgorithm is ML-DSA-65 or
+	// ML-DSA-87, and PQSignature covers the same SDN-UPDATE-MANIFEST-V1
+	// statement as Signature. Like Signature, PQSignature is left out of the
+	// canonical bytes; PQKeyID and PQAlgorithm are covered by both signatures.
+	PQKeyID     string `json:"pq_key_id,omitempty"`
+	PQAlgorithm string `json:"pq_algorithm,omitempty"`
+	PQSignature string `json:"pq_signature,omitempty"`
 }
 
 type ManifestRollback struct {
@@ -243,6 +254,9 @@ func (m *Manifest) VerifySignature(roots TrustedRoots) error {
 	if err := m.assertRequiredShape(); err != nil {
 		return err
 	}
+	if err := m.assertAlgorithmAdmitted(roots); err != nil {
+		return err
+	}
 	return m.assertSignature(roots)
 }
 
@@ -256,7 +270,18 @@ func (m *Manifest) VerifySignature(roots TrustedRoots) error {
 // no object repeating a key. Decoding into a map would otherwise drop every
 // earlier copy of a repeated key from the bytes the signature covers, while
 // the struct the caller acts on still read them.
+//
+// signing.pq_signature, the ML-DSA co-signature of the one-way root rotation
+// (legacy_bridge.go), is removed as well: both signatures of a rotation cover
+// the same statement. A pure ML-DSA manifest that carries it is refused
+// (assertAlgorithmAdmitted), so the omission cannot hide an unsigned field.
 func CanonicalManifestBytes(raw []byte) ([]byte, error) {
+	return canonicalSignedBytes(raw, "signature", "pq_signature")
+}
+
+// canonicalSignedBytes is the canonical form with the named signing fields
+// removed.
+func canonicalSignedBytes(raw []byte, omit ...string) ([]byte, error) {
 	if err := assertStrictJSONDocument(raw); err != nil {
 		return nil, fmt.Errorf("parse update manifest: %w", err)
 	}
@@ -267,7 +292,9 @@ func CanonicalManifestBytes(raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("parse update manifest: %w", err)
 	}
 	if signing, ok := doc["signing"].(map[string]any); ok {
-		delete(signing, "signature")
+		for _, field := range omit {
+			delete(signing, field)
+		}
 	}
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -361,9 +388,12 @@ func (m *Manifest) assertRequiredShape() error {
 	if m.Signing.KeyID == "" {
 		return errors.New("missing update signing key id")
 	}
-	if m.Signing.Algorithm != UpdateSignatureAlgorithm {
-		if strings.EqualFold(strings.TrimSpace(m.Signing.Algorithm), "Ed25519") {
-			return fmt.Errorf("update signing algorithm Ed25519: %w", pqcrypto.ErrClassicalRefused)
+	// ML-DSA-65, or exactly "Ed25519" for the one-way root rotation, which is
+	// judged against the active roots (assertAlgorithmAdmitted) before
+	// anything else.
+	if m.Signing.Algorithm != UpdateSignatureAlgorithm && m.Signing.Algorithm != LegacyBridgeAlgorithm {
+		if isClassicalAlgorithm(m.Signing.Algorithm) {
+			return fmt.Errorf("update signing algorithm %q: %w", m.Signing.Algorithm, pqcrypto.ErrClassicalRefused)
 		}
 		return errors.New("unsupported update signing algorithm")
 	}
@@ -599,27 +629,32 @@ func decodeTrustedPublicKey(encoded string) ([]byte, error) {
 
 // decodeClassicalRoot decodes an Ed25519 root (raw, hex or SPKI) only so the
 // SEC-001 denial check can recognise a leaked key; it is never a verifier.
+//
+// A 64-character hex key is also valid base64 (of 48 bytes), so the hex
+// reading is tried whenever the base64 reading is not an Ed25519 key.
 func decodeClassicalRoot(encoded string) (ed25519.PublicKey, bool) {
-	der, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		raw, hexErr := hex.DecodeString(encoded)
-		if hexErr != nil || len(raw) != ed25519.PublicKeySize {
-			return nil, false
+	if der, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+		if len(der) == ed25519.PublicKeySize {
+			return der, true
 		}
-		return raw, true
+		if parsed, err := x509.ParsePKIXPublicKey(der); err == nil {
+			if key, ok := parsed.(ed25519.PublicKey); ok {
+				return key, true
+			}
+		}
 	}
-	if len(der) == ed25519.PublicKeySize {
-		return der, true
-	}
-	parsed, err := x509.ParsePKIXPublicKey(der)
-	if err != nil {
+	raw, err := hex.DecodeString(encoded)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
 		return nil, false
 	}
-	key, ok := parsed.(ed25519.PublicKey)
-	return key, ok
+	return raw, true
 }
 
 func (m *Manifest) assertSignature(roots TrustedRoots) error {
+	if m.Signing.Algorithm != UpdateSignatureAlgorithm {
+		// Only the one-way Ed25519 -> ML-DSA rotation, only on legacy roots.
+		return m.assertBridgeSignature(roots)
+	}
 	trusted, ok := roots[m.Signing.KeyID]
 	if !ok || trusted == "" {
 		return errors.New("untrusted update signing key")
@@ -712,6 +747,9 @@ type VerifyResult struct {
 // the desktop updater.
 func (m *Manifest) Validate(bundleHash string, opts VerifyOptions) (*VerifyResult, error) {
 	if err := m.assertRequiredShape(); err != nil {
+		return nil, err
+	}
+	if err := m.assertAlgorithmAdmitted(opts.TrustedRoots); err != nil {
 		return nil, err
 	}
 	if err := m.assertTarget(opts.Platform, opts.Arch); err != nil {

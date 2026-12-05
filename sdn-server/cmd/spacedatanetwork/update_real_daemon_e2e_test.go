@@ -576,12 +576,23 @@ func (f *realE2EFeed) lane() string {
 // domain) — and adds it to the index.
 func (f *realE2EFeed) publish(t *testing.T, b realBuild, signingKey []byte) {
 	t.Helper()
-	archive := realBundleArchive(t, b, f.base)
-	carrier := update.BuildCarrier(archive)
-	signerPub := e2eReleasePublic(t, signingKey)
-	spki, err := pqcrypto.MarshalMLDSASPKI(signerPub)
+	signer, err := updatesign.NewSigner(signingKey, updatesign.NewAuditLog(filepath.Join(f.dir, "audit.jsonl")))
 	if err != nil {
 		t.Fatal(err)
+	}
+	f.publishSigned(t, b, signer, nil)
+}
+
+// publishSigned is publish with any updatesign signer, including the explicit
+// legacy Ed25519 bridge (Hop 1; with an ML-DSA co-signing key, Hop 2, whose
+// trustRoots are signed into the manifest).
+func (f *realE2EFeed) publishSigned(t *testing.T, b realBuild, signer *updatesign.Signer, trustRoots update.TrustedRoots) {
+	t.Helper()
+	archive := realBundleArchive(t, b, f.base)
+	carrier := update.BuildCarrier(archive)
+	algorithm := update.UpdateSignatureAlgorithm
+	if signer.LegacyBridge() {
+		algorithm = update.LegacyBridgeAlgorithm
 	}
 	now := time.Now().UTC()
 	doc := map[string]any{
@@ -596,15 +607,18 @@ func (f *realE2EFeed) publish(t *testing.T, b realBuild, signingKey []byte) {
 		"bundle":     map[string]any{"hash": e2eSHA256(archive), "size": int64(len(archive)), "format": "tar.gz"},
 		"wasm":       map[string]any{"hash": e2eSHA256(carrier)},
 		"signing": map[string]any{
-			"key_id":           update.RootKeyID(signerPub),
-			"algorithm":        update.UpdateSignatureAlgorithm,
-			"public_key":       base64.StdEncoding.EncodeToString(spki),
+			"key_id":           signer.KeyID(),
+			"algorithm":        algorithm,
+			"public_key":       signer.PublicKeyB64(),
 			"statement_domain": sigdomain.DomainUpdateManifestV1,
 		},
 	}
-	signer, err := updatesign.NewSigner(signingKey, updatesign.NewAuditLog(filepath.Join(f.dir, "audit.jsonl")))
-	if err != nil {
-		t.Fatal(err)
+	if trustRoots != nil {
+		doc["trust_roots"] = trustRoots
+	}
+	if id := signer.CoSignKeyID(); id != "" {
+		doc["signing"].(map[string]any)["pq_key_id"] = id
+		doc["signing"].(map[string]any)["pq_algorithm"] = pqcrypto.AlgMLDSA65
 	}
 	unsigned, err := json.Marshal(doc)
 	if err != nil {
@@ -615,6 +629,9 @@ func (f *realE2EFeed) publish(t *testing.T, b realBuild, signingKey []byte) {
 		t.Fatalf("sign %s: %v", b.name, err)
 	}
 	doc["signing"].(map[string]any)["signature"] = result.SignatureB64
+	if result.PQSignatureB64 != "" {
+		doc["signing"].(map[string]any)["pq_signature"] = result.PQSignatureB64
+	}
 	manifest, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -1111,6 +1128,7 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 	v4.name, v4.version, v4.updateID, v4.sequence = "v4", "1.1.2-e2e.4", "cli-bundle-release-e2e-4", 400
 	health := envInt(t, "SDN_E2E_REAL_DAEMON_HEALTH_SECONDS", 180)
 	boot := time.Duration(envInt(t, "SDN_E2E_REAL_DAEMON_BOOT_SECONDS", 600)) * time.Second
+	var ratchet *installedRatchet
 	pub, key, err := generateE2EReleaseKey()
 	if err != nil {
 		t.Fatal(err)
@@ -1178,7 +1196,10 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 		}
 		manifest["update"].(map[string]any)["feedBaseUrl"] = feed.base
 		writeE2EJSON(t, filepath.Join(b.paths.Root, "manifest.json"), manifest)
-		writeE2EJSON(t, b.paths.Trust, roots)
+		// The fleet's v1.1.x roots: one Ed25519 release root (K_ed), as every
+		// running v1.1.9..v1.1.24 node holds 12cb25de07c0.
+		ratchet = newInstalledRatchet(t, work)
+		writeE2EJSON(t, b.paths.Trust, ratchet.legacyRoots)
 		original := filepath.Join(source, "runtime", "sdn", "spacedatanetwork")
 		if e2eFileSHA256(original) != e2eFileSHA256(filepath.Join(b.paths.Root, "runtime", "sdn", "spacedatanetwork")) {
 			t.Fatal("published executable changed")
@@ -1222,6 +1243,19 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 	waitPush(t, 30*time.Second, "update topic subscriptions", func() bool { return len(topic.ListPeers()) >= 2 })
 	time.Sleep(3 * time.Second)
 
+	if installed {
+		// The owner's 2026-12-05 ruling: the post-quantum cutover lands on
+		// every running v1.1.x node through the update channel, no reinstall.
+		ratchet.run(t, &ratchetRun{
+			a: a, b: b, feed: feed, work: work, signer: signer,
+			builds: builds, template: installedBundle, health: health, boot: boot,
+			mldsaKey: key, mldsaPub: pub, mldsaRoots: roots, mldsaRootsPath: rootsPath, mldsaKeyPEM: keyPEM,
+			publisher: aInfo, originalPeer: originalPeer,
+			ctx: ctx, third: third, topic: topic, subscription: subscription,
+		})
+		return
+	}
+
 	signalPath := func(v realBuild) string {
 		return filepath.Join(feed.dir, strings.TrimPrefix(feed.lane(), "/"), v.version, "signal.json")
 	}
@@ -1229,12 +1263,6 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 		feed.publish(t, v, key)
 		// The release workflow's signer, with the key in its environment.
 		signArgs := []string{"--key-env", "SDN_UPDATE_SIGNING_KEY_PEM", "--roots", rootsPath, "--feed-dir", feed.dir}
-		if installed {
-			// A field the published receiver does not know, under the
-			// signature (the published receiver refuses the ML-DSA-65 signal
-			// either way, #1629).
-			signArgs = append(signArgs, "--rollout-window-seconds", "600")
-		}
 		runSignalPipelineEnv(t, signer, work, "sign-"+v.name, []string{"SDN_UPDATE_SIGNING_KEY_PEM=" + string(keyPEM)}, signArgs...)
 		runSignalPipelineEnv(t, signer, work, "verify-"+v.name, nil, "--verify-only", "--roots", rootsPath, "--feed-dir", feed.dir)
 		raw, err := os.ReadFile(signalPath(v))
@@ -1365,13 +1393,6 @@ func runRealPushChannelReceiver(t *testing.T, installed bool) {
 	messageCancel()
 	if err != nil || !bytes.Equal(message.Data, v2signal) {
 		t.Fatalf("published signal bytes changed: %v", err)
-	}
-	if installed {
-		// Post-quantum only (#1629): the published 1.1.9 receiver verifies
-		// Ed25519 only, so it must refuse the ML-DSA-65 release and keep
-		// serving 1.1.9.
-		requirePublishedReceiverRefusedPQRelease(t, b, v2, v2signal, aInfo.ID, originalPeer)
-		return
 	}
 	b.waitUpgrade(t, v2, boot+2*time.Duration(health)*time.Second)
 	checkTrigger(v2, "signal")
