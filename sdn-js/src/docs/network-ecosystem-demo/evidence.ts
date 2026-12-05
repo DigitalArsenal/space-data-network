@@ -3,6 +3,7 @@ import { channelDiscoveryTopic, formatChannelId } from '../../channels';
 import {
   ed25519PublicKey,
   initHDWallet,
+  mlDsa65PublicKey,
   sha256,
   sign,
   verify,
@@ -137,8 +138,9 @@ export async function createSandboxArtifactEvidence(
   const digest = await sha256(payloadBytes);
   const digestHex = bytesToHex(digest);
   const cid = `bafyecosystem${digestHex.slice(0, 24)}`;
+  // Pure ML-DSA-65 (32-byte seed, 1952-byte key, 3309-byte signature).
   const privateKey = await deterministicPrivateKey(input.schema);
-  const publicKey = await ed25519PublicKey(privateKey);
+  const publicKey = await mlDsa65PublicKey(privateKey);
   const signaturePayload = sandboxArtifactSignaturePayload(input.schema, cid, payloadBytes);
   const signature = await sign(privateKey, signaturePayload);
   const verified = await verify(publicKey, signaturePayload, signature);
@@ -165,6 +167,7 @@ export async function buildSandboxPnmEvidence(
 ): Promise<SandboxPnmEvidence> {
   await initHDWallet();
 
+  // PNM announcements are still Ed25519 (see pnm-publisher.ts).
   const privateKey = await deterministicPrivateKey('PNM');
   const publicKey = await ed25519PublicKey(privateKey);
   const bytes = await buildSignedPnm({

@@ -21,8 +21,8 @@ import {
 import {
   initHDWallet,
   randomBytes,
-  sign as ed25519Sign,
-  verify as ed25519Verify,
+  ed25519Sign,
+  ed25519Verify,
   ed25519PublicKey,
   aesGcmEncryptWithIv,
   aesGcmDecryptWithIv,

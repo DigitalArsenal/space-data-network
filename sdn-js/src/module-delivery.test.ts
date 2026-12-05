@@ -5,7 +5,6 @@ import * as flatbuffers from 'flatbuffers';
 import { describe, expect, it, vi } from 'vitest';
 import { ENC } from 'spacedatastandards.org/lib/js/REC/ENC.js';
 import { KDF } from 'spacedatastandards.org/lib/js/REC/KDF.js';
-import { KMF } from 'spacedatastandards.org/lib/js/REC/KMF.js';
 import { KeyExchange } from 'spacedatastandards.org/lib/js/REC/KeyExchange.js';
 import { LCH } from 'spacedatastandards.org/lib/js/REC/LCH.js';
 import { LGR } from 'spacedatastandards.org/lib/js/REC/LGR.js';
@@ -16,32 +15,44 @@ import { licensingChallengeMessageType } from 'spacedatastandards.org/lib/js/REC
 import { licensingChallengeRole } from 'spacedatastandards.org/lib/js/REC/licensingChallengeRole.js';
 import { licensingGrantMessageType } from 'spacedatastandards.org/lib/js/REC/licensingGrantMessageType.js';
 import { licensingProofMessageType } from 'spacedatastandards.org/lib/js/REC/licensingProofMessageType.js';
-import { keyMaterialAlgorithm } from 'spacedatastandards.org/lib/js/REC/keyMaterialAlgorithm.js';
-import { keyMaterialEncoding } from 'spacedatastandards.org/lib/js/REC/keyMaterialEncoding.js';
-import { keyMaterialRole } from 'spacedatastandards.org/lib/js/REC/keyMaterialRole.js';
 import { pluginCategory as pluginType } from 'spacedatastandards.org/lib/js/PLG/pluginCategory.js';
 
+// Post-quantum sizes (stack #1652): ML-DSA-65 keys and signatures, hybrid
+// X25519+ML-KEM-768 keys and seeds.
+const MLDSA65_PK = 1952;
+const MLDSA65_SIG = 3309;
+const HYBRID_PK = 1216;
+const HYBRID_SEED = 96;
+
+// A stand-in ML-DSA-65 provider signature: the digest of the unsigned grant
+// repeated to 3309 bytes, so the verify mock below can recognise tampering.
 function mockProviderSignature(message: Uint8Array): Uint8Array {
   const digest = new Uint8Array(createHash('sha256').update(message).digest());
-  const signature = new Uint8Array(64);
-  signature.set(digest, 0);
-  signature.set(digest, digest.length);
+  const signature = new Uint8Array(MLDSA65_SIG);
+  for (let offset = 0; offset < signature.length; offset += digest.length) {
+    signature.set(digest.subarray(0, Math.min(digest.length, signature.length - offset)), offset);
+  }
   return signature;
 }
 
-vi.mock('./crypto/hd-wallet', () => {
+vi.mock('./crypto/hd-wallet', async () => {
+  const actual = await vi.importActual<typeof import('./crypto/hd-wallet')>('./crypto/hd-wallet');
   return {
+    MLDSA_SEED_SIZE: actual.MLDSA_SEED_SIZE,
+    MLDSA65_PUBLIC_KEY_SIZE: actual.MLDSA65_PUBLIC_KEY_SIZE,
+    HYBRID_SEED_SIZE: actual.HYBRID_SEED_SIZE,
+    ClassicalRefusedError: actual.ClassicalRefusedError,
     derivePeerIdFromPublicKey: vi.fn(async () => 'provider-peer-id'),
-    sign: vi.fn(async () => new Uint8Array([0xaa, 0xbb, 0xcc])),
+    sign: vi.fn(async () => new Uint8Array(3309).fill(0xaa)),
     sha256: vi.fn(async (value: Uint8Array) => {
       return new Uint8Array(createHash('sha256').update(value).digest());
     }),
     verify: vi.fn(async (publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array) => {
       return (
-        publicKey.length === 32 &&
+        publicKey.length === 1952 &&
         publicKey.every((byte) => byte === 5) &&
         message.length > 0 &&
-        signature.length === 64 &&
+        signature.length === 3309 &&
         !signature.every((byte) => byte === 8)
       );
     }),
@@ -132,11 +143,11 @@ describe('module-delivery', () => {
         xpub: 'xpub-requester',
         signingKey: {
           privateKey: new Uint8Array(32).fill(5),
-          publicKey: new Uint8Array(32).fill(6),
+          publicKey: new Uint8Array(MLDSA65_PK).fill(6),
         },
         encryptionKey: {
-          privateKey: new Uint8Array(32).fill(7),
-          publicKey: new Uint8Array(32).fill(8),
+          privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+          publicKey: new Uint8Array(HYBRID_PK).fill(8),
         },
       },
       moduleId: 'com.space-data-network.fastest-path',
@@ -159,14 +170,15 @@ describe('module-delivery', () => {
     expect(challengeRequest.REQUESTER_XPUB()).toBe('xpub-requester');
     expect(challengeRequest.REQUESTED_DOMAIN()).toBe('xpub6FixtureAllowList');
     expect(challengeRequest.REQUESTED_TIMEOUT_MS()).toBe(300_000n);
-    expect(challengeRequest.requesterSigningPubkeyArray()).toEqual(new Uint8Array(32).fill(6));
-    expect(challengeRequest.requesterEphemeralPubkeyArray()).toEqual(new Uint8Array(32).fill(8));
+    expect(challengeRequest.requesterSigningPubkeyArray()).toEqual(new Uint8Array(MLDSA65_PK).fill(6));
+    expect(challengeRequest.requesterEphemeralPubkeyArray()).toEqual(new Uint8Array(HYBRID_PK).fill(8));
 
     const proofRequest = decodeLPF(transport.calls[1].payload);
     expect(proofRequest.REQUEST_ID()).toBe('req-123');
     expect(proofRequest.REQUESTED_DOMAIN()).toBe('xpub6FixtureAllowList');
     expect(proofRequest.REQUESTED_TIMEOUT_MS()).toBe(300_000n);
-    expect(proofRequest.signatureArray()).toEqual(new Uint8Array([0xaa, 0xbb, 0xcc]));
+    expect(proofRequest.signatureArray()).toEqual(new Uint8Array(MLDSA65_SIG).fill(0xaa));
+    expect(proofRequest.signingPubkeyArray()).toEqual(new Uint8Array(MLDSA65_PK).fill(6));
 
     expect(result.grant.bundleDescriptor).toMatchObject({
       cid: 'bafyencryptedmodule',
@@ -175,12 +187,56 @@ describe('module-delivery', () => {
     });
     expect(result.grant.grantedDomain).toBe('xpub6FixtureAllowList');
     expect(result.grant.grantedTimeoutMs).toBe(300_000);
-    expect(result.grant.grantVerifierPublicKey).toEqual(new Uint8Array(32).fill(5));
+    expect(result.grant.grantVerifierPublicKey).toEqual(new Uint8Array(MLDSA65_PK).fill(5));
+    expect(result.grant.providerSignature).toHaveLength(MLDSA65_SIG);
+    expect(result.grant.wrappedContentKey.wrappingAlgorithm).toBe(
+      'x25519-mlkem768-hkdf-sha256-aes-256-gcm-rec',
+    );
     expect(result.grant.wrappedContentKey.header?.rootType).toBe('$KMF');
+    expect(result.grant.wrappedContentKey.header?.keyExchange).toBe('X25519_MLKEM768');
+    expect(result.grant.wrappedContentKey.header?.symmetric).toBe('AES_256_GCM');
+    expect(result.grant.wrappedContentKey.header?.kemCiphertext).toEqual(new Uint8Array(1088).fill(0x3c));
+    expect(result.grant.wrappedContentKey.header?.authTag).toEqual(new Uint8Array(16).fill(0x7e));
+    expect(result.grant.wrappedContentKey.kemCiphertext).toEqual(new Uint8Array(1088).fill(0x3c));
     expect(result.grant.wrappedContentKey.nonce).toEqual(new Uint8Array(12).fill(4));
     expect(result.grant.wrappedContentKey.ciphertext.length).toBeGreaterThan(0);
     expect(result.provider.peerId).toBe('provider-peer-id');
     expect(result.grantResponseBytes).toEqual(transport.grantResponseBytes);
+  });
+
+  it('refuses a classical Ed25519 / X25519 requester identity before dialing', async () => {
+    const dialProtocol = vi.fn(async () => new Uint8Array());
+    const base = {
+      serverDescriptor: {
+        publicKey: '02'.padEnd(66, '1'),
+        relayAddresses: ['/dns4/relay.example/tcp/443/wss/p2p/relay-peer'],
+      },
+      moduleId: 'com.space-data-network.fastest-path',
+      requesterDomain: 'xpub6FixtureAllowList',
+      requestedTimeoutMs: 30_000,
+      requestedAtMs: 1_700_000_000_000,
+    };
+    await expect(
+      requestModuleGrant({ dialProtocol, fetchCIDBytes: vi.fn() }, {
+        ...base,
+        requesterIdentity: {
+          peerId: 'requester-peer-id',
+          signingKey: { privateKey: new Uint8Array(32).fill(5), publicKey: new Uint8Array(32).fill(6) },
+          encryptionKey: { privateKey: new Uint8Array(HYBRID_SEED).fill(7), publicKey: new Uint8Array(HYBRID_PK).fill(8) },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'classical_refused' });
+    await expect(
+      requestModuleGrant({ dialProtocol, fetchCIDBytes: vi.fn() }, {
+        ...base,
+        requesterIdentity: {
+          peerId: 'requester-peer-id',
+          signingKey: { privateKey: new Uint8Array(32).fill(5), publicKey: new Uint8Array(MLDSA65_PK).fill(6) },
+          encryptionKey: { privateKey: new Uint8Array(32).fill(7), publicKey: new Uint8Array(32).fill(8) },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'classical_refused' });
+    expect(dialProtocol).not.toHaveBeenCalled();
   });
 
   it('treats descriptor relay addresses as authoritative and skips discovery plus legacy bootstrap helpers', async () => {
@@ -255,11 +311,11 @@ describe('module-delivery', () => {
         xpub: 'xpub-requester',
         signingKey: {
           privateKey: new Uint8Array(32).fill(5),
-          publicKey: new Uint8Array(32).fill(6),
+          publicKey: new Uint8Array(MLDSA65_PK).fill(6),
         },
         encryptionKey: {
-          privateKey: new Uint8Array(32).fill(7),
-          publicKey: new Uint8Array(32).fill(8),
+          privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+          publicKey: new Uint8Array(HYBRID_PK).fill(8),
         },
       },
       moduleId: 'com.space-data-network.fastest-path',
@@ -299,10 +355,11 @@ describe('module-delivery', () => {
           moduleId: 'com.space-data-network.fastest-path',
         },
         wrappedContentKey: {
-          wrappingAlgorithm: 'x25519',
-          recipientPublicKey: new Uint8Array(32),
+          wrappingAlgorithm: 'x25519-mlkem768-hkdf-sha256-aes-256-gcm-rec',
+          recipientPublicKey: new Uint8Array(1216),
           ephemeralPublicKey: new Uint8Array(32),
-          nonce: new Uint8Array(24),
+          kemCiphertext: new Uint8Array(1088),
+          nonce: new Uint8Array(12),
           ciphertext: new Uint8Array(3),
           tag: new Uint8Array(3),
         },
@@ -336,10 +393,11 @@ describe('module-delivery', () => {
               moduleId: 'com.space-data-network.fastest-path',
             },
             wrappedContentKey: {
-              wrappingAlgorithm: 'x25519',
-              recipientPublicKey: new Uint8Array(32),
+              wrappingAlgorithm: 'x25519-mlkem768-hkdf-sha256-aes-256-gcm-rec',
+              recipientPublicKey: new Uint8Array(1216),
               ephemeralPublicKey: new Uint8Array(32),
-              nonce: new Uint8Array(24),
+              kemCiphertext: new Uint8Array(1088),
+              nonce: new Uint8Array(12),
               ciphertext: new Uint8Array(3),
               tag: new Uint8Array(3),
             },
@@ -434,11 +492,11 @@ describe('module-delivery', () => {
         peerId: 'requester-peer-id',
         signingKey: {
           privateKey: new Uint8Array(32).fill(5),
-          publicKey: new Uint8Array(32).fill(6),
+          publicKey: new Uint8Array(MLDSA65_PK).fill(6),
         },
         encryptionKey: {
-          privateKey: new Uint8Array(32).fill(7),
-          publicKey: new Uint8Array(32).fill(8),
+          privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+          publicKey: new Uint8Array(HYBRID_PK).fill(8),
         },
       },
       moduleId: 'com.space-data-network.fastest-path',
@@ -510,11 +568,11 @@ describe('module-delivery', () => {
           xpub: 'xpub-requester',
           signingKey: {
             privateKey: new Uint8Array(32).fill(5),
-            publicKey: new Uint8Array(32).fill(6),
+            publicKey: new Uint8Array(MLDSA65_PK).fill(6),
           },
           encryptionKey: {
-            privateKey: new Uint8Array(32).fill(7),
-            publicKey: new Uint8Array(32).fill(8),
+            privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+            publicKey: new Uint8Array(HYBRID_PK).fill(8),
           },
         },
         moduleId: 'com.space-data-network.fastest-path',
@@ -578,11 +636,11 @@ describe('module-delivery', () => {
         xpub: 'xpub-requester',
         signingKey: {
           privateKey: new Uint8Array(32).fill(5),
-          publicKey: new Uint8Array(32).fill(6),
+          publicKey: new Uint8Array(MLDSA65_PK).fill(6),
         },
         encryptionKey: {
-          privateKey: new Uint8Array(32).fill(7),
-          publicKey: new Uint8Array(32).fill(8),
+          privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+          publicKey: new Uint8Array(HYBRID_PK).fill(8),
         },
       },
       moduleId: 'com.space-data-network.fastest-path',
@@ -596,15 +654,21 @@ describe('module-delivery', () => {
     await expect(
       requestModuleGrant(makeTransport({ providerSignature: new Uint8Array(63).fill(9) }), request),
     ).rejects.toMatchObject({
-      code: 'invalid_grant',
+      code: 'invalid_signature',
+    });
+    // A classical 64-byte Ed25519 signature is refused by name.
+    await expect(
+      requestModuleGrant(makeTransport({ providerSignature: new Uint8Array(64).fill(9) }), request),
+    ).rejects.toMatchObject({
+      code: 'classical_signature_refused',
     });
     await expect(
-      requestModuleGrant(makeTransport({ providerSignature: new Uint8Array(64) }), request),
+      requestModuleGrant(makeTransport({ providerSignature: new Uint8Array(MLDSA65_SIG) }), request),
     ).rejects.toMatchObject({
       code: 'invalid_grant',
     });
     await expect(
-      requestModuleGrant(makeTransport({ providerSignature: new Uint8Array(64).fill(8) }), request),
+      requestModuleGrant(makeTransport({ providerSignature: new Uint8Array(MLDSA65_SIG).fill(8) }), request),
     ).rejects.toMatchObject({
       code: 'invalid_grant_signature',
     });
@@ -675,11 +739,11 @@ describe('module-delivery', () => {
         xpub: 'xpub-requester',
         signingKey: {
           privateKey: new Uint8Array(32).fill(5),
-          publicKey: new Uint8Array(32).fill(6),
+          publicKey: new Uint8Array(MLDSA65_PK).fill(6),
         },
         encryptionKey: {
-          privateKey: new Uint8Array(32).fill(7),
-          publicKey: new Uint8Array(32).fill(8),
+          privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+          publicKey: new Uint8Array(HYBRID_PK).fill(8),
         },
       },
       moduleId: 'com.space-data-network.fastest-path',
@@ -732,7 +796,7 @@ describe('module-delivery', () => {
           grantedTimeoutMs: proof.REQUESTED_TIMEOUT_MS(),
           expiresAtMs: 1_700_003_600_000n,
           contentHash: new Uint8Array(32).fill(7),
-          grantVerifierPublicKey: new Uint8Array(32).fill(5),
+          grantVerifierPublicKey: new Uint8Array(MLDSA65_PK).fill(5),
         });
       },
       async fetchCIDBytes() {
@@ -750,7 +814,7 @@ describe('module-delivery', () => {
         descriptorResolver: {
           resolveCID: async () => buildProviderEPM({
             providerPublicKeyHex: '02'.padEnd(66, '1'),
-            grantVerifierPublicKey: new Uint8Array(32).fill(6),
+            grantVerifierPublicKey: new Uint8Array(MLDSA65_PK).fill(6),
           }),
         },
         requesterIdentity: {
@@ -758,11 +822,11 @@ describe('module-delivery', () => {
           xpub: 'xpub-requester',
           signingKey: {
             privateKey: new Uint8Array(32).fill(5),
-            publicKey: new Uint8Array(32).fill(6),
+            publicKey: new Uint8Array(MLDSA65_PK).fill(6),
           },
           encryptionKey: {
-            privateKey: new Uint8Array(32).fill(7),
-            publicKey: new Uint8Array(32).fill(8),
+            privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+            publicKey: new Uint8Array(HYBRID_PK).fill(8),
           },
         },
         moduleId: 'com.space-data-network.fastest-path',
@@ -777,7 +841,7 @@ describe('module-delivery', () => {
     });
   });
 
-  it('rejects signed grants with malformed wrapped content key payloads', async () => {
+  it('rejects signed grants whose wrapped content key is classical or malformed', async () => {
     const makeTransport = (grantOverrides: Partial<GrantFixtureOptions>) => ({
       async dialProtocol(
         _targetPeerId: string,
@@ -817,34 +881,43 @@ describe('module-delivery', () => {
       },
     });
 
-    await expect(
-      requestModuleGrant(
-        makeTransport({ wrappedContentKeyPayload: new Uint8Array([1, 2, 3, 4]) }),
-        {
-          serverDescriptor: {
-            publicKey: '02'.padEnd(66, '1'),
-            relayAddresses: ['/dns4/relay.example/tcp/443/wss/p2p/relay-peer'],
-          },
-          requesterIdentity: {
-            peerId: 'requester-peer-id',
-            xpub: 'xpub-requester',
-            signingKey: {
-              privateKey: new Uint8Array(32).fill(5),
-              publicKey: new Uint8Array(32).fill(6),
-            },
-            encryptionKey: {
-              privateKey: new Uint8Array(32).fill(7),
-              publicKey: new Uint8Array(32).fill(8),
-            },
-          },
-          moduleId: 'com.space-data-network.fastest-path',
-          moduleVersion: '0.5.22',
-          requesterDomain: 'xpub6FixtureAllowList',
-          requestedTimeoutMs: 30_000,
-          reqId: 'req-malformed-wrap',
-          requestedAtMs: 1_700_000_000_000,
+    const request = {
+      serverDescriptor: {
+        publicKey: '02'.padEnd(66, '1'),
+        relayAddresses: ['/dns4/relay.example/tcp/443/wss/p2p/relay-peer'],
+      },
+      requesterIdentity: {
+        peerId: 'requester-peer-id',
+        xpub: 'xpub-requester',
+        signingKey: {
+          privateKey: new Uint8Array(32).fill(5),
+          publicKey: new Uint8Array(MLDSA65_PK).fill(6),
         },
-      ),
+        encryptionKey: {
+          privateKey: new Uint8Array(HYBRID_SEED).fill(7),
+          publicKey: new Uint8Array(HYBRID_PK).fill(8),
+        },
+      },
+      moduleId: 'com.space-data-network.fastest-path',
+      moduleVersion: '0.5.22',
+      requesterDomain: 'xpub6FixtureAllowList',
+      requestedTimeoutMs: 30_000,
+      reqId: 'req-malformed-wrap',
+      requestedAtMs: 1_700_000_000_000,
+    };
+
+    await expect(
+      requestModuleGrant(makeTransport({ wrappedContentKeyHeader: 'classical' }), request),
+    ).rejects.toMatchObject({
+      code: 'classical_delivery_refused',
+    });
+    await expect(
+      requestModuleGrant(makeTransport({ wrappedContentKeyHeader: 'short-kem-ciphertext' }), request),
+    ).rejects.toMatchObject({
+      code: 'invalid_grant',
+    });
+    await expect(
+      requestModuleGrant(makeTransport({ wrappedContentKeyHeader: 'missing-auth-tag' }), request),
     ).rejects.toMatchObject({
       code: 'invalid_grant',
     });
@@ -933,6 +1006,7 @@ function encodeGrantResponse(options: {
   providerSignature?: Uint8Array | null;
   grantVerifierPublicKey?: Uint8Array;
   wrappedContentKeyPayload?: Uint8Array;
+  wrappedContentKeyHeader?: 'classical' | 'short-kem-ciphertext' | 'missing-auth-tag';
   createdAtMs?: bigint;
   updatedAtMs?: bigint;
 }): Uint8Array {
@@ -947,7 +1021,7 @@ function encodeGrantResponse(options: {
     });
   }
 
-  const builder = new flatbuffers.Builder(1024);
+  const builder = new flatbuffers.Builder(16384);
   const reqIdOffset = builder.createString(options.reqId);
   const moduleIdOffset = builder.createString(options.moduleId);
   const moduleVersionOffset = options.moduleVersion ? builder.createString(options.moduleVersion) : 0;
@@ -966,7 +1040,7 @@ function encodeGrantResponse(options: {
   );
   const verifierPubkeyOffset = LGR.createGrantVerifierPubkeyVector(
     builder,
-    options.grantVerifierPublicKey ?? new Uint8Array(32).fill(5),
+    options.grantVerifierPublicKey ?? new Uint8Array(MLDSA65_PK).fill(5),
   );
   const providerSignatureOffset =
     options.providerSignature === null
@@ -1023,10 +1097,10 @@ function buildProviderEPM(input: {
   const providerKeyOffset = builder.endObject();
 
   const grantVerifierKeyOffset = builder.createString(bytesToHex(input.grantVerifierPublicKey));
-  const ed25519AddressTypeOffset = builder.createString('ed25519');
+  const mlDsaAddressTypeOffset = builder.createString('ml-dsa-65');
   builder.startObject(7);
   builder.addFieldOffset(0, grantVerifierKeyOffset, 0);
-  builder.addFieldOffset(5, ed25519AddressTypeOffset, 0);
+  builder.addFieldOffset(5, mlDsaAddressTypeOffset, 0);
   builder.addFieldInt8(6, 0, 0);
   const grantVerifierOffset = builder.endObject();
 
@@ -1092,8 +1166,15 @@ function createModuleDescriptorOffset(
 
 function createWrappedContentKeyHeaderOffset(
   builder: flatbuffers.Builder,
-  options: { reqId: string; moduleId: string; moduleVersion?: string; expiresAtMs: bigint },
+  options: {
+    reqId: string;
+    moduleId: string;
+    moduleVersion?: string;
+    expiresAtMs: bigint;
+    wrappedContentKeyHeader?: 'classical' | 'short-kem-ciphertext' | 'missing-auth-tag';
+  },
 ): flatbuffers.Offset {
+  const variant = options.wrappedContentKeyHeader;
   const ephemeralPublicKeyOffset = ENC.createEphemeralPublicKeyVector(builder, new Uint8Array(32).fill(9));
   const nonceStartOffset = ENC.createNonceStartVector(builder, new Uint8Array(12).fill(4));
   const recipientKeyIdOffset = ENC.createRecipientKeyIdVector(
@@ -1104,14 +1185,26 @@ function createWrappedContentKeyHeaderOffset(
     `license-grant:${options.moduleId}:${options.moduleVersion ?? 'latest'}`,
   );
   const rootTypeOffset = builder.createString('$KMF');
+  const classical = variant === 'classical';
+  // X25519_MLKEM768 + HKDF_SHA256 + AES_256_GCM: 1088 B KEM_CIPHERTEXT and a
+  // 16 B AUTH_TAG (stack #1652). The 'classical' variant is the removed
+  // X25519 / AES-256-CTR wrap, which must be refused by name.
+  const kemCiphertextOffset = classical
+    ? 0
+    : ENC.createKemCiphertextVector(
+        builder,
+        new Uint8Array(variant === 'short-kem-ciphertext' ? 1087 : 1088).fill(0x3c),
+      );
+  const authTagOffset =
+    classical || variant === 'missing-auth-tag'
+      ? 0
+      : ENC.createAuthTagVector(builder, new Uint8Array(16).fill(0x7e));
 
-  // The last two offsets are KEM_CIPHERTEXT and AUTH_TAG, new in SDS 1.318.0:
-  // this X25519 / AES-256-CTR fixture carries neither.
   return ENC.createENC(
     builder,
     1,
-    KeyExchange.X25519,
-    SymmetricAlgo.AES_256_CTR,
+    classical ? KeyExchange.X25519 : KeyExchange.X25519_MLKEM768,
+    classical ? SymmetricAlgo.AES_256_CTR : SymmetricAlgo.AES_256_GCM,
     KDF.HKDF_SHA256,
     ephemeralPublicKeyOffset,
     nonceStartOffset,
@@ -1120,29 +1213,18 @@ function createWrappedContentKeyHeaderOffset(
     0,
     rootTypeOffset,
     options.expiresAtMs,
-    0,
-    0,
+    kemCiphertextOffset,
+    authTagOffset,
   );
 }
 
+// The wrapped payload is the AES-256-GCM ciphertext of a $KMF frame; only the
+// requester's 96-byte hybrid seed opens it, so the requester-side decode
+// treats it as opaque bytes.
 function createWrappedContentKeyPayload(
-  options: { moduleId: string; moduleVersion?: string; expiresAtMs: bigint },
+  _options: { moduleId: string; moduleVersion?: string; expiresAtMs: bigint },
 ): Uint8Array {
-  const kmfBuilder = new flatbuffers.Builder(256);
-  const keyIdOffset = kmfBuilder.createString(`${options.moduleId}:${options.moduleVersion ?? 'latest'}`);
-  const keyBytesOffset = KMF.createKeyBytesVector(kmfBuilder, new Uint8Array([4, 5, 6]));
-  const kmfOffset = KMF.createKMF(
-    kmfBuilder,
-    keyIdOffset,
-    keyMaterialRole.PublicationContent,
-    keyMaterialAlgorithm.Aes256Gcm,
-    keyMaterialEncoding.RawBytes,
-    keyBytesOffset,
-    1,
-    options.expiresAtMs,
-  );
-  KMF.finishKMFBuffer(kmfBuilder, kmfOffset);
-  return kmfBuilder.asUint8Array();
+  return new Uint8Array(96).fill(0x5a);
 }
 
 function hexToBytes(hex: string): Uint8Array {

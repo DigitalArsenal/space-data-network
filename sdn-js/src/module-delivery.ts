@@ -1,4 +1,6 @@
 import {
+  LICENSING_ENCRYPTION_PUBLIC_KEY_LENGTH,
+  LICENSING_SIGNING_PUBLIC_KEY_LENGTH,
   LicensingProtocolError,
   decodeLicensingChallengeMessage,
   decodeLicensingGrant,
@@ -6,11 +8,10 @@ import {
   encodeLicensingProof,
   extractGrantModuleDescriptor,
   extractWrappedContentKey,
+  signLicensingChallenge,
   validateLicensingGrant,
   verifyLicensingGrantProviderSignature,
 } from 'space-data-module-sdk/licensing';
-import * as flatbuffers from 'flatbuffers';
-import { KMF } from 'spacedatastandards.org/lib/js/REC/KMF.js';
 
 import type { DerivedIdentity, EncryptionKeyPair, KeyPair } from './crypto/types';
 import type {
@@ -18,7 +19,14 @@ import type {
   LicensingGrantModuleDescriptor,
   LicensingWrappedContentKey,
 } from 'space-data-module-sdk/licensing';
-import { sha256, sign, verify } from './crypto/hd-wallet';
+import {
+  ClassicalRefusedError,
+  HYBRID_SEED_SIZE,
+  MLDSA_SEED_SIZE,
+  sha256,
+  sign,
+  verify,
+} from './crypto/hd-wallet';
 import { discoverProvider } from './discovery';
 import {
   buildModuleDeliveryRequesterEpm,
@@ -178,6 +186,8 @@ interface WrappedContentKeyPayload {
   recipientKeyIdBytes?: Uint8Array;
   schemaHash?: Uint8Array;
   keyMaterialRootType?: string;
+  /** The 1088-byte ML-KEM-768 ciphertext of the hybrid wrap. */
+  kemCiphertext: Uint8Array;
 }
 
 interface WrappedContentKeyHeaderPayload {
@@ -192,6 +202,10 @@ interface WrappedContentKeyHeaderPayload {
   schemaHash: Uint8Array;
   rootType?: string;
   timestamp?: number;
+  /** X25519_MLKEM768: the 1088-byte ML-KEM-768 ciphertext. */
+  kemCiphertext: Uint8Array;
+  /** AES_256_GCM: the 16-byte authentication tag of the wrapped payload. */
+  authTag: Uint8Array;
 }
 
 interface GrantResponsePayload {
@@ -309,7 +323,12 @@ export async function requestModuleGrant(
     throw new ModuleDeliveryProtocolError('provider_mismatch', 'provider peer id mismatch');
   }
 
-  const signature = await sign(requesterIdentity.signingKey.privateKey, challenge.rawBytes);
+  // Pure ML-DSA-65 over the provider's $LCH response bytes as received; the
+  // SDK refuses anything but a 3309-byte signature.
+  const signature = await signLicensingChallenge({
+    challengeBytes: challenge.rawBytes,
+    sign: (message: Uint8Array) => sign(requesterIdentity.signingKey.privateKey, message),
+  });
   const proofBytes = encodeGrantProof({
     reqId,
     moduleId,
@@ -567,8 +586,12 @@ async function decodeGrantResponse(
     const validatedGrant = validateLicensingGrant(decodedGrant, options);
     await validateGrantEnvelope(validatedGrant, options.requestedAtMs, options.trustedGrantVerifierPublicKeys);
     const bundleDescriptor = extractGrantModuleDescriptor(validatedGrant);
+    // The SDK refuses any wrapped key that is not X25519_MLKEM768 +
+    // HKDF_SHA256 + AES_256_GCM with a 32 B X25519 ephemeral key, 1088 B
+    // KEM_CIPHERTEXT, 12 B NONCE_START and 16 B AUTH_TAG. The payload is GCM
+    // ciphertext of a $KMF frame, opened only with the requester's 96-byte
+    // hybrid seed (unwrapGrantContentKey / client-decrypt).
     const wrappedContentKey = extractWrappedContentKey(validatedGrant);
-    validateWrappedContentKeyEnvelope(wrappedContentKey);
 
     return mapLicensingGrant(validatedGrant, bundleDescriptor, wrappedContentKey);
   } catch (error) {
@@ -596,23 +619,6 @@ async function validateGrantEnvelope(
     requestedAtMs,
     verify,
   });
-}
-
-function validateWrappedContentKeyEnvelope(wrappedContentKey: LicensingWrappedContentKey): void {
-  const rootType = trimOptional(
-    wrappedContentKey.header?.rootType ?? wrappedContentKey.keyMaterialRootType,
-  )?.replace(/^\$/, '').toUpperCase();
-  if (rootType !== 'KMF') {
-    return;
-  }
-
-  const payload = cloneOptionalBytes(wrappedContentKey.encryptedPayload);
-  if (!KMF.bufferHasIdentifier(new flatbuffers.ByteBuffer(payload))) {
-    throw new ModuleDeliveryProtocolError(
-      'invalid_grant',
-      'wrapped content key payload is not a valid KMF envelope',
-    );
-  }
 }
 
 function mapLicensingGrant(
@@ -679,6 +685,7 @@ function mapWrappedContentKey(key: LicensingWrappedContentKey): WrappedContentKe
     recipientKeyIdBytes: cloneOptionalBytes(key.recipientKeyIdBytes),
     schemaHash: cloneOptionalBytes(key.schemaHash),
     keyMaterialRootType: trimOptional(key.keyMaterialRootType),
+    kemCiphertext: cloneOptionalBytes(key.kemCiphertext),
   };
 }
 
@@ -697,6 +704,8 @@ function mapWrappedContentKeyHeader(
     schemaHash: cloneOptionalBytes(header.schemaHash),
     rootType: trimOptional(header.rootType),
     timestamp: header.timestamp,
+    kemCiphertext: cloneOptionalBytes(header.kemCiphertext),
+    authTag: cloneOptionalBytes(header.authTag),
   };
 }
 
@@ -723,6 +732,25 @@ function normalizeRequesterIdentity(
   identity: ModuleGrantRequestOptions['requesterIdentity'],
 ): RequesterIdentity {
   const proof = identity.moduleDeliveryKeyProof;
+  // Post-quantum only: a 32-byte ML-DSA-65 seed with its 1952-byte key, and a
+  // 96-byte X25519+ML-KEM-768 seed with its 1216-byte key. Ed25519/X25519
+  // identities are refused before anything is sent.
+  if (
+    identity.signingKey.privateKey.length !== MLDSA_SEED_SIZE ||
+    identity.signingKey.publicKey.length !== LICENSING_SIGNING_PUBLIC_KEY_LENGTH
+  ) {
+    throw new ClassicalRefusedError(
+      `a ${identity.signingKey.publicKey.length}-byte requester signing key (module delivery requires ML-DSA-65)`,
+    );
+  }
+  if (
+    identity.encryptionKey.privateKey.length !== HYBRID_SEED_SIZE ||
+    identity.encryptionKey.publicKey.length !== LICENSING_ENCRYPTION_PUBLIC_KEY_LENGTH
+  ) {
+    throw new ClassicalRefusedError(
+      `a ${identity.encryptionKey.publicKey.length}-byte requester encryption key (module delivery requires X25519+ML-KEM-768)`,
+    );
+  }
   return {
     peerId: normalizeRequiredString(identity.peerId, 'requesterIdentity.peerId'),
     // With an account key proof the request speaks for that account.
