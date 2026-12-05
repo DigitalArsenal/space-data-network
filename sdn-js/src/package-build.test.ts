@@ -234,11 +234,42 @@ describe('sdn-js package build', () => {
     for (const entry of entries) {
       for (const asset of ['flatsql.wasm', 'integrity.json']) await fs.access(path.resolve(DIST_PATH, path.dirname(entry), asset));
     }
-    const hosts = ['./runtime/browser-host.mjs', './runtime/node-host.mjs'];
+    // Only the browser host is a literal specifier. The Node host is imported
+    // through a computed specifier so browser bundlers (OrbPro's esbuild IIFE
+    // engine build) never pull the Node-only file into their graph.
+    const hosts = ['./runtime/browser-host.mjs'];
     expect(relativeImports).toEqual({
       'index.mjs': hosts, 'ui/index.mjs': hosts,
       'external-wallet/index.mjs': hosts, 'external-wallet/ui/index.mjs': hosts,
     });
+    for (const entry of Object.keys(relativeImports)) {
+      const source = await fs.readFile(path.resolve(DIST_PATH, entry), 'utf8');
+      expect(source).toContain('["./runtime", "node-host.mjs"].join("/")');
+    }
+  });
+
+  it('bundles every browser entry as an IIFE with no top-level await anywhere (OrbPro engine build)', async () => {
+    const { build } = await import('esbuild');
+    const { builtinModules } = await import('node:module');
+    // Same externals as OrbPro's nodeExternalPlugin (scripts/orbpro-build.js):
+    // guarded Node built-in imports stay external; everything else is bundled.
+    const external = [...builtinModules, ...builtinModules.map(name => `node:${name}`)];
+    for (const entry of ['index.mjs', 'ui/index.mjs', 'external-wallet/index.mjs', 'external-wallet/ui/index.mjs']) {
+      const result = await build({
+        entryPoints: [path.resolve(DIST_PATH, entry)],
+        bundle: true, format: 'iife', platform: 'browser', external, write: false, logLevel: 'silent',
+      });
+      expect(result.errors).toEqual([]);
+      // node-host.mjs's own CLI text must not be in the browser bundle.
+      expect(result.outputFiles[0].text).not.toContain('usage: node wasm/node-host.mjs');
+    }
+    const { transform } = await import('esbuild');
+    const nodeHosts = (await collectDistModulePaths()).filter(p => p.endsWith(`${path.sep}node-host.mjs`));
+    expect(nodeHosts.length).toBe(10);
+    for (const hostPath of nodeHosts) {
+      await expect(transform(await fs.readFile(hostPath, 'utf8'), { format: 'cjs', loader: 'js', logLevel: 'silent' }))
+        .resolves.toBeTruthy();
+    }
   });
 
   it('exports the canonical root, UI, and storefront subpath surfaces from package.json', async () => {
