@@ -95,8 +95,12 @@ type DatasetExportSourceBatch struct {
 }
 
 // DatasetExportIndexRecord records byte offsets and indexed fields for one shard entry.
+// CID is the store's record ID (the record bytes); FrameCID is the raw CIDv1
+// (sha2-256) of the shard frame [4-byte LE length][record], which is the CID
+// SDS $CAT RECORD_CID names.
 type DatasetExportIndexRecord struct {
 	CID           string     `json:"cid"`
+	FrameCID      string     `json:"frameCid,omitempty"`
 	Offset        int64      `json:"offset"`
 	Length        int64      `json:"length"`
 	NoradCatID    *uint32    `json:"noradCatId,omitempty"`
@@ -407,6 +411,10 @@ func ExportDatasetRecords(outputDir string, filter IndexedRecordQuery, records [
 		if _, err := shard.Write(record.Data); err != nil {
 			return nil, fmt.Errorf("write shard record: %w", err)
 		}
+		frameCID, err := datasetShardFrameCID(record.Data)
+		if err != nil {
+			return nil, fmt.Errorf("compute frame CID for %s: %w", recordCID, err)
+		}
 
 		fields, err := extractIndexedFields(filter.SchemaName, record.Data)
 		if err != nil {
@@ -415,12 +423,13 @@ func ExportDatasetRecords(outputDir string, filter IndexedRecordQuery, records [
 			}
 			return nil, fmt.Errorf("extract index fields for %s: %w", record.CID, err)
 		}
-		indexMetadataBytes += int64(512+len(recordCID)+len(fields.entityID)+len(fields.objectType)+len(fields.opsStatusCode)+len(fields.epochDay)) + publicationSourceTagsBytes(record.SourceTags)
+		indexMetadataBytes += int64(512+len(recordCID)+len(frameCID)+len(fields.entityID)+len(fields.objectType)+len(fields.opsStatusCode)+len(fields.epochDay)) + publicationSourceTagsBytes(record.SourceTags)
 		if filter.Selection != nil && indexMetadataBytes > 64<<20 {
 			return nil, fmt.Errorf("publication shard index exceeds 64 MiB; reduce max_shard_bytes")
 		}
 		indexRecords = append(indexRecords, DatasetExportIndexRecord{
 			CID:           recordCID,
+			FrameCID:      frameCID,
 			Offset:        offset,
 			Length:        int64(len(record.Data)),
 			NoradCatID:    fields.noradCatID,
@@ -741,6 +750,21 @@ func refreshReusedExportFile(path string) bool {
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// datasetShardFrameCID hashes the size-prefixed shard frame without copying
+// the record: the 4-byte little-endian length, then the record bytes.
+func datasetShardFrameCID(data []byte) (string, error) {
+	var prefix [4]byte
+	binary.LittleEndian.PutUint32(prefix[:], uint32(len(data)))
+	h := sha256.New()
+	h.Write(prefix[:])
+	h.Write(data)
+	encoded, err := mh.Encode(h.Sum(nil), mh.SHA2_256)
+	if err != nil {
+		return "", err
+	}
+	return cid.NewCidV1(cid.Raw, encoded).String(), nil
 }
 
 func cidV1RawSHA256(data []byte) (string, error) {
