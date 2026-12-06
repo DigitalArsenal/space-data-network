@@ -531,6 +531,12 @@ function encodeGrantProof(options: {
 }
 
 function decodeChallengeResponse(bytes: Uint8Array): GrantChallengePayload {
+  if (bytes.length === 0) {
+    throw new ModuleDeliveryProtocolError(
+      'empty_challenge_response',
+      'the provider closed the module-delivery stream without a licensing challenge response',
+    );
+  }
   try {
     const message = decodeLicensingChallengeMessage(bytes);
     if (message.messageType === 'error') {

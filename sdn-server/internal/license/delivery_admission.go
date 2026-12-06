@@ -64,8 +64,11 @@ const (
 	// tunable here: the gate only mirrors it.
 	DeliveryChallengeTTL = 30 * time.Second
 
-	// maxDeliveryRequestBytes is the module handler's own request bound.
-	maxDeliveryRequestBytes = 16384
+	// MaxDeliveryRequestBytes is the shared module-delivery request bound for
+	// both the admission gate and the modulert stream handler. A signed-in
+	// post-quantum ML-DSA-65 $LCH request carrying $EPM is ~23 KiB; 64 KiB
+	// matches maxCapturedResponseBytes with headroom for future chain proofs.
+	MaxDeliveryRequestBytes = 64 << 10
 	// maxCapturedResponseBytes bounds what the gate keeps of an answer to
 	// classify it; an $LCH answer is a few hundred bytes.
 	maxCapturedResponseBytes = 64 << 10
@@ -473,9 +476,9 @@ func (a *DeliveryAdmission) settle(ticket admissionTicket, answer []byte) {
 func (a *DeliveryAdmission) Guard(next network.StreamHandler) network.StreamHandler {
 	return func(s network.Stream) {
 		_ = s.SetReadDeadline(time.Now().Add(deliveryReadTimeout))
-		request, readErr := io.ReadAll(io.LimitReader(s, maxDeliveryRequestBytes+1))
+		request, readErr := io.ReadAll(io.LimitReader(s, MaxDeliveryRequestBytes+1))
 		replay := &admittedStream{Stream: s, reader: bytes.NewReader(request), readErr: readErr}
-		if readErr != nil || len(request) == 0 || len(request) > maxDeliveryRequestBytes {
+		if readErr != nil || len(request) == 0 || len(request) > MaxDeliveryRequestBytes {
 			// The handler reports and drops these itself; nothing to admit.
 			next(replay)
 			return
