@@ -73,6 +73,15 @@ followed `read-chunk` (`FOLLOW`). A lane's statement is an unfollowed
 batch's records), `RESUME_CURSOR` (the lane's present position) and one row
 `BATCH_RECORDS`, `BATCH_BYTES`, `LANE_RECORDS`, `LANE_BYTES` (Int). The lane figures count batch memberships, not distinct records: a record two of the lane's batches hold counts in each.
 
+Records by CID: an unfollowed `read-chunk` naming SCHEMA_NAME, no lane, and
+FILTERS `CID` In `a,b,c` (1 to 512 CIDs) answers, as one scan page, the
+records of that schema this node holds under those CIDs, whatever lane holds
+them; a CID it does not hold is left out. It is one keyed read, never a scan:
+a stored `$PNM` is read by the `PNM_CID` of its `list-published` row (sdn-js
+`readFlatSqlRecordsByCid`). A cursor, SQL, SEARCH, PRODUCER_PEER_ID, ORIGIN_ID
+or FOLLOW with it is refused. Naming the lane and a batch instead reads that
+batch's records by CID (a follower's fetch).
+
 ## Maintenance (admin session or loopback dev auto-admin)
 
 - `POST /api/v1/admin/store/hydrate[?force=true]`
