@@ -269,7 +269,7 @@ func TestDefaultBootstrapAddresses_UsesRealPinnedPeers(t *testing.T) {
 func TestResolveBootstrapPeers_FallsBackToDefaultsWhenConfiguredListIsInvalid(t *testing.T) {
 	peers, usedFallback, err := ResolveBootstrapPeers([]string{
 		"/dnsaddr/bootstrap.digitalarsenal.io/p2p/QmBootstrap1",
-	})
+	}, true)
 	if err != nil {
 		t.Fatalf("ResolveBootstrapPeers failed: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestResolveBootstrapPeers_FallsBackToDefaultsWhenConfiguredListIsInvalid(t 
 func TestResolveBootstrapPeers_PreservesConfiguredPinnedPeers(t *testing.T) {
 	configured := dht.DefaultBootstrapPeers[0].String()
 
-	peers, usedFallback, err := ResolveBootstrapPeers([]string{configured})
+	peers, usedFallback, err := ResolveBootstrapPeers([]string{configured}, true)
 	if err != nil {
 		t.Fatalf("ResolveBootstrapPeers failed: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestResolveBootstrapPeers_PreservesConfiguredPinnedPeers(t *testing.T) {
 // DHT. That config reads as obviously correct and made the discovery path look
 // broken three separate times, so the condition has to be detectable.
 func TestHasPublicDHTBootstrap(t *testing.T) {
-	sdnOnly, _, err := ResolveBootstrapPeers(productionBootstrapAddresses)
+	sdnOnly, _, err := ResolveBootstrapPeers(productionBootstrapAddresses, true)
 	if err != nil {
 		t.Fatalf("resolving the SDN production peers: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestHasPublicDHTBootstrap(t *testing.T) {
 
 	// The built-in defaults are what a node gets when it does not override the
 	// list, and they must carry a public bootstrapper or nothing ever joins.
-	defaults, _, err := ResolveBootstrapPeers(DefaultBootstrapAddresses())
+	defaults, _, err := ResolveBootstrapPeers(DefaultBootstrapAddresses(), true)
 	if err != nil {
 		t.Fatalf("resolving the defaults: %v", err)
 	}

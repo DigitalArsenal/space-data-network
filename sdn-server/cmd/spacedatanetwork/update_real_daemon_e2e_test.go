@@ -914,7 +914,7 @@ func isolatedConfigProblem(cfgPath string) error {
 	if err != nil {
 		return fmt.Errorf("load its config: %w", err)
 	}
-	peers, usedFallback, err := bootstrap.ResolveBootstrapPeers(cfg.Network.Bootstrap)
+	peers, usedFallback, err := bootstrap.ResolveBootstrapPeers(cfg.Network.Bootstrap, cfg.Peers.EnableDHT)
 	if err != nil || usedFallback || len(peers) == 0 {
 		return fmt.Errorf("its bootstrap list %q falls back to the built-in peers (fallback=%t, err=%v)", cfg.Network.Bootstrap, usedFallback, err)
 	}
