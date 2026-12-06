@@ -1,5 +1,6 @@
 // The operator docs say what the update channel trusts and what an existing
-// install must do: the demo root, the one manual step, and that the channel
+// install must do: the fleet root (ML-DSA-65 since #1629 Hop 2; the Ed25519
+// demo root before it), the one manual step, and that the channel
 // carries nothing until a release is cut with the signing key.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -8,12 +9,14 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const DEMO_ROOT_JSON = '{"12cb25de07c0":"MCowBQYDK2VwAyEAi0cVzY4ICSRzddR7HYHKgEPXmXXFh1uvFizfMb/V5ZM="}';
+const DEMO_ROOT_ID = '12cb25de07c0';
+const FLEET_ROOT_ID = '77e5c18bb45c';
 
 for (const doc of ['docs/INSTALL.md', 'docs/sdn-signed-updater.md']) {
-  test(`${doc} states the demo root, the manual step for existing installs, and that a release is required`, async () => {
+  test(`${doc} states the fleet root, the manual step for existing installs, and that a release is required`, async () => {
     const raw = await readFile(join(repoRoot, doc), 'utf8');
-    assert.ok(raw.includes(DEMO_ROOT_JSON), 'the demo root, exactly as the trust file holds it');
+    assert.ok(raw.includes(`\`${FLEET_ROOT_ID}\``), 'the ML-DSA-65 fleet root, by key id');
+    assert.ok(raw.includes(`\`${DEMO_ROOT_ID}\``), 'the retired Ed25519 demo root, by key id');
     const text = raw.replace(/\s+/g, ' ');
     assert.match(text, /demo (key|root)/i);
     // The SEC-001 root is named as burned, never as a root to install.

@@ -532,7 +532,18 @@ tooling, or a raw 32-byte key). `stageBundle` stages the file via its
 replaces it. `SDN_UPDATE_TRUST_ROOTS` overrides the path for tests and
 managed deployments.
 
-### The demo root (2026-11-15)
+### The ML-DSA-65 fleet root (#1629 Hop 2, 2026-12-06)
+
+The fleet roots (`deployment/release/fleet-trust-roots.json`, staged into
+every bundle, and the compiled-in `default_update_roots.json`) are exactly one
+ML-DSA-65 key, key id `77e5c18bb45c` (first 12 hex characters of sha256 over
+the raw 1,952-byte public key). Release 1.2.1 (sequence 113) carried it as its
+signed `trust_roots`, so every node that applied 1.2.1 replaced its trust file
+with this one root: the Ed25519 demo root below is gone from the fleet and
+verifies nothing. Only `--legacy-ed25519-bridge` signals (Hop 1 and Hop 2 of
+the cutover) were ever signed by the demo root after the post-quantum cut.
+
+### The demo root (2026-11-15, retired by #1629 Hop 2)
 
 The fleet roots (`deployment/release/fleet-trust-roots.json`, staged into
 every bundle) are exactly one demo key, key id `12cb25de07c0`:
@@ -875,7 +886,7 @@ node deployment/release/build-cli-update-payload.mjs \
   --channel release \
   --platform darwin \
   --arch arm64 \
-  --key-id 12cb25de07c0 \
+  --key-id 77e5c18bb45c \
   --key key.pem \
   --created-at 2026-06-10T00:00:00Z \
   --upstream-kubo-version v0.35.0 \
