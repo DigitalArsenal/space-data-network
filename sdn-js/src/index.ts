@@ -225,7 +225,7 @@ export type {
 // Compatibility alias over the engine record store (published surface).
 export type { NodeRecordStorage } from './node';
 // Datasync session (loop D.4): bounded cursor walk into the engine store.
-export { syncFlatSqlSchemaIntoStore } from './datasync-session';
+export { syncFlatSqlSchemaIntoStore, FLATSQL_SNAPSHOT_CHANGED, FLATSQL_SNAPSHOT_RESTARTS } from './datasync-session';
 export type {
   FlatSqlSchemaSyncOptions,
   FlatSqlSchemaSyncSummary,
