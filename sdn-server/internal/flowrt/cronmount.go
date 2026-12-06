@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
@@ -108,6 +109,10 @@ type ServiceFlow struct {
 	// lastRunUnchanged: the last drain's egress carried an "unchanged" notice —
 	// the conditional fetch answered 304 and the flow landed nothing on purpose.
 	lastRunUnchanged bool
+	// lastRunRefusal: the REASON of the FlowNotice the last drain's egress
+	// carried when a node refused or the notice is of kind Missing, bounded
+	// (runRefusalReason). Empty when the run did not refuse.
+	lastRunRefusal string
 }
 
 // nodeRunOutcome is one node's mechanism-level result for one drain: how many
@@ -765,10 +770,16 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 	}
 	// Read the node-state table BEFORE returning on a drain error: a run that
 	// died mid-drain is exactly the one whose per-node record is worth having.
+	digest := readNodeRunDigest(rt)
+	refusal := runRefusalReason(digest, frames)
 	sf.statsMu.Lock()
-	sf.lastNodeDigest = readNodeRunDigest(rt)
+	sf.lastNodeDigest = digest
 	sf.lastRunUnchanged = egressReportsUnchanged(frames)
+	sf.lastRunRefusal = refusal
 	sf.statsMu.Unlock()
+	if refusal != "" {
+		log.Warnf("Flow service %q: trigger %q refused: %s", sf.programID, triggerID, refusal)
+	}
 	if drainErr != nil {
 		return nil, fmt.Errorf("flow service %q trigger %q: %w", sf.programID, triggerID, drainErr)
 	}
@@ -776,10 +787,14 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 		return nil, fmt.Errorf("flow service %q trigger %q: %w", sf.programID, triggerID, err)
 	}
 
-	summary, _ := json.Marshal(map[string]interface{}{
+	result := map[string]interface{}{
 		"trigger": triggerID,
 		"results": egressSummary(frames),
-	})
+	}
+	if refusal != "" {
+		result[plugins.RunSummaryRefusalField] = refusal
+	}
+	summary, _ := json.Marshal(result)
 	completed = true
 	return summary, nil
 }
@@ -876,6 +891,51 @@ func readNodeRunDigest(rt *FlowRuntime) []nodeRunOutcome {
 		})
 	}
 	return digest
+}
+
+// maxRunRefusalBytes bounds the refusal reason the node logs and keeps.
+const maxRunRefusalBytes = 512
+
+// runRefusalReason is why a run refused, in the flow's own words: the REASON
+// of the FlowNotice (FNTC) its egress carried, when a node of the run refused
+// or the notice is of kind Missing (stack #1516: the catalog builder's control
+// step says why in that notice, and the node used to keep only its length).
+// A Missing notice is preferred; the text is cut at maxRunRefusalBytes on a
+// UTF-8 boundary. Empty when the run did not refuse or no notice says why.
+func runRefusalReason(digest []nodeRunOutcome, frames [][]byte) string {
+	refused := false
+	for _, node := range digest {
+		if node.Invocations > 0 && node.LastStatus != 0 {
+			refused = true
+			break
+		}
+	}
+	reason := ""
+	for _, raw := range frames {
+		if !flownotice.FlowNoticeBufferHasIdentifier(raw) {
+			continue
+		}
+		notice := flownotice.GetRootAsFlowNotice(raw, 0)
+		text := strings.TrimSpace(string(notice.Reason()))
+		if text == "" {
+			continue
+		}
+		if notice.Kind().String() == "Missing" {
+			reason = text
+			break
+		}
+		if refused && reason == "" {
+			reason = text
+		}
+	}
+	if len(reason) > maxRunRefusalBytes {
+		cut := maxRunRefusalBytes
+		for cut > 0 && !utf8.RuneStart(reason[cut]) {
+			cut--
+		}
+		reason = reason[:cut] + "…"
+	}
+	return reason
 }
 
 // ErrRetrievalUnchanged is the diagnosis of a run whose conditional fetch
@@ -992,6 +1052,7 @@ func (sf *ServiceFlow) retrievalDiagnosis(runErr error) error {
 	sf.statsMu.Lock()
 	digest := sf.lastNodeDigest
 	unchanged := sf.lastRunUnchanged
+	refusal := sf.lastRunRefusal
 	sf.statsMu.Unlock()
 
 	var refused, starved []string
@@ -1007,13 +1068,16 @@ func (sf *ServiceFlow) retrievalDiagnosis(runErr error) error {
 			starved = append(starved, label)
 		}
 	}
+	refusedText := strings.Join(refused, "; ")
+	if refusal != "" {
+		refusedText += ": " + refusal
+	}
 	stores := sf.storesRecords()
 	switch {
 	case len(refused) > 0 && !stores:
-		return fmt.Errorf("node(s) refused: %s", strings.Join(refused, "; "))
+		return fmt.Errorf("node(s) refused: %s", refusedText)
 	case len(refused) > 0:
-		return fmt.Errorf("run completed but landed no batch; node(s) refused: %s",
-			strings.Join(refused, "; "))
+		return fmt.Errorf("run completed but landed no batch; node(s) refused: %s", refusedText)
 	case !stores:
 		return ErrNothingToStore
 	case !sf.Retrieves():

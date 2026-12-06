@@ -205,6 +205,9 @@ func (m *Manager) startManualRun(ctx context.Context, moduleID, methodID string,
 		default:
 			run.Status = "ok"
 			run.OutputSize = len(output)
+			if reason := runRefusal(output); reason != "" {
+				run.Message = "refused: " + reason
+			}
 		}
 		log.Infof("Plugin %q manual run %q end status=%s output_bytes=%d duration=%s error=%q",
 			moduleID, methodID, run.Status, run.OutputSize, time.Since(now), run.Message)
