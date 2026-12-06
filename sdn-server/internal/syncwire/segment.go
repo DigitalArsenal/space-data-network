@@ -1,9 +1,12 @@
 package syncwire
 
 import (
+	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/PNM"
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/QRP"
 
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
@@ -239,6 +242,29 @@ func SegmentFromPublication(pub storage.DatasetShardPublication) Segment {
 		s.PublishedAtMs = pub.PublishedAt.UnixMilli()
 	}
 	return s
+}
+
+// CarryAnnouncement fills the row's SIGNATURE and SIGNATURE_TYPE from the
+// publication's signed $PNM (size-prefixed, as the node stores it under
+// PNM_CID). The signature is the provider's over "SDN-DPM-PNM\x00" + the
+// manifest's FILE_ID + "\x00" + MANIFEST_CID, so a consumer verifies one
+// listed publication from its row and its manifest alone instead of walking
+// the announcement lane. A PNM that announces another manifest is refused.
+func (s *Segment) CarryAnnouncement(pnm []byte) error {
+	if !PNM.SizePrefixedPNMBufferHasIdentifier(pnm) {
+		return fmt.Errorf("PNM %s: buffer missing identifier", s.PNMCID)
+	}
+	root := PNM.GetSizePrefixedRootAsPNM(pnm, 0)
+	if announced := strings.TrimSpace(string(root.CID())); announced != s.ManifestCID {
+		return fmt.Errorf("PNM %s announces manifest %s, the row names %s", s.PNMCID, announced, s.ManifestCID)
+	}
+	signature, err := hex.DecodeString(strings.TrimSpace(string(root.SIGNATURE())))
+	if err != nil || len(signature) == 0 {
+		return fmt.Errorf("PNM %s: signature is not hex: %v", s.PNMCID, err)
+	}
+	s.Signature = signature
+	s.SignatureType = strings.TrimSpace(string(root.SIGNATURE_TYPE()))
+	return nil
 }
 
 // Publication is the dataset publication a row names.

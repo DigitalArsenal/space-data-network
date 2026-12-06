@@ -815,6 +815,14 @@ func (h *FlatSQLSyncHandler) handleListPublished(w io.Writer, req syncRequest) e
 	segs := make([]syncwire.Segment, len(selected))
 	for i, pub := range selected {
 		segs[i] = syncwire.SegmentFromPublication(pub)
+		// The row carries its signed announcement when this node holds it.
+		if pub.PNMCID != "" {
+			if pnm, err := activeStore.Get("PNM.fbs", pub.PNMCID); err == nil {
+				if err := segs[i].CarryAnnouncement(pnm); err != nil {
+					log.Warnf("list-published %s: %v", pub.ManifestCID, err)
+				}
+			}
+		}
 		segs[i].Availability, segs[i].AvailabilityReason = activeStore.DatasetPublicationAvailability(pub)
 		segs[i].AvailabilityCheckedAtMs = time.Now().UnixMilli()
 		segs[i].BatchCompletion = completion[i].State

@@ -68,7 +68,8 @@
     "test:browser-interop": "playwright test --config playwright.browser-interop.config.ts",
     "test:dashboard-engine": "node scripts/dashboard-engine.e2e.mjs",
     "test:catalog-cache-threads": "npm run build:core && node scripts/catalog-cache-threads.e2e.mjs",
-    "test:cursor-walk-restart": "npm run build:core && node scripts/cursor-walk-snapshot-restart.e2e.mjs"
+    "test:cursor-walk-restart": "npm run build:core && node scripts/cursor-walk-snapshot-restart.e2e.mjs",
+    "test:publication-signature-verify": "npm run build:core && node scripts/publication-signature-verify.e2e.mjs"
   },
   "keywords": [
     "space",
