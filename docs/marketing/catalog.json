@@ -2602,8 +2602,8 @@
       "reason": "RINEX 3.02 to 3.05 observation files read into GNSS observation records, and GPS, QZSS, Galileo and BeiDou (MEO and IGSO) broadcast ephemerides evaluated into OEM ephemeris states; 13,496 observation values in an IGS station file identical to an independent reader, broadcast GPS positions a median 1.67 m from the CODE final orbits (30 satellites, one day): files/rinex 0.2.0 is not in the live module catalog"
     },
     {
-      "key": "module:orbit-products-0.2.0",
-      "reason": "Sentinel EOF orbit files read into OEM, and NAIF CK type 3 attitude kernels read and written as AEM; a kernel written here reads back in CSPICE to 2.2e-16 rad: files/orbit-products 0.2.0 is not in the live module catalog, which carries 0.1.2"
+      "key": "module:orbit-products-0.3.0",
+      "reason": "Sentinel EOF orbit files read into OEM, and NAIF CK type 3 attitude kernels read and written as AEM; a kernel written here reads back in CSPICE to 2.2e-16 rad. The legacy SP Vector/Covariance Message V2.0 text is written from an OCM record and read back value for value, inventing nothing (ocm_to_vcm, which replaced files/vcm-text): files/orbit-products 0.3.0 is not in the live module catalog, which carries 0.1.2"
     },
     {
       "key": "module:estimation-0.6.0",
@@ -2616,10 +2616,6 @@
     {
       "key": "source:planet-ephemerides",
       "reason": "Planet's operator states feed the open drag correction on the DCL.fbs open-dca lane, which the console does not read."
-    },
-    {
-      "key": "module:vcm-text",
-      "reason": "Writes the legacy SP Vector/Covariance Message V2.0 text from an OCM record, value for value, inventing nothing: files/vcm-text 0.1.2 is not in the live module catalog"
     },
     {
       "key": "module:ai-assistant",
