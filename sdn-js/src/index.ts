@@ -272,6 +272,8 @@ export type {
   SignedPnmEvidence,
   RawTopicPublisher,
 } from './pnm-publisher';
+export { verifySignedDatasetManifest, rebuildUnsignedDatasetManifest } from './dataset-manifest-verifier';
+export type { DatasetManifestEvidence } from './dataset-manifest-verifier';
 export {
   createModuleRuntimeManager,
   MemoryModuleBytesStore,
