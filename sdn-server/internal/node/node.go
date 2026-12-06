@@ -889,7 +889,7 @@ func (n *Node) init() error {
 		// Trust-based connection gating, ANDed with Kubo's own gate.
 		Gate:        n.peerGater,
 		DHT:         kuboDHTMode(n.dhtParticipation()),
-		Bootstrap:   kuboBootstrap(n.config.Network.Bootstrap),
+		Bootstrap:   kuboBootstrap(n.config.Network.Bootstrap, n.config.Peers.EnableDHT),
 		APIAddr:     apiAddr,
 		GatewayAddr: gatewayAddr,
 		// Kubo's periodic garbage collection (storage.kubo_gc, on unless the
@@ -2325,14 +2325,18 @@ func (n *Node) Start(ctx context.Context) error {
 	}
 
 	// Parse and validate bootstrap addresses with peer ID pinning. If the
-	// configured set is empty or invalid, fall back to the built-in default
-	// peers so DHT discovery still comes up.
-	pinnedPeers, usedFallback, err := bootstrap.ResolveBootstrapPeers(n.config.Network.Bootstrap)
+	// configured set is empty or invalid, a node on the DHT falls back to the
+	// built-in default peers so DHT discovery still comes up; a node with the
+	// DHT off dials no bootstrap peer.
+	pinnedPeers, usedFallback, err := bootstrap.ResolveBootstrapPeers(n.config.Network.Bootstrap, n.config.Peers.EnableDHT)
 	if err != nil {
 		log.Warnf("Error resolving bootstrap addresses: %v", err)
 	}
 	if usedFallback {
 		log.Warn("Configured bootstrap peers were empty or invalid; falling back to built-in defaults")
+	}
+	if len(pinnedPeers) == 0 {
+		log.Infof("No bootstrap peers (network.bootstrap names none and peers.enable_dht is false)")
 	}
 
 	// A CONFIGURED BOOTSTRAP LIST REPLACES THE DEFAULTS, IT DOES NOT EXTEND

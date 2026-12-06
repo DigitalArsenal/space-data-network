@@ -102,8 +102,8 @@ func kuboDHTMode(p dhtParticipation) kubo.DHTMode {
 // kuboBootstrap is the node's resolved bootstrap list (the configured peers,
 // or the built-in defaults) as Kubo's Bootstrap multiaddrs, so Kubo's DHT
 // and the node agree on whom to bootstrap from.
-func kuboBootstrap(configured []string) []string {
-	peers, _, err := bootstrap.ResolveBootstrapPeers(configured)
+func kuboBootstrap(configured []string, dht bool) []string {
+	peers, _, err := bootstrap.ResolveBootstrapPeers(configured, dht)
 	if err != nil {
 		log.Warnf("Kubo bootstrap list: %v", err)
 	}

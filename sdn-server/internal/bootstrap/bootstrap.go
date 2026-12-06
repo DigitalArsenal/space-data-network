@@ -311,15 +311,18 @@ func HasPublicDHTBootstrap(peers []PeerInfo) bool {
 	return false
 }
 
-// ResolveBootstrapPeers parses the configured bootstrap list and falls back to
-// the built-in defaults if no valid pinned peers remain.
-func ResolveBootstrapPeers(addresses []string) ([]PeerInfo, bool, error) {
+// ResolveBootstrapPeers parses the configured bootstrap list. When no valid
+// pinned peer remains it falls back to the built-in defaults, but only for a
+// node that joins the DHT (dht): the defaults are its entry points into the
+// network. A node with the DHT off and no valid configured peer has no
+// bootstrap peers at all, so an empty list keeps it on its own machine.
+func ResolveBootstrapPeers(addresses []string, dht bool) ([]PeerInfo, bool, error) {
 	parsed, err := ParseBootstrapAddresses(addresses)
 	if err != nil {
 		return nil, false, err
 	}
 	pinned := RequirePinnedPeerIDs(parsed)
-	if len(pinned) > 0 {
+	if len(pinned) > 0 || !dht {
 		return pinned, false, nil
 	}
 
