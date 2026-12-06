@@ -84,6 +84,14 @@ func sessionTokenOverride(cmd *cobra.Command) string {
 
 // newAdminClient resolves config, locates the daemon, and obtains a session.
 func newAdminClient(cmd *cobra.Command) (*adminClient, error) {
+	return newAdminClientAt(cmd, "", false)
+}
+
+// newAdminClientAt is newAdminClient aimed at base instead of the admin URL
+// --config declares (base "" keeps that URL). The node and its root key are
+// still the ones --config names. insecureLoopback skips certificate checks,
+// for a loopback base only.
+func newAdminClientAt(cmd *cobra.Command, base string, insecureLoopback bool) (*adminClient, error) {
 	if remoteRequested() {
 		return newRemoteAdminClient(cmd)
 	}
@@ -91,8 +99,11 @@ func newAdminClient(cmd *cobra.Command) (*adminClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(base) == "" {
+		base = adminURL(cfg)
+	}
 	c := &adminClient{
-		baseURL: strings.TrimRight(adminURL(cfg), "/"),
+		baseURL: strings.TrimRight(strings.TrimSpace(base), "/"),
 		http:    &http.Client{Timeout: 60 * time.Second},
 		cfg:     cfg,
 		res:     res,
@@ -119,6 +130,13 @@ func newAdminClient(cmd *cobra.Command) (*adminClient, error) {
 		c.certPath = certPath
 		c.certServerName = tlsCfg.ServerName
 		c.http.Transport = &http.Transport{TLSClientConfig: tlsCfg}
+	}
+	if insecureLoopback {
+		client, err := newChannelAPIClient(c.baseURL, c.http.Timeout, true)
+		if err != nil {
+			return nil, err
+		}
+		c.http = client
 	}
 
 	ctx := cmd.Context()

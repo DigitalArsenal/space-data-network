@@ -2,14 +2,14 @@ package main
 
 // `spacedatanetwork channels retention`: what a node keeps of each pull.
 // The rules live in the node, so the command talks to its sync API in $DSS
-// frames: GET /api/v1/sync/defaults and GET /api/v1/sync to read, POST
+// frames, signed in like the sync commands (retentionClient): GET /api/v1/sync/defaults and GET /api/v1/sync to read, POST
 // /api/v1/sync with REQUESTED_ACTION SetRetention to change.
 
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -64,30 +64,47 @@ Built in: CAT is replace-current; every other standard is keep-all.`,
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			base := firstNonEmptyChannelOption(strings.TrimSpace(apiURL), strings.TrimSpace(os.Getenv("SDN_API_URL")))
-			if base == "" {
-				return fmt.Errorf("name the node with --api-url or SDN_API_URL")
-			}
-			client, err := newChannelAPIClient(base, 30*time.Second, insecure)
+			client, err := retentionClient(cmd, apiURL, insecure)
 			if err != nil {
 				return err
 			}
 			if len(args) == 2 {
-				if err := setChannelRetention(cmd, client, base, args[0], args[1]); err != nil {
+				if err := setChannelRetention(cmd, client, args[0], args[1]); err != nil {
 					return err
 				}
 			}
-			return printChannelRetention(cmd, client, base)
+			return printChannelRetention(cmd, client)
 		},
 	}
-	cmd.Flags().StringVar(&apiURL, "api-url", "", "SDN API base URL (default: SDN_API_URL)")
+	cmd.Flags().StringVar(&apiURL, "api-url", "", "SDN API base URL (default: SDN_API_URL, else the admin URL of the node --config names)")
 	addChannelInsecureTLSFlag(cmd, &insecure)
 	return cmd
 }
 
+// retentionClient is the client the command talks through. With a session
+// token (--session-token / SDN_SESSION_TOKEN) it carries that token to the
+// node --api-url names. Without one it signs in with the root key of the node
+// --config names, as the sync commands do (admin_client.go), at --api-url when
+// given, else at that node's admin URL.
+func retentionClient(cmd *cobra.Command, apiURL string, insecure bool) (*adminClient, error) {
+	base := firstNonEmptyChannelOption(strings.TrimSpace(apiURL), strings.TrimSpace(os.Getenv("SDN_API_URL")))
+	token := channelAPISessionToken(cmd)
+	if token == "" {
+		return newAdminClientAt(cmd, base, insecure)
+	}
+	if base == "" {
+		return nil, fmt.Errorf("a session token names a node: give --api-url or SDN_API_URL")
+	}
+	client, err := newChannelAPIClient(base, 30*time.Second, insecure)
+	if err != nil {
+		return nil, err
+	}
+	return &adminClient{baseURL: strings.TrimRight(base, "/"), token: token, http: client}, nil
+}
+
 // setChannelRetention sends one SetRetention: a standard's default, or one
 // channel's rule.
-func setChannelRetention(cmd *cobra.Command, client *http.Client, base, target, rule string) error {
+func setChannelRetention(cmd *cobra.Command, client *adminClient, target, rule string) error {
 	var ordinal *int8
 	if !strings.EqualFold(strings.TrimSpace(rule), "default") {
 		word, ok := channels.NormalizeRetention(rule)
@@ -105,19 +122,19 @@ func setChannelRetention(cmd *cobra.Command, client *http.Client, base, target, 
 	} else {
 		return fmt.Errorf("%q is neither a standard code nor a channel id", target)
 	}
-	_, err := syncAPIFrames(cmd, client, http.MethodPost, base, "", frame)
+	_, err := syncAPIFrames(cmd, client, http.MethodPost, "", frame)
 	return err
 }
 
 // printChannelRetention lists the defaults, then every channel with its
 // rule; a rule that differs from its standard's default is the channel's
 // own choice.
-func printChannelRetention(cmd *cobra.Command, client *http.Client, base string) error {
-	defaultFrames, err := syncAPIFrames(cmd, client, http.MethodGet, base, "/defaults", nil)
+func printChannelRetention(cmd *cobra.Command, client *adminClient) error {
+	defaultFrames, err := syncAPIFrames(cmd, client, http.MethodGet, "/defaults", nil)
 	if err != nil {
 		return err
 	}
-	laneFrames, err := syncAPIFrames(cmd, client, http.MethodGet, base, "", nil)
+	laneFrames, err := syncAPIFrames(cmd, client, http.MethodGet, "", nil)
 	if err != nil {
 		return err
 	}
@@ -178,36 +195,35 @@ func printChannelRetention(cmd *cobra.Command, client *http.Client, base string)
 
 // syncAPIFrames calls the node's sync API and returns the $DSS frames of a
 // 2xx answer; any other answer becomes its $QRP message.
-func syncAPIFrames(cmd *cobra.Command, client *http.Client, method, base, suffix string, body []byte) ([][]byte, error) {
-	endpoint, err := url.Parse(strings.TrimRight(base, "/") + api.SyncPath + suffix)
+func syncAPIFrames(cmd *cobra.Command, client *adminClient, method, suffix string, body []byte) ([][]byte, error) {
+	path := api.SyncPath + suffix
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := client.newRequest(cmd.Context(), method, path, reader)
 	if err != nil {
 		return nil, fmt.Errorf("invalid api-url: %w", err)
 	}
-	req, err := http.NewRequestWithContext(cmd.Context(), method, endpoint.String(), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
 	if body != nil {
 		req.Header.Set("Content-Type", api.StreamContentType)
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	}
-	prepareChannelAPIRequest(cmd, req)
-	resp, err := client.Do(req)
+	resp, err := client.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", method, endpoint.Path, err)
+		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	frames, readErr := api.ReadFrames(resp.Body, 64<<20)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if readErr == nil && len(frames) == 1 {
 			if qrp, err := api.ParseQRP(frames[0]); err == nil && len(qrp.MESSAGE()) > 0 {
-				return nil, fmt.Errorf("%s %s: %s", method, endpoint.Path, qrp.MESSAGE())
+				return nil, fmt.Errorf("%s %s: %s", method, path, qrp.MESSAGE())
 			}
 		}
-		return nil, fmt.Errorf("%s %s: %s", method, endpoint.Path, resp.Status)
+		return nil, fmt.Errorf("%s %s: %s", method, path, resp.Status)
 	}
 	if readErr != nil {
-		return nil, fmt.Errorf("read %s: %w", endpoint.Path, readErr)
+		return nil, fmt.Errorf("read %s: %w", path, readErr)
 	}
 	return frames, nil
 }
