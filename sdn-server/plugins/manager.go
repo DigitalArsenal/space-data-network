@@ -845,6 +845,24 @@ type DeferredError struct {
 	Until  time.Time
 }
 
+// RunSummaryRefusalField is the key of a cron run's JSON output that holds
+// why the run refused, in the flow's own words (stack #1516). The run is
+// recorded with that reason as its message.
+const RunSummaryRefusalField = "refusal"
+
+// runRefusal reads RunSummaryRefusalField from a run's JSON output.
+func runRefusal(output []byte) string {
+	var summary map[string]json.RawMessage
+	if json.Unmarshal(output, &summary) != nil {
+		return ""
+	}
+	var reason string
+	if json.Unmarshal(summary[RunSummaryRefusalField], &reason) != nil {
+		return ""
+	}
+	return reason
+}
+
 func (e *DeferredError) Error() string {
 	return fmt.Sprintf("deferred: %s; allowed at %s", e.Reason, e.Until.UTC().Format(time.RFC3339))
 }
@@ -866,6 +884,9 @@ func (m *Manager) runScheduledCronMethod(ctx context.Context, pluginID, method s
 	} else if len(output) > 0 {
 		run.Status = "ok"
 		run.OutputSize = len(output)
+		if reason := runRefusal(output); reason != "" {
+			run.Message = "refused: " + reason
+		}
 	} else {
 		run.Status = "ok"
 	}
@@ -2237,11 +2258,21 @@ func (m *Manager) recordRuntimeModuleScheduleRun(moduleID, methodID string, run 
 		ModuleID: moduleID,
 		MethodID: methodID,
 		Status:   run.Status,
-		Summary:  strings.TrimSpace(run.Trigger + " run " + run.Status),
+		Summary:  runSummary(run),
 	})
 	m.inputState[moduleID] = state
 	m.inputStateMu.Unlock()
 	m.persistRuntimeModuleInputState()
+}
+
+// runSummary is a run's line in the command history: its trigger, status
+// and, when it has one, its message.
+func runSummary(run RuntimeModuleScheduleRun) string {
+	summary := strings.TrimSpace(run.Trigger + " run " + run.Status)
+	if run.Message != "" {
+		summary += ": " + run.Message
+	}
+	return summary
 }
 
 func appendRuntimeModuleCommandHistory(history []RuntimeModuleCommandHistoryEntry, entry RuntimeModuleCommandHistoryEntry) []RuntimeModuleCommandHistoryEntry {
