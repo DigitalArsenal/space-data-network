@@ -166,7 +166,7 @@ Each record is routed by its declared theory: mean elements to SGP4, osculating 
 
 SDN fits its own OMMs to any source's ephemeris: operator ephemerides (SpaceX's MEME files, CCSDS OEM, Earth-fixed files), GNSS orbits (SP3), laser-ranging predictions (CPF) and its own FFM solutions. Each fit gives two element sets over a declared interval, each scored on a held-out stretch before release: an SGP4 set with B*, which any SGP4 implementation reads, and an SGP4-XP set with its ballistic (BTERM) and radiation (AGOM) coefficients, propagated by the Astrodynamics Standards library<sup>[52](#r52)</sup>. CelesTrak's supplemental GP fits operator ephemerides with SGP4 the same way<sup>[48](#r48)</sup>, Spacebook fits extended-perturbation element sets to its own orbits<sup>[51](#r51)</sup>, and the 18th Space Defense Squadron's eGP fits SP states<sup>[49](#r49)</sup>. The fit RMS that CelesTrak publishes for each set is the benchmark.
 
-Exploratory, on 24-hour fits to the same states [XP][xp]: the median root-mean-square 3D position error (km) over the fit and over each later day, SGP4-XP / SGP4.
+Exploratory, on 24-hour fits to the same states (XP; `propagator/sgp4-xp/tests/measure/README.md` in the SDN modules repository at commit 1606dddebb112ff97feea050de65601bdcf4ae43, a private repository, available on request): the median root-mean-square 3D position error (km) over the fit and over each later day, SGP4-XP / SGP4.
 
 | Ephemeris (windows) | Fit | Day 1 | Day 3 | Day 7 |
 | --- | ---: | ---: | ---: | ---: |
@@ -302,7 +302,7 @@ State-transition matrices agree within 2e-5 and parameter sensitivities within 1
 
 ### Agreement with independent implementations
 
-Four further implementations, in six versions or builds, ran the same 72 cases ([reference suite][ref]). Every difference beyond its agreement limit traces to a measured setting or model difference in the reference, and no limit was changed. FFM 1.4.0 (module SHA-256 b50b338f) ran at the suite setting above, steps of at most 300 s at 1e-13. Each case is scored by its largest 3D position difference over the 25 hourly samples in GCRF. The limits are 1 mm for point mass, 5 cm with the gravity field and third bodies, and 10 cm with radiation pressure or drag; GMAT's are 1 cm for point mass and 1.5 m with drag. They are agreement limits, not accuracy claims. A case a tool cannot model is skipped and not counted.
+Four further implementations, in six versions or builds, ran the same 72 cases (the reference suite, `propagator/ffm/tests/evidence/CONSOLIDATED.md` in the SDN modules repository at commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86, a private repository, available on request). Every difference beyond its agreement limit traces to a measured setting or model difference in the reference, and no limit was changed. FFM 1.4.0 (module SHA-256 b50b338f) ran at the suite setting above, steps of at most 300 s at 1e-13. Each case is scored by its largest 3D position difference over the 25 hourly samples in GCRF. The limits are 1 mm for point mass, 5 cm with the gravity field and third bodies, and 10 cm with radiation pressure or drag; GMAT's are 1 cm for point mass and 1.5 m with drag. They are agreement limits, not accuracy claims. A case a tool cannot model is skipped and not counted.
 
 | Implementation | Version | Cases scored | Within the limit | Largest difference, no drag |
 | --- | --- | ---: | ---: | --- |
@@ -661,10 +661,8 @@ Koury, A. Fast All-vs-All Conjunction Screening. Space Data Network technical wh
 [e8]: https://github.com/DigitalArsenal/orbit-accuracy-experiments/blob/357d992d6c62daac4ccbb2fd230634ac292192b8/results/e8/test/REPORT.md
 [e15]: https://github.com/DigitalArsenal/orbit-accuracy-experiments/blob/4b0bc1b556dae67d55c1d81a31337738822e7e06/results/e15/README.md
 [e16]: https://github.com/DigitalArsenal/orbit-accuracy-experiments/blob/30da10c9d913abc4db45c468d97e0033c045afbd/results/e16/test/REPORT.md
-[xp]: https://github.com/DigitalArsenal/space-data-network-modules/blob/1606dddebb112ff97feea050de65601bdcf4ae43/propagator/sgp4-xp/tests/measure/README.md
 [e13]: https://github.com/DigitalArsenal/orbit-accuracy-experiments/blob/357d992d6c62daac4ccbb2fd230634ac292192b8/results/e13/README.md
 [e14]: https://github.com/DigitalArsenal/orbit-accuracy-experiments/tree/357d992d6c62daac4ccbb2fd230634ac292192b8/results/e14
-[ref]: https://github.com/DigitalArsenal/space-data-network-modules/blob/5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86/propagator/ffm/tests/evidence/CONSOLIDATED.md
 
 ### R51
 
