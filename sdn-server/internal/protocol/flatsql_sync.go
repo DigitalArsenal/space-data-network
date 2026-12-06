@@ -347,9 +347,12 @@ func (h *FlatSQLSyncHandler) handleReadChunk(ctx context.Context, w io.Writer, p
 		logFollowerRead("statement", peerID, req, began, err)
 		return err
 	}
+	if fetched && !listed && req.providerID == "" && req.sourceName == "" && req.batchID == "" {
+		return h.schemaRecordsByCID(ctx, w, activeStore, peerID, req, query, named)
+	}
 	if listed || fetched {
 		if req.q.FOLLOW() || listed == fetched || req.batchID == "" || req.providerID == "" || req.sourceName == "" {
-			return errors.New("a batch's list or its records by CID is one unfollowed read-chunk naming the lane and the batch, with one of PROJECTION and CID")
+			return errors.New("a batch's list or its records by CID is one unfollowed read-chunk naming the lane and the batch, with one of PROJECTION and CID; records of a schema by CID name no lane")
 		}
 		if listed && projection != syncwire.ProjectionCID {
 			return fmt.Errorf("unsupported PROJECTION %q", truncateName(projection))
@@ -517,6 +520,40 @@ func laneStatementPage(ctx context.Context, store *storage.FlatSQLStore, query d
 	}
 	return syncwire.StatementPage(syncwire.QRPFields{SchemaName: follow.Schema, ProviderID: follow.ProviderID, SourceName: follow.SourceName,
 		GeneratedAtMs: time.Now().UnixMilli()}, st), nil
+}
+
+// schemaRecordsByCID answers an unfollowed read-chunk naming a schema, no
+// lane, and FILTERS [CID In "a,b,c"]: the records of the schema this node
+// holds under those CIDs, whatever lane holds them, as one scan page. It is
+// one keyed read, so a record is found at once however large the schema's
+// table is; a CID the node does not hold is left out. The CIDs are the whole
+// query: a cursor, SQL, SEARCH, PRODUCER_PEER_ID or ORIGIN_ID is refused.
+func (h *FlatSQLSyncHandler) schemaRecordsByCID(ctx context.Context, w io.Writer, store *storage.FlatSQLStore, peerID peer.ID, req syncRequest, query datasync.QueryRequest, named string) error {
+	if req.q.FOLLOW() || query.Cursor != "" || query.ResumeCursor != "" || query.SyncFilter != "" || query.Search != "" || query.ProducerPeerID != "" || query.PeerID != "" {
+		return errors.New("records of a schema by CID are one unfollowed read-chunk naming the schema and FILTERS [CID In], with no lane, cursor, SQL, SEARCH, PRODUCER_PEER_ID or ORIGIN_ID")
+	}
+	var cids []string
+	for _, c := range strings.Split(named, ",") {
+		if c = strings.TrimSpace(c); c != "" {
+			cids = append(cids, c)
+		}
+	}
+	if len(cids) == 0 || len(cids) > syncwire.FollowFetchMaxCIDs {
+		return fmt.Errorf("a fetch by CID names 1 to %d CIDs, not %d", syncwire.FollowFetchMaxCIDs, len(cids))
+	}
+	began := time.Now()
+	var records []*storage.Record
+	err := h.boundedWork(ctx, peerID, followPageBound, followPageBound, func(read context.Context) error {
+		var err error
+		records, err = store.RecordsByCID(read, req.schema, cids)
+		return err
+	})
+	if err == nil {
+		records = records[:syncwire.FollowPageCut(records, syncwire.FollowMaxRecords)]
+		err = syncwire.WriteScanPage(w, store, &datasync.Page{Schema: req.schema, Limit: len(cids), TotalCount: int64(len(records))}, records)
+	}
+	logFollowerRead("records by CID", peerID, req, began, err)
+	return err
 }
 
 // batchRecords is the records of a batch named by CID for one followed page

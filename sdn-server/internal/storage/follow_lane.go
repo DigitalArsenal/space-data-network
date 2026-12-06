@@ -222,6 +222,42 @@ func (s *FlatSQLStore) LaneRecordsByCID(ctx context.Context, schemaName, provide
 	return out, nil
 }
 
+// RecordsByCID is the records of cids this node holds in schemaName, opened,
+// whatever lane holds them: one keyed engine read, never a scan. A CID it
+// does not hold is left out. The engine's read ends when ctx ends.
+func (s *FlatSQLStore) RecordsByCID(ctx context.Context, schemaName string, cids []string) ([]*Record, error) {
+	b, ok := s.rb.(format4Backend)
+	if !ok {
+		return nil, ErrFollowLaneUnsupported
+	}
+	if err := b.closed(); err != nil {
+		return nil, err
+	}
+	typ, err := f4Type(schemaName)
+	if err != nil {
+		return nil, err
+	}
+	var stored []string
+	for _, c := range dedupeStrings(cids) {
+		if f4CIDStored(c) {
+			stored = append(stored, c)
+		}
+	}
+	if len(stored) == 0 {
+		return nil, nil
+	}
+	read, done := b.readContext(ctx)
+	defer done()
+	recs, err := b.d.api().Get(read, typ, stored, false, true)
+	if errors.Is(err, format4.ErrNoType) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return b.f4Records(schemaName, recs, true)
+}
+
 // HeldRecordBytes is the bytes of the records of cids this node holds, by
 // CID (opened, as a scan returns them); a CID it does not hold is left out.
 func (s *FlatSQLStore) HeldRecordBytes(schemaName string, cids []string) (map[string][]byte, error) {

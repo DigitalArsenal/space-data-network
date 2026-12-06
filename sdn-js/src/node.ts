@@ -68,6 +68,7 @@ import {
 } from "./module-delivery";
 import {
   requestFlatSqlSyncChunk,
+  requestFlatSqlRecordsByCid,
   requestFlatSqlSyncManifest,
   requestFlatSqlPublishedShard,
   type FlatSqlPublishedShard,
@@ -831,6 +832,13 @@ export class SDNNode {
 
   async readFlatSqlSyncChunk(query: FlatSqlSyncQuery): Promise<FlatSqlSyncChunk> {
     return requestFlatSqlSyncChunk(this, query);
+  }
+
+  /** Records of query.schema by CID, whatever lane holds them (e.g. a stored $PNM by a list-published row's PNM_CID). */
+  async readFlatSqlRecordsByCid(
+    query: Pick<FlatSqlSyncQuery, 'targetPeerId' | 'candidateAddrs' | 'schema' | 'providerId' | 'sourceName' | 'batchId' | 'datastoreKey'> & { cids: string[] },
+  ): Promise<FlatSqlSyncChunk> {
+    return requestFlatSqlRecordsByCid(this, query);
   }
 
   async openFlatSqlSyncManifest(query: FlatSqlSyncQuery): Promise<FlatSqlSyncManifest> {

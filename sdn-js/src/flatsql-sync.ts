@@ -71,6 +71,8 @@ export const FLATSQL_SYNC_PROTOCOL_IDS: readonly string[] = FLATSQL_SYNC_OPS.map
 export const FLATSQL_SYNC_FILTER_QUERY_PROFILE = 'QUERY_PROFILE';
 export const FLATSQL_SYNC_FILTER_DATASTORE_KEY = 'DATASTORE_KEY';
 export const FLATSQL_SYNC_FILTER_SHARD_CID = 'SHARD_CID';
+/** read-chunk: records by CID (In "a,b,c"); with no lane named, the schema's records under those CIDs, whatever lane holds them. */
+export const FLATSQL_SYNC_FILTER_CID = 'CID';
 
 /**
  * SEGMENT_COLUMNS: THE column set of every segment page (Go: syncwire
@@ -123,7 +125,10 @@ export interface FlatSqlSyncQuery {
   limit?: number;
   /** read-shard: the shard CID. */
   cid?: string;
-  /** read-shard-batch: the shard CIDs, answered in this order. */
+  /**
+   * read-shard-batch: the shard CIDs, answered in this order. read-chunk: record CIDs (at most 512); with no lane,
+   * one keyed read of the schema's records under them, e.g. a stored `$PNM` by the `PNM_CID` of a list-published row.
+   */
   cids?: string[];
   /** read-shard: byte range start. */
   byteOffset?: number;
@@ -404,6 +409,16 @@ export async function requestFlatSqlSyncChunk(
   return decodeFlatSqlSyncChunk(response);
 }
 
+/** Records by CID (encodeFlatSqlRecordsByCidRequest): one keyed read, answered as one scan page; a CID the node does not hold is left out. */
+export async function requestFlatSqlRecordsByCid(
+  transport: FlatSqlSyncTransport,
+  query: Pick<FlatSqlSyncQuery, 'targetPeerId' | 'candidateAddrs' | 'schema' | 'providerId' | 'sourceName' | 'batchId' | 'datastoreKey'> & { cids: string[] },
+): Promise<FlatSqlSyncChunk> {
+  const response = await transport.dialProtocol(
+    query.targetPeerId, FLATSQL_SYNC_READ_CHUNK_PROTOCOL_ID, encodeFlatSqlRecordsByCidRequest(query), query.candidateAddrs);
+  return decodeFlatSqlSyncChunk(response);
+}
+
 export async function requestFlatSqlSyncManifest(
   transport: FlatSqlSyncTransport,
   query: FlatSqlSyncQuery,
@@ -549,6 +564,18 @@ export function encodeFlatSqlReadChunkRequest(query: Omit<FlatSqlSyncQuery, 'tar
     ...(query.cursor ? { cursor: query.cursor } : { resumeCursor: query.resumeCursor }),
     limit: query.limit,
   });
+}
+
+/** read-chunk request for records by CID: schema (and, for a batch's records, the lane and batch), FILTERS [CID In "a,b,c"]. */
+export function encodeFlatSqlRecordsByCidRequest(
+  query: Pick<FlatSqlSyncQuery, 'schema' | 'providerId' | 'sourceName' | 'batchId' | 'datastoreKey'> & { cids: string[] },
+): Uint8Array {
+  const fields = laneFields(query as FlatSqlSyncQuery);
+  const cids = query.cids.map((cid) => cid.trim()).filter(Boolean);
+  if (cids.length === 0) throw new Error('a read of records by CID names at least one CID');
+  fields.filters = [...(fields.filters ?? []), { field: FLATSQL_SYNC_FILTER_CID, op: qrpFilterOp.In, value: cids.join(',') }];
+  // LIMIT = the CIDs named: the most records the answer holds (the node's relay takes a read-chunk with LIMIT 1 to 1000).
+  return encodeQrpRequest({ ...fields, limit: cids.length });
 }
 
 /** open-manifest request: lane, LIMIT (records per segment). */
