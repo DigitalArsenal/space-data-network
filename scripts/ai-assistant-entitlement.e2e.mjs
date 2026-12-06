@@ -88,7 +88,7 @@ async function loadDeps() {
     protectModuleArtifact: compiler.protectModuleArtifact,
     signModuleArtifact: bundle.signModuleArtifact,
     verifyModuleArtifact: bundle.verifyModuleArtifact,
-    generateX25519Keypair: transport.generateX25519Keypair,
+    generateX25519Mlkem768Keypair: transport.generateX25519Mlkem768Keypair,
     extractPublicationRecordCollection: transport.extractPublicationRecordCollection,
     stripPublicationRecordCollection: transport.stripPublicationRecordCollection,
     flatbuffers,
@@ -224,7 +224,7 @@ function throwawayAccount() {
     prove(identity) {
       const session = Buffer.from(identity.signingKey.publicKey).toString("hex");
       const expires = Math.floor(Date.now() / 1000) + 3600;
-      const statement = `sdn-module-delivery-key/1\ned25519:${session}\nxpub:${xpub}\norigin:${ORIGIN}\nexpires:${expires}\n`;
+      const statement = `sdn-module-delivery-key/2\nml-dsa-65:${session}\nxpub:${xpub}\norigin:${ORIGIN}\nexpires:${expires}\n`;
       identity.moduleDeliveryKeyProof = {
         keyPath: "m/44'/0'/0'", accountXpub: xpub, publicKeyHex: compressed.toString("hex"),
         signedPayloadHex: Buffer.from(statement).toString("hex"),
@@ -274,8 +274,9 @@ async function main() {
       const secret = "FIXTURE SYSTEM PROMPT: the assistant harness text that must never leave the node in plaintext.";
       const wasm = fixtureWasm(codec.encode({ abiVersion: 2, module: { id: MODULE_ID, version } }), secret);
       const seed = crypto.randomBytes(32);
-      signerPubkey = ed25519FromSeed(seed);
-      signedBytes = new Uint8Array((await deps.signModuleArtifact(wasm, { privateKeySeedHex: seed.toString("hex"), keyId: "ai-assistant-e2e-throwaway" })).wasmBytes);
+      const signed = await deps.signModuleArtifact(wasm, { privateKeySeedHex: seed.toString("hex"), keyId: "ai-assistant-e2e-throwaway" });
+      signerPubkey = signed.signature.publicKeyHex;
+      signedBytes = new Uint8Array(signed.wasmBytes);
       seed.fill(0);
     }
     const signature = await deps.verifyModuleArtifact(signedBytes, { trustedPublicKeys: [signerPubkey], requireSignature: true });
@@ -287,7 +288,7 @@ async function main() {
     // 2. The encrypted artifact and its key, as a publish-orbpro plugin root.
     const stage = path.join(work, "stage");
     fs.mkdirSync(stage, { recursive: true, mode: 0o700 });
-    const keypair = await deps.generateX25519Keypair();
+    const keypair = await deps.generateX25519Mlkem768Keypair();
     const manifest = { pluginId: MODULE_ID, name: "SpaceAware AI Assistant Harness", version, pluginFamily: "analysis", methods: [], capabilities: [], invokeSurfaces: ["direct"], runtimeTargets: ["browser", "wasmedge"], externalInterfaces: [] };
     const protectedArtifact = await deps.protectModuleArtifact({ manifest, wasmBytes: signedBytes, recipientPublicKeyHex: Buffer.from(keypair.publicKey).toString("hex"), singleFileBundle: true, artifactId: "ai-assistant", programId: MODULE_ID });
     const encrypted = Buffer.from(protectedArtifact.protectedArtifactBytes);
@@ -358,8 +359,13 @@ async function main() {
     const imported = run(nodeBin, ["key", "import", "--config", config, "--format", "mnemonic", "--input", phraseFile], { env, cwd: work });
     if (imported.status !== 0) throw new EnvError(`node identity import failed: ${scrub(imported.out)}`);
     // The publishing admin is the node root: its account xpub and the Ed25519 key publish-orbpro signs with.
-    const publisher = await sdnJs.identityFromMnemonic(fs.readFileSync(phraseFile, "utf8").trim());
-    fs.appendFileSync(config, ["users:", `  - xpub: "${publisher.xpub}"`, `    signing_pubkey_hex: "${Buffer.from(publisher.signingKey.publicKey).toString("hex")}"`, "    trust_level: admin", "    name: e2e-publisher", ""].join("\n"));
+    const shown = run(nodeBin, ["show-identity", "--config", config], { env, cwd: work });
+    const pubXpub = (shown.out.match(/XPub:\s+(\S+)/) || [])[1];
+    const pubSigningKey = (shown.out.match(/Signing Key:\s+([0-9a-fA-F]{64})\b/) || [])[1];
+    if (shown.status !== 0 || !pubXpub || !pubSigningKey) {
+      throw new EnvError(`node show-identity failed: ${scrub(shown.out)}`);
+    }
+    fs.appendFileSync(config, ["users:", `  - xpub: "${pubXpub}"`, `    signing_pubkey_hex: "${pubSigningKey}"`, "    trust_level: admin", "    name: e2e-publisher", ""].join("\n"));
 
     const logFile = path.join(work, "daemon.log");
     const log = fs.openSync(logFile, "a");
@@ -489,7 +495,7 @@ async function main() {
       `${wire.length} bytes, ENC record ${wireRecords?.enc ? "present" : "absent"}`);
     // The envelope writes some text in the clear whatever module it carries (the module's id and name, the SDK's
     // manifest symbol names): it is read off the envelope of an unrelated module with the same manifest and left out.
-    const dummyKeys = await deps.generateX25519Keypair();
+    const dummyKeys = await deps.generateX25519Mlkem768Keypair();
     const dummy = await deps.protectModuleArtifact({ manifest, wasmBytes: fixtureWasm(codec.encode({ abiVersion: 2 }), "unrelated"), recipientPublicKeyHex: Buffer.from(dummyKeys.publicKey).toString("hex"), singleFileBundle: true, artifactId: "ai-assistant", programId: MODULE_ID });
     const envelopeText = Buffer.from(dummy.protectedArtifactBytes);
     const harnessStrings = secretStrings.filter((s) => !envelopeText.includes(Buffer.from(s, "latin1")));

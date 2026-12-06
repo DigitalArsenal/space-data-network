@@ -1220,7 +1220,7 @@ func (m *Module) handleProtocolStream(s network.Stream, proto ProtocolDecl) {
 	s.SetReadDeadline(time.Now().Add(15 * time.Second))
 
 	// Read the full bounded request payload before invoking the module.
-	reqBytes, err := io.ReadAll(io.LimitReader(s, 16385))
+	reqBytes, err := io.ReadAll(io.LimitReader(s, int64(license.MaxDeliveryRequestBytes)+1))
 	if err != nil {
 		remote := ""
 		if conn := s.Conn(); conn != nil {
@@ -1233,8 +1233,18 @@ func (m *Module) handleProtocolStream(s network.Stream, proto ProtocolDecl) {
 	if len(reqBytes) == 0 {
 		return
 	}
-	if len(reqBytes) > 16384 {
-		log.Debugf("Module %q protocol %s: request exceeds 16KB limit", m.manifest.PluginID, methodID)
+	if len(reqBytes) > license.MaxDeliveryRequestBytes {
+		remote := ""
+		if conn := s.Conn(); conn != nil {
+			remote = conn.RemotePeer().String()
+		}
+		license.AuditDeliveryAborted(
+			"request_too_large",
+			reqBytes,
+			remote,
+			fmt.Errorf("request exceeds %d-byte limit", license.MaxDeliveryRequestBytes),
+		)
+		log.Warnf("Module %q protocol %s: request exceeds %d-byte limit", m.manifest.PluginID, methodID, license.MaxDeliveryRequestBytes)
 		return
 	}
 
