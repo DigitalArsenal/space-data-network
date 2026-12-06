@@ -72,8 +72,8 @@ build_native_darwin_arm64() {
   mkdir -p "$out"
   [[ -d "$HOST_WASMEDGE_DIR/lib" ]] || { echo "host WasmEdge SDK not found at $HOST_WASMEDGE_DIR" >&2; exit 1; }
   log "building darwin/arm64 binary with WasmEdge ${WASMEDGE_VERSION}"
-  (cd "$root/sdn-server" && WASMEDGE_DIR="$HOST_WASMEDGE_DIR" GOOS=darwin GOARCH=arm64 "$root/scripts/go-with-wasmedge.sh" build -ldflags="-s -w -X github.com/spacedatanetwork/sdn-server/internal/versioninfo.ReleaseTag=${tag}" -o "$out/spacedatanetwork" ./cmd/spacedatanetwork)
-  echo "$HOST_WASMEDGE_DIR"
+  (cd "$root/sdn-server" && WASMEDGE_DIR="$HOST_WASMEDGE_DIR" SDN_GO_LDFLAGS="-s -w -X github.com/spacedatanetwork/sdn-server/internal/versioninfo.ReleaseTag=${tag}" GOOS=darwin GOARCH=arm64 "$root/scripts/go-with-wasmedge.sh" build -o "$out/spacedatanetwork" ./cmd/spacedatanetwork)
+  if [[ -f "$HOST_WASMEDGE_DIR/link.flags" ]]; then echo ""; else echo "$HOST_WASMEDGE_DIR"; fi
 }
 
 build_docker_linux() { # <arch>
@@ -105,7 +105,7 @@ bundle() { # <os> <arch> <binary> <wasmedge-dir>
     --hd-wallet-wasm-path "$hd_wallet_wasm" \
     --wallet-wasm-path "$dist/inputs/wallet-wasm" \
     --wallet-ui-path "$dist/inputs/wallet-ui" \
-    --wasmedge-path "$wasmedge" \
+    ${wasmedge:+--wasmedge-path "$wasmedge"} \
     --license-path "$root/LICENSE" --readme-path "$root/README.md" \
     --manifest-signature "local:${tag}:${commit}"
 }
