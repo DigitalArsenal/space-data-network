@@ -17,7 +17,12 @@
 //      names the same FILE_ID; it refuses a manifest with one byte of a signed
 //      string changed, a changed signature byte, and another key;
 //   4. the shard fetched by the manifest's DATA_SHARD CID has the length and
-//      sha256 the manifest states.
+//      sha256 the manifest states;
+//   5. stack #1705: the row's stored $PNM, read by its PNM_CID in one keyed
+//      read-chunk (encodeFlatSqlRecordsByCidRequest, relayed like the listing),
+//      is one record whose CID is PNM_CID; verifySignedPnm accepts it under the
+//      same key and it names MANIFEST_CID and FILE_ID; it is refused under
+//      another key.
 // Exit 0 = PASS, 1 = FAIL.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -36,9 +41,12 @@ import { publicationAssetKind } from 'spacedatastandards.org/lib/js/DPM/publicat
 import { buildOmmFrame, BENCH_EPOCH_BASE } from './lib/d6-bench-common.mjs';
 import {
   decodeFlatSqlPublishedList,
+  decodeFlatSqlSyncChunk,
   encodeFlatSqlPublishedListRequest,
+  encodeFlatSqlRecordsByCidRequest,
   pnmSignaturePayload,
   verifySignedDatasetManifest,
+  verifySignedPnm,
 } from '../dist/index.mjs';
 
 const SDN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -242,6 +250,23 @@ async function main() {
     check(BigInt(shard.length) === asset.BYTE_LENGTH() && sha256Hex(shard) === asset.BYTE_SHA256(),
       `the shard ${asset.CID()} has the manifest's length ${asset.BYTE_LENGTH()} and sha256 ${asset.BYTE_SHA256().slice(0, 16)}...`);
   }
+
+  // 5. the row's $PNM by its PNM_CID: one keyed read, not a walk of the PNM.fbs lane (stack #1705).
+  if (!check(Boolean(row.pnmCid), `the row names PNM_CID ${row.pnmCid ?? ''}`)) return;
+  const res = await fetch(`${relay.base}/api/v1/data/remote/${publisher.peerId}/read-chunk`, {
+    method: 'POST', headers: { 'content-type': STREAM, accept: STREAM },
+    body: encodeFlatSqlRecordsByCidRequest({ schema: 'PNM.fbs', cids: [row.pnmCid] }),
+  });
+  const chunk = await decodeFlatSqlSyncChunk(new Uint8Array(await res.arrayBuffer()));
+  if (!check(res.ok && chunk.records.length === 1, `read-chunk PNM.fbs by CID answers HTTP ${res.status} with ${chunk.records.length} record(s), want 1`)) return;
+  const pnm = chunk.records[0];
+  const pnmCid = CID.createV1(raw.code, await sha256Hasher.digest(pnm)).toString();
+  check(pnmCid === row.pnmCid, `the record re-addresses to PNM_CID (${pnmCid})`);
+  let announced = null;
+  try { announced = await verifySignedPnm(pnm, key); } catch (error) { console.log(`     verifySignedPnm: ${error.message}`); }
+  check(announced?.cid === manifestCid && announced?.fileId === evidence.fileId,
+    `verifySignedPnm accepts it under the publisher's key; it names MANIFEST_CID ${announced?.cid} and FILE_ID ${announced?.fileId}`);
+  await refused('the $PNM under another Ed25519 key', () => verifySignedPnm(pnm, ed25519.getPublicKey(ed25519.utils.randomSecretKey())));
 }
 
 try {
