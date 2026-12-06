@@ -349,7 +349,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/whitepapers/fast-conjunction-assessment.html",
-      "evidence": "live modules.pmm conjunction-assessment 0.6.0; space-data-network-modules commits 40d04048, b9bb45f5, aa06ae30, beff6f1b (all-vs-all GPU/CPU, time windows, covariance Pc) at or before 0.6.0; live artifact /modules/conjunction-assessment/0.6.0/module.wasm exports coarse_grid, refine_candidates, screen_window, screen_catalog; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source validation: modules 26772d7db analysis/conjunction-assessment/tests/ncCascade.e2e.mjs checks numerical convergence separately from Nc applicability and retains covariance when CQR cannot represent the fallback probability method. The source refinement has not been verified on the live deployment.",
+      "evidence": "live modules.pmm conjunction-assessment 0.18.0 (CONTENT_HASH e3a79fdd93a071492809b711aeaed4a8db2f6676a0a4e4c41f1438fa3a49a4cc, ACTIVE); space-data-network-modules commits 40d04048, b9bb45f5, aa06ae30, beff6f1b (all-vs-all GPU/CPU, time windows, covariance Pc); live artifact /modules/conjunction-assessment/0.18.0/module.wasm exports coarse_grid, refine_candidates, screen_window, screen_catalog; every modules.pmm row named here is ANONYMOUS (live manifest 2026-12-06); source validation: modules 26772d7db analysis/conjunction-assessment/tests/ncCascade.e2e.mjs checks numerical convergence separately from Nc applicability and retains covariance when CQR cannot represent the fallback probability method. The source refinement has not been verified on the live deployment.",
       "plan": "analysis",
       "freeCapabilities": [
         "Published public catalog-screening results"
@@ -451,6 +451,7 @@
       "capabilities": [
         "Catalog-wide overflight and live-over-region screening across the entire catalog for any country, city, region, site or coordinate circle",
         "SAR imaging-swath coverage and multi-vendor coherent change detection (CCD) geometry from published and attached $SNR sensor records",
+        "Collection geometry between published sensors and a target for SAR, optical and RF (incidence, off-nadir, squint, Sun elevation, ground sample distance, Doppler, path loss), with windows filtered by your constraints",
         "Search volumes for uncorrelated objects and detection promotion",
         "Tip and cue, watch list, custody and handover planning for your sensors",
         "Propagate ephemeris and show covariance",
@@ -470,11 +471,12 @@
         "TRK"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:89-230; modes/trk/surface.ts:100-200; modes/trk/overflight/overflight.ts; modes/trk/sarCoverage/sarCoverage.ts; modes/trk/export.ts:4",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:89-237; modes/trk/surface.ts:100-200; modes/trk/overflight/overflight.ts; modes/trk/sarCoverage/sarCoverage.ts; modes/trk/geometry/geometriesCard.ts, collectionGeometry.ts, constraints.ts (GEOMETRIES card, UI 6a4dbbcd); modes/trk/export.ts:4",
       "plan": "analysis",
       "freeCapabilities": [
         "Catalog-wide overflight and live-over-region screening across the entire catalog (no account required)",
-        "SAR imaging-swath coverage and multi-vendor CCD geometry on published and attached $SNR sensor records (no account required)"
+        "SAR imaging-swath coverage and multi-vendor CCD geometry on published and attached $SNR sensor records (no account required)",
+        "Collection geometry between published sensors and a target"
       ],
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data, published results, catalog-wide overflight screening and SAR swath coverage remain in Free."
     },
@@ -2497,6 +2499,7 @@
     "SOL:REENTRY",
     "TRK:OVERFLIGHT",
     "TRK:SAR COVERAGE",
+    "TRK:GEOMETRIES",
     "TRK:COLLECT PLAN",
     "TRK:SAR STRIP",
     "TRK:CORRIDOR MONITOR",
@@ -2613,6 +2616,10 @@
     {
       "key": "source:planet-ephemerides",
       "reason": "Planet's operator states feed the open drag correction on the DCL.fbs open-dca lane, which the console does not read."
+    },
+    {
+      "key": "module:vcm-text",
+      "reason": "Writes the legacy SP Vector/Covariance Message V2.0 text from an OCM record, value for value, inventing nothing: files/vcm-text 0.1.2 is not in the live module catalog"
     },
     {
       "key": "module:ai-assistant",
