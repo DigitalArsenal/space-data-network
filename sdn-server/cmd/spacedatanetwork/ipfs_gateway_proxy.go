@@ -37,10 +37,19 @@ func newIPFSGatewayProxy(target *url.URL) http.Handler {
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		normalizeIPFSGatewayCORSHeaders(resp.Header)
+		stripVaryOrigin(resp.Header)
+		resp.Header.Del("Set-Cookie")
+		resp.Header.Set("Cross-Origin-Resource-Policy", "cross-origin")
+		resp.Header.Set("X-Content-Type-Options", "nosniff")
 		if resp.StatusCode == http.StatusPreconditionFailed {
 			resp.StatusCode = http.StatusNotFound
 			resp.Status = "404 Not Found"
 			resp.Header.Set("X-SDN-IPFS", "not-held")
+			resp.Header.Set("Cache-Control", "no-store")
+			return nil
+		}
+		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+			resp.Header.Set("Cache-Control", immutableArtifactCache)
 		}
 		return nil
 	}
@@ -51,6 +60,7 @@ func newIPFSGatewayProxy(target *url.URL) http.Handler {
 		for _, name := range ipfsGatewayCORSHeaders {
 			w.Header().Del(name)
 		}
+		stripVaryOrigin(w.Header())
 		proxy.ServeHTTP(w, r)
 	})
 }

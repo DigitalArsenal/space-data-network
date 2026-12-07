@@ -1538,6 +1538,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 
 			// Optional: proxy Kubo HTTP gateway so the WebUI can fetch IPFS content
 			// via the same origin without needing direct access to the gateway port.
+			var ipfsGatewayProxy http.Handler
 			if rawGWURL := strings.TrimSpace(cfg.Admin.IPFSGatewayURL); rawGWURL != "" {
 				gwTarget, err := url.Parse(rawGWURL)
 				if err != nil || gwTarget.Scheme == "" || gwTarget.Host == "" {
@@ -1546,10 +1547,14 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					gwTarget.Path = ""
 					// Held content only (only-if-cached): the node is not a public
 					// fetch gateway for arbitrary CIDs. See newIPFSGatewayProxy.
-					adminMux.Handle("/ipfs/", newIPFSGatewayProxy(gwTarget))
+					ipfsGatewayProxy = newIPFSGatewayProxy(gwTarget)
+					adminMux.Handle("/ipfs/", ipfsGatewayProxy)
 					log.Infof("Proxying /ipfs/* to %s (held content only)", rawGWURL)
 				}
 			}
+			// Cloudflare-default-cacheable .bin artifact lane (/artifacts/open-grant/<id>/<ver>.bin
+			// and /artifacts/<cid>.bin) served under <peer-label>.spacedatanetwork.org.
+			adminMux.Handle("/artifacts/", newArtifactsHandler(n, ipfsGatewayProxy))
 
 			// Public IPFS WebUI mount.
 			if webuiPath := strings.TrimSpace(cfg.Admin.WebuiPath); webuiPath != "" {
@@ -4082,7 +4087,8 @@ func isPublicReadAPIPath(path string) bool {
 		return sds.IsPublicReadSchema(code)
 	}
 
-	return strings.HasPrefix(path, "/api/directory/") ||
+	return strings.HasPrefix(path, "/artifacts/") ||
+		strings.HasPrefix(path, "/api/directory/") ||
 		strings.HasPrefix(path, "/api/v1/docs/") ||
 		// Engine DDL per standard (/api/v1/standards/{CODE}.fbs): the same
 		// text the schema files carry, anonymous like the registry above.
@@ -5304,47 +5310,63 @@ type moduleDeliveryListingsResponse struct {
 
 func handleProviderDescriptor(src providerDescriptorSource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-		w.Header().Set("Access-Control-Max-Age", "86400")
+		applySharedCacheHeaders(w.Header(), "", "")
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
 		payload, err := buildProviderDescriptor(src)
 		if err != nil {
+			applySharedCacheHeaders(w.Header(), "no-store", "")
 			http.Error(w, "provider descriptor unavailable", http.StatusServiceUnavailable)
 			return
 		}
 
+		var buf bytes.Buffer
+		if err := json.NewEncoder(&buf).Encode(payload); err != nil {
+			applySharedCacheHeaders(w.Header(), "no-store", "")
+			http.Error(w, "provider descriptor encode failed", http.StatusInternalServerError)
+			return
+		}
+		etag := strongBodyETag("pd", buf.Bytes())
+		applySharedCacheHeaders(w.Header(), sharedPublicMetadataTTL, etag)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(payload)
+		if strongETagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(payload)
+		}
 	}
 }
 
 func handleModuleDeliveryListings(reg *license.PluginRegistry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-		w.Header().Set("Access-Control-Max-Age", "86400")
+		applySharedCacheHeaders(w.Header(), "", "")
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
 		listings, err := node.BuildModuleDeliveryListings(reg)
 		if err != nil {
+			applySharedCacheHeaders(w.Header(), "no-store", "")
 			http.Error(w, "module-delivery listings unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -5359,11 +5381,28 @@ func handleModuleDeliveryListings(reg *license.PluginRegistry) http.HandlerFunc 
 			})
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(moduleDeliveryListingsResponse{
+		respPayload := moduleDeliveryListingsResponse{
 			Results: results,
 			Count:   len(results),
-		})
+		}
+		var buf bytes.Buffer
+		if err := json.NewEncoder(&buf).Encode(respPayload); err != nil {
+			applySharedCacheHeaders(w.Header(), "no-store", "")
+			http.Error(w, "module-delivery listings encode failed", http.StatusInternalServerError)
+			return
+		}
+		etag := strongBodyETag("ml", buf.Bytes())
+		applySharedCacheHeaders(w.Header(), sharedPublicMetadataTTL, etag)
+		w.Header().Set("Content-Type", "application/json")
+		if strongETagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(respPayload)
+		}
 	}
 }
 

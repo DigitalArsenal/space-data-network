@@ -1,7 +1,10 @@
 package pmm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -86,14 +89,31 @@ func Handler(src Source) http.Handler {
 			return
 		}
 
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
+		sum := sha256.Sum256(body)
+		etag := `"pmm-` + hex.EncodeToString(sum[:16]) + `"`
+		hdr := w.Header()
+		hdr.Set("Content-Type", contentType)
+		hdr.Set("X-Content-Type-Options", "nosniff")
 		// Anonymous browse from any origin: this record exists to be fetched by
 		// client apps at boot, before any session, from pages we do not serve.
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		// Revalidate often. EXPIRES_AT bounds trust, but a withdrawn module must
-		// not sit in a cache until then.
-		w.Header().Set("Cache-Control", "public, max-age=60, must-revalidate")
+		hdr.Set("Access-Control-Allow-Origin", "*")
+		hdr.Set("Cross-Origin-Resource-Policy", "cross-origin")
+		hdr.Set("Vary", "Accept")
+		hdr.Del("Set-Cookie")
+		hdr.Set("ETag", etag)
+		// Shared CDN caching with stale-while-revalidate + stale-if-error so a
+		// node reload (521) serves the last verified manifest at the edge.
+		hdr.Set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=3600, stale-if-error=86400")
+		if match := r.Header.Get("If-None-Match"); match != "" {
+			for _, part := range strings.Split(match, ",") {
+				p := strings.TrimSpace(part)
+				if p == "*" || p == etag || strings.TrimPrefix(p, "W/") == etag {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
+		}
+		hdr.Set("Content-Length", strconv.Itoa(len(body)))
 		w.WriteHeader(http.StatusOK)
 		if r.Method != http.MethodHead {
 			_, _ = w.Write(body)

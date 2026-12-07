@@ -397,7 +397,7 @@ func catalogCacheControl(now, published time.Time) string {
 	if shared > catalogPublicationInterval {
 		shared = catalogPublicationInterval
 	}
-	return fmt.Sprintf("public, max-age=%d, s-maxage=%d, stale-while-revalidate=%d",
+	return fmt.Sprintf("public, max-age=%d, s-maxage=%d, stale-while-revalidate=%d, stale-if-error=86400",
 		int(catalogMinSharedTTL/time.Second), int(shared/time.Second), int(catalogPublicationInterval/time.Second))
 }
 
@@ -475,6 +475,10 @@ func (h *DataQueryHandler) handleCatalogCurrent(w http.ResponseWriter, r *http.R
 	}
 
 	hdr := w.Header()
+	hdr.Set("Access-Control-Allow-Origin", "*")
+	hdr.Set("Cross-Origin-Resource-Policy", "cross-origin")
+	hdr.Del("Vary")
+	hdr.Del("Set-Cookie")
 	hdr.Set("ETag", render.etag)
 	hdr.Set("Cache-Control", catalogCacheControl(h.catalogNow(), published))
 	if !published.IsZero() {
