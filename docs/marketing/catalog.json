@@ -1319,10 +1319,10 @@
         "glTF 2.0"
       ],
       "access": "free",
-      "delivery": "sdn-module",
+      "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "space-data-network-modules PR #241 (analysis/access 1.5.0 + analysis/hardware-model-builder 0.1.0); OrbPro PR #264; SpaceAware-UI PR #571; space-data-network-closed-modules PR #39; stack #1787",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/hardware-model-builder 0.1.0, space-data-network-modules PR #241) + SpaceAware-UI PR #571 + OrbPro PR #264 + closed-modules PR #39; stack #1787",
       "plan": "free"
     }
   ],
@@ -2437,7 +2437,8 @@
         "threat-matrix",
         "coa-synthesizer",
         "radiation-belts-effects",
-        "threat-matrix-compute-offload"
+        "threat-matrix-compute-offload",
+        "hardware-model-builder"
       ],
       "pricing": "request",
       "price": null
