@@ -2,12 +2,14 @@ package caps
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"github.com/spacedatanetwork/sdn-server/internal/encfield"
 	"runtime/debug"
 	"strconv"
 	"strings"
 
+	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/QRP"
 	"github.com/spacedatanetwork/sdn-server/internal/datasync"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
@@ -67,8 +69,11 @@ func (s *storageCapAdapter) indexPageWithReader(payload []byte, reader indexPage
 	if req.FROM_EPOCH_MS() != 0 || req.TO_EPOCH_MS() != 0 {
 		return s.indexWindowPage(req, schema)
 	}
+	if req.FILTERSLength() != 0 {
+		return s.indexCIDPage(req, schema, reader)
+	}
 	// These fields belong to other query operations; ignoring them would broaden a read.
-	if req.SQL() != nil || req.SEARCH() != nil || req.FILTERSLength() != 0 || req.PARAMETERSLength() != 0 ||
+	if req.SQL() != nil || req.SEARCH() != nil || req.PARAMETERSLength() != 0 ||
 		req.TIME_PROFILE() != 0 || req.FROM_EPOCH_MS() != 0 || req.TO_EPOCH_MS() != 0 || req.PAGE() > 1 ||
 		req.CID() != nil || req.PRODUCER_PEER_ID() != nil || req.RESUME_CURSOR() != nil || req.SORT_FIELD() != nil {
 		return errCapJSON("unsupported index page filter; use schema, provider, source, batch and cursor")
@@ -175,6 +180,128 @@ func (s *storageCapAdapter) indexPageWithReader(payload []byte, reader indexPage
 		return errCapJSON("page metadata exceed MAX_BYTES")
 	}
 	stream := append(h, records...)
+	return s.streamResult(&flatsqlrt.RawStream{Bytes: stream, Rows: count, FrameCount: count + 1}, "")
+}
+
+// indexCIDPage resolves up to 1,000 records of one schema by CID
+// (FILTERS [CID In "a,b,c"]), omitting missing or evicted CIDs instead of
+// failing the page.
+func (s *storageCapAdapter) indexCIDPage(req *QRP.QRP, schema string, reader indexPageReader) []byte {
+	if req.SQL() != nil || req.SEARCH() != nil || req.PARAMETERSLength() != 0 ||
+		req.TIME_PROFILE() != 0 || req.FROM_EPOCH_MS() != 0 || req.TO_EPOCH_MS() != 0 || req.PAGE() > 1 ||
+		req.CID() != nil || req.PRODUCER_PEER_ID() != nil || req.RESUME_CURSOR() != nil || req.SORT_FIELD() != nil ||
+		req.CURSOR() != nil || req.PROVIDER_ID() != nil || req.SOURCE_NAME() != nil || req.BATCH_ID() != nil {
+		return errCapJSON("records by CID require schema and FILTERS [CID In] with no lane or cursor")
+	}
+	named, fetched := syncwire.Filter(req, syncwire.FilterCID, syncwire.QRPFilterIn)
+	if !fetched || req.FILTERSLength() != 1 {
+		return errCapJSON("unsupported index page filter; use schema, provider, source, batch and cursor")
+	}
+	var cids []string
+	seen := make(map[string]bool)
+	for _, c := range strings.Split(named, ",") {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if strings.ContainsRune(c, 0) {
+			return errCapJSON("filter contains NUL")
+		}
+		if !seen[c] {
+			seen[c] = true
+			cids = append(cids, c)
+		}
+	}
+	if len(cids) == 0 || len(cids) > datasync.MaxQueryLimit {
+		return errCapJSON(fmt.Sprintf("a fetch by CID names 1 to %d CIDs, not %d", datasync.MaxQueryLimit, len(cids)))
+	}
+	limit := int(req.LIMIT())
+	if limit == 0 {
+		limit = datasync.DefaultLimit
+	}
+	if limit > datasync.MaxQueryLimit {
+		return errCapJSON("page limit exceeds 1000")
+	}
+	maxBytes := req.MAX_BYTES()
+	if maxBytes == 0 {
+		maxBytes = indexPageMaxBytes
+	}
+	if maxBytes > indexPageMaxBytes {
+		return errCapJSON("page byte limit exceeds 8388608")
+	}
+	if reader == nil {
+		return errCapJSON("storage unavailable")
+	}
+	ctx := s.bridge.InvocationContext()
+	if err := ctx.Err(); err != nil {
+		return errCapJSON(err.Error())
+	}
+	var found [][]byte
+	if s.store != nil && reader == indexPageReader(s.store) {
+		recs, err := s.store.RecordsByCID(ctx, schema, cids)
+		if err == nil {
+			for _, rec := range recs {
+				if rec != nil && len(rec.Data) > 0 {
+					found = append(found, rec.Data)
+				}
+			}
+		} else if !errors.Is(err, storage.ErrFollowLaneUnsupported) {
+			return errCapJSON("cid page failed: " + err.Error())
+		} else {
+			for _, c := range cids {
+				if err := ctx.Err(); err != nil {
+					return errCapJSON(err.Error())
+				}
+				raw, gErr := reader.Get(schema, c)
+				if gErr == nil && len(raw) > 0 {
+					found = append(found, raw)
+				}
+			}
+		}
+	} else {
+		for _, c := range cids {
+			if err := ctx.Err(); err != nil {
+				return errCapJSON(err.Error())
+			}
+			raw, gErr := reader.Get(schema, c)
+			if gErr == nil && len(raw) > 0 {
+				found = append(found, raw)
+			}
+		}
+	}
+	header := func(count int, truncated bool) []byte {
+		return syncwire.BuildQRP(syncwire.QRPFields{
+			Kind: syncwire.QRPKindPage, Status: syncwire.QRPStatusOk,
+			SchemaName: schema, Limit: uint32(limit), MaxBytes: maxBytes,
+			TotalCount: uint64(len(found)), RecordCount: uint32(count),
+			Truncated: truncated, HTTPStatus: 200,
+		})
+	}
+	var body []byte
+	count := 0
+	truncated := false
+	for _, raw := range found {
+		if count >= limit {
+			truncated = true
+			break
+		}
+		framed := indexRecordFrame(raw)
+		h := header(count+1, true)
+		if uint64(len(h)+len(body)+len(framed)) > maxBytes {
+			if count == 0 {
+				return errCapJSON("one record and page metadata exceed MAX_BYTES")
+			}
+			truncated = true
+			break
+		}
+		body = append(body, framed...)
+		count++
+	}
+	h := header(count, truncated)
+	if uint64(len(h)+len(body)) > maxBytes {
+		return errCapJSON("page metadata exceed MAX_BYTES")
+	}
+	stream := append(h, body...)
 	return s.streamResult(&flatsqlrt.RawStream{Bytes: stream, Rows: count, FrameCount: count + 1}, "")
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/CAT"
@@ -13,6 +14,8 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/PIV"
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/QRP"
 	flatbuffers "github.com/google/flatbuffers/go"
+	"github.com/ipfs/go-cid"
+	mh "github.com/multiformats/go-multihash"
 	"github.com/spacedatanetwork/sdn-server/internal/datasync"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
@@ -314,5 +317,73 @@ func TestStorageIndexPageSmallRecordFraming(t *testing.T) {
 	}
 	if !bytes.Equal(indexRecordFrame(framed), framed) {
 		t.Fatal("size-prefixed record changed")
+	}
+}
+
+func TestStorageIndexPageCIDFilterAfterQuotaEviction(t *testing.T) {
+	t.Setenv("SDN_STORE_FORMAT", "4")
+	store := newCapTestStore(t)
+	bridge := indexBridge(store, "storage_query")
+
+	rawCID := func(raw []byte) string {
+		sum := sha256.Sum256(raw)
+		m, err := mh.Encode(sum[:], mh.SHA2_256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cid.NewCidV1(cid.Raw, m).String()
+	}
+
+	// Store a large old batch so FIFO quota eviction drops it while newer products survive.
+	var oldRecords [][]byte
+	for i := 0; i < 64; i++ {
+		oldRecords = append(oldRecords, indexSynthetic("OCM.fbs", i))
+	}
+	oldCID := rawCID(oldRecords[0])
+	if _, err := store.StoreBatchWithSourceTags("OCM.fbs", oldRecords, "catalog-producer", nil, storage.SourceTags{
+		ProviderID: "catalog-producer", SourceName: "catalog-products", BatchID: "batch-old",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Querying before eviction finds the old product by CID.
+	_, preHeader, preRows := indexRead(t, bridge, syncwire.QRPFields{
+		Kind: syncwire.QRPKindRequest, SchemaName: "OCM.fbs", Limit: 10,
+		Filters: []syncwire.QRPFilterField{{Field: syncwire.FilterCID, Op: syncwire.QRPFilterIn, Value: oldCID}},
+	})
+	if int(preHeader.RECORD_COUNT()) != 1 || len(preRows) != 1 || !bytes.Equal(preRows[0], oldRecords[0]) {
+		t.Fatalf("pre-eviction CID read got %d rows", len(preRows))
+	}
+
+	// Quota eviction drops the old batch.
+	deleted, err := store.GarbageCollectToQuota(1)
+	if err != nil || deleted == 0 {
+		t.Fatalf("GarbageCollectToQuota deleted=%d err=%v", deleted, err)
+	}
+	if _, err := store.Get("OCM.fbs", oldCID); err == nil {
+		t.Fatalf("expected oldCID %s to be evicted under quota", oldCID)
+	}
+
+	// Newer products stored after/surviving eviction remain readable by CID.
+	var newRecords [][]byte
+	for i := 100; i < 164; i++ {
+		newRecords = append(newRecords, indexSynthetic("OCM.fbs", i))
+	}
+	newCID := rawCID(newRecords[0])
+	if _, err := store.StoreBatchWithSourceTags("OCM.fbs", newRecords, "catalog-producer", nil, storage.SourceTags{
+		ProviderID: "catalog-producer", SourceName: "catalog-products", BatchID: "batch-new",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get("OCM.fbs", newCID); err != nil {
+		t.Fatalf("expected newCID %s to be stored: %v", newCID, err)
+	}
+
+	// Querying both CIDs together returns only the surviving product and omits the evicted one cleanly.
+	_, postHeader, postRows := indexRead(t, bridge, syncwire.QRPFields{
+		Kind: syncwire.QRPKindRequest, SchemaName: "OCM.fbs", Limit: 10,
+		Filters: []syncwire.QRPFilterField{{Field: syncwire.FilterCID, Op: syncwire.QRPFilterIn, Value: strings.Join([]string{oldCID, newCID}, ",")}},
+	})
+	if int(postHeader.RECORD_COUNT()) != 1 || int(postHeader.TOTAL_COUNT()) != 1 || len(postRows) != 1 || !bytes.Equal(postRows[0], newRecords[0]) {
+		t.Fatalf("post-eviction CID read returned count=%d total=%d rows=%d", postHeader.RECORD_COUNT(), postHeader.TOTAL_COUNT(), len(postRows))
 	}
 }
