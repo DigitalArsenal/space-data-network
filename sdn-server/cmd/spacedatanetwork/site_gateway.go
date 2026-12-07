@@ -287,6 +287,9 @@ func (g *siteGateway) forward(w http.ResponseWriter, r *http.Request, id peer.ID
 			resp.Header.Del("Set-Cookie")
 			resp.Header.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 			resp.Header.Set("X-Content-Type-Options", "nosniff")
+			if strings.TrimSpace(resp.Header.Get("Access-Control-Allow-Origin")) == "*" {
+				stripVaryOrigin(resp.Header)
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) { unreachable(w, err) },

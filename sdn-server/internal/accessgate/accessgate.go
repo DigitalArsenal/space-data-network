@@ -27,8 +27,10 @@ var DefaultPublic = []string{
 	// SpaceAware console, OrbPro sandcastle: modules, content, terrain, data.
 	"/.well-known/sdn/modules.pmm",
 	"/modules/",
+	"/artifacts/",
 	"/ipfs/",
 	"/api/module-delivery/provider",
+	"/api/module-delivery/listings",
 	"/api/v1/terrain/",
 	"/api/v1/cellular/",
 	"POST /api/v1/cellular/aggregate",
