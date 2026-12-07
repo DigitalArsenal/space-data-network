@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-05",
+  "updated": "2026-12-07",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -1298,6 +1298,32 @@
         "Browser-local WASM execution fallback and open $THP threat profile lanes"
       ],
       "planNote": "Compute offload requires an active analysis, ai, spaceedge, pro, or enterprise plan. Unsubscribed callers fall back to browser-local WASM."
+    },
+    {
+      "id": "hardware-model-builder",
+      "name": "Photorealistic 3D hardware models & SDN asset publishing",
+      "category": "console",
+      "tagline": "Generate PBR 3D observatories, dishes, radars, vehicles and spacecraft in-browser and publish them as owned SDN assets",
+      "summary": "Clean-room Apache-2.0 procedural PBR glTF 2.0 (.glb) model synthesizer (hardware presets and Forma-style declarative pipe scripts) with automatic close-up label hiding, geocoder place takeover, and canonical SDS $VAM + sealed $REC IPFS publishing.",
+      "capabilities": [
+        "Photorealistic PBR glTF 2.0 (.glb) models with embedded baseColor, ORM and tangent-space normal maps for ground sites, observatories, dishes, radars, vehicles and spacecraft",
+        "Declarative Forma-style pipe script builder in browser and isomorphic WASM (com.digitalarsenal.analysis.hardware-model-builder)",
+        "Automatic lens-aware close-up label hide and top geocoder place takeover on selection or proximity",
+        "Ground-observatory to celestial-body (Moon, Mars, planets) observation schedules via native analysis/access 1.5.0 WASM",
+        "One-click user-owned SDN asset publishing ($VAM + .glb inside sealed $REC pinned on IPFS by CID)"
+      ],
+      "standards": [
+        "SDS VAM",
+        "SDS REC",
+        "SDS EME",
+        "glTF 2.0"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #241 (analysis/access 1.5.0 + analysis/hardware-model-builder 0.1.0); OrbPro PR #264; SpaceAware-UI PR #571; space-data-network-closed-modules PR #39; stack #1787",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
