@@ -325,29 +325,46 @@ body.centered .depth-step { text-align: left; }
 }
 @media (max-width: 620px) { .depth { grid-template-columns: 1fr; } }
 
-/* Coming-soon $EPM early-access signup card (index.html #download, onboarding.html) */
-.epm-coming-grid { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 24px; align-items: start; text-align: left; }
-body.centered .epm-coming-grid { text-align: left; }
-@media (max-width: 860px) { .epm-coming-grid { grid-template-columns: 1fr; } }
-.epm-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; font: 600 12px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border: 1px solid rgba(245, 165, 36, 0.35); margin-bottom: 12px; }
-.epm-list { list-style: none; display: grid; gap: 10px; margin: 16px 0 22px; color: var(--text-2); font-size: 15px; }
-.epm-list li { display: flex; gap: 10px; align-items: flex-start; }
-.epm-list li::before { content: "→"; color: var(--accent); font-weight: 700; flex-shrink: 0; }
-.epm-form { display: grid; gap: 14px; text-align: left; }
-.epm-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 620px) { .epm-row { grid-template-columns: 1fr; } }
+/* Header CTA pill + Explore SpaceAware screenshot showcase */
+.sdn-header-cta { display: inline-flex; align-items: center; justify-content: center; padding: 7px 14px; margin-right: 6px; border-radius: 999px; background: var(--accent); color: #0b0c10; font: 600 13px/1 var(--font-sans); text-decoration: none; white-space: nowrap; transition: filter .15s, transform .15s; }
+.sdn-header-cta:hover { filter: brightness(1.08); text-decoration: none; }
+@media (max-width: 520px) { .sdn-header-cta { padding: 6px 11px; font-size: 12px; } }
+
+.sa-showcase { max-width: 820px; margin: 0 auto 42px; display: grid; gap: 18px; justify-items: center; }
+.sa-shot { display: block; width: 100%; border-radius: 16px; overflow: hidden; border: 1px solid var(--border-strong); background: #05070c; box-shadow: 0 24px 64px rgba(0, 0, 0, .55); transition: transform .2s, border-color .2s; }
+.sa-shot:hover { transform: translateY(-2px); border-color: var(--accent); }
+.sa-shot img { display: block; width: 100%; height: auto; }
+.sa-showcase-bar { display: flex; justify-content: center; }
+
+/* Centered coming-soon updates signup card (index.html #download, onboarding.html) */
+.epm-signup-shell { max-width: 580px; margin: 0 auto; width: 100%; }
+.epm-signup-card { padding: 36px 34px; text-align: left; }
+body.centered .epm-signup-card { text-align: left; }
+.epm-signup-head { text-align: center; margin-bottom: 24px; }
+.epm-signup-head h2 { margin: 0 0 10px; font-size: clamp(26px, 3.6vw, 34px); }
+.epm-lede { margin: 0 auto; max-width: 460px; font-size: 15.5px; line-height: 1.55; color: var(--text-2); }
+.epm-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px; border-radius: 999px; font: 600 12px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border: 1px solid rgba(245, 165, 36, 0.35); margin-bottom: 12px; }
+.epm-form { display: grid; gap: 16px; text-align: left; }
+.epm-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 620px) {
+  .epm-signup-card { padding: 26px 20px; }
+  .epm-row { grid-template-columns: 1fr; }
+}
 .epm-field { display: grid; gap: 6px; }
-.epm-field label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.epm-field input, .epm-field textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--dim-bg); color: var(--text); font: 400 15px/1.4 var(--font-sans); outline: none; transition: border-color .15s; }
-.epm-field input:focus, .epm-field textarea:focus { border-color: var(--accent); }
-.epm-field textarea { min-height: 76px; resize: vertical; }
-.epm-interests { display: flex; flex-wrap: wrap; gap: 8px; border: 0; }
-.epm-interests legend { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
-.epm-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--wash); font-size: 13px; color: var(--text-2); cursor: pointer; user-select: none; }
+.epm-field label { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.epm-opt { font-weight: 400; color: var(--muted); font-size: 12px; }
+.epm-field input, .epm-field textarea { width: 100%; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--border-strong); background-color: var(--dim-bg); color: var(--text); font: 400 15px/1.4 var(--font-sans); outline: none; transition: border-color .15s, box-shadow .15s; }
+.epm-field input:focus, .epm-field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.16); }
+.epm-field textarea { min-height: 82px; resize: vertical; }
+.epm-interests { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 0; }
+.epm-interests legend { font-size: 13px; font-weight: 500; color: var(--text-2); margin-bottom: 9px; }
+.epm-chip { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--wash); font-size: 13.5px; color: var(--text-2); cursor: pointer; user-select: none; }
 .epm-chip input { accent-color: var(--accent); width: auto; }
 .epm-chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
-.epm-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
-.epm-status { padding: 11px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45; border: 1px solid var(--border-strong); background: var(--wash); color: var(--text); }
+.epm-actions { display: flex; justify-content: center; margin-top: 4px; }
+.epm-submit { width: 100%; justify-content: center; padding: 13px 22px; font-size: 15.5px; }
+.epm-status { padding: 12px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45; border: 1px solid var(--border-strong); background: var(--wash); color: var(--text); text-align: center; }
 .epm-status[data-state="success"] { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.12); }
 .epm-status[data-state="error"] { border-color: rgba(255, 59, 48, 0.5); background: rgba(255, 59, 48, 0.12); }
-.epm-footnote { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.epm-footnote { font-size: 13px; color: var(--muted); line-height: 1.5; text-align: center; margin-top: 2px; }
+.epm-footnote a { color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
