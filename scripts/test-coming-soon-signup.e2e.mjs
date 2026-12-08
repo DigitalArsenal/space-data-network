@@ -18,7 +18,9 @@ const STACK = process.env.GAUNTLET_STACK_ROOT || '/Users/tj/software/spacedatane
 const requireFromUi = createRequire(
   fs.existsSync(path.join(REPO, 'sdn-js/spaceaware-ui/package.json'))
     ? path.join(REPO, 'sdn-js/spaceaware-ui/package.json')
-    : '/tmp/sdn-1820/spaceaware-ui/package.json',
+    : fs.existsSync(path.join(STACK, 'repos/main-packages/space-data-network/sdn-js/package.json'))
+      ? path.join(STACK, 'repos/main-packages/space-data-network/sdn-js/package.json')
+      : path.join(REPO, 'sdn-js/package.json'),
 );
 const flatbuffers = requireFromUi('flatbuffers');
 const { EPM } = requireFromUi('spacedatastandards.org/lib/js/EPM/main.js');
@@ -85,6 +87,19 @@ async function verifyPage(browser, pagePath, expectedSource, email) {
 
   const text = await page.textContent('body');
   assert.match(text, /coming soon/i, `${pagePath} must state Coming Soon`);
+  assert.match(text, /sign up for updates/i, `${pagePath} must include Sign up for updates CTA`);
+  assert.ok(
+    await page.locator('.sdn-header-cta').filter({ hasText: /sign up for updates/i }).count() >= 1,
+    `${pagePath} header must have Sign up for updates button`,
+  );
+  assert.ok(
+    await page.locator('img[src="img/spaceaware-preview.webp"]').count() >= 1,
+    `${pagePath} must display SpaceAware screenshot`,
+  );
+  const signupSectionText = await page.locator('.epm-signup-card').innerText();
+  for (const jargon of ['$EPM', 'FlatBuffer', 'Peer ID', '16Uiu2HAm']) {
+    assert.equal(signupSectionText.includes(jargon), false, `${pagePath} signup card must not show jargon ${jargon}`);
+  }
   assert.ok(
     await page.locator('a[href="https://spaceaware.io/#/signup"]').count() >= 1,
     `${pagePath} must link to https://spaceaware.io/#/signup`,

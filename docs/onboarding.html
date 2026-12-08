@@ -5,7 +5,7 @@
   <link rel="stylesheet" href="assets/sdn-chrome/sdn-chrome.css">
   <script src="assets/sdn-chrome/sdn-chrome.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Space Data Network onboarding and node quick start (coming soon). Request early access as a canonical $EPM record or review the IT and security spec sheet.">
+  <meta name="description" content="Space Data Network downloads and onboarding are coming soon. Sign up for updates or review the IT and security spec sheet.">
   <meta name="theme-color" content="#000000">
   <title>Get started &middot; Space Data Network</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><defs><linearGradient id='t' gradientUnits='userSpaceOnUse' x1='16' y1='29' x2='16' y2='3'><stop offset='0' stop-color='%23f5a524' stop-opacity='0'/><stop offset='.55' stop-color='%23f5a524' stop-opacity='.55'/><stop offset='1' stop-color='%23f5a524'/></linearGradient></defs><circle cx='16' cy='16' r='13' stroke='%23f5f5f7' stroke-width='1.6' opacity='.3'/><path d='M16 29A13 13 0 0 1 16 3' stroke='url(%23t)' stroke-width='2.2' stroke-linecap='round'/><path d='M16 10.2L10.4 20.1H21.6Z' stroke='%23f5f5f7' stroke-width='1.6' stroke-linejoin='round'/><circle cx='16' cy='10.2' r='2.6' fill='%23f5f5f7'/><circle cx='10.4' cy='20.1' r='2.6' fill='%23f5f5f7'/><circle cx='21.6' cy='20.1' r='2.6' fill='%23f5f5f7'/><circle cx='16' cy='3' r='2.5' fill='%23f5a524'/></svg>">
@@ -75,6 +75,7 @@
         <a href="https://github.com/DigitalArsenal/space-data-network" target="_blank" rel="noopener">GitHub</a>
       </nav>
       <div class="sdn-header-actions">
+        <a class="sdn-header-cta" href="#early-access">Sign up for updates</a>
         <button data-sdn-theme-toggle aria-label="Switch between light and dark theme"></button>
         <button data-sdn-menu-toggle aria-label="Menu"></button>
       </div>
@@ -82,109 +83,75 @@
   </header>
 
   <main class="wrap">
-    <section class="intro" id="install">
+    <section class="intro" id="install" style="text-align:center;justify-items:center">
       <p class="eyebrow">Coming soon</p>
-      <h1 style="font-size:clamp(36px,5.5vw,60px)">Guided node onboarding is coming soon</h1>
-      <p class="lede">Start exploring live space data right now in your browser at <a href="https://spaceaware.io/#/console">SpaceAware.io</a> with nothing to install. Self-hosted node installers, guided identity creation, and direct telescope/sensor onboarding are being finalized for the Space Data Network 1.0 rollout.</p>
-      <ul class="toc">
-        <li><a href="#early-access">Request early access ($EPM)</a></li>
-        <li><a href="#install-node">What&rsquo;s coming in 1.0</a></li>
-        <li><a href="#security-review">IT &amp; security spec sheet</a></li>
-        <li><a href="https://spaceaware.io/#/signup">Sign up on SpaceAware.io &rarr;</a></li>
-      </ul>
+      <h1 style="font-size:clamp(34px,5vw,54px)">Sign up for updates</h1>
+      <p class="lede" style="max-width:520px">Downloads are coming soon. Leave your info below and we&rsquo;ll email you when they&rsquo;re ready.</p>
     </section>
 
-    <section class="block" id="early-access" style="padding-top:16px">
-      <div class="epm-coming-grid">
-        <div class="card">
-          <span class="epm-pill">SDN 1.0 Onboarding &middot; Coming Soon</span>
-          <h2>Sign up for early access</h2>
-          <p style="margin-top:10px;color:var(--text-2)">Leave your contact card below or at <a href="https://spaceaware.io/#/signup">spaceaware.io/#/signup</a>. Your submission is encoded as a canonical Space Data Standards <code>$EPM</code> record, encrypted on <code>sdn.spaceaware.io</code>, and redundantly pinned encrypted across SDN nodes.</p>
-          <ul class="epm-list">
-            <li><strong>Zero-friction identity:</strong> create your node&rsquo;s cryptographic identity and verify it is live on SpaceAware.io in one flow.</li>
-            <li><strong>Streaming observations &amp; optical OD:</strong> connect telescopes and sensors directly, run WebAssembly OD/DC modules, and overlay results on the live SDN-AP catalog.</li>
-            <li><strong>Crypto-native data &amp; module gating:</strong> issue one-to-many access permissions with automatic time-limit expiration or instant manual revocation.</li>
-          </ul>
-          <div class="actions">
-            <a href="https://spaceaware.io/#/console" class="btn btn-primary">Open SpaceAware.io now &rarr;</a>
-            <a href="https://spaceaware.io/#/signup" class="btn">spaceaware.io/#/signup &rarr;</a>
+    <section class="block" id="early-access" style="padding-top:8px">
+      <div class="epm-signup-shell">
+        <div class="card epm-signup-card">
+          <div class="epm-signup-head">
+            <span class="epm-pill">Coming Soon</span>
+            <h2>Get notified when downloads open</h2>
           </div>
-        </div>
-
-        <div class="card">
-          <span class="epm-pill">Canonical $EPM Contact Card</span>
-          <h3>Notify me when downloads &amp; onboarding open</h3>
-          <form class="epm-form" style="margin-top:14px" data-epm-signup data-source="spacedatanetwork-onboarding" novalidate>
-            <div class="epm-row">
-              <div class="epm-field">
-                <label for="ob-name">Full name</label>
-                <input id="ob-name" name="name" type="text" autocomplete="name" placeholder="Ada Lovelace" maxlength="160">
-              </div>
-              <div class="epm-field">
-                <label for="ob-email">Email *</label>
-                <input id="ob-email" name="email" type="email" required autocomplete="email" placeholder="ada@orbital.example" maxlength="254">
-              </div>
+          <form class="epm-form" data-epm-signup data-source="spacedatanetwork-onboarding" novalidate>
+            <div class="epm-field">
+              <label for="ob-name">Full name</label>
+              <input id="ob-name" name="name" type="text" autocomplete="name" placeholder="Your name" maxlength="160">
+            </div>
+            <div class="epm-field">
+              <label for="ob-email">Email *</label>
+              <input id="ob-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" maxlength="254">
             </div>
             <div class="epm-row">
               <div class="epm-field">
-                <label for="ob-org">Organization</label>
-                <input id="ob-org" name="organization" type="text" autocomplete="organization" placeholder="Observatory, operator, or team" maxlength="160">
+                <label for="ob-org">Organization <span class="epm-opt">(optional)</span></label>
+                <input id="ob-org" name="organization" type="text" autocomplete="organization" placeholder="Company, school, or team" maxlength="160">
               </div>
               <div class="epm-field">
-                <label for="ob-role">Role / title</label>
-                <input id="ob-role" name="role" type="text" autocomplete="organization-title" placeholder="Mission ops, researcher, developer" maxlength="120">
+                <label for="ob-role">Role <span class="epm-opt">(optional)</span></label>
+                <input id="ob-role" name="role" type="text" autocomplete="organization-title" placeholder="Your role or title" maxlength="120">
               </div>
             </div>
             <div class="epm-field">
-              <label for="ob-website">Website, GitHub, or Peer ID (optional)</label>
-              <input id="ob-website" name="website" type="text" placeholder="https://example.org or 16Uiu2HAm..." maxlength="240">
+              <label for="ob-website">Website <span class="epm-opt">(optional)</span></label>
+              <input id="ob-website" name="website" type="text" placeholder="https://example.com" maxlength="240">
             </div>
             <fieldset class="epm-interests">
-              <legend>What are you planning to do on SDN?</legend>
-              <label class="epm-chip"><input type="checkbox" name="interest" value="sdn-node" checked> Run a desktop / server node</label>
-              <label class="epm-chip"><input type="checkbox" name="interest" value="optical-obs"> Connect telescopes / stream obs</label>
-              <label class="epm-chip"><input type="checkbox" name="interest" value="od-modules"> Build or run OD/DC modules</label>
-              <label class="epm-chip"><input type="checkbox" name="interest" value="spaceaware"> Overlay on SpaceAware.io</label>
-              <label class="epm-chip"><input type="checkbox" name="interest" value="commerce"> Crypto permissions &amp; licensing</label>
+              <legend>What are you interested in? <span class="epm-opt">(optional)</span></legend>
+              <label class="epm-chip"><input type="checkbox" name="interest" value="desktop-downloads" checked> Desktop app &amp; downloads</label>
+              <label class="epm-chip"><input type="checkbox" name="interest" value="sdn-node"> Running a node</label>
+              <label class="epm-chip"><input type="checkbox" name="interest" value="spaceaware"> SpaceAware.io</label>
+              <label class="epm-chip"><input type="checkbox" name="interest" value="optical-obs"> Telescopes &amp; sensors</label>
+              <label class="epm-chip"><input type="checkbox" name="interest" value="early-access"> Early access</label>
             </fieldset>
             <div class="epm-field">
-              <label for="ob-notes">Notes (optional)</label>
-              <textarea id="ob-notes" name="notes" placeholder="Hardware, sensor type, data formats, or timeline" maxlength="480"></textarea>
+              <label for="ob-notes">Notes <span class="epm-opt">(optional)</span></label>
+              <textarea id="ob-notes" name="notes" placeholder="Anything you'd like us to know?" maxlength="480"></textarea>
             </div>
             <div class="epm-actions">
-              <button type="submit" class="btn btn-primary">Request early access ($EPM)</button>
-              <a href="https://spaceaware.io/#/signup" class="more-link">Full signup page &rarr;</a>
+              <button type="submit" class="btn btn-primary epm-submit">Sign Up for Updates</button>
             </div>
             <div class="epm-status" data-epm-status role="status" aria-live="polite" hidden></div>
-            <p class="epm-footnote">Submitted as a binary <code>$EPM</code> FlatBuffer to <code>sdn.spaceaware.io</code>. Admin-only access; encrypted at rest and pinned encrypted across nodes.</p>
+            <p class="epm-footnote">
+              <a href="https://spaceaware.io/#/signup">Open standalone signup page</a> &middot; <a href="#security-review">IT spec sheet</a>
+            </p>
           </form>
         </div>
       </div>
     </section>
 
-    <section class="guide" id="install-node">
-      <p class="eyebrow">Coming in SDN 1.0</p>
-      <h2>What the 1.0 quick start will deliver</h2>
-      <p class="lede">The architecture, wire formats, and node daemon are open source on <a href="https://github.com/DigitalArsenal/space-data-network" target="_blank" rel="noopener">GitHub</a>. Ahead of public downloads, we are streamlining the end-to-end operator experience:</p>
-      <div class="cards" id="node-types">
-        <div class="card">
-          <h3>1 &middot; One-click Desktop &amp; Docker</h3>
-          <p>Signed installers for macOS, Linux, Windows, and Docker with automatic NAT traversal and zero-config peering.</p>
-        </div>
-        <div class="card">
-          <h3>2 &middot; Live SpaceAware verification</h3>
-          <p>Create your cryptographic identity in-app and immediately verify on SpaceAware.io that your node is online and reachable.</p>
-        </div>
-        <div class="card">
-          <h3>3 &middot; Streaming obs &amp; browser OD</h3>
-          <p>Connect optical telescopes and ground sensors, stream canonical SDS observations, run OD/DC modules, and overlay tracks on the live SDN-AP catalog.</p>
-        </div>
-        <div class="card">
-          <h3>4 &middot; Crypto-gated permissions</h3>
-          <p>Gate feeds and WASM modules with one-to-many cryptographic grants featuring automatic time-limit expiration and instant manual revocation.</p>
+    <section class="block" id="install-node" style="padding-top:12px">
+      <div class="sa-showcase">
+        <a class="sa-shot" href="https://spaceaware.io" target="_blank" rel="noopener">
+          <img src="img/spaceaware-preview.webp" width="1440" height="810" loading="lazy" alt="Live orbital tracking view on SpaceAware.io">
+        </a>
+        <div class="sa-showcase-bar">
+          <a href="https://spaceaware.io" class="btn btn-primary" target="_blank" rel="noopener">Explore SpaceAware &rarr;</a>
         </div>
       </div>
-      <p class="small muted">Need technical details for an IT or security approval today? Expand the <a href="#security-review">IT and security spec sheet</a> below.</p>
     </section>
 
     <section class="block next">
