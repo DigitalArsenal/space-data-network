@@ -41,13 +41,17 @@ func TestWholeServerLock(t *testing.T) {
 	const remote, local = "203.0.113.9:5000", "127.0.0.1:5000"
 
 	// Public set: served to anyone.
-	for _, path := range []string{"/", "/ipfs/bafy", "/api/node/info", "/updates/feed.json", "/wallet-ui/x.js"} {
+	for _, path := range []string{"/", "/docs", "/docs/", "/docs/server-overview.html", "/ipfs/bafy", "/api/node/info", "/updates/feed.json", "/wallet-ui/x.js"} {
 		if rec := serve("GET", path, remote, false, nil); rec.Code != http.StatusOK {
 			t.Errorf("anonymous GET %s = %d, want 200", path, rec.Code)
 		}
 	}
+	// Non-read methods on read-only public paths stay locked.
+	if rec := serve("POST", "/docs/", remote, false, nil); rec.Code == http.StatusOK {
+		t.Errorf("anonymous POST /docs/ = 200, want locked")
+	}
 	// Everything else is locked, API or not.
-	for _, path := range []string{"/docs/", "/api/v1/stats", "/embedding/x", "/identity/", "/api/v0/cat"} {
+	for _, path := range []string{"/api/v1/stats", "/embedding/x", "/identity/", "/api/v0/cat"} {
 		if rec := serve("GET", path, remote, false, nil); rec.Code == http.StatusOK {
 			t.Errorf("anonymous GET %s = 200, want locked", path)
 		}

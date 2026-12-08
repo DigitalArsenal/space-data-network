@@ -66,10 +66,13 @@ var DefaultPublic = []string{
 	"/api/v1/address-book",
 	"/api/node/epm/vcard",
 	"/api/node/epm/qr",
-	// The dashboard shell and its sign-in.
+	// The dashboard shell, its embedded documentation (/docs/, owner
+	// 2026-08-28), and its sign-in. Reads only for /docs and /docs/.
 	"/",
 	"/index.html",
 	"/favicon.ico",
+	"/docs",
+	"/docs/",
 	"/fonts/",
 	"/sdn-js/",
 	"/wallet-wasm/",
