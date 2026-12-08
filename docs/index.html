@@ -102,7 +102,7 @@
       <div class="actions">
         <a href="catalog.html" class="btn btn-primary">The catalog</a>
         <a href="collision-avoidance.html" class="btn">Collision avoidance</a>
-        <a href="#download" class="btn">Download</a>
+        <a href="#download" class="btn">Early access</a>
       </div>
     </section>
 
@@ -165,7 +165,7 @@
             <p class="depth-tag">Install a node</p>
             <h3>Put your organization on the network</h3>
             <p>A node publishes who you are, digitally signed, and holds your organization&rsquo;s keys: one to sign what you publish, one to open data sent only to you. It works alongside your existing systems.</p>
-            <a class="more-link" href="onboarding.html#install-node">Install on bare metal or Docker &rarr;</a>
+            <a class="more-link" href="onboarding.html#install-node">Node downloads coming soon &rarr;</a>
           </li>
           <li class="depth-step">
             <span class="depth-num">3</span>
@@ -272,60 +272,80 @@
       <div class="wrap">
         <div class="head-split">
           <div>
-            <p class="eyebrow">v1.1.25</p>
-            <h2>Install The Network Software</h2>
+            <p class="eyebrow">Coming soon</p>
+            <h2>Node Downloads &amp; Onboarding</h2>
           </div>
-          <a href="onboarding.html" class="btn">Step-by-step guide &rarr;</a>
-        </div>
-        <div class="dl-stack">
-          <div class="card dl">
-            <h3>Desktop app</h3>
-            <p>Easiest. Installs a node and opens its dashboard.</p>
-            <div class="dl-cols">
-            <div><p class="os">macOS</p>
-            <p class="small muted">Not in this release: the newest macOS desktop app is on the <a href="https://github.com/DigitalArsenal/space-data-network/releases/tag/v1.1.6">v1.1.6 release</a>. Or use the macOS command-line download below.</p></div>
-            <div><p class="os">Windows</p>
-            <ul class="links">
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/space-data-network-desktop-1.1.25-win-x64.exe"><span>Installer</span><span>.exe</span></a></li>
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/space-data-network-desktop-portable-1.1.25-win-x64.exe"><span>Portable</span><span>.exe</span></a></li>
-            </ul></div>
-            <div><p class="os">Linux</p>
-            <ul class="links">
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/space-data-network-desktop-1.1.25-linux-x86_64.AppImage"><span>AppImage</span><span>x86-64</span></a></li>
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/space-data-network-desktop-1.1.25-linux-amd64.deb"><span>Debian / Ubuntu</span><span>.deb</span></a></li>
-            </ul></div>
-            </div>
-          </div>
-          <div class="card dl">
-            <h3>Terminal</h3>
-            <p>Installs the node as a background service.</p>
-            <div class="dl-cols dl-cols-2">
-            <div class="code"><span class="label">macOS / Linux</span><button class="copy" type="button">Copy</button><pre><code>curl -fsSL https://spacedatanetwork.org/install.sh | bash</code></pre></div>
-            <div class="code"><span class="label">Windows PowerShell</span><button class="copy" type="button">Copy</button><pre><code>irm https://spacedatanetwork.org/install.ps1 | iex</code></pre></div>
-            </div>
-            <p class="os">Server bundles</p>
-            <ul class="links links-4">
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/spacedatanetwork-1.1.25-darwin-arm64.tar.gz"><span>macOS Apple Silicon</span><span>.tar.gz</span></a></li>
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/spacedatanetwork-1.1.25-linux-amd64.tar.gz"><span>Linux x86-64</span><span>.tar.gz</span></a></li>
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/spacedatanetwork-1.1.25-linux-arm64.tar.gz"><span>Linux ARM64</span><span>.tar.gz</span></a></li>
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/spacedatanetwork-1.1.25-windows-amd64.zip"><span>Windows x86-64</span><span>.zip</span></a></li>
-            </ul>
-          </div>
-          <div class="card dl">
-            <h3>Docker</h3>
-            <p>Identity and data live in the <code>sdn-data</code> volume.</p>
-            <div class="code"><button class="copy" type="button">Copy</button><pre><code>docker run -d --name sdn --hostname sdn --restart unless-stopped \
-  -v sdn-data:/app/data \
-  -p 127.0.0.1:5001:5001 -p 4001:4001 -p 4001:4001/udp \
-  dockerdigitalarsenal/space-data-network:v1.1.25</code></pre></div>
-            <p class="small muted" style="margin-top:10px">Dashboard: <code>http://127.0.0.1:5001/</code></p>
-            <ul class="links links-2">
-              <li><a href="https://hub.docker.com/r/dockerdigitalarsenal/space-data-network" target="_blank" rel="noopener"><span>Docker Hub</span><span>&rarr;</span></a></li>
-              <li><a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/spacedatanetwork-container-1.1.25-linux-amd64.tar.gz"><span>Image archive for docker load</span><span>.tar.gz</span></a></li>
-            </ul>
+          <div class="actions">
+            <a href="https://spaceaware.io/#/signup" class="btn btn-primary">Sign up on SpaceAware.io &rarr;</a>
+            <a href="onboarding.html" class="btn">Onboarding roadmap</a>
           </div>
         </div>
-        <p class="small muted" style="margin-top:18px;text-align:center">Checksums: <a href="https://github.com/DigitalArsenal/space-data-network/releases/download/v1.1.25/spacedatanetwork-checksums.txt">spacedatanetwork-checksums.txt</a> &middot; <a href="https://github.com/DigitalArsenal/space-data-network/releases" target="_blank" rel="noopener">All releases</a> &middot; <a href="INSTALL.md#10-updates">Updating a node</a> &middot; <a href="AGENT-API-GUIDE.md#9-administering-a-nodes-updates">Guide for agents</a></p>
+        <div class="epm-coming-grid">
+          <div class="card">
+            <span class="epm-pill">SDN 1.0 &middot; Coming Soon</span>
+            <h3>Desktop app, CLI &amp; Docker packages are preparing for public release</h3>
+            <p style="margin-top:10px;color:var(--text-2)">You can explore the live combined orbital catalog and analysis console right now in your browser at <a href="https://spaceaware.io/#/console">SpaceAware.io</a> with nothing to install. Self-hosted node installers and guided onboarding are being finalized for the 1.0 rollout:</p>
+            <ul class="epm-list">
+              <li><strong>One-click Desktop app &amp; CLI</strong> for macOS, Linux, Windows, and Docker with guided cryptographic identity setup.</li>
+              <li><strong>Live peer verification on SpaceAware.io</strong> so you can confirm your node is online and reachable in seconds.</li>
+              <li><strong>Direct sensor &amp; optical observation streaming</strong> with browser-ready orbit determination and catalog overlay modules.</li>
+              <li><strong>Crypto-native one-to-many data &amp; module permissions</strong> with time-limited auto-revocation and instant manual revoke.</li>
+            </ul>
+            <div class="actions">
+              <a href="https://spaceaware.io/#/console" class="btn btn-primary">Open SpaceAware.io now &rarr;</a>
+              <a href="onboarding.html#security-review" class="btn">IT &amp; security spec sheet</a>
+            </div>
+          </div>
+          <div class="card">
+            <span class="epm-pill">Canonical $EPM Signup</span>
+            <h3>Get notified when downloads open</h3>
+            <p style="margin:8px 0 16px;color:var(--text-2)">Leave your contact details below (or at <a href="https://spaceaware.io/#/signup">spaceaware.io/#/signup</a>). Your entry is encoded as a canonical Space Data Standards <code>$EPM</code> record, encrypted on the SDN node, and redundantly pinned encrypted across the network.</p>
+            <form class="epm-form" data-epm-signup data-source="spacedatanetwork-download" novalidate>
+              <div class="epm-row">
+                <div class="epm-field">
+                  <label for="dl-name">Full name</label>
+                  <input id="dl-name" name="name" type="text" autocomplete="name" placeholder="Ada Lovelace" maxlength="160">
+                </div>
+                <div class="epm-field">
+                  <label for="dl-email">Email *</label>
+                  <input id="dl-email" name="email" type="email" required autocomplete="email" placeholder="ada@orbital.example" maxlength="254">
+                </div>
+              </div>
+              <div class="epm-row">
+                <div class="epm-field">
+                  <label for="dl-org">Organization</label>
+                  <input id="dl-org" name="organization" type="text" autocomplete="organization" placeholder="Observatory, operator, or team" maxlength="160">
+                </div>
+                <div class="epm-field">
+                  <label for="dl-role">Role / title</label>
+                  <input id="dl-role" name="role" type="text" autocomplete="organization-title" placeholder="Astrodynamics lead, sensor operator" maxlength="120">
+                </div>
+              </div>
+              <div class="epm-field">
+                <label for="dl-website">Website, GitHub, or Peer ID (optional)</label>
+                <input id="dl-website" name="website" type="text" placeholder="https://example.org or 16Uiu2HAm..." maxlength="240">
+              </div>
+              <fieldset class="epm-interests">
+                <legend>What are you interested in?</legend>
+                <label class="epm-chip"><input type="checkbox" name="interest" value="sdn-node" checked> Running an SDN node</label>
+                <label class="epm-chip"><input type="checkbox" name="interest" value="optical-obs"> Optical / sensor streaming</label>
+                <label class="epm-chip"><input type="checkbox" name="interest" value="od-modules"> OD / WASM modules</label>
+                <label class="epm-chip"><input type="checkbox" name="interest" value="spaceaware"> SpaceAware.io portal</label>
+                <label class="epm-chip"><input type="checkbox" name="interest" value="commerce"> Crypto licensing &amp; access</label>
+              </fieldset>
+              <div class="epm-field">
+                <label for="dl-notes">Notes (optional)</label>
+                <textarea id="dl-notes" name="notes" placeholder="Sensors, telescope mount, catalog use case, or questions" maxlength="480"></textarea>
+              </div>
+              <div class="epm-actions">
+                <button type="submit" class="btn btn-primary">Request early access ($EPM)</button>
+                <a href="https://spaceaware.io/#/signup" class="more-link">Or open spaceaware.io/#/signup &rarr;</a>
+              </div>
+              <div class="epm-status" data-epm-status role="status" aria-live="polite" hidden></div>
+              <p class="epm-footnote">Submitted directly as a binary <code>$EPM</code> FlatBuffer to <code>sdn.spaceaware.io</code>. Admin-only access; encrypted at rest and across replica pins.</p>
+            </form>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -352,6 +372,7 @@
   <script src="media/reel/reel.js" defer></script>
   <script src="earth.js"></script>
   <script src="site.js"></script>
+  <script src="js/epm-signup.js" defer></script>
   <script src="assets/ai-credits/ai-credits.js" defer></script>
   <script src="assets/section-links/section-links.js" defer></script>
 </body>

@@ -1,0 +1,60 @@
+{
+  "description": "SpaceAware private encrypted $EPM early-access signup collector, R2 encrypted backup, and cross-node encrypted IPFS pin follower (space-data-network-01 + space-data-network-02, Issue #1820).",
+  "storage": {
+    "private_schemas": [
+      "EPM.fbs"
+    ]
+  },
+  "admin": {
+    "public_paths": [
+      "POST /api/v1/collect/signups/ingest",
+      "GET /api/v1/collect/signups/pin-manifest"
+    ]
+  },
+  "flows": {
+    "mounts": [
+      {
+        "path": "/api/v1/collect/signups/",
+        "flow": "/opt/data/flows/com.digitalarsenal.flows.epm-signup-collector/runtime.wasm",
+        "pool": 1,
+        "private": true,
+        "config": {
+          "max_body_bytes": 65536,
+          "job_id": "epm-signup-backup",
+          "require_encrypted_pin": true,
+          "pin_token_sha256": "<sha256-of-root-only-epm-pin-token>"
+        }
+      }
+    ],
+    "services": [
+      {
+        "flow": "/opt/data/flows/com.digitalarsenal.flows.epm-signup-backup/runtime.wasm",
+        "private": true,
+        "exclusive_group": "epm-signup-collector",
+        "release_after_run": true,
+        "config": {
+          "store": "r2",
+          "endpoint": "https://r2.spaceaware.internal",
+          "bucket": "spaceaware-ai-sessions-backup",
+          "region": "auto",
+          "prefix": "epm-signups",
+          "job_id": "epm-signup-backup",
+          "max_records": 2500,
+          "max_bytes": 4194304
+        }
+      }
+    ]
+  },
+  "replica_nodes": [
+    {
+      "host": "space-data-network-02",
+      "service": "sdn-retriever.service",
+      "flow": "/var/lib/sdn-retriever/data/flows/com.digitalarsenal.flows.epm-signup-pin-follower/runtime.wasm",
+      "config": {
+        "manifest_url": "https://sdn.spaceaware.io/api/v1/collect/signups/pin-manifest",
+        "pin_token_file": "/etc/spacedatanetwork/retriever/.epm-pin-token",
+        "max_pins_per_tick": 64
+      }
+    }
+  ]
+}

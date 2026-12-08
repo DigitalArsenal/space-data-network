@@ -324,3 +324,30 @@ body.centered .depth-step { text-align: left; }
   .depth::before { display: none; }
 }
 @media (max-width: 620px) { .depth { grid-template-columns: 1fr; } }
+
+/* Coming-soon $EPM early-access signup card (index.html #download, onboarding.html) */
+.epm-coming-grid { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 24px; align-items: start; text-align: left; }
+body.centered .epm-coming-grid { text-align: left; }
+@media (max-width: 860px) { .epm-coming-grid { grid-template-columns: 1fr; } }
+.epm-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; font: 600 12px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border: 1px solid rgba(245, 165, 36, 0.35); margin-bottom: 12px; }
+.epm-list { list-style: none; display: grid; gap: 10px; margin: 16px 0 22px; color: var(--text-2); font-size: 15px; }
+.epm-list li { display: flex; gap: 10px; align-items: flex-start; }
+.epm-list li::before { content: "→"; color: var(--accent); font-weight: 700; flex-shrink: 0; }
+.epm-form { display: grid; gap: 14px; text-align: left; }
+.epm-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 620px) { .epm-row { grid-template-columns: 1fr; } }
+.epm-field { display: grid; gap: 6px; }
+.epm-field label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.epm-field input, .epm-field textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--dim-bg); color: var(--text); font: 400 15px/1.4 var(--font-sans); outline: none; transition: border-color .15s; }
+.epm-field input:focus, .epm-field textarea:focus { border-color: var(--accent); }
+.epm-field textarea { min-height: 76px; resize: vertical; }
+.epm-interests { display: flex; flex-wrap: wrap; gap: 8px; border: 0; }
+.epm-interests legend { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.epm-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--wash); font-size: 13px; color: var(--text-2); cursor: pointer; user-select: none; }
+.epm-chip input { accent-color: var(--accent); width: auto; }
+.epm-chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.epm-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
+.epm-status { padding: 11px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45; border: 1px solid var(--border-strong); background: var(--wash); color: var(--text); }
+.epm-status[data-state="success"] { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.12); }
+.epm-status[data-state="error"] { border-color: rgba(255, 59, 48, 0.5); background: rgba(255, 59, 48, 0.12); }
+.epm-footnote { font-size: 13px; color: var(--muted); line-height: 1.5; }
