@@ -28,7 +28,13 @@ func TestDefaultPolicy(t *testing.T) {
 		{"GET", "/api/v0/cat", false},
 		{"GET", "/api/node/epm", false},
 		{"GET", "/webui", false},
-		{"GET", "/docs/", false},
+		{"GET", "/docs", true},
+		{"GET", "/docs/", true},
+		{"GET", "/docs/server-overview.html", true},
+		{"HEAD", "/docs/space-data-network-docs.pdf", true},
+		{"POST", "/docs/", false},
+		{"PUT", "/docs/server-overview.html", false},
+		{"GET", "/docsX", false},
 	} {
 		if got := p.Public(c.method, c.path); got != c.public {
 			t.Errorf("%s %s: public=%v, want %v", c.method, c.path, got, c.public)
