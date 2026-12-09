@@ -5,7 +5,7 @@ go 1.26.5
 toolchain go1.26.11
 
 require (
-	github.com/DigitalArsenal/spacedatastandards.org/lib/go v1.320.0
+	github.com/DigitalArsenal/spacedatastandards.org/lib/go v1.324.0
 	github.com/caddyserver/certmagic v0.25.3
 	github.com/cloudflare/circl v1.6.5
 	github.com/coreos/go-oidc/v3 v3.20.0

@@ -852,6 +852,8 @@
       "summary": "Scroll out from Earth to the scale of the Milky Way and back. The Sun, the planets, their major moons, Pluto, Charon, Ceres and Vesta are drawn at their true positions with surface imagery; click any of them to make it the centered globe. Kernels and imagery load over the Space Data Network.",
       "capabilities": [
         "19 bodies with surface imagery, each one click from becoming the centered globe",
+        "Interactive Atlas Layer (Major Features) for every central body: hybrid imagery and pickable, zoomable feature entities",
+        "Multi-band Solar Synoptic Map (SDO AIA 171/193/211/304, HMI continuum & magnetogram, NSO/GONG H-alpha & PFSS HCS/PIL/coronal holes, GOES-19 SUVI filaments & prominences, SWPC active regions & CCMC multi-agency flare probabilities)",
         "Orbits for every body, a body card, and Return to Earth",
         "Zoom from the ground to 1e22 m and back from any view",
         "Planet positions and orientation within 0.06 arcseconds of JPL Horizons",
@@ -862,7 +864,13 @@
       "standards": [
         "NAIF SPICE",
         "IAU WGCCRE",
-        "SDS SBD"
+        "SDS SBD",
+        "SDS SDI",
+        "SDS SSF",
+        "SDS BFT",
+        "SDS SRO",
+        "SDS SFE",
+        "SDS SWS"
       ],
       "access": "free",
       "delivery": "console",
@@ -2261,6 +2269,41 @@
         "data-sources"
       ],
       "terms": "Works of the United States Government (17 U.S.C. § 105) — public domain",
+      "licenseClass": "Reproducible"
+    },
+    {
+      "id": "solar-synoptic-sdo-gong-suvi",
+      "name": "Solar Synoptic Imagery, PFSS & Space Weather (SDO, GONG, GOES-19 SUVI, SWPC, CCMC)",
+      "provider": "NASA/SDO (AIA & HMI), NSO/GONG, NOAA GOES-19 SUVI, NOAA SWPC, NASA CCMC Flare Scoreboard, ESA/NASA Helioviewer",
+      "url": "https://api.helioviewer.org/",
+      "data": "Multi-band full-disk solar imagery ($SDI), C++/WASM PFSS Heliospheric Current Sheet, magnetic neutral lines, polarity markers, coronal holes, active filaments, and limb prominences ($SSF), numbered active regions ($SRO), solar flares ($SFE), and F10.7 / sunspot / multi-agency flare probabilities ($SWS).",
+      "arrival": "sdn-lane",
+      "lane": "SDI.fbs · solar-activity / helioviewer; SSF.fbs · solar-synoptic / gong-suvi-swpc; SRO.fbs · solar-synoptic / swpc; SWS.fbs · solar-synoptic / swpc-ccmc",
+      "via": [
+        "data-source/solar-activity",
+        "data-source/solar-synoptic"
+      ],
+      "modules": [
+        "solar-system"
+      ],
+      "terms": "Public domain (NASA, NOAA, NSF/AURA NSO/GONG)",
+      "licenseClass": "Reproducible"
+    },
+    {
+      "id": "iau-usgs-body-features",
+      "name": "IAU/USGS Planetary & Lunar Major Surface Features",
+      "provider": "IAU/USGS Working Group for Planetary System Nomenclature & NASA NSSDCA",
+      "url": "https://planetarynames.wr.usgs.gov/",
+      "data": "Canonical planetary, lunar, terrestrial, atmospheric, and ring major features ($BFT) powering the interactive Major Features atlas layer across all central bodies.",
+      "arrival": "sdn-lane",
+      "lane": "BFT.fbs · body-features / iau-usgs-gazetteer",
+      "via": [
+        "data-source/body-features"
+      ],
+      "modules": [
+        "solar-system"
+      ],
+      "terms": "Public domain (US Government work, USGS/NASA)",
       "licenseClass": "Reproducible"
     }
   ],
