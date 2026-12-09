@@ -29,6 +29,7 @@ import (
 	bAVL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AVL"
 	bBAL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/BAL"
 	bBEM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/BEM"
+	bBFT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/BFT"
 	bBMC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/BMC"
 	bBOV "github.com/DigitalArsenal/spacedatastandards.org/lib/go/BOV"
 	bBPF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/BPF"
@@ -42,6 +43,7 @@ import (
 	bCES "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CES"
 	bCFP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CFP"
 	bCHN "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CHN"
+	bCHT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CHT"
 	bCLM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CLM"
 	bCLT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CLT"
 	bCME "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CME"
@@ -93,6 +95,7 @@ import (
 	bFCK "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FCK"
 	bFCS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FCS"
 	bFIL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FIL"
+	bFLW "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FLW"
 	bFMB "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FMB"
 	bFPC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FPC"
 	bFRM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FRM"
@@ -202,6 +205,7 @@ import (
 	bPPS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PPS"
 	bPRG "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PRG"
 	bPRR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PRR"
+	bPRS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PRS"
 	bPRW "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PRW"
 	bPSS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PSS"
 	bPUR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PUR"
@@ -264,8 +268,10 @@ import (
 	bSPW "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SPW"
 	bSRG "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRG"
 	bSRI "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRI"
+	bSRM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRM"
 	bSRO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRO"
 	bSRT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRT"
+	bSSF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SSF"
 	bSSY "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SSY"
 	bSTF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STF"
 	bSTO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STO"
@@ -345,6 +351,7 @@ var driftGuardedSchemas = []struct {
 	{"AVL.fbs", &bAVL.AVL{}},
 	{"BAL.fbs", &bBAL.BAL{}},
 	{"BEM.fbs", &bBEM.BEM{}},
+	{"BFT.fbs", &bBFT.BFT{}},
 	{"BMC.fbs", &bBMC.BMC{}},
 	{"BOV.fbs", &bBOV.BOV{}},
 	{"BPF.fbs", &bBPF.BPF{}},
@@ -358,6 +365,7 @@ var driftGuardedSchemas = []struct {
 	{"CES.fbs", &bCES.CES{}},
 	{"CFP.fbs", &bCFP.CFP{}},
 	{"CHN.fbs", &bCHN.CHN{}},
+	{"CHT.fbs", &bCHT.CHT{}},
 	{"CLM.fbs", &bCLM.CLM{}},
 	{"CLT.fbs", &bCLT.CLT{}},
 	{"CME.fbs", &bCME.CME{}},
@@ -409,6 +417,7 @@ var driftGuardedSchemas = []struct {
 	{"FCK.fbs", &bFCK.FCK{}},
 	{"FCS.fbs", &bFCS.FCS{}},
 	{"FIL.fbs", &bFIL.FIL{}},
+	{"FLW.fbs", &bFLW.FLW{}},
 	{"FMB.fbs", &bFMB.FMB{}},
 	{"FPC.fbs", &bFPC.FPC{}},
 	{"FRM.fbs", &bFRM.FRM{}},
@@ -518,6 +527,7 @@ var driftGuardedSchemas = []struct {
 	{"PPS.fbs", &bPPS.PPS{}},
 	{"PRG.fbs", &bPRG.PRG{}},
 	{"PRR.fbs", &bPRR.PRR{}},
+	{"PRS.fbs", &bPRS.PRS{}},
 	{"PRW.fbs", &bPRW.PRW{}},
 	{"PSS.fbs", &bPSS.PSS{}},
 	{"PUR.fbs", &bPUR.PUR{}},
@@ -580,8 +590,10 @@ var driftGuardedSchemas = []struct {
 	{"SPW.fbs", &bSPW.SPW{}},
 	{"SRG.fbs", &bSRG.SRG{}},
 	{"SRI.fbs", &bSRI.SRI{}},
+	{"SRM.fbs", &bSRM.SRM{}},
 	{"SRO.fbs", &bSRO.SRO{}},
 	{"SRT.fbs", &bSRT.SRT{}},
+	{"SSF.fbs", &bSSF.SSF{}},
 	{"SSY.fbs", &bSSY.SSY{}},
 	{"STF.fbs", &bSTF.STF{}},
 	{"STO.fbs", &bSTO.STO{}},

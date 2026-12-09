@@ -419,6 +419,41 @@ const engineStandardCatalogGraph = `
     G_OVER_T:double;
     FOOTPRINT_AREA:double;
   }
+  table BFT {
+    FEATURE_ID:string;
+    NAIF_ID:int32;
+    BODY_NAME:string;
+    NAME:string;
+    CATEGORY_LABEL:string;
+    FEATURE_CLASS:byte;
+    TIER:byte;
+    COORDINATE_SYSTEM:byte;
+    GEOMETRY_KIND:byte;
+    TEMPORAL_MODE:byte;
+    LATITUDE_DEG:double;
+    LONGITUDE_DEG:double;
+    ALTITUDE_M:double;
+    HAS_ALTITUDE_M:bool;
+    DIAMETER_KM:double;
+    HAS_DIAMETER_KM:bool;
+    AREA_KM2:double;
+    HAS_AREA_KM2:bool;
+    INNER_RADIUS_KM:double;
+    OUTER_RADIUS_KM:double;
+    HAS_ANNULUS_RADII_KM:bool;
+    DRIFT_RATE_DEG_DAY:double;
+    HAS_DRIFT_RATE:bool;
+    EPOCH:string;
+    VALID_FROM:string;
+    VALID_UNTIL:string;
+    DEFAULT_COLOR_HEX:string;
+    PAIRED_IMAGERY_ID:string;
+    IAU_DESCRIPTOR:string;
+    DESCRIPTION:string;
+    SOURCE_CID:string;
+    SOURCE_DIGEST:string;
+    RETRIEVED_AT:string;
+  }
   table BMC {
     ID:string;
     TYPE:string;
@@ -578,6 +613,19 @@ const engineStandardCatalogGraph = `
     APID:string;
     SID:string;
     OWNER:string;
+  }
+  table CHT {
+    MESSAGE_ID:string;
+    ROOM_ID:string;
+    AUTHOR_PUBKEY:string;
+    AUTHOR_EPM_CID:string;
+    KIND:byte;
+    THREAD_ROOT_ID:string;
+    TARGET_MESSAGE_ID:string;
+    KEY_EPOCH:uint64;
+    LAMPORT_CLOCK:uint64;
+    CREATED_AT:uint64;
+    SIGNATURE_ALGORITHM:string;
   }
   table CLM {
     CLAIM_ID:string;
@@ -1360,6 +1408,19 @@ const engineStandardCatalogGraph = `
     CONTENT:[ubyte];
     APPEND:bool;
     WRITTEN_AT_MS:int64;
+  }
+  table FLW {
+    EDGE_ID:string;
+    FOLLOWER_PUBKEY:string;
+    TARGET_KIND:byte;
+    TARGET_ID:string;
+    RELATION:byte;
+    CREATED_AT:uint64;
+    UPDATED_AT:uint64;
+    DELETED:bool;
+    SIGNATURE_ALGORITHM:string;
+    NOTE:string;
+    SIGNATURE:[ubyte];
   }
   table FMB {
     SELF_OFFSET:ulong;
@@ -2812,6 +2873,14 @@ const engineStandardCatalogGraph = `
   table PRR {
     PEER_ID:string;
   }
+  table PRS {
+    ROOM_ID:string;
+    AUTHOR_PUBKEY:string;
+    KEY_EPOCH:uint64;
+    TIMESTAMP_MS:uint64;
+    TTL_MS:uint32;
+    SIGNATURE_ALGORITHM:string;
+  }
   table PRW {
     INIT:ubyte;
   }
@@ -3770,6 +3839,23 @@ const engineStandardCatalogGraph = `
     SOURCE_NAME:string;
     BATCH_ID:string;
   }
+  table SRM {
+    ROOM_ID:string;
+    PREV_MANIFEST_CID:string;
+    TITLE:string;
+    VISIBILITY:byte;
+    SCENARIO_ID:string;
+    HEAD_SCENARIO_CID:string;
+    CREATOR_PUBKEY:string;
+    ISSUER_PEER_ID:string;
+    KEY_EPOCH:uint64;
+    CREATED_AT:uint64;
+    UPDATED_AT:uint64;
+    DELETED:bool;
+    SHARE_HISTORY_ON_JOIN:bool;
+    SIGNATURE_ALGORITHM:string;
+    DESCRIPTION:string;
+  }
   table SRO {
     REGION_NUMBER:uint32;
     REGION_AUTHORITY:string;
@@ -3798,6 +3884,40 @@ const engineStandardCatalogGraph = `
     SCALE_FACTOR:double;
     ADD_OFFSET:double;
     NO_DATA_VALUE:double;
+  }
+  table SSF {
+    FEATURE_ID:string;
+    DISPLAY_NAME:string;
+    CATEGORY_LABEL:string;
+    FEATURE_KIND:byte;
+    POLARITY_KIND:byte;
+    COORDINATE_SYSTEM:byte;
+    GEOMETRY_KIND:byte;
+    TIER:byte;
+    OBSERVED_AT:string;
+    VALID_FROM:string;
+    VALID_UNTIL:string;
+    CARRINGTON_ROTATION:uint32;
+    HAS_CARRINGTON_ROTATION:bool;
+    REGION_NUMBER:uint32;
+    HAS_REGION_NUMBER:bool;
+    IS_POLAR:bool;
+    CENTROID_LON_DEG:double;
+    CENTROID_LAT_DEG:double;
+    HAS_CENTROID:bool;
+    BOUNDING_RADIUS_DEG:double;
+    AREA_MSH:double;
+    HAS_AREA_MSH:bool;
+    MEAN_BR_GAUSS:double;
+    MAX_BR_GAUSS:double;
+    HAS_MAGNETIC_STATS:bool;
+    SOURCE_SURFACE_RSUN:double;
+    HAS_SOURCE_SURFACE_RSUN:bool;
+    CHIRALITY:string;
+    DESCRIPTION:string;
+    SOURCE_CID:string;
+    SOURCE_DIGEST:string;
+    RETRIEVED_AT:string;
   }
   table SSY {
     ID:string;
@@ -4338,6 +4458,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"AVL.fbs":  {Table: "AVL", FileID: "$AVL"},
 	"BAL.fbs":  {Table: "BAL", FileID: "$BAL"},
 	"BEM.fbs":  {Table: "BEM", FileID: "$BEM"},
+	"BFT.fbs":  {Table: "BFT", FileID: "$BFT"},
 	"BMC.fbs":  {Table: "BMC", FileID: "$BMC"},
 	"BOV.fbs":  {Table: "BOV", FileID: "$BOV"},
 	"BPF.fbs":  {Table: "BPF", FileID: "$BPF"},
@@ -4351,6 +4472,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"CES.fbs":  {Table: "CES", FileID: "$CES"},
 	"CFP.fbs":  {Table: "CFP", FileID: "$CFP"},
 	"CHN.fbs":  {Table: "CHN", FileID: "$CHN"},
+	"CHT.fbs":  {Table: "CHT", FileID: "$CHT"},
 	"CLM.fbs":  {Table: "CLM", FileID: "$CLM"},
 	"CLT.fbs":  {Table: "CLT", FileID: "$CLT"},
 	"CME.fbs":  {Table: "CME", FileID: "$CME"},
@@ -4402,6 +4524,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"FCK.fbs":  {Table: "FCK", FileID: "$FCK"},
 	"FCS.fbs":  {Table: "FCS", FileID: "$FCS"},
 	"FIL.fbs":  {Table: "FIL", FileID: "$FIL"},
+	"FLW.fbs":  {Table: "FLW", FileID: "$FLW"},
 	"FMB.fbs":  {Table: "FMB", FileID: "$FMB"},
 	"FPC.fbs":  {Table: "FPC", FileID: "$FPC"},
 	"FRM.fbs":  {Table: "FRM", FileID: "$FRM"},
@@ -4512,6 +4635,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"PPS.fbs":  {Table: "PPS", FileID: "$PPS"},
 	"PRG.fbs":  {Table: "PRG", FileID: "$PRG"},
 	"PRR.fbs":  {Table: "PRR", FileID: "$PRR"},
+	"PRS.fbs":  {Table: "PRS", FileID: "$PRS"},
 	"PRW.fbs":  {Table: "PRW", FileID: "$PRW"},
 	"PSS.fbs":  {Table: "PSS", FileID: "$PSS"},
 	"PUR.fbs":  {Table: "PUR", FileID: "$PUR"},
@@ -4575,8 +4699,10 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"SPW.fbs":  {Table: "SPW", FileID: "$SPW"},
 	"SRG.fbs":  {Table: "SRG", FileID: "$SRG"},
 	"SRI.fbs":  {Table: "SRI", FileID: "$SRI"},
+	"SRM.fbs":  {Table: "SRM", FileID: "$SRM"},
 	"SRO.fbs":  {Table: "SRO", FileID: "$SRO"},
 	"SRT.fbs":  {Table: "SRT", FileID: "$SRT"},
+	"SSF.fbs":  {Table: "SSF", FileID: "$SSF"},
 	"SSY.fbs":  {Table: "SSY", FileID: "$SSY"},
 	"STF.fbs":  {Table: "STF", FileID: "$STF"},
 	"STO.fbs":  {Table: "STO", FileID: "$STO"},
