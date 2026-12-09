@@ -10,7 +10,7 @@
  *    `NOTICE` and `wasm/LICENSES/` exist, and every file in `wasm/SHA256SUMS`
  *    matches its SHA-256 digest.
  * 3. Importing `@spacedatanetwork/sdn-js/sdn-ap` and its subpaths succeeds,
- *    instantiates `sdn-ap` (`0.7.19`), propagates a standard LEO OMM orbit, and
+ *    instantiates `sdn-ap` (`0.7.20`), propagates a standard LEO OMM orbit, and
  *    returns finite physical ECI/TEME position and velocity vectors.
  */
 
@@ -151,7 +151,7 @@ try {
     try {
       const manifestBytes = await apHost.readManifest();
       const manifest = PLG.getRootAsPLG(new flatbuffers.ByteBuffer(manifestBytes));
-      assert.equal(manifest.VERSION(), '0.7.19', 'sdn-ap WASM manifest version must be 0.7.19');
+      assert.equal(manifest.VERSION(), '0.7.20', 'sdn-ap WASM manifest version must be 0.7.20');
     } finally {
       await apHost.destroy?.();
     }
@@ -215,7 +215,7 @@ try {
         assert.ok(Number.isFinite(v) && v > 7.0 && v < 8.2, \`expected physical LEO speed in km/s, got \${v}\`);
       }
 
-      console.log('PASS sdn-ap-bundle-consumer (version=0.7.19, states=' + block.EPHEMERIS_DATA_LINES.length + ')');
+      console.log('PASS sdn-ap-bundle-consumer (version=0.7.20, states=' + block.EPHEMERIS_DATA_LINES.length + ')');
     } finally {
       await sdnAp.close();
     }
