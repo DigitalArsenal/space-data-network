@@ -1367,12 +1367,12 @@
       "name": "Skydex astronomical discovery suite",
       "category": "earth-sky",
       "tagline": "Ingest, vet, and package open astronomical discoveries on Skydex over SDN",
-      "summary": "Three isomorphic WASM modules and composed SDN flows that synchronize the open Skydex discovery index into canonical SDS $ADF records and domain catalogs ($SBD small bodies, $CSO celestial sources, $EXO exoplanet candidates), run Skydex's offline hygiene, deduplication, and multi-catalog external cross-checks natively in browser and WasmEdge, and package vetted findings with optional MPC ADES PSV astrometry for credential-free GitHub PR submission.",
+      "summary": "Three isomorphic WASM modules and composed SDN flows that synchronize the open Skydex discovery index into canonical SDS $ADF records (typed ADFViewerData, zero embedded JSON) and domain catalogs ($SBD small bodies, $CSO celestial sources, $EXO exoplanet candidates), run Skydex's offline hygiene, deduplication, and multi-catalog external cross-checks natively in browser and WasmEdge, and package vetted findings with optional MPC ADES PSV astrometry into policy-verified FlatBuffer ($FIL/$ADF/$RPT) submission bundles with zero JSON emission.",
       "capabilities": [
-        "Reads the entire Skydex open index (macrogrants/skydex) into canonical SDS $ADF records with SHA-256 receipts plus typed $SBD, $CSO, $EXO, and $EGP live catalog projections",
+        "Reads the entire Skydex open index (macrogrants/skydex) into canonical SDS $ADF records with typed ADFViewerData and SHA-256 receipts plus typed $SBD, $CSO, $EXO, and $EGP live catalog projections",
         "Runs Skydex's offline schema, viewer, secret/local-path hygiene, internal ID and sky-cone deduplication, and PR ownership/rate-limit checks identically in browser and WasmEdge",
         "Plans and evaluates parallel known-object lookups across SIMBAD, Gaia DR3/DR4 (black holes, NSS orbits, exoplanets), NASA Exoplanet Archive, AAVSO VSX, ALeRCE/ZTF, NED, OpenAlex/arXiv, and IMCCE SkyBoT, emitting a verifiable $RPT receipt",
-        "Packages vetted findings and optional $EOO electro-optical astrometry (MPC ADES PSV) into deterministic findings/<id>.md bundles and credential-free GitHub REST API PR plans (create, update, or withdraw without deletion)"
+        "Packages vetted findings and optional $EOO electro-optical astrometry (MPC ADES PSV) into deterministic findings/<id>.md bundles and policy-verified FlatBuffer ($FIL/$ADF/$RPT) submission bundles (create, update, or withdraw without deletion) with zero JSON emission"
       ],
       "standards": [
         "SDS ADF",
@@ -1388,7 +1388,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://skydex.org",
-      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/skydex-source 0.1.0, analysis/skydex-vetter 0.1.0, exporter/skydex-publisher 0.1.0, hostcap/storage-ingest 0.6.4; stack #1912/#1913/#1914) publishing canonical $ADF findings and typed domain projections on SDN",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/skydex-source 0.2.0, analysis/skydex-vetter 0.2.0, exporter/skydex-publisher 0.2.0, hostcap/storage-ingest 0.6.5; stack #1915/#1916/#1918) publishing canonical $ADF v1.326.0 findings and typed domain projections on SDN with zero JSON emission",
       "plan": "free"
     }
   ],
