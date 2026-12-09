@@ -299,18 +299,23 @@ func (n *Node) cacheFetchedDiscoveredNodeEPM(pid peer.ID, epmBytes []byte) error
 		tp, _ = n.peerRegistry.GetPeer(pid)
 	}
 	if tp != nil {
+		identityChanged := epm.ApplyEPMIdentityToPeer(tp, epmBytes)
 		// The discovery loop re-runs on every re-connect; re-storing a
 		// byte-identical EPM re-triggered a registry persist each time,
 		// which starved registry readers under ingest load (graph task
 		// sdn-registry-save-lock-starvation). Identical EPM = no-op.
-		if bytes.Equal(tp.EPMData, epmBytes) && tp.VCardData != "" {
+		if bytes.Equal(tp.EPMData, epmBytes) && tp.VCardData != "" && !identityChanged {
 			return nil
 		}
 		tp.EPMData = append([]byte(nil), epmBytes...)
 		if vcardStr, err := vcard.EPMToVCard(epmBytes); err == nil {
 			tp.VCardData = vcardStr
 		}
-		return n.peerRegistry.UpdatePeer(tp)
+		if err := n.peerRegistry.UpdatePeer(tp); err != nil {
+			return err
+		}
+		n.notifyPeerEPMUpdated()
+		return nil
 	}
 	return nil
 }

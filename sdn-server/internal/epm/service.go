@@ -557,8 +557,30 @@ type Service struct {
 	pq                  *pqcrypto.Identity
 	runtimeSigningPath  string
 	identityAttestation *IdentityAttestation
+	onPeerEPMStored     func(peer.ID, []byte)
 
 	mu sync.RWMutex
+}
+
+// SetOnPeerEPMStored registers a hook invoked whenever RequestPeerEPM stores or
+// refreshes a verified peer EPM in the registry.
+func (s *Service) SetOnPeerEPMStored(fn func(peer.ID, []byte)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onPeerEPMStored = fn
+	s.mu.Unlock()
+}
+
+func (s *Service) peerEPMStoredCallback() func(peer.ID, []byte) {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	fn := s.onPeerEPMStored
+	s.mu.RUnlock()
+	return fn
 }
 
 // ProfileStore persists the editable node EPM profile in an encrypted

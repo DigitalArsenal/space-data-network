@@ -228,9 +228,10 @@ func (s *Service) RequestPeerEPM(ctx context.Context, h host.Host, target peer.I
 	}
 
 	if tp != nil {
+		identityChanged := ApplyEPMIdentityToPeer(tp, epmData)
 		// Identical EPM already held = no-op; a registry persist is not
 		// free under ingest load (sdn-registry-save-lock-starvation).
-		if bytes.Equal(tp.EPMData, epmData) && tp.VCardData != "" {
+		if bytes.Equal(tp.EPMData, epmData) && tp.VCardData != "" && !identityChanged {
 			return nil
 		}
 		tp.EPMData = epmData
@@ -239,6 +240,9 @@ func (s *Service) RequestPeerEPM(ctx context.Context, h host.Host, target peer.I
 			tp.VCardData = vcardStr
 		}
 		_ = s.registry.UpdatePeer(tp)
+		if cb := s.peerEPMStoredCallback(); cb != nil {
+			cb(target, append([]byte(nil), epmData...))
+		}
 		log.Infof("epm-exchange: stored EPM for peer %s (%d bytes)", target.ShortString(), len(epmData))
 	}
 

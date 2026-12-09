@@ -155,10 +155,21 @@ func BuildNodeStatusSet(in Input) []byte {
 		if seen == 0 && online[pid] {
 			seen = now.Unix()
 		}
+		dn := tp.Name
+		org := tp.Organization
+		if (epm.IsPlaceholderNodeName(dn) || org == "") && len(tp.EPMData) > 0 {
+			epmName, epmOrg := epm.ExtractPeerNameOrg(tp.EPMData)
+			if epm.IsPlaceholderNodeName(dn) && epmName != "" {
+				dn = epmName
+			}
+			if org == "" && epmOrg != "" {
+				org = epmOrg
+			}
+		}
 		row := peerRow{
 			PeerID:       pid,
-			DN:           tp.Name,
-			Organization: tp.Organization,
+			DN:           dn,
+			Organization: org,
 			TrustLevel:   tp.TrustLevel.String(),
 			AgentVersion: metaValue(tp.Metadata, "agent_version"),
 			Multiaddrs:   multiaddrStrings(tp.Addrs),

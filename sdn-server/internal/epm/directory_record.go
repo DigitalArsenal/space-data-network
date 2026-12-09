@@ -6,7 +6,84 @@ import (
 	"strings"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
+	"github.com/spacedatanetwork/sdn-server/internal/peers"
 )
+
+// IsPlaceholderNodeName reports whether a name is a synthetic default rather
+// than an operator-chosen node name (matches api.isPlaceholderNodeName and
+// dashboard nodes.js isPlaceholderName).
+func IsPlaceholderNodeName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || strings.EqualFold(trimmed, "unnamed node") {
+		return true
+	}
+	for _, prefix := range []string{"SDN Node <peer.ID ", "SDN Node 16Uiu", "SDN Node 12D3Koo", "SDN Node Qm"} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ExtractPeerNameOrg extracts the operator-chosen display name (DN, else
+// LEGAL_NAME, else person name) and organization (LEGAL_NAME) from a verified
+// size-prefixed $EPM buffer. Placeholder names are ignored.
+func ExtractPeerNameOrg(epmBytes []byte) (name string, org string) {
+	if len(epmBytes) == 0 || VerifyEPMBuffer(epmBytes) != nil || !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+		return "", ""
+	}
+	rec := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
+	if rec == nil {
+		return "", ""
+	}
+	dn := strings.TrimSpace(string(rec.DN()))
+	legal := strings.TrimSpace(string(rec.LEGAL_NAME()))
+	if !IsPlaceholderNodeName(legal) {
+		org = legal
+	}
+	if !IsPlaceholderNodeName(dn) {
+		name = dn
+	} else if !IsPlaceholderNodeName(legal) {
+		name = legal
+	} else {
+		parts := make([]string, 0, 5)
+		for _, raw := range [][]byte{
+			rec.HONORIFIC_PREFIX(),
+			rec.GIVEN_NAME(),
+			rec.ADDITIONAL_NAME(),
+			rec.FAMILY_NAME(),
+			rec.HONORIFIC_SUFFIX(),
+		} {
+			if s := strings.TrimSpace(string(raw)); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		if full := strings.Join(parts, " "); !IsPlaceholderNodeName(full) {
+			name = full
+		}
+	}
+	return name, org
+}
+
+// ApplyEPMIdentityToPeer copies operator-chosen DN and Organization fields from
+// a verified EPM onto a TrustedPeer when present, returning true if either field
+// changed.
+func ApplyEPMIdentityToPeer(tp *peers.TrustedPeer, epmBytes []byte) bool {
+	if tp == nil || len(epmBytes) == 0 {
+		return false
+	}
+	name, org := ExtractPeerNameOrg(epmBytes)
+	changed := false
+	if name != "" && tp.Name != name {
+		tp.Name = name
+		changed = true
+	}
+	if org != "" && tp.Organization != org {
+		tp.Organization = org
+		changed = true
+	}
+	return changed
+}
 
 // DirectoryRecordJSONFromEPM normalizes a signed EPM into the directory JSON
 // shape used by FlatSQL directory records.

@@ -261,6 +261,7 @@ type Node struct {
 	sdnDiscoveryAddrsByPeer map[peer.ID][]string
 	epmExchangeMu           sync.Mutex
 	epmExchangeLastRequest  map[peer.ID]time.Time
+	peerEPMUpdatedHook      func()
 	autoRelayPeerChan       chan peer.AddrInfo
 
 	// natWatchdog wraps go-libp2p's NAT manager and rebuilds it when the
@@ -1023,7 +1024,7 @@ func (n *Node) init() error {
 	n.protocol.SetPubSubPNMHandler(n.handleDatasetPublicationPNM)
 	n.tipQueue = n.buildTipQueue()
 	n.host.SetStreamHandler(protocol.SDSProtocolID, n.protocol.HandleStream)
-	epm.RegisterPeerDirectory(n.host, n.peerRegistry)
+	epm.RegisterPeerDirectory(n.host, n.peerRegistry).SetAdvertisementSource(n.SDNAdvertisementFlagsByPeer, n.SDNAdvertisementAddrsByPeer)
 	if n.store != nil {
 		n.flatsqlSync = protocol.NewFlatSQLSyncHandler(n.store).SetPrivateReadAuthorizer(n.mayReadPrivate).SetFollowTrust(n.followTrusted)
 		n.flatsqlSync.Register(n.host)
@@ -1105,6 +1106,15 @@ func (n *Node) init() error {
 		log.Warnf("EPM service initialization failed (non-fatal): %v", err)
 	} else {
 		n.epmService.RegisterProtocol(n.host)
+		n.epmService.SetOnPeerEPMStored(func(pid peer.ID, epmBytes []byte) {
+			if n.directorySvc != nil && len(epmBytes) > 0 {
+				if info, err := discoveredNodeEPMJSON(epmBytes, pid); err == nil {
+					epmCID, _ := epm.ComputeEPMCID(epmBytes)
+					_ = n.directorySvc.UpsertNodeEPMJSON(info, epmCID, "epm-exchange")
+				}
+			}
+			n.notifyPeerEPMUpdated()
+		})
 	}
 	if n.store != nil {
 		n.directorySvc = directory.NewService(n.store)
@@ -1113,6 +1123,7 @@ func (n *Node) init() error {
 			log.Warnf("Failed to index local node EPM: %v", err)
 		}
 	}
+	n.startIdentifyEPMSubscriber()
 	n.host.Network().Notify(&epmExchangeNotifee{node: n})
 	n.requestEPMFromConnectedPeers("peer-connect")
 
