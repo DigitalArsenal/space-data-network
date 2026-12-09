@@ -87,6 +87,29 @@ function geoLabelFrom(city: string | null, country: string | null): string {
   return [city ?? '', country ?? ''].filter((part) => part.length > 0).join(', ');
 }
 
+/** Extract an unfolded vCard 4.0 property value (e.g. FN or ORG). */
+function vcardProp(vcard: string, prop: string): string {
+  if (!vcard) return '';
+  const unfolded = vcard.replace(/\r?\n[ \t]/g, '');
+  const upper = prop.toUpperCase();
+  for (const line of unfolded.split(/\r?\n/)) {
+    const colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    const head = line.slice(0, colon).toUpperCase();
+    if (head === upper || head.startsWith(`${upper};`)) {
+      const value = line.slice(colon + 1).replace(/\\([,;\\])/g, '$1').trim();
+      if (value) return value;
+    }
+  }
+  return '';
+}
+
+function isPlaceholderNodeName(value: string): boolean {
+  const s = value.trim();
+  if (!s || s.toLowerCase() === 'unnamed node') return true;
+  return ['SDN Node <peer.ID ', 'SDN Node 16Uiu', 'SDN Node 12D3Koo', 'SDN Node Qm'].some((p) => s.startsWith(p));
+}
+
 /**
  * Map a single decoded `NodeStatus` FlatBuffer table to the plain view model.
  */
@@ -97,12 +120,23 @@ export function nodeStatusToView(node: NodeStatus): NodeStatusView {
     const addr = node.MULTIFORMAT_ADDRESS(i);
     if (typeof addr === 'string' && addr.length > 0) addrs.push(addr);
   }
+  const vcard = node.VCARD() ?? '';
+  let dn = node.DN() ?? '';
+  if (isPlaceholderNodeName(dn)) {
+    const fn = vcardProp(vcard, 'FN');
+    if (fn && !isPlaceholderNodeName(fn)) dn = fn;
+  }
+  let org = node.ORGANIZATION() ?? '';
+  if (!org) {
+    const vorg = vcardProp(vcard, 'ORG');
+    if (vorg && !isPlaceholderNodeName(vorg)) org = vorg;
+  }
 
   return {
     peerId: node.PEER_ID() ?? '',
-    dn: node.DN() ?? '',
-    org: node.ORGANIZATION() ?? '',
-    vcard: node.VCARD() ?? '',
+    dn,
+    org,
+    vcard,
     lat: node.LAT(),
     lon: node.LON(),
     geoLabel: geoLabelFrom(node.GEO_CITY(), node.GEO_COUNTRY()),

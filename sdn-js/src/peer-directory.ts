@@ -92,7 +92,7 @@ export function decodeObservedSDNPeers(bytes: Uint8Array): ObservedSDNPeersPage 
     const evidence = text('EVIDENCE'), connected = int('CONNECTED');
     if ((evidence !== 'connected' && evidence !== 'seen') || connected > 1 || (evidence === 'connected') !== (connected === 1)) throw new Error('Invalid directory evidence');
     const multiaddrs = Array.from({ length: 8 }, (_, j) => text(`MULTIADDR_${j}`)).filter(Boolean);
-    if (!multiaddrs.length || !text('PEER_ID')) throw new Error('Invalid directory peer');
+    if (!text('PEER_ID')) throw new Error('Invalid directory peer');
     peers.push({ peerId: text('PEER_ID'), agent: text('AGENT'), profileCid: text('PROFILE_CID'), connected: connected === 1,
       lastSeenMs: int('LAST_SEEN_MS'), evidence, multiaddrs,
       protocols: Array.from({ length: 16 }, (_, j) => text(`SDN_PROTOCOL_${j}`)).filter(Boolean) });

@@ -35,7 +35,6 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	logging "github.com/ipfs/go-log/v2"
 	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
-	"github.com/libp2p/go-libp2p/core/event"
 	libp2phost "github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -2472,16 +2471,21 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 						n.SDNAdvertisementAddrsByPeer(),
 					)
 					selfVCard := ""
+					selfDN := ""
+					selfOrg := ""
 					if epmSvc := n.EPMService(); epmSvc != nil {
 						if v, err := epmSvc.GetNodeVCard(); err == nil {
 							selfVCard = v
 						}
+						selfDN, selfOrg = epm.ExtractPeerNameOrg(epmSvc.GetNodeEPM())
 					}
 					return nodestatus.BuildNodeStatusSet(nodestatus.Input{
 						Snapshot:         snapshot,
 						Observed:         observed,
 						SelfPeerID:       n.PeerID().String(),
 						SelfVCard:        selfVCard,
+						SelfDN:           selfDN,
+						SelfOrganization: selfOrg,
 						AgentVersion:     versioninfo.AgentVersion,
 						SuiteVersion:     versioninfo.SuiteVersion,
 						StandardsVersion: versioninfo.SpaceDataStandardsVersion,
@@ -2496,6 +2500,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				// consumers are unaffected.
 				statusBroadcaster.AddFrameSource("stats", coreAPI.DashboardStatsFrame)
 				statusBroadcaster.Start()
+				n.SetPeerEPMUpdatedHook(statusBroadcaster.Notify)
 				adminMux.HandleFunc("/ws/status", statusBroadcaster.ServeHTTP)
 				log.Infof("Status feed available at %s://%s/ws/status (public read-only)", adminScheme, adminAddr)
 
@@ -2508,71 +2513,11 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					}
 				}
 
-				// On-identify EPM exchange (owner directive 2026-07-31: the
-				// identity is fetchable the moment a connection is
-				// instantiated): the instant identify completes for a peer
-				// speaking the exchange protocol, request its EPM if we do
-				// not hold one. The timer pump below stays as the sweep for
-				// missed events and offline pinned peers.
-				if sub, err := n.Host().EventBus().Subscribe(new(event.EvtPeerIdentificationCompleted)); err == nil {
-					go func() {
-						defer sub.Close()
-						for {
-							select {
-							case <-ctx.Done():
-								return
-							case e, ok := <-sub.Out():
-								if !ok {
-									return
-								}
-								evt, ok := e.(event.EvtPeerIdentificationCompleted)
-								if !ok {
-									continue
-								}
-								pid := evt.Peer
-								if pid == n.Host().ID() {
-									continue
-								}
-								epmSvc := n.EPMService()
-								registry := n.PeerRegistry()
-								if epmSvc == nil || registry == nil {
-									continue
-								}
-								if tp, err := registry.GetPeer(pid); err == nil && tp != nil && len(tp.EPMData) > 0 {
-									continue
-								}
-								protos, err := n.Host().Peerstore().GetProtocols(pid)
-								if err != nil {
-									continue
-								}
-								speaks := false
-								for _, proto := range protos {
-									if proto == epm.EPMExchangeProtocolID {
-										speaks = true
-										break
-									}
-								}
-								if !speaks {
-									continue
-								}
-								go func(target peer.ID) {
-									if err := epmSvc.RequestPeerEPM(ctx, n.Host(), target); err != nil {
-										log.Debugf("epm-exchange: on-identify request to %s failed: %v", target.ShortString(), err)
-									}
-								}(pid)
-							}
-						}
-					}()
-				} else {
-					log.Warnf("epm-exchange: identify-event subscription failed, timer pump only: %v", err)
-				}
-
-				// EPM exchange pump: RequestPeerEPM was previously never
-				// invoked, so observed peers' vCards stayed the sparse
-				// registry fallback (graph task nst-qr-identity-verify).
-				// Periodically request the EPM of every connected registry
-				// peer that has not published one to us yet; each stored
-				// EPM upgrades that peer's feed vCard, downloads and QR.
+				// On-identify EPM exchange now runs inside Node.Start() before
+				// any dial or inbound connection completes (#1865). The pump
+				// below runs an immediate boot sweep (no 2-minute cold wait)
+				// and then sweeps every 2 minutes for missed events and offline
+				// pinned peers.
 				go func() {
 					const retryCooldown = time.Hour
 					// Refreshing an already-connected peer is one stream frame
@@ -2582,11 +2527,21 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					lastAttempt := map[peer.ID]time.Time{}
 					ticker := time.NewTicker(2 * time.Minute)
 					defer ticker.Stop()
+					firstRun := true
 					for {
-						select {
-						case <-ctx.Done():
-							return
-						case <-ticker.C:
+						if !firstRun {
+							select {
+							case <-ctx.Done():
+								return
+							case <-ticker.C:
+							}
+						} else {
+							firstRun = false
+							select {
+							case <-ctx.Done():
+								return
+							default:
+							}
 						}
 						epmSvc := n.EPMService()
 						registry := n.PeerRegistry()

@@ -66,6 +66,8 @@ type directoryCursor struct {
 type PeerDirectory struct {
 	host      host.Host
 	registry  *peers.Registry
+	advFlags  func() map[string][]string
+	advAddrs  func() map[string][]string
 	mu        sync.Mutex
 	cursors   map[string]directoryCursor
 	snapshots []*directorySnapshot
@@ -76,6 +78,19 @@ func RegisterPeerDirectory(h host.Host, registry *peers.Registry) *PeerDirectory
 	d := &PeerDirectory{host: h, registry: registry, cursors: make(map[string]directoryCursor), reads: readbudget.New(time.Minute/directoryReadsPerMinute, directoryReadBurst)}
 	h.SetStreamHandler(PeerDirectoryProtocolID, d.handle)
 	return d
+}
+
+// SetAdvertisementSource wires the node's SDN advertisement discovery maps so
+// PeerDirectory projects the same observed SDN peer set as /ws/status and
+// /api/peers/sdn (#1865).
+func (d *PeerDirectory) SetAdvertisementSource(flags func() map[string][]string, addrs func() map[string][]string) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.advFlags = flags
+	d.advAddrs = addrs
+	d.mu.Unlock()
 }
 
 func (d *PeerDirectory) handle(s network.Stream) {
@@ -194,7 +209,14 @@ func (d *PeerDirectory) expire(now time.Time) {
 
 func (d *PeerDirectory) project(owner peer.ID, now time.Time) *directorySnapshot {
 	graph := BuildGraphSnapshot(d.host, d.registry)
-	observed := BuildObservedSDNPeers(graph, d.registry.ListPeers(), nil, nil)
+	var advFlags, advAddrs map[string][]string
+	if d.advFlags != nil {
+		advFlags = d.advFlags()
+	}
+	if d.advAddrs != nil {
+		advAddrs = d.advAddrs()
+	}
+	observed := BuildObservedSDNPeers(graph, d.registry.ListPeers(), advFlags, advAddrs)
 	sort.Slice(observed, func(i, j int) bool { return observed[i].ID.String() < observed[j].ID.String() })
 	snap := &directorySnapshot{owner: owner, created: now}
 	snapshotBytes := 0
@@ -207,13 +229,21 @@ func (d *PeerDirectory) project(owner peer.ID, now time.Time) *directorySnapshot
 		addresses := mergePeerAddrs(nil, p, nil)
 		addresses = append(addresses, d.host.Peerstore().Addrs(p.ID)...)
 		public := []string{}
+		hasPublic := false
 		for _, a := range addresses {
 			if publicBrowserAddr(a, p.ID) {
 				public = append(public, a.String())
+				hasPublic = true
+			} else if publicNetworkAddr(a) {
+				hasPublic = true
 			}
 		}
 		public = uniqueStrings(public)
-		if len(public) == 0 {
+		// Exclude private-LAN/loopback-only peers so private infrastructure is
+		// never exposed, while still reporting publicly observed SDN peers
+		// (even when they only have insecure /ws or public /p2p-circuit addrs
+		// and therefore zero browser-dialable MULTIADDR_* entries; #1865).
+		if !hasPublic {
 			continue
 		}
 		if len(snap.rows) == directorySnapshotRows {
@@ -327,4 +357,35 @@ func publicBrowserAddr(a ma.Multiaddr, id peer.ID) bool {
 		return valid
 	})
 	return valid && ((ws && secure) || ((webtransport || webrtc) && certHash))
+}
+
+// publicNetworkAddr reports whether a multiaddr has a public routable IP or
+// public DNS host (never loopback, RFC1918, link-local, or .local/.internal).
+// Used to distinguish publicly observed SDN peers from private-LAN-only peers
+// without exposing non-browser multiaddrs in MULTIADDR_0..7.
+func publicNetworkAddr(a ma.Multiaddr) bool {
+	if a == nil || len(a.String()) > 512 || !manet.IsPublicAddr(a) {
+		return false
+	}
+	foundHost := false
+	valid := true
+	ma.ForEach(a, func(c ma.Component) bool {
+		switch c.Protocol().Code {
+		case ma.P_DNS, ma.P_DNS4, ma.P_DNS6, ma.P_SNI:
+			name := strings.ToLower(strings.TrimSuffix(c.Value(), "."))
+			if !strings.Contains(name, ".") || !manet.IsPublicAddr(ma.StringCast("/dns4/"+name)) || strings.HasSuffix(name, ".local") || strings.HasSuffix(name, ".internal") || strings.HasSuffix(name, ".localhost") {
+				valid = false
+			} else {
+				foundHost = true
+			}
+		case ma.P_IP4, ma.P_IP6:
+			if !manet.IsPublicAddr(ma.Multiaddr{c}) {
+				valid = false
+			} else {
+				foundHost = true
+			}
+		}
+		return valid
+	})
+	return valid && foundHost
 }

@@ -134,6 +134,16 @@ func (b *Broadcaster) Start() {
 	})
 }
 
+// Notify triggers an immediate background snapshot refresh and broadcast so
+// newly discovered peer EPMs reach connected dashboards without waiting for the
+// next 5s tick.
+func (b *Broadcaster) Notify() {
+	if b == nil {
+		return
+	}
+	go b.refresh()
+}
+
 // refresh builds one frame and caches it, then fans it out. It is the ONLY
 // caller of the snapshot function, and it never runs on a connection's
 // goroutine or inside the ticker loop.
