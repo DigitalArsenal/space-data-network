@@ -1361,6 +1361,35 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "ANONYMOUS open Apache-2.0 module (data-source/nei-model-monitor 0.1.0, analysis/hardware-model-builder 0.2.0, hostcap/storage-ingest 0.6.3, hostcap/ipfs-add 0.1.0; stack #1896) publishing canonical $VAM manifests on the VAM.fbs nei-model-monitor/releases lane with IPFS-pinned .glb artifacts and live SpaceAware-UI $PNM refresh",
       "plan": "free"
+    },
+    {
+      "id": "skydex-discovery",
+      "name": "Skydex astronomical discovery suite",
+      "category": "earth-sky",
+      "tagline": "Ingest, vet, and package open astronomical discoveries on Skydex over SDN",
+      "summary": "Three isomorphic WASM modules and composed SDN flows that synchronize the open Skydex discovery index into canonical SDS $ADF records and domain catalogs ($SBD small bodies, $CSO celestial sources, $EXO exoplanet candidates), run Skydex's offline hygiene, deduplication, and multi-catalog external cross-checks natively in browser and WasmEdge, and package vetted findings with optional MPC ADES PSV astrometry for credential-free GitHub PR submission.",
+      "capabilities": [
+        "Reads the entire Skydex open index (macrogrants/skydex) into canonical SDS $ADF records with SHA-256 receipts plus typed $SBD, $CSO, $EXO, and $EGP live catalog projections",
+        "Runs Skydex's offline schema, viewer, secret/local-path hygiene, internal ID and sky-cone deduplication, and PR ownership/rate-limit checks identically in browser and WasmEdge",
+        "Plans and evaluates parallel known-object lookups across SIMBAD, Gaia DR3/DR4 (black holes, NSS orbits, exoplanets), NASA Exoplanet Archive, AAVSO VSX, ALeRCE/ZTF, NED, OpenAlex/arXiv, and IMCCE SkyBoT, emitting a verifiable $RPT receipt",
+        "Packages vetted findings and optional $EOO electro-optical astrometry (MPC ADES PSV) into deterministic findings/<id>.md bundles and credential-free GitHub REST API PR plans (create, update, or withdraw without deletion)"
+      ],
+      "standards": [
+        "SDS ADF",
+        "SDS SBD",
+        "SDS CSO",
+        "SDS EXO",
+        "SDS EOO",
+        "SDS EGP",
+        "SDS FIL",
+        "SDS RPT"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://skydex.org",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/skydex-source 0.1.0, analysis/skydex-vetter 0.1.0, exporter/skydex-publisher 0.1.0, hostcap/storage-ingest 0.6.4; stack #1912/#1913/#1914) publishing canonical $ADF findings and typed domain projections on SDN",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -2407,6 +2436,24 @@
       "terms": "Derived factual geometry and original procedural CC-BY-4.0 PBR models only; credited to Satellogic",
       "licenseClass": "Reproducible",
       "termsUrl": "https://satellogic.com/"
+    },
+    {
+      "id": "skydex",
+      "name": "Skydex Open Astronomical Discovery Index",
+      "provider": "Skydex / Macrogrants contributors",
+      "url": "https://skydex.org/",
+      "data": "Open, Git-timestamped astronomical discovery candidates, linkages, recoveries, confirmations, and null results across Solar System small bodies, compact objects, exoplanets, transients, and extragalactic surveys.",
+      "arrival": "sdn-lane",
+      "lane": "ADF.fbs · skydex-source / findings",
+      "via": [
+        "data-source/skydex-source"
+      ],
+      "modules": [
+        "skydex-discovery"
+      ],
+      "terms": "Public open astronomical discovery index with per-finding discoverer attribution and survey provenance",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://github.com/macrogrants/skydex"
     }
   ],
   "bundles": [
@@ -2548,7 +2595,8 @@
         "module-building-blocks",
         "propagator-suite",
         "embed-api",
-        "nei-model-monitor"
+        "nei-model-monitor",
+        "skydex-discovery"
       ],
       "pricing": "request",
       "price": null
@@ -2608,7 +2656,8 @@
         "radiation-belts-effects",
         "threat-matrix-compute-offload",
         "hardware-model-builder",
-        "nei-model-monitor"
+        "nei-model-monitor",
+        "skydex-discovery"
       ],
       "pricing": "request",
       "price": null
