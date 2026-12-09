@@ -445,6 +445,28 @@ const result = await invokeLoadedModule(harness, {
 A fuller documented example lives at
 [`examples/purchase-encrypted-wasm-delivery.ts`](./examples/purchase-encrypted-wasm-delivery.ts).
 
+### SDN-AP Propagator Bundle (`@spacedatanetwork/sdn-js/sdn-ap`)
+
+`@spacedatanetwork/sdn-js` bundles `@spacedatanetwork/sdn-ap` (SGP4, SGP4XP, Full Force Model `ffm.wasm`, and `sdn-element-sync.wasm`) under `dist/sdn-ap/` via explicit subpath exports:
+
+```typescript
+import { createSdnAp } from '@spacedatanetwork/sdn-js/sdn-ap';
+
+const sdnAp = await createSdnAp({ cache: 'memory' });
+await sdnAp.sync();
+const ephemerides = await sdnAp.propagate(); // one $OEM FlatBuffer per series
+await sdnAp.close();
+```
+
+Available subpaths:
+- `@spacedatanetwork/sdn-js/sdn-ap` (`browser` / `node` / `default`)
+- `@spacedatanetwork/sdn-js/sdn-ap/node`, `@spacedatanetwork/sdn-js/sdn-ap/browser`, `@spacedatanetwork/sdn-js/sdn-ap/core`
+- `@spacedatanetwork/sdn-js/sdn-ap/ffm`, `@spacedatanetwork/sdn-js/sdn-ap/history`, `@spacedatanetwork/sdn-js/sdn-ap/study`, `@spacedatanetwork/sdn-js/sdn-ap/seed-server`
+- `@spacedatanetwork/sdn-js/sdn-ap/wasm/sdn-ap.wasm`, `@spacedatanetwork/sdn-js/sdn-ap/wasm/sdn-element-sync.wasm`, `@spacedatanetwork/sdn-js/sdn-ap/wasm/ffm.wasm`
+- `@spacedatanetwork/sdn-js/sdn-ap/LICENSE`, `@spacedatanetwork/sdn-js/sdn-ap/NOTICE`
+
+See [`dist/sdn-ap/README.md`](./dist/sdn-ap/README.md) and [`dist/sdn-ap/wasm/SHA256SUMS`](./dist/sdn-ap/wasm/SHA256SUMS) for full module documentation and SHA-256 digests.
+
 ### Subscriptions
 
 Advanced subscription management with filtering and routing.
@@ -540,4 +562,10 @@ If either fixture is missing the suite stays skipped even with `SDN_RUN_RELAY_TE
 
 ## License
 
-MIT
+`@spacedatanetwork/sdn-js` is licensed under **MIT**.
+
+The bundled `./sdn-ap` subpath (`dist/sdn-ap/`, imported from `@spacedatanetwork/sdn-ap`) is licensed separately under **PolyForm-Noncommercial-1.0.0** (free for non-commercial use; commercial use requires a license from Edgesource Corporation). Its license, notices, third-party WASM component licenses, and WASM SHA-256 checksums are included at:
+- `dist/sdn-ap/LICENSE`
+- `dist/sdn-ap/NOTICE`
+- `dist/sdn-ap/wasm/LICENSES/*`
+- `dist/sdn-ap/wasm/SHA256SUMS`
