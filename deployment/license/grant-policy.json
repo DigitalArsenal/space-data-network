@@ -56,6 +56,10 @@
     { "match": "com.digitalarsenal.analysis.threat-matrix", "policy": "open", "note": "Open M5a multi-phenomenology threat matrix aggregator (browser-local free; remote offload gated by compute_offload policy)." },
     { "match": "com.digitalarsenal.analysis.coa-synthesizer", "policy": "open", "note": "Open M5b defensive COA synthesizer (browser-local free; remote offload gated by compute_offload policy)." },
     { "match": "com.digitalarsenal.propagator.sgp4-xp", "policy": "open", "note": "Open SGP4-XP propagator." },
+    { "match": "com.digitalarsenal.data-source.skydex-source", "policy": "open", "note": "Open Apache-2.0 Skydex astronomical discovery index source (#1913)." },
+    { "match": "com.digitalarsenal.analysis.skydex-vetter", "policy": "open", "note": "Open Apache-2.0 Skydex discovery vetter and 11-catalog cross-checker (#1913)." },
+    { "match": "com.digitalarsenal.exporter.skydex-publisher", "policy": "open", "note": "Open Apache-2.0 Skydex finding packager and credential-free PR planner (#1913)." },
+    { "match": "com.digitalarsenal.flows.skydex-*", "policy": "open", "note": "Open Skydex ingest, vetting, and PR publishing SDN flows (#1913)." },
 
     { "match": "com.spaceaware.test.add-two", "policy": "open", "note": "Test fixture for the SDN test page." },
     { "match": "com.digitalarsenal.examples.remote-sdn-live-e2e", "policy": "open", "note": "Test fixture for the SDN test page and the live E2E." },
