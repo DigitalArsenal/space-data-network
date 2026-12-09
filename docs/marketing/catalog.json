@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-07",
+  "updated": "2026-12-09",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -1334,7 +1334,32 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/hardware-model-builder 0.1.0, space-data-network-modules PR #241) + SpaceAware-UI PR #571 + OrbPro PR #264 + closed-modules PR #39; stack #1787",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/hardware-model-builder 0.2.0, space-data-network-modules PR #241 + stack #1896) + SpaceAware-UI PR #571 + OrbPro PR #264 + closed-modules PR #39; stack #1787",
+      "plan": "free"
+    },
+    {
+      "id": "nei-model-monitor",
+      "name": "Non-Earth Imaging (NEI) spacecraft model monitor",
+      "category": "sda",
+      "tagline": "Monitor public NEI releases and synthesize or update calibrated 3D spacecraft models on SDN",
+      "summary": "Isomorphic WASM data-source module and composed SDN flow that polls public Non-Earth Imaging (NEI) sitemaps, feeds, and optional operator APIs, derives clean-room procedural PBR glTF 2.0 (.glb) models from published spacecraft dimensions and deployment observations without redistributing source image pixels, pins them to IPFS, and publishes canonical SDS $VAM manifests with variant supersession.",
+      "capabilities": [
+        "Monitors public NEI provider releases (Vantor Space Sentry, HEO Space, Astroscale, Satellogic) plus operator-configured feeds, X oEmbed posts, and credentialed NEI APIs",
+        "Extracts calibrated spacecraft dimensions, solar arrays, asymmetric deployments (e.g., Cosmos-2550 single deployed 12 m SAR reflector), and observation metadata without fetching or copying source pixels",
+        "Synthesizes procedural SDN-PBR-1 glTF 2.0 (.glb) models using the shared analysis/hardware-model-builder core and pins verified binaries via hostcap/ipfs-add",
+        "Creates new $VAM records or supersedes existing canonical variants on new NEI observations while preserving historical variants and live-refreshing SpaceAware over $PNM"
+      ],
+      "standards": [
+        "SDS VAM",
+        "SDS FIL",
+        "SDS PNM",
+        "glTF 2.0"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "ANONYMOUS open Apache-2.0 module (data-source/nei-model-monitor 0.1.0, analysis/hardware-model-builder 0.2.0, hostcap/storage-ingest 0.6.3, hostcap/ipfs-add 0.1.0; stack #1896) publishing canonical $VAM manifests on the VAM.fbs nei-model-monitor/releases lane with IPFS-pinned .glb artifacts and live SpaceAware-UI $PNM refresh",
       "plan": "free"
     }
   ],
@@ -2305,6 +2330,83 @@
       ],
       "terms": "Public domain (US Government work, USGS/NASA)",
       "licenseClass": "Reproducible"
+    },
+    {
+      "id": "vantor-space-sentry",
+      "name": "Vantor Space Sentry Non-Earth Imaging releases",
+      "provider": "Vantor (formerly Maxar Intelligence)",
+      "url": "https://vantor.com/sitemap.xml",
+      "data": "Public Non-Earth Imaging (NEI) spacecraft characterization releases (including Cosmos-2550, PRC Test Spacecraft 3 & 4, and Shiyan-33) used strictly as dimensional and configuration references for clean-room procedural 3D models ($VAM + CC-BY-4.0 .glb); zero source image pixels redistributed.",
+      "arrival": "sdn-lane",
+      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "via": [
+        "data-source/nei-model-monitor"
+      ],
+      "modules": [
+        "nei-model-monitor",
+        "hardware-model-builder",
+        "scene-builder"
+      ],
+      "terms": "Derived factual geometry and original procedural CC-BY-4.0 PBR geometry/textures only; source NEI pixels are never copied or redistributed; credited to Vantor",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://vantor.com/"
+    },
+    {
+      "id": "heo-space-nei",
+      "name": "HEO Space Non-Earth Imaging releases",
+      "provider": "HEO Space",
+      "url": "https://www.heospace.com/sitemap.xml",
+      "data": "Public satellite inspection and RPO characterization releases monitored for spacecraft geometry and configuration updates as clean-room SDS $VAM records; zero source pixels redistributed.",
+      "arrival": "sdn-lane",
+      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "via": [
+        "data-source/nei-model-monitor"
+      ],
+      "modules": [
+        "nei-model-monitor",
+        "hardware-model-builder"
+      ],
+      "terms": "Derived factual geometry and original procedural CC-BY-4.0 PBR models only; credited to HEO Space",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.heospace.com/"
+    },
+    {
+      "id": "astroscale-inspection",
+      "name": "Astroscale on-orbit inspection releases",
+      "provider": "Astroscale",
+      "url": "https://astroscale.com/sitemap.xml",
+      "data": "Public ADRAS-J and active debris inspection mission releases monitored for target geometry and configuration updates as clean-room SDS $VAM records; zero source pixels redistributed.",
+      "arrival": "sdn-lane",
+      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "via": [
+        "data-source/nei-model-monitor"
+      ],
+      "modules": [
+        "nei-model-monitor",
+        "hardware-model-builder"
+      ],
+      "terms": "Derived factual geometry and original procedural CC-BY-4.0 PBR models only; credited to Astroscale",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://astroscale.com/"
+    },
+    {
+      "id": "satellogic-nei",
+      "name": "Satellogic Non-Earth Imaging releases",
+      "provider": "Satellogic",
+      "url": "https://satellogic.com/press-release-sitemap.xml",
+      "data": "Public Non-Earth Imaging and RPO press releases monitored for spacecraft characterization updates as clean-room SDS $VAM records; zero source pixels redistributed.",
+      "arrival": "sdn-lane",
+      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "via": [
+        "data-source/nei-model-monitor"
+      ],
+      "modules": [
+        "nei-model-monitor",
+        "hardware-model-builder"
+      ],
+      "terms": "Derived factual geometry and original procedural CC-BY-4.0 PBR models only; credited to Satellogic",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://satellogic.com/"
     }
   ],
   "bundles": [
@@ -2360,7 +2462,8 @@
         "maneuver-detection",
         "analyze-toolkit",
         "mission-timeline",
-        "spaceaware-account"
+        "spaceaware-account",
+        "nei-model-monitor"
       ],
       "pricing": "request",
       "price": null
@@ -2444,7 +2547,8 @@
         "ccsds-interchange",
         "module-building-blocks",
         "propagator-suite",
-        "embed-api"
+        "embed-api",
+        "nei-model-monitor"
       ],
       "pricing": "request",
       "price": null
@@ -2503,7 +2607,8 @@
         "coa-synthesizer",
         "radiation-belts-effects",
         "threat-matrix-compute-offload",
-        "hardware-model-builder"
+        "hardware-model-builder",
+        "nei-model-monitor"
       ],
       "pricing": "request",
       "price": null
@@ -2712,6 +2817,10 @@
     {
       "key": "module:ai-assistant",
       "reason": "com.spaceaware.ai-assistant holds the console assistant's harness and calling code. It is not sold: grant-policy.json pins it to the account xpubs its provider lists, and it is not yet in the live module catalog"
+    },
+    {
+      "key": "module:hostcap-ipfs-add",
+      "reason": "Node-internal capability: generic $FIL -> ipfs.add -> $PNM hostcap node for node flows. Not a module people buy"
     }
   ],
   "plannedCapabilities": [
