@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { build, transform } from 'esbuild';
@@ -542,3 +543,85 @@ await buildPackageEntries({
   outdir: publishedExternalWallet.outdir,
   walletPlugins: publishedExternalWallet.plugins,
 });
+
+async function collectScriptFiles(rootDir) {
+  const files = [];
+  for (const entry of await fs.readdir(rootDir, { withFileTypes: true })) {
+    const fullPath = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectScriptFiles(fullPath)));
+    } else if (entry.isFile() && /\.(?:js|mjs|cjs|ts|mts)$/.test(entry.name)) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+async function verifySha256Sums(wasmDir) {
+  const sumsPath = path.join(wasmDir, 'SHA256SUMS');
+  const raw = await fs.readFile(sumsPath, 'utf8');
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) {
+    throw new Error(`[sdn-js] ${path.relative(packageRoot, sumsPath)} is empty`);
+  }
+  for (const line of lines) {
+    const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
+    if (!match) {
+      throw new Error(`[sdn-js] malformed SHA256SUMS line in ${path.relative(packageRoot, sumsPath)}: ${line}`);
+    }
+    const [, expectedHex, relFile] = match;
+    const targetPath = path.join(wasmDir, relFile);
+    const bytes = await fs.readFile(targetPath);
+    const actualHex = createHash('sha256').update(bytes).digest('hex');
+    if (actualHex !== expectedHex.toLowerCase()) {
+      throw new Error(
+        `[sdn-js] SHA-256 mismatch for ${path.relative(packageRoot, targetPath)}: expected ${expectedHex.toLowerCase()}, got ${actualHex}`,
+      );
+    }
+  }
+  return lines.length;
+}
+
+async function stageSdnApBundle() {
+  const sdnApSourceRoot = path.join(packageRoot, 'node_modules/@spacedatanetwork/sdn-ap');
+  const sdnApDestRoot = path.join(packageRoot, 'dist/sdn-ap');
+  if (!existsSync(sdnApSourceRoot)) {
+    throw new Error(
+      `[sdn-js] missing ${path.relative(packageRoot, sdnApSourceRoot)}; run npm install/ci in sdn-js before building`,
+    );
+  }
+
+  await fs.rm(sdnApDestRoot, { recursive: true, force: true });
+  await fs.mkdir(sdnApDestRoot, { recursive: true });
+
+  for (const entry of ['src', 'bin', 'vendor', 'wasm', 'LICENSE', 'NOTICE', 'README.md']) {
+    const srcPath = path.join(sdnApSourceRoot, entry);
+    const destPath = path.join(sdnApDestRoot, entry);
+    if (!existsSync(srcPath)) {
+      throw new Error(`[sdn-js] missing @spacedatanetwork/sdn-ap entry: ${entry}`);
+    }
+    await fs.cp(srcPath, destPath, { recursive: true });
+  }
+
+  const verifiedCount = await verifySha256Sums(path.join(sdnApDestRoot, 'wasm'));
+
+  const forbiddenWebCrypto = [/\bcrypto\.subtle\b/, /\bsubtle\.[A-Za-z_$][\w$]*\s*\(/, /\bSubtleCrypto\b/];
+  const scriptFiles = await collectScriptFiles(sdnApDestRoot);
+  for (const file of scriptFiles) {
+    const source = await fs.readFile(file, 'utf8');
+    if (forbiddenWebCrypto.some((pattern) => pattern.test(source))) {
+      throw new Error(
+        `[sdn-js] forbidden WebCrypto reference in ${path.relative(packageRoot, file)}`,
+      );
+    }
+  }
+
+  console.log(
+    `[sdn-js] Staged @spacedatanetwork/sdn-ap into dist/sdn-ap/ (${verifiedCount} wasm SHA-256 digests verified, ${scriptFiles.length} scripts WebCrypto-free)`,
+  );
+}
+
+await stageSdnApBundle();

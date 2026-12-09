@@ -123,13 +123,19 @@ function collectRelativeModuleSpecifiers(source: string): string[] {
   return [...specifiers].sort();
 }
 
-async function collectDistModulePaths(dir = DIST_PATH): Promise<string[]> {
+async function collectDistModulePaths(
+  dir = DIST_PATH,
+  { includeSdnAp = true }: { includeSdnAp?: boolean } = {},
+): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   const paths = await Promise.all(
     entries.map(async (entry) => {
       const entryPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        return collectDistModulePaths(entryPath);
+        if (!includeSdnAp && dir === DIST_PATH && entry.name === 'sdn-ap') {
+          return [];
+        }
+        return collectDistModulePaths(entryPath, { includeSdnAp });
       }
       return entry.name.endsWith('.mjs') ? [entryPath] : [];
     }),
@@ -179,6 +185,17 @@ describe('sdn-js package build', () => {
   });
 
   it('inlines package imports across every published browser module', async () => {
+    const packageJson = JSON.parse(await fs.readFile(PACKAGE_JSON_PATH, 'utf8'));
+    const declaredRuntimeDeps = new Set(Object.keys(packageJson.dependencies ?? {}));
+    const sdnApNodeEntries = new Set([
+      'sdn-ap/bin/sdn-ap-history.mjs',
+      'sdn-ap/bin/sdn-ap-study.mjs',
+      'sdn-ap/src/node.mjs',
+      'sdn-ap/src/history.mjs',
+      'sdn-ap/src/records.mjs',
+      'sdn-ap/src/study.mjs',
+      'sdn-ap/src/seed-server.mjs',
+    ]);
     const modules = await collectDistModulePaths();
     const offenders: Record<string, string[]> = {};
 
@@ -189,6 +206,21 @@ describe('sdn-js package build', () => {
         const nonBuiltin = collectBareSpecifiers(source).filter((spec) => !spec.startsWith('node:'));
         if (nonBuiltin.length > 0) {
           offenders[rel] = nonBuiltin;
+        }
+        continue;
+      }
+      if (rel.startsWith('sdn-ap/')) {
+        const invalid = collectBareSpecifiers(source).filter((spec) => {
+          if (spec.startsWith('node:')) {
+            return !sdnApNodeEntries.has(rel);
+          }
+          const pkgName = spec.startsWith('@')
+            ? spec.split('/').slice(0, 2).join('/')
+            : spec.split('/')[0];
+          return !declaredRuntimeDeps.has(pkgName);
+        });
+        if (invalid.length > 0) {
+          offenders[rel] = invalid;
         }
         continue;
       }
@@ -203,7 +235,7 @@ describe('sdn-js package build', () => {
   });
 
   it('ships browser entries with their explicit binary runtime assets and no shared JS chunks', async () => {
-    const modules = await collectDistModulePaths();
+    const modules = await collectDistModulePaths(DIST_PATH, { includeSdnAp: false });
     const relativeImports: Record<string, string[]> = {};
 
     for (const modulePath of modules) {
@@ -342,6 +374,19 @@ describe('sdn-js package build', () => {
       './external-wallet',
       './external-wallet/ui',
       './external-wallet/status',
+      './sdn-ap',
+      './sdn-ap/node',
+      './sdn-ap/browser',
+      './sdn-ap/core',
+      './sdn-ap/ffm',
+      './sdn-ap/history',
+      './sdn-ap/seed-server',
+      './sdn-ap/study',
+      './sdn-ap/wasm/sdn-ap.wasm',
+      './sdn-ap/wasm/sdn-element-sync.wasm',
+      './sdn-ap/wasm/ffm.wasm',
+      './sdn-ap/LICENSE',
+      './sdn-ap/NOTICE',
     ]);
     expect(packageJson.dependencies?.['satellite.js']).toBeUndefined();
     expect(packageJson.devDependencies?.['satellite.js']).toBeUndefined();

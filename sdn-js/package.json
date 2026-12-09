@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.1.1",
+  "version": "4.2.0",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -40,7 +40,24 @@
     "./external-wallet/status": {
       "types": "./dist/status/index.d.ts",
       "import": "./dist/external-wallet/status/index.mjs"
-    }
+    },
+    "./sdn-ap": {
+      "browser": "./dist/sdn-ap/src/browser.mjs",
+      "node": "./dist/sdn-ap/src/node.mjs",
+      "default": "./dist/sdn-ap/src/node.mjs"
+    },
+    "./sdn-ap/node": "./dist/sdn-ap/src/node.mjs",
+    "./sdn-ap/browser": "./dist/sdn-ap/src/browser.mjs",
+    "./sdn-ap/core": "./dist/sdn-ap/src/core.mjs",
+    "./sdn-ap/ffm": "./dist/sdn-ap/src/ffm.mjs",
+    "./sdn-ap/history": "./dist/sdn-ap/src/history.mjs",
+    "./sdn-ap/seed-server": "./dist/sdn-ap/src/seed-server.mjs",
+    "./sdn-ap/study": "./dist/sdn-ap/src/study.mjs",
+    "./sdn-ap/wasm/sdn-ap.wasm": "./dist/sdn-ap/wasm/sdn-ap.wasm",
+    "./sdn-ap/wasm/sdn-element-sync.wasm": "./dist/sdn-ap/wasm/sdn-element-sync.wasm",
+    "./sdn-ap/wasm/ffm.wasm": "./dist/sdn-ap/wasm/ffm.wasm",
+    "./sdn-ap/LICENSE": "./dist/sdn-ap/LICENSE",
+    "./sdn-ap/NOTICE": "./dist/sdn-ap/NOTICE"
   },
   "files": [
     "dist",
@@ -137,6 +154,7 @@
   "devDependencies": {
     "@ipshipyard/libp2p-auto-tls": "file:stubs/libp2p-auto-tls",
     "@playwright/test": "^1.59.1",
+    "@spacedatanetwork/sdn-ap": "https://codeload.github.com/DigitalArsenal/sdn-ap-pkg/tar.gz/5a290b35e32df33452dbc56f32b93d97f209959b",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@types/node": "^20.10.0",
     "eslint": "^8.55.0",
