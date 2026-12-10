@@ -80,6 +80,12 @@
     { "match": "com.digitalarsenal.analysis.laser-clearinghouse", "policy": "open", "note": "Open Apache-2.0 P15 Laser Clearinghouse predictive avoidance and illumination screening ($SIT/$OEM/$OMM/$ACW/$PCE) module (#752)." },
     { "match": "com.digitalarsenal.analysis.debris-flux", "policy": "open", "note": "Open Apache-2.0 P15 space debris and micrometeoroid flux & shielding risk ($OMM/$OEM/$SPW/$SEO/$PCE) module (#752)." },
     { "match": "com.digitalarsenal.analysis.optimizer-core", "policy": "open", "note": "Open Apache-2.0 P04 primal-dual IPM-NLP, deterministic NSGA-II Pareto, and analytic-derivative optimizer core ($PCE) module (#741)." },
+    { "match": "com.digitalarsenal.data-source.orion-wx-source", "policy": "open", "note": "Open Apache-2.0 ORION-WX 3D volumetric weather source: NOAA NEXRAD Level II Archive2, MRMS 3D, METAR ceilings, and GFS/WeatherNext -> $WXF (#1841)." },
+    { "match": "com.digitalarsenal.data-source.nws-alerts-source", "policy": "open", "note": "Open Apache-2.0 NWS severe weather and flash-flood alerts (GeoJSON & CAP v1.2 XML) -> $WXA (#1841)." },
+    { "match": "com.digitalarsenal.analysis.weather-voxel-tiler", "policy": "open", "note": "Open Apache-2.0 3D Tiles 2.0 volumetric weather voxel tiler ($WXF -> tileset.json, voxels.tileset.gltf, .subtree, .glb, $PCE, CIDv1 $PNM) (#1841)." },
+    { "match": "com.digitalarsenal.analysis.flood-surface", "policy": "open", "note": "Open Apache-2.0 Bates et al. (2010) 2D local-inertial 3D flash-flood water surface solver ($WXF, $FIL, $PCE, CIDv1 $PNM) (#1841)." },
+    { "match": "com.digitalarsenal.flows.orion-wx-ingest", "policy": "open", "note": "Open ORION-WX 3D volumetric weather ingest & 3D Tiles 2.0 voxel tiling SDN flow (#1841)." },
+    { "match": "com.digitalarsenal.flows.nws-alerts-ingest", "policy": "open", "note": "Open NWS severe weather & flash-flood alerts ($WXA) ingest SDN flow (#1841)." },
 
     { "match": "com.spaceaware.test.add-two", "policy": "open", "note": "Test fixture for the SDN test page." },
     { "match": "com.digitalarsenal.examples.remote-sdn-live-e2e", "policy": "open", "note": "Test fixture for the SDN test page and the live E2E." },
