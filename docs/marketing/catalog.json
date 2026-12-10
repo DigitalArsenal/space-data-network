@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-09",
+  "updated": "2026-12-10",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -870,7 +870,11 @@
         "SDS BFT",
         "SDS SRO",
         "SDS SFE",
-        "SDS SWS"
+        "SDS SWS",
+        "SDS CME",
+        "SDS FBL",
+        "SDS SCA",
+        "SDS WXF"
       ],
       "access": "free",
       "delivery": "console",
@@ -2327,10 +2331,10 @@
     },
     {
       "id": "solar-synoptic-sdo-gong-suvi",
-      "name": "Solar Synoptic Imagery, PFSS & Space Weather (SDO, GONG, GOES-19 SUVI, SWPC, CCMC)",
-      "provider": "NASA/SDO (AIA & HMI), NSO/GONG, NOAA GOES-19 SUVI, NOAA SWPC, NASA CCMC Flare Scoreboard, ESA/NASA Helioviewer",
+      "name": "Solar Synoptic Imagery, Coronagraphs, PFSS & Space Weather (SDO, GONG, GOES-19 SUVI/CCOR-1, SOHO LASCO, SWPC, CCMC)",
+      "provider": "NASA/SDO (AIA & HMI), NSO/GONG, NOAA GOES-19 (SUVI & CCOR-1), ESA/NASA SOHO (LASCO C2/C3), NOAA SWPC, NASA CCMC Flare Scoreboard, ESA/NASA Helioviewer",
       "url": "https://api.helioviewer.org/",
-      "data": "Multi-band full-disk solar imagery ($SDI), C++/WASM PFSS Heliospheric Current Sheet, magnetic neutral lines, polarity markers, coronal holes, active filaments, and limb prominences ($SSF), numbered active regions ($SRO), solar flares ($SFE), and F10.7 / sunspot / multi-agency flare probabilities ($SWS).",
+      "data": "10-band solar imagery including full-disk SDO/GONG plus GOES-19 CCOR-1 and SOHO LASCO C2/C3 coronagraphs ($SDI), C++/WASM PFSS Heliospheric Current Sheet, magnetic neutral lines, polarity markers, coronal holes, active filaments, and limb prominences ($SSF), numbered active regions ($SRO), solar flares ($SFE), and F10.7 / sunspot / multi-agency flare probabilities ($SWS).",
       "arrival": "sdn-lane",
       "lane": "SDI.fbs · solar-activity / helioviewer; SSF.fbs · solar-synoptic / gong-suvi-swpc; SRO.fbs · solar-synoptic / swpc; SWS.fbs · solar-synoptic / swpc-ccmc",
       "via": [
@@ -2454,6 +2458,87 @@
       "terms": "Public open astronomical discovery index with per-finding discoverer attribution and survey provenance",
       "licenseClass": "Reproducible",
       "termsUrl": "https://github.com/macrogrants/skydex"
+    },
+    {
+      "id": "nasa-donki-cdaw-cme",
+      "name": "Coronal Mass Ejection Catalog & WSA-ENLIL Arrivals (DONKI & SOHO/LASCO CDAW)",
+      "provider": "NASA CCMC DONKI and NASA/GSFC CDAW Data Center",
+      "url": "https://kauai.ccmc.gsfc.nasa.gov/DONKI/",
+      "data": "Live coronal mass ejection catalog with half-angle, speed, heliographic coordinates, WSA-ENLIL+Cone Earth arrival timestamps and Kp predictions, and SOHO/LASCO coronagraph measurements ($CME).",
+      "arrival": "sdn-lane",
+      "lane": "CME.fbs · cme-catalog / donki-cdaw",
+      "via": [
+        "data-source/cme-catalog",
+        "flows/cme-catalog"
+      ],
+      "modules": [
+        "solar-system"
+      ],
+      "terms": "Public domain (NASA CCMC DONKI; NASA/GSFC CDAW SOHO/LASCO catalog)",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://cdaw.gsfc.nasa.gov/CME_list/"
+    },
+    {
+      "id": "noaa-swpc-realtime-aurora-drap",
+      "name": "Real-Time Space Weather Telemetry, OVATION Aurora, D-RAP HF Blackout, Kyoto Dst & GFZ Hp30",
+      "provider": "NOAA SWPC, WDC for Geomagnetism Kyoto, and GFZ Potsdam",
+      "url": "https://services.swpc.noaa.gov/",
+      "data": "L1 solar wind/IMF, GOES X-ray/proton/electron flux, NOAA R/S/G scales, 0-72h C/M/X flare and mid/high-latitude geomagnetic storm probabilities, spotless-days streak, Kyoto Dst, GFZ 30-min Hp30/ap30 ($SWS), plus NOAA OVATION Prime 360x181 auroral probability and D-RAP HF absorption frequency grids ($WXF).",
+      "arrival": "sdn-lane",
+      "lane": "SWS.fbs · swpc-realtime / live, forecasts; WXF.fbs · swpc-realtime / ovation-aurora, drap-hf",
+      "via": [
+        "data-source/swpc-realtime",
+        "flows/swpc-realtime"
+      ],
+      "modules": [
+        "solar-system",
+        "ffm",
+        "globe-environment"
+      ],
+      "terms": "NOAA SWPC public domain; WDC Kyoto attribution; GFZ Potsdam CC BY 4.0",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC-BY-4.0",
+      "termsUrl": "https://www.swpc.noaa.gov/"
+    },
+    {
+      "id": "nasa-cneos-fireballs",
+      "name": "Fireballs & Bolides Atmospheric Impact Catalog (NASA/JPL CNEOS)",
+      "provider": "NASA/JPL Center for Near-Earth Object Studies (CNEOS)",
+      "url": "https://cneos.jpl.nasa.gov/fireballs/",
+      "data": "Global bolide and fireball atmospheric impact events with peak-brightness epoch, geodetic coordinates, altitude, radiated and total impact energy (kt TNT), and pre-impact velocity vector ($FBL).",
+      "arrival": "sdn-lane",
+      "lane": "FBL.fbs · cneos-fireballs / cneos",
+      "via": [
+        "data-source/fireball-network",
+        "flows/fireball-network"
+      ],
+      "modules": [
+        "solar-system",
+        "beyond-earth-catalogs"
+      ],
+      "terms": "U.S. Government work, public domain; credit NASA/JPL-Caltech CNEOS",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://ssd-api.jpl.nasa.gov/doc/fireball.html"
+    },
+    {
+      "id": "nasa-jpl-close-approaches",
+      "name": "Near-Earth Asteroid Close Approaches, NEO Orbits & Scout Candidates (NASA/JPL CAD/SBDB/Scout)",
+      "provider": "NASA/JPL Solar System Dynamics Group (CNEOS / SSD)",
+      "url": "https://cneos.jpl.nasa.gov/ca/",
+      "data": "Complete Earth and Moon asteroid/comet close-approach tables (1899-2201) with 3-sigma distance and TCA uncertainties ($SCA), full-precision NEO osculating orbits ($SBD), and unconfirmed Scout impact-assessment candidates ($SCA).",
+      "arrival": "sdn-lane",
+      "lane": "SCA.fbs · jpl-small-bodies / cad-earth-*, cad-moon, scout-candidates; SBD.fbs · jpl-small-bodies / sbdb-neo-orbits",
+      "via": [
+        "data-source/jpl-close-approaches",
+        "flows/jpl-close-approaches"
+      ],
+      "modules": [
+        "solar-system",
+        "beyond-earth-catalogs"
+      ],
+      "terms": "U.S. Government work, public domain; credit NASA/JPL-Caltech SSD/CNEOS",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://ssd-api.jpl.nasa.gov/doc/cad.html"
     }
   ],
   "bundles": [
