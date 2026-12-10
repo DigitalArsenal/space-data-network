@@ -738,7 +738,7 @@
       "tagline": "Link margins and interference from physical models",
       "summary": "Compute link budgets, footprints and margins, path loss to your site, phased-array beamforming patterns and interference from your own transmitters, from rain, cloud, gas, diffraction, terrain and antenna-pattern models.",
       "capabilities": [
-        "Link budget, downlink footprint and uplink margin by band",
+        "Link budget (EIRP, G/T, C/N0, C/N, Eb/N0), downlink footprint and uplink margin by band",
         "Path loss from each spacecraft to your site",
         "Spectrum scan and link margin",
         "Interference from your own transmitters as carrier-to-interference and interference-to-noise",
@@ -747,10 +747,14 @@
         "Jammer denied ground footprint (RF:JAM AREA) and link countermeasures (RF:COUNTERMEASURES)",
         "Co-site and aggregate interference modules for your node",
         "Phased-array beamforming and reference-pattern synthesis (electronic steering, Balanis aperture taper efficiency, full-cut interpolated -3 dB HPBW, failed-element-safe MVDR/LCMV adaptive nulling, Balanis Airy and ITU-R S.1528/S.465-6/S.580-6/F.1245-3 reference patterns, and beam-hop footprints)",
-        "Rain, gaseous, cloud and fog, diffraction, terrain and antenna-pattern models"
+        "Rain, gaseous, cloud and fog, scintillation, multipath, ionospheric, diffraction, terrain and antenna-pattern models with central-body atmosphere dispatch (Earth ITU-R, airless Moon/Mercury/Europa/Ceres/Phobos/vacuum, Mars/Venus CO2 CIA and Titan N2-CH4 CIA)"
       ],
       "standards": [
+        "ITU-R P.530",
+        "ITU-R P.531",
+        "ITU-R P.618",
         "ITU-R P.676",
+        "ITU-R P.835",
         "ITU-R P.838",
         "ITU-R P.840",
         "ITU-R P.526",
@@ -773,7 +777,7 @@
         "COM:UPLINK"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/com/surface.ts:232-279,430-438; modes/rf/surface.ts:175-228; store/moduleHost.ts:10; live modules.pmm com.orbpro.rf-* (link-budget 0.6.0, longley-rice 0.3.0, rain 0.3.0, cloud-fog 0.2.0, atmospheric-gaseous 0.3.0, diffraction 0.4.0, antenna-pattern 0.3.0, emi-cosite 0.1.0, aggregate-interference 0.1.0) ENTITLED; source upgraded to analysis/rf-phased-array 0.2.0 (com.orbpro.rf-phased-array; modules 6463cf30c / f99f43753, PR #271, stack #708: full-cut interpolated -3 dB HPBW, failed-element-safe LCMV nulling, Balanis aperture taper efficiency, synthesize_reference for Balanis Airy and ITU-R S.1528/S.465-6/S.580-6/F.1245-3; ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN; not yet published to live modules.pmm); modes/rf/engine.ts:428-457 (co-channel C/I, I/N); modes/rf/surface.ts:193 (EMITTER LOG armable)",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/com/surface.ts:232-279,430-438; modes/rf/surface.ts:175-228; store/moduleHost.ts:10; live modules.pmm com.orbpro.rf-* (link-budget 0.6.0, longley-rice 0.3.0, rain 0.3.0, cloud-fog 0.2.0, atmospheric-gaseous 0.3.0, diffraction 0.4.0, antenna-pattern 0.3.0, emi-cosite 0.1.0, aggregate-interference 0.1.0) ENTITLED; source upgraded in space-data-network-closed-modules PR #54 (commit 294ebed8c, stack #708, #711 / CAP-134, CAP-136): packages/rf-link-budget 0.8.2 (112-byte budget struct with G/T and C/N0, shared T_sys cascade), packages/rf-atmospheric-gaseous 0.5.0 (ITU-R P.835-6 Annex 1 global mean annual reference atmosphere, P.676-13, P.618-14 §2.4 scintillation, central-body atmosphere dispatch for Earth, airless bodies, Mars/Venus CO2 CIA and Titan N2-CH4 CIA) and packages/rf-itu-propagation 0.3.0 (ITU-R P.530-18 LOS multipath/diffraction, P.531-14/16 ionospheric TEC/Faraday/S4, central-body dispatch) — all ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN, ML-DSA-65 signed with Chromium===WasmEdge parity, not yet published to live modules.pmm; source upgraded to analysis/rf-phased-array 0.2.0 (com.orbpro.rf-phased-array; modules 6463cf30c / f99f43753, PR #271, stack #708: full-cut interpolated -3 dB HPBW, failed-element-safe LCMV nulling, Balanis aperture taper efficiency, synthesize_reference for Balanis Airy and ITU-R S.1528/S.465-6/S.580-6/F.1245-3; ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN; not yet published to live modules.pmm); modes/rf/engine.ts:428-457 (co-channel C/I, I/N); modes/rf/surface.ts:193 (EMITTER LOG armable)",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
     },
@@ -2896,6 +2900,39 @@
         "Open Apache-2.0 browser-local and node-local 5,000+-satellite multi-body Walker Delta/Star generation with SSO/RGT solvers, pure-WASM 3D $DTT DEM terrain-masked access and 4-shape analytical spherical FOVs, 5,040-satellite spatially culled access, >1,024-sensor multi-body coverage and coupled Walker plus ground-site Pareto co-design, and dynamic multi-hop ISL/SGL chain routing with relay-failure failover"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "emitter-geolocation",
+      "name": "Multi-platform TDOA/FDOA/AOA ground emitter geolocation ($OEM/$SIT/$RFO/$DOA/$GEL/$PCE)",
+      "category": "comms-rf",
+      "tagline": "Chan-Ho (1994) closed-form hyperbolic TDOA initializer, AOA 3D triangulation, constrained WGS-84 Gauss-Newton/LM WLS with IRLS outlier rejection, exact Fisher/CRLB 95% error ellipse & elliptical CEP50/CEP95, and regional GDOP sensitivity maps",
+      "summary": "Computes multi-platform RF ground emitter geolocation fixes and regional uncertainty sensitivity maps in pure C++17 WASM over canonical Space Data Standards ($OEM/$SIT/$RFO/$DOA/$GEL/$PCE): fuses moving LEO/MEO/GEO or airborne collector ephemerides ($OEM), fixed ground collector sites ($SIT) and TDOA, FDOA and AOA intercepts ($RFO/$DOA) through a two-stage globally convergent solver pairing exact Chan & Ho (1994) IEEE TSP closed-form 2-stage WLS hyperbolic TDOA initialization, closed-form AOA 3D ray triangulation and 2-level WGS-84 ellipsoidal coarse search with constrained WGS-84 surface, 3D ECEF and clock-bias nuisance Gauss-Newton/Levenberg-Marquardt WLS using exact analytical Jacobians, full measurement covariance matrix R and Huber/leave-one-out IRLS gross-outlier rejection; outputs exact Fisher/CRLB 3x3 ENU covariance, 95% error ellipse, spectral-quadrature elliptical CEP50/CEP95, GDOP/HDOP/VDOP and chi-square goodness-of-fit diagnostics as canonical $GEL records, alongside bit-exact regional GDOP/CRLB sensitivity and TDOA+FDOA fusion-gain maps.",
+      "capabilities": [
+        "Two-stage globally convergent multi-platform ground emitter geolocation over $OEM moving collectors, $SIT fixed ground sites and $RFO/$DOA TDOA, FDOA and AOA observations combining exact Chan & Ho (1994) IEEE TSP closed-form 2-stage WLS hyperbolic TDOA initialization (4-collector quadratic and overdetermined), closed-form AOA 3D ray triangulation and 2-level deterministic WGS-84 ellipsoidal coarse search for 2-satellite tandem TDOA+FDOA and mixed collector geometries (CAP-151) (geolocate_ground_emitter -> $GEL/$PCE)",
+        "Constrained WGS-84 ellipsoid surface, unconstrained 3D ECEF and receiver clock-bias nuisance iterated Gauss-Newton / Levenberg-Marquardt WLS solver with exact analytical TDOA, FDOA and AOA Jacobians, GCRF/ECEF coordinate handling, full symmetric positive-definite measurement covariance matrix R and robust Huber / leave-one-out IRLS outlier rejection with per-observation residual and disposition tracking (CAP-151) (geolocate_ground_emitter -> $GEL/$PCE)",
+        "Exact Fisher Information Matrix (J = H^T R^-1 H) and Cramér-Rao Lower Bound (CRLB) 3x3 ENU covariance, 95% error ellipse (chi^2_{2,0.95} = 5.9914645471, orientation clockwise from North), exact 128-point spectral-quadrature elliptical CEP50 and CEP95 (cross-checked against Grubbs-Patnaik), GDOP/HDOP/VDOP and chi-square goodness-of-fit diagnostics emitted as canonical $GEL and $PCE records (CAP-151) (geolocate_ground_emitter -> $GEL/$PCE)",
+        "Regional WGS-84 CRLB and GDOP sensitivity map evaluator sharing the identical point CRLB core bit-for-bit across configurable lat/lon grids, quantifying CEP50, CEP95, 95% error ellipse axes and orientation, GDOP/HDOP, TDOA-only vs joint TDOA+FDOA fusion gain and hyperbola/isodop crossing angles, verified byte-identical across Chromium headless shell and WasmEdge (CAP-151) (evaluate_geolocation_gdop_grid -> $PCE)"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "SDS SIT",
+        "SDS RFO",
+        "SDS DOA",
+        "SDS GEL",
+        "SDS PCE",
+        "WGS-84",
+        "Chan-Ho (1994) IEEE TSP"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/emitter-geolocation 0.1.0, com.digitalarsenal.analysis.emitter-geolocation; modules f89d383c0, PR #304, stack #17 / CAP-151); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local multi-platform TDOA/FDOA/AOA ground emitter geolocation ($GEL producer) with Chan-Ho (1994) closed-form hyperbolic initialization, constrained WGS-84 Gauss-Newton/LM WLS, Huber/LOO IRLS outlier rejection, exact Fisher/CRLB 95% error ellipse and elliptical CEP50/CEP95, and regional GDOP sensitivity maps"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -4194,6 +4231,7 @@
         "geospatial-formats",
         "optical-laser-link",
         "constellation-scale-ops",
+        "emitter-geolocation",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4277,6 +4315,7 @@
         "ew-iq-scanning",
         "optical-laser-link",
         "constellation-scale-ops",
+        "emitter-geolocation",
         "ground-ops-forecast",
         "operations-scheduling",
         "fastest-path",
@@ -4324,7 +4363,8 @@
         "flood-surface",
         "multi-domain-platforms",
         "tactical-feeds",
-        "geospatial-formats"
+        "geospatial-formats",
+        "emitter-geolocation"
       ],
       "pricing": "request",
       "price": null
@@ -4368,6 +4408,7 @@
         "geospatial-formats",
         "optical-laser-link",
         "constellation-scale-ops",
+        "emitter-geolocation",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4483,7 +4524,8 @@
         "report-parameter-catalog",
         "geospatial-formats",
         "optical-laser-link",
-        "constellation-scale-ops"
+        "constellation-scale-ops",
+        "emitter-geolocation"
       ],
       "pricing": "request",
       "price": null
