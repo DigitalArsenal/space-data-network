@@ -416,9 +416,9 @@
       "name": "Launch and reentry analysis",
       "category": "space-safety",
       "tagline": "Clear launch windows and reconstruct ascents",
-      "summary": "Screens a launch window against every orbiting object, reconstructs ascents from telemetry and analyses reentry trajectories.",
+      "summary": "Screens launch windows across the entire catalog with 4-factor Boolean interval algebra (orbital plane alignment, ICAO NOTAM/NTM & range readiness, conjunction blackouts and 13 NASA KSC/45 WS weather Launch Commit Criteria), reconstructs ascents from telemetry and analyzes reentry trajectories.",
       "capabilities": [
-        "Launch window screening with prohibited liftoff spans",
+        "Launch window COLA screening and 4-factor Boolean interval algebra combining orbital plane/phase alignment, ICAO $AVL NOTAM/NTM supersession and range readiness minus Brent-refined COLA blackouts (14 CFR 450.169 spherical/RTN keep-out box/ellipsoid and covariance-backed Foster/Chan/Alfano 2D Pc validated against 10/10 published NASA CARA and Alfano 2009 benchmarks, emitting $CQR/$CDM) and 13 NASA KSC/45th Weather Squadron Launch Commit Criteria ($WXF/$PCE -> $ACW) (CAP-087)",
         "Ascent reconstruction with ground track, impact point and insertion orbit",
         "Earth WGS-84 and Mars IAU/DE440 + J2 planetary surface launch-ascent trajectories with MCD v6.2 atmospheric column interpolation and pitch-program orbital insertion optimization",
         "Projected insertion orbit for a scheduled launch",
@@ -428,17 +428,24 @@
       ],
       "standards": [
         "SDS CQR",
+        "CCSDS OEM",
+        "CCSDS OMM",
+        "CCSDS CDM",
+        "SDS SIT",
+        "SDS WXF",
+        "SDS ACW",
         "SDS LDM",
         "SDS AVL",
         "SDS RDM",
         "SDS REM",
-        "SDS PCE"
+        "SDS PCE",
+        "NASA CARA"
       ],
       "access": "free",
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgrades: analysis/launch-ascent 0.2.0 (modules 5a30e0a27, PR #263, stack #1921) and analysis/reentry 0.14.0 (modules fbf18b11d, PR #278, stack #738 / CAP-192: typed binary evaluate_reentry emitting $REM/$PCE with substep peak deceleration validated against Allen-Eggers 1958 and Vinh 1980, 120 km entry-interface crossing detection and ground dispersion footprint polygon; builds on 0.13.0 PR #261; not yet published to live modules.pmm); data-source/notam 0.1.0 (modules 72232dc6a, stack #1649) publishes $AVL 1.191.1 volumes on the AVL.fbs notam/notices lane of the local NOTAM provider node (stack deployment/notam-provider-node, stack #1650); it is not yet in the live modules.pmm, and no host serves the lane yet",
+      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgrades: analysis/launch-cola 0.3.0 (modules 53d46e374, PR #305, stack #43 / CAP-087: cubic/quintic Hermite $OEM COLA with Brent root refinement and covariance-backed Foster/Chan/Alfano 2D Pc verified on 10/10 published NASA CARA & Alfano 2009 benchmarks, all 13 NASA KSC/45 WS weather LCC rules over $WXF/$PCE -> $ACW, ICAO $AVL NEW/REPLACE/CANCEL NOTAM/NTM supersession and 4-factor Boolean launch-window algebra, ML-DSA-65 signed with 13/13 Chromium===WasmEdge parity; not yet published to live modules.pmm), analysis/launch-ascent 0.2.0 (modules 5a30e0a27, PR #263, stack #1921) and analysis/reentry 0.14.0 (modules fbf18b11d, PR #278, stack #738 / CAP-192: typed binary evaluate_reentry emitting $REM/$PCE with substep peak deceleration validated against Allen-Eggers 1958 and Vinh 1980, 120 km entry-interface crossing detection and ground dispersion footprint polygon; builds on 0.13.0 PR #261; not yet published to live modules.pmm); data-source/notam 0.1.0 (modules 72232dc6a, stack #1649) publishes $AVL 1.191.1 volumes on the AVL.fbs notam/notices lane of the local NOTAM provider node (stack deployment/notam-provider-node, stack #1650); it is not yet in the live modules.pmm, and no host serves the lane yet",
       "plan": "analysis",
       "freeCapabilities": [
         "Launch events and public launch data",
@@ -2933,6 +2940,40 @@
         "Open Apache-2.0 browser-local and node-local multi-platform TDOA/FDOA/AOA ground emitter geolocation ($GEL producer) with Chan-Ho (1994) closed-form hyperbolic initialization, constrained WGS-84 Gauss-Newton/LM WLS, Huber/LOO IRLS outlier rejection, exact Fisher/CRLB 95% error ellipse and elliptical CEP50/CEP95, and regional GDOP sensitivity maps"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "spacecraft-pointing-cov",
+      "name": "Spacecraft engineering model, multi-body payload pointing & all-regime screening covariance ($OEM/$OMM/$SIT/$SNR/$AEM/$CDM/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "Multi-component mass/CG/Steiner inertia & articulated box-wing SRP engineering model, multi-body FIXED/TRACK/SCAN optical/RF boresight pointing with retarded light-time aberration & instrument gimbal limits ($AEM), and 6-regime calibrated screening covariance ($CDM)",
+      "summary": "Computes spacecraft mass-properties and surface-force engineering models, multi-body payload pointing kinematics and all-regime screening covariance calibration in pure C++17 WASM over canonical Space Data Standards ($OEM/$OMM/$SIT/$SNR/$AEM/$CDM/$PCE): aggregates multi-component buses, propellant tanks, payloads, reaction wheels, thrusters, solar wings, antennas and trusses via the exact Steiner parallel-axis theorem and Jacobi principal-axes eigendecomposition across BOL-to-EOL depletion, with 1-axis Sun-tracking solar-wing articulation, Sentman/box-wing optical SRP force and torque, directional aerodynamic ballistic coefficient and Stefan-Boltzmann radiative thermal equilibrium; evaluates multi-body FIXED, TRACK (Earth WGS-84, Moon and Mars IAU 2015, catalog solar-system bodies and deep-space targets with exact iterative retarded light-time aberration) and SCAN (RASTER, CONICAL, WHISKBROOM, CIRCULAR_SEARCH, STEP_STARE) optical/RF boresight pointing with TRIAD 3-axis clocking and 2-axis instrument gimbal stop, angular-rate and acceleration enforcement into canonical CCSDS $AEM; and classifies all 6 orbital regimes (VLEO, LEO, MEO, GEO, HEO/Molniya and Cislunar/xGEO) to fit zero-leakage chronological anisotropic RIC covariance calibration models passing 3-DOF chi-square holdout realism gates before re-screening Foster/Alfano 2D Pc onto canonical $CDM.",
+      "capabilities": [
+        "Component-level spacecraft rigid-body mass, center-of-gravity and exact Steiner parallel-axis inertia tensor aggregator across bus, propellant tanks (fill 0..1 BOL-to-EOL depletion), payloads, reaction wheels, thrusters, solar wings, antennas and trusses with quad-precision Jacobi principal-axes eigendecomposition, coupled to multi-panel geometry (flat, cylindrical, spherical), analytical 1-axis Sun-tracking solar-wing articulation, exact Sentman/box-wing optical SRP force and torque, directional aerodynamic cross-section and ballistic coefficient B(v), solar electrical power and Stefan-Boltzmann multi-node radiative thermal equilibrium (CAP-204) (evaluate_spacecraft_engineering_model -> $PCE)",
+        "Multi-body payload pointing kinematics emitting canonical CCSDS 504.0-B-2 $AEM (QUATERNION/ANGVEL) and $PCE telemetry across FIXED, TRACK (ground sites on Earth WGS-84, Moon IAU 2015, Mars IAU 2015, solar-system bodies and beyond-Earth spacecraft-to-spacecraft with exact iterative retarded light-time aberration r_app = r_t(t - tau) - r_o(t)) and engine-driven optical/RF boresight SCAN (RASTER, CONICAL, WHISKBROOM, CIRCULAR_SEARCH, STEP_STARE, standalone and target-overlaid), with TRIAD 3-axis clocking and strict 2-axis instrument gimbal mechanical stop, angular-rate (omega_max) and acceleration (alpha_max) enforcement (CAP-177) ($OEM/$SIT/$SNR -> $AEM/$PCE)",
+        "Automatic 6-regime orbital classifier (VLEO, LEO, MEO, GEO, HEO_MOLNIYA, CISLUNAR_XGEO) with strict zero-leakage chronological calibration/holdout split fitting anisotropic RIC scale, BIC-selected Fisher-scoring IRLS/WLS lead-time growth and 3x3 whitened correlation matrices, gated by two-sample 3-DOF chi-square holdout realism tests (68.3%/95.0%/95.4%/99.7% empirical coverage and NEES bounds) before applying calibrated 6x6 RIC covariance and singularity-free Foster/Alfano 2D Pc re-screening onto canonical CCSDS $CDM, verified 29/29 cases byte-identical across Chromium headless shell and WasmEdge (CAP-188) (calibrate_all_regime_screening_covariance -> $CDM/$PCE)"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "CCSDS OMM",
+        "SDS SIT",
+        "SDS SNR",
+        "CCSDS AEM",
+        "CCSDS CDM",
+        "SDS PCE",
+        "IAU 2015",
+        "WGS-84",
+        "NASA CARA"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/spacecraft-pointing-cov 0.1.0, com.digitalarsenal.analysis.spacecraft-pointing-cov; modules 1faa0132f, PR #306, stack #704, #711, #163 / CAP-204, CAP-177, CAP-188); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); ML-DSA-65 signed with 29/29 Chromium===WasmEdge byte-identical parity; not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local spacecraft engineering model (Steiner inertia, BOL-to-EOL propellant CG shift, articulated solar wings, box-wing SRP, drag and thermal balance), multi-body FIXED/TRACK/SCAN optical/RF boresight pointing with retarded light-time aberration and instrument gimbal limits ($AEM), and 6-regime (VLEO/LEO/MEO/GEO/HEO/Cislunar) 3-DOF chi-square realism-gated screening covariance calibration ($CDM)"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -4180,6 +4221,7 @@
         "space-radiation-dose",
         "ew-iq-scanning",
         "report-parameter-catalog",
+        "spacecraft-pointing-cov",
         "threat-matrix-compute-offload",
         "analyze-toolkit",
         "mission-timeline",
@@ -4232,6 +4274,7 @@
         "optical-laser-link",
         "constellation-scale-ops",
         "emitter-geolocation",
+        "spacecraft-pointing-cov",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4291,6 +4334,7 @@
         "geospatial-formats",
         "optical-laser-link",
         "constellation-scale-ops",
+        "spacecraft-pointing-cov",
         "ground-ops-forecast",
         "ground-contact",
         "camera-cinematics",
@@ -4409,6 +4453,7 @@
         "optical-laser-link",
         "constellation-scale-ops",
         "emitter-geolocation",
+        "spacecraft-pointing-cov",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4525,7 +4570,8 @@
         "geospatial-formats",
         "optical-laser-link",
         "constellation-scale-ops",
-        "emitter-geolocation"
+        "emitter-geolocation",
+        "spacecraft-pointing-cov"
       ],
       "pricing": "request",
       "price": null
