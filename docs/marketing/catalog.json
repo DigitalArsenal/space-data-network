@@ -2171,6 +2171,98 @@
       "learnMore": "https://spacedatanetwork.org/modules.html",
       "evidence": "ANONYMOUS open Apache-2.0 module (ephemeris/analytic-ephemeris 0.1.0, com.digitalarsenal.ephemeris.analytic-ephemeris; modules 57fb43c36, PR #279, stack #743 / CAP-048, CAP-049; 149.8 KiB loadable WASM); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "free"
+    },
+    {
+      "id": "radar-performance",
+      "name": "Radar performance: monostatic/Swerling, RCS, bistatic, MFAR, SAR & ISAR ($ACW/$SAR/$PCE)",
+      "category": "sda",
+      "tagline": "Monostatic/Swerling 0-4 detection, physical target RCS, bistatic Cassini ovals, MFAR scheduling, SAR modes and 2D FFT ISAR/SAR imagery",
+      "summary": "Evaluates monostatic radar range and exact Swerling 0-4 multi-pulse Marcum-Q/Meyer-Mayer detection with time-varying $ACW constraints, physical target RCS patterns (exact Mie sphere, plates, trihedrals/dihedrals, cylinder, cone-sphere, 2D tables and multi-scatterer composites), bistatic Cassini ovals and Babinet forward scatter, multifunction phased-array radar (MFAR) search/track scheduling, Stripmap/Spotlight/ScanSAR NESZ/RASR/AASR/PRF diamonds, and 2D FFT ISAR, Spotlight SAR backprojection, HRRP and micro-Doppler imagery synthesis.",
+      "capabilities": [
+        "Monostatic radar range equation (pulse compression, coherent/non-coherent integration, unambiguous range/Doppler), exact Swerling 0-4 Marcum-Q/Meyer-Mayer detection probabilities with Albersheim/exact SNR inversion, and Brent root-refined time-varying $ACW detection/SNR constraints (evaluate_monostatic_radar)",
+        "Physical target RCS patterns across aspect and wavelength (evaluate_target_rcs): exact Mie conducting sphere, rectangular/circular flat plates, triangular/square trihedral and dihedral corner reflectors, circular cylinder, cone-sphere, 2D bilinear dBsm tables and coherent multi-scatterer composites",
+        "Bistatic radar equation with exact Ovals of Cassini across all three regimes, bistatic Doppler shift, Babinet forward-scatter enhancement and Brent root-refined $ACW access windows (evaluate_bistatic_radar), plus search power-aperture, Cramér-Rao monopulse track accuracy and MFAR search/track timeline resource scheduling (evaluate_multifunction_radar)",
+        "Stripmap, Spotlight and ScanSAR ground-range/azimuth resolution, NESZ, Gauss-Legendre AASR, spherical-Earth RASR and PRF diamond diagrams emitting $SAR/$PCE (evaluate_sar_performance), plus coherent 2D FFT ISAR, time-domain backprojection Spotlight SAR, aspect-sweep HRRP and STFT micro-Doppler spectrogram synthesis (synthesize_radar_imagery)"
+      ],
+      "standards": [
+        "SDS SIT",
+        "SDS SNR",
+        "CCSDS OEM",
+        "SDS ACW",
+        "SDS SAR",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/radar-performance 0.1.0, com.digitalarsenal.analysis.radar-performance; modules 99f5b6206, PR #280, stack #748 / CAP-154..160, CAP-163); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local monostatic/bistatic radar, physical RCS, MFAR scheduling, SAR performance and ISAR/SAR imagery synthesis"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "eoir-radiometry",
+      "name": "EO/IR multiband FPA radiometry, signatures, transfer & scene synthesis ($EOO/$WXF/$PCE)",
+      "category": "sda",
+      "tagline": "Planck/Stefan-Boltzmann multiband FPA radiometry, optical/thermal target and 8-body signatures, atmosphere/cloud/BRDF transfer, star-tracker coverage and FPA scene synthesis",
+      "summary": "Computes exact Planck and Stefan-Boltzmann multiband EO/IR focal-plane radiometry (VIS/NIR/SWIR/MWIR/LWIR, SNR/NEI/NETD/Pd), Lambertian/Lommel-Seeliger/Beckmann target optical and thermal eclipse signatures, 8 celestial-body models, Kasten-Young/Bodhaine atmospheric transmission and path radiance with $WXF cloud layers and 7-class ASTER/MODIS Kirchhoff-exact reflectance/emissivity and RPV BRDFs, Bessell/Hipparcos stellar irradiance and star-tracker coverage, and 64x64 FPA radiometric scene synthesis.",
+      "capabilities": [
+        "Exact CODATA 2018 Planck spectral/photon radiance, Stefan-Boltzmann and Wien verification, and Gauss-Legendre multiband FPA radiometry across VIS, NIR, SWIR, MWIR, LWIR and custom $SNR passbands with Airy diffraction, noise budgets, SNR, NEI, NEDT/NETD, limiting magnitude and Neyman-Pearson Pd (evaluate_sensor_radiometry)",
+        "Multi-facet target optical and thermal signatures (Lambertian, Lommel-Seeliger, Beckmann specular microfacet, radiative-equilibrium temperature and RK4 eclipse transient cooling) plus optical/thermal models of Sun, Earth, Moon (Diviner LRO + Bowell H-G/Hapke), Mercury, Venus, Mars, Jupiter and Saturn (evaluate_signatures_and_bodies)",
+        "Kasten-Young airmass, Bodhaine Rayleigh optical depth, Ångström aerosol turbidity, H2O/CO2/O3 windows and absorption bands, solar path radiance and thermal emission, multi-layer $WXF clouds and Kirchhoff-exact 7-class ASTER/MODIS reflectance/emissivity with RPV/Walthall BRDFs (evaluate_atmosphere_cloud_surface)",
+        "Bessell/Planck O-M stellar irradiance calibrated to Johnson-Cousins V, $STR and Hipparcos star-tracker FOV/sky-grid quaternion attitude availability (evaluate_star_coverage), and 64x64 radiometric 2D FPA scene synthesis with sub-pixel Gaussian/Airy PSF splatting, moving-target smear, seeded shot/read noise and 16-bit $WXF/$EOO/$PCE export (synthesize_sensor_image)"
+      ],
+      "standards": [
+        "SDS SNR",
+        "CCSDS OEM",
+        "SDS SIT",
+        "SDS WXF",
+        "SDS EOO",
+        "SDS STR",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/eoir-radiometry 0.1.0, com.digitalarsenal.analysis.eoir-radiometry; modules 138d86b72, PR #281, stack #754 / CAP-126, CAP-165..173); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local EO/IR multiband FPA radiometry, optical/thermal signatures, atmospheric/cloud/BRDF transfer, star-tracker coverage and 64x64 FPA scene synthesis"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "attitude-coverage",
+      "name": "Attitude profiles, attitude spheres, coverage & spinner dynamics ($AEM/$APM/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "Canonical $AEM/$APM attitude profiles, body-frame attitude spheres and keep-out coverage with optimal mount finder, and rigid-body/dual-spin dynamics",
+      "summary": "Generates canonical CCSDS $AEM/$APM attitude profiles, evaluates body-frame attitude spheres (Fibonacci, HEALPix RING, lat-lon) and SLERP-refined Sun/Earth/Moon keep-out coverage with optimal mount boresight finding, and integrates exact torque-free oblate/prolate/triaxial (Dzhanibekov) spinners, dual-spin gyrostats, coupled viscous nutation dampers and gravity-gradient or magnetic precession.",
+      "capabilities": [
+        "Canonical CCSDS 504.0-B-2 attitude profile synthesis (generate_attitude_profile -> $AEM/$APM) covering Inertial, Nadir/LVLH, RIC, VNC, Sun-pointing, Target-tracking, Spin-stabilized, Eigenaxis Slew and TRIAD aligned-and-constrained profiles over $OEM trajectories",
+        "Body-frame unit attitude spheres (Fibonacci equal-area, HEALPix RING, area-weighted lat-lon and custom directions) and SLERP-refined attitude coverage (evaluate_attitude_coverage) with Sun, Earth-limb, Moon, custom keep-out/keep-in cones, target access, obscured solid-angle fractions and continuous optimal/worst mount boresight finding",
+        "Exact 3-axis Euler rigid-body and quaternion kinematics via RKF7(8)/RK4 (propagate_spinner_attitude) for axisymmetric oblate/prolate spinners, triaxial Dzhanibekov intermediate-axis instability, dual-spin stabilization gyrostats, angular-momentum-conserving coupled viscous nutation dampers and gravity-gradient or Earth magnetic-dipole precession",
+        "Typed SDS binary contracts ($OEM, $AEM, $APM, $PCE, MCFG) emitting CCSDS $AEM/$APM records and SHA-256 verified SI energy/momentum conservation telemetry ($PCE) with browser === WasmEdge byte parity"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "CCSDS AEM",
+        "CCSDS APM",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/attitude-coverage 0.1.0, com.digitalarsenal.analysis.attitude-coverage; modules 60d42b025, PR #282, stack #747 / CAP-199, CAP-200); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local canonical $AEM/$APM attitude profiles, body-frame attitude-sphere coverage and rigid-body/dual-spin spinner dynamics"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -2747,7 +2839,8 @@
         "com.digitalarsenal.flows.star-catalog-ingest"
       ],
       "modules": [
-        "star-field"
+        "star-field",
+        "eoir-radiometry"
       ],
       "terms": "Public (NASA, Yale, USNO)",
       "licenseClass": "Reproducible"
@@ -3439,6 +3532,8 @@
         "track-custody",
         "sensor-coverage",
         "observation-simulator",
+        "radar-performance",
+        "eoir-radiometry",
         "orbit-estimation",
         "covariance-analysis",
         "catalog-composer",
@@ -3476,6 +3571,7 @@
         "spacecraft-resources",
         "spacecraft-actuators",
         "adcs-controllers",
+        "attitude-coverage",
         "basilisk-runtime",
         "rpo-control",
         "contact-mechanics",
@@ -3483,6 +3579,8 @@
         "access-chains",
         "mission-scheduler",
         "site-placement",
+        "radar-performance",
+        "eoir-radiometry",
         "ground-segment-sim",
         "campaign-runner",
         "optimal-control",
@@ -3511,6 +3609,7 @@
         "ground-segment-sim",
         "site-placement",
         "antenna-optimizer",
+        "radar-performance",
         "orbit-analysis-toolkit",
         "geometry-tools",
         "sensor-shaders",
@@ -3535,6 +3634,8 @@
         "scene-builder",
         "entity-sensors",
         "sensor-definitions",
+        "radar-performance",
+        "eoir-radiometry",
         "context-layers",
         "catalog-search",
         "camera-cinematics",
@@ -3568,6 +3669,9 @@
         "semi-analytic",
         "analytic-ephemeris",
         "geometry-tools",
+        "radar-performance",
+        "eoir-radiometry",
+        "attitude-coverage",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -3662,7 +3766,10 @@
         "flood-surface",
         "geometry-tools",
         "semi-analytic",
-        "analytic-ephemeris"
+        "analytic-ephemeris",
+        "radar-performance",
+        "eoir-radiometry",
+        "attitude-coverage"
       ],
       "pricing": "request",
       "price": null
