@@ -255,20 +255,26 @@
         "Survivability threat scenario: direct-ascent sites with their missiles and published reach, the co-orbital objects in the news and uplink jammers, each figure with its public source; when each satellite of a constellation is in reach, how close the co-orbital objects come and how much contact time a jammer sees",
         "Multi-phenomenology threat matrix and maneuver reachability screened against per-satellite SDN-AP archive catalog delta-V ($CAT)",
         "Constellation conjunction and off-nominal recovery decision trades (ANL:DECISIONS)",
-        "3D terrain and structure placement view under the camera (ANL:PLACE 3D)"
+        "3D terrain and structure placement view under the camera (ANL:PLACE 3D)",
+        "Live SDN constellation health grouping by constellation, operator or orbital shell with epoch freshness tiers, bounded-span RAAN plane spacing, altitude/inclination spread, outlier flags, PackedEntityBlock 3D health-tier masks and click-to-focus (ANL:CONSTELLATION HEALTH)",
+        "Selected-spacecraft flight-dynamics operations display with live $OMM orbital status, pluggable propagator readout, SDN ground-site and weather pass readiness, and interactive CAP-323 provenance-tagged operator approval hold-queue actions backed by operations-scheduling WASM (ANL:FLIGHT DYNAMICS OPS)"
       ],
       "standards": [
         "RIC frame",
         "SDS SCN",
-        "SDS CAT"
+        "SDS CAT",
+        "CCSDS OMM",
+        "SDS PCE"
       ],
       "access": "free",
       "delivery": "console",
       "covers": [
-        "ANL"
+        "ANL",
+        "ANL:CONSTELLATION HEALTH",
+        "ANL:FLIGHT DYNAMICS OPS"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts",
       "plan": "free"
     },
     {
@@ -2537,7 +2543,7 @@
         "Near-real-time mission and flight-test monitoring over a live scenario clock with incoming telemetry completion events, slipped/missed/degraded test-point detection, coverage and schedule-slack reporting, and deterministic priority-maximizing replanning under time, precedence and slew/turnaround constraints (monitor_and_replan_test_points)",
         "Exact Weighted Interval Scheduling DP and component-decomposed branch-and-bound multi-network ground-station contact booking for multi-antenna pools and per-satellite non-overlap maximizing risk-adjusted expected data yield with lead-time, turnaround and cost-budget enforcement (plan_network_contacts -> $ACI/$PCE)",
         "Weather-threatened booked-pass detection, conflict-free alternate ground-station recovery search ranked strictly by low-case (p10) forecast yield with exact cancel deadlines and net low-case bit recovery deltas (recommend_weather_backup_passes), plus counterfactual operations what-if re-solving across STATION_DOWN, ANTENNA_OUTAGE, WORSE_WEATHER_QUANTILE, ADDED_ANTENNA, ADDED_SATELLITE and SATELLITE_OUTAGE scenarios (evaluate_ops_what_if)",
-        "Deterministic PENDING -> APPROVED | DECLINED | EXPIRED operator approval-hold queue requiring explicit per-figure provenance (source_id, data_available_epoch, forecast/nowcast, [low, median, high] bounds), emitting canonical mission-control dispatch records on timely approval and expiring post-deadline attempts with zero dispatch (process_operator_approval_queue)",
+        "Deterministic PENDING -> APPROVED | DECLINED | EXPIRED operator approval-hold queue requiring explicit per-figure provenance (source_id, data_available_epoch, forecast/nowcast, [low, median, high] bounds), emitting canonical mission-control dispatch records on timely approval and expiring post-deadline attempts with zero dispatch (process_operator_approval_queue; wired to console ANL:FLIGHT DYNAMICS OPS)",
         "Exact integer-bit time-expanded contact-graph Min-Cost Max-Flow (successive shortest augmenting path with Johnson potentials) across multi-satellite IoT and direct-to-device fleets with finite onboard solid-state recorder capacity bounds, optional ISL relay hops and ground-gateway downlinks, certified against Ford-Fulkerson Max-Flow Min-Cut and minimum end-to-end collection-to-downlink latency over Chromium headless shell and WasmEdge (schedule_store_and_forward -> $ACI/$PCE)"
       ],
       "standards": [
@@ -2552,9 +2558,11 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:FLIGHT DYNAMICS OPS"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/operations-scheduling 0.1.0, com.digitalarsenal.analysis.operations-scheduling; modules 7b9e83016, PR #292, stack #755 / CAP-065, CAP-302, CAP-304, CAP-319, CAP-320, CAP-321, CAP-323, CAP-331); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/operations-scheduling 0.1.0, com.digitalarsenal.analysis.operations-scheduling; modules 7b9e83016, PR #292, stack #755 / CAP-065, CAP-302, CAP-304, CAP-319, CAP-320, CAP-321, CAP-323, CAP-331); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): ANL:FLIGHT DYNAMICS OPS (CAP-296 / FF-120) via operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts and operations/opsWasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local EO/radar/RF sensor tasking, hierarchical MOE/MOP sensitivity evaluation, live test-point replanning, optimal DP/branch-and-bound ground-station contact booking, weather backup pass swapping, counterfactual operations what-if analysis, provenance-gated operator approvals and Min-Cost Max-Flow IoT store-and-forward scheduling"
@@ -4675,7 +4683,9 @@
     "SOL:CME & CORONA",
     "SOL:SPACEWX SUITE",
     "SOL:FIREBALLS & NEOS",
-    "ANL:WEATHER & ALERTS"
+    "ANL:WEATHER & ALERTS",
+    "ANL:CONSTELLATION HEALTH",
+    "ANL:FLIGHT DYNAMICS OPS"
   ],
   "notListed": [
     {
