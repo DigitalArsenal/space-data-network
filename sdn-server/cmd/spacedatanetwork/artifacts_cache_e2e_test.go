@@ -32,8 +32,8 @@ type fakeOpenGrantSource struct {
 	reg       *license.PluginRegistry
 }
 
-func (f fakeOpenGrantSource) PeerID() peer.ID                       { return f.peerID }
-func (f fakeOpenGrantSource) GrantSigningKey() []byte               { return f.grantSeed }
+func (f fakeOpenGrantSource) PeerID() peer.ID                         { return f.peerID }
+func (f fakeOpenGrantSource) GrantSigningKey() []byte                 { return f.grantSeed }
 func (f fakeOpenGrantSource) PluginRegistry() *license.PluginRegistry { return f.reg }
 
 // TestCloudflareSubdomainArtifactCachingE2E verifies the end-to-end HTTP stack
