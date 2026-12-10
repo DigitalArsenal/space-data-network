@@ -2791,6 +2791,111 @@
         "Open Apache-2.0 browser-local and node-local 380-parameter GMAT/STK-class named parameter evaluation across 10 astrodynamics and mission families, chained recursive-descent user-defined calculation expressions and time-series reductions, and multi-format report generation and verification in fixed-width text, RFC 4180 CSV/TSV, Markdown and CRC-32/SHA-256 binary SDNR v1"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "geospatial-formats",
+      "name": "Standard geospatial formats reader: NITF 2.1, DTED 0/1/2, CityGML 2.0/3.0 & GeoTIFF/ENVI/AAIGrid rasters ($DTT/$GDI/$PCE)",
+      "category": "earth-sky",
+      "tagline": "Pure-C++17 binary & XML/GML readers for MIL-STD-2500C NITF 2.1 (IGEOLO, RPC00B), MIL-PRF-89020B DTED 0/1/2 with bilinear/bicubic slope & aspect, OGC CityGML 2.0/3.0 LOD1/LOD2 3D building meshes & Karney UTM, and multi-band GeoTIFF / ENVI BSQ-BIL-BIP / Esri AAIGrid / PNM rasters",
+      "summary": "Decodes standard defense, intelligence and geospatial imagery, elevation, 3D city mesh and multi-band raster files directly in pure C++17 WASM into canonical Space Data Standards ($DTT/$GDI/$PCE): parses MIL-STD-2500C NITF 2.1 file/image headers, exact 60-character IGEOLO four-corner geographic/UTM footprints, uncompressed multi-band pixel arrays and RPC00B 20-term cubic rational polynomial forward/inverse projection plus USE00A/STDIDC TREs; decodes MIL-PRF-89020B DTED Level 0/1/2 UHL/DSI/ACC headers and 16-bit big-endian signed-magnitude elevation records with 32-bit unsigned byte-sum checksum verification and bilinear/bicubic WGS-84 metric slope and aspect queries; streams OGC CityGML 2.0/3.0 LOD1/LOD2 buildings and TINRelief terrain into watertight 3D triangle meshes with exact footprint area, divergence-theorem volume and Karney 6th-order UTM-to-WGS-84/ECEF transforms; and reads multi-band GeoTIFF (little- and big-endian), ENVI BSQ/BIL/BIP, Esri ASCII Grid (.asc) and PGM/PPM/PNM rasters with affine georeferencing, bilinear sampling and NODATA-excluding per-band statistics.",
+      "capabilities": [
+        "MIL-STD-2500C NITF 2.1 binary reader decoding file headers (FHDR, CLEVEL, STYPE, OSTAID, FDT, FSCLAS, UDHDL/XHDL), image subheaders (IM, IID1/2, NROWS/NCOLS, PVTYPE, IREP, ICAT, ABPP, IMODE=B/P/R/S, NBPP=8/16/32/64), exact 60-char IGEOLO four-corner footprints (ICORDS=G/D/N/S), uncompressed multi-band pixel statistics, and RPC00B 20-term cubic forward & Newton-Raphson inverse projection plus USE00A/STDIDC TREs into canonical SDS $GDI and $PCE records (CAP-249) (decode_nitf21 -> $GDI/$PCE)",
+        "MIL-PRF-89020B DTED Level 0, 1 and 2 binary reader decoding fixed-length UHL (80B), DSI (648B), ACC (2700B) and 0xAA-sentinel Elevation Data Records with exact 16-bit big-endian signed-magnitude elevation decoding (VOID 0xFFFF = -32767) and 32-bit unsigned byte-sum checksum verification, plus bilinear and bicubic elevation interpolation and WGS-84 metric terrain slope and aspect queries into canonical SDS $DTT and $PCE records (CAP-249) (decode_dted -> $DTT/$PCE)",
+        "Streaming OGC CityGML 2.0 and 3.0 XML/GML parser extracting Envelope/srsName, Building attributes (height, storeysAboveGround, class/function), LOD1 lod1Solid/lod1FootPrint, LOD2 WallSurface/RoofSurface/GroundSurface polygons and dem:TINRelief terrain triangles with Newell-plane 3D ear-clipping triangulation, exact footprint area, centroid-shifted divergence-theorem volume, half-edge watertightness checks and exact Karney 6th-order UTM (EPSG:326xx/327xx) to WGS-84/ECEF transforms emitting watertight binary SDNM 3D triangle meshes and $PCE summaries (CAP-249) (decode_citygml -> SDNM/$PCE)",
+        "Multi-band GeoTIFF / TIFF 6.0 (little-endian II and big-endian MM, 8/16/32/64-bit uint/int/IEEE-float, chunky and planar strips/tiles, ModelPixelScale, ModelTiepoint, ModelTransformation, GeoKeyDirectory and GDAL_NODATA), ENVI .hdr + binary BSQ/BIL/BIP (UTM and Geographic Lat/Lon), Esri ASCII Grid (.asc xllcorner/xllcenter) and PGM/PPM/PNM (P2/P3/P5/P6) raster decoder with affine georeferencing, bilinear geospatial sampling and NODATA-excluding band statistics into $GDI, $DTT and $PCE, verified byte-identical across Chromium headless shell and WasmEdge (CAP-249) (decode_gdal_raster -> $GDI/$DTT/$PCE)"
+      ],
+      "standards": [
+        "SDS DTT",
+        "SDS GDI",
+        "SDS PCE",
+        "MIL-STD-2500C NITF 2.1",
+        "MIL-PRF-89020B DTED",
+        "OGC CityGML 2.0/3.0",
+        "GeoTIFF / TIFF 6.0",
+        "ENVI Raster",
+        "Esri AAIGrid"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (files/geospatial-formats 0.1.0, com.digitalarsenal.files.geospatial-formats; modules df4f6bc3f, PR #301, stack #758 / CAP-249); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local pure-C++17 binary and XML/GML decoding of MIL-STD-2500C NITF 2.1 (IGEOLO, RPC00B), MIL-PRF-89020B DTED 0/1/2 with bilinear/bicubic slope and aspect, OGC CityGML 2.0/3.0 LOD1/LOD2 3D building meshes with Karney UTM, and multi-band GeoTIFF, ENVI BSQ/BIL/BIP, Esri AAIGrid and PNM rasters"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "optical-laser-link",
+      "name": "Free-space optical & inter-satellite laser terminal link budget ($SIT/$SNR/$OEM/$WXF/$RFL/$ACW/$PCE)",
+      "category": "comms-rf",
+      "tagline": "Klein-Degnan truncated Gaussian laser terminals, Hemmati/Toyoshima pointing jitter, $OEM Point-Ahead Angle, Andrews-Phillips HV_5/7 turbulence & Gamma-Gamma fade, ITU-R P.1814-0/P.1817-1 aerosol/cloud extinction, PIN/APD/EDFA/SNSPD M-PPM quantum-limit receivers, and batched constellation ISL/OGS links with site diversity",
+      "summary": "Computes physical free-space optical (FSO) and inter-satellite laser terminal link budgets over canonical Space Data Standards ($SIT/$SNR/$OEM/$WXF/$RFL/$ACW/$PCE) for Space-to-Space ISL, Space-to-Ground downlinks, Ground-to-Space uplinks and deep-space lunar/Mars optical links: models SDA OCT v3.1 and CCSDS 141.0-B-1/142.0-B-1 terminals with exact Klein-Degnan truncated Gaussian aperture gain, diffraction/beam spoil, optical FSPL, kinematic/relativistic $OEM Point-Ahead Angle (2*v_perp/c) and Hemmati/Toyoshima static pointing bias plus 2-axis Rayleigh/Rician jitter fade; integrates ITU-R P.1814-0/P.1817-1 molecular absorption, Kim/Kruse aerosol visibility extinction, $WXF Beer-Lambert cloud optical depth and Andrews-Phillips HV_5/7 C_n^2(h) 64-point Gauss-Legendre turbulence (Fried r_0, isoplanatic angle, Rytov variance, aperture averaging A(D_r), Gamma-Gamma fade margin and Noll AO Strehl); evaluates PIN, McIntyre APD, EDFA pre-amplified OOK/DPSK/Coherent BPSK/QPSK quantum shot-noise limit and SNSPD photon-counting M-ary PPM receivers; and executes batched constellation-scale optical ISL and optical ground-station downlinks with sun-avoidance exclusion, Brent-refined $ACW availability windows and exact ground site-diversity cloud-free availability.",
+      "capabilities": [
+        "Point-to-point SDA OCT v3.1 and CCSDS 141.0-B-1 / 142.0-B-1 laser terminal link budgets across ISL, LEO/GEO downlinks, uplinks and deep-space lunar/Mars links with exact Klein-Degnan (1974) truncated Gaussian aperture gain, optical FSPL, relativistic/kinematic Point-Ahead Angle PAA = 2*v_perp/c directly from $OEM relative velocity, and Hemmati/Toyoshima static pointing bias plus 2-axis Rayleigh/Rician pointing-jitter fade margin (CAP-141) (evaluate_optical_terminal_link -> $RFL/$ACW/$PCE)",
+        "Physical optical atmospheric and turbulence channel solver combining ITU-R P.1814-0 / P.1817-1 molecular absorption, 5-regime Kim/Kruse aerosol visibility extinction, $WXF cloud optical depth Beer-Lambert attenuation, and Andrews & Phillips HV_5/7 C_n^2(h) turbulence via 64-point Gauss-Legendre quadrature computing Fried parameter r_0, isoplanatic angle theta_0, Rytov variance, receiver aperture averaging A(D_r), scintillation index, exact Gamma-Gamma CDF fade margin and Noll adaptive-optics Strehl improvement (CAP-141) (evaluate_optical_terminal_link -> $RFL/$ACW/$PCE)",
+        "Four physical optical receiver architectures with sky/solar/albedo/moonlit background photon noise: PIN photodiode, APD with exact McIntyre excess noise factor F(M), EDFA pre-amplified OOK/DPSK and Coherent BPSK/QPSK quantum shot-noise limit, and SNSPD photon-counting M-ary PPM capacity and CCSDS 142.0-B-1 thresholds reporting photons/bit, OSNR, Q-factor, BER, optical link margin and Brent-refined $ACW windows (CAP-141) (evaluate_optical_terminal_link -> $RFL/$ACW/$PCE)",
+        "Batched constellation-scale optical ISL and optical ground-station (OGS) downlink evaluation across $OEM spacecraft, $SIT ground stations, $SNR terminals and $WXF cloud fields in a single WASM call with CCSDS/SDA optical data-rate ladder (1/2.5/10/100 Gbps), sun-avoidance outage exclusion, Brent-refined $ACW availability windows and exact ground site-diversity cloud-free availability 1 - prod(P_cloud,i), matching single-link physics bit-for-bit and verified byte-identical across Chromium headless shell and WasmEdge (CAP-141) (evaluate_batched_optical_links -> $RFL/$ACW/$PCE)"
+      ],
+      "standards": [
+        "SDS SIT",
+        "SDS SNR",
+        "CCSDS OEM",
+        "SDS WXF",
+        "SDS RFL",
+        "SDS ACW",
+        "SDS PCE",
+        "SDA OCT v3.1",
+        "CCSDS 141.0-B-1",
+        "CCSDS 142.0-B-1",
+        "ITU-R P.1814",
+        "ITU-R P.1817"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/optical-laser-link 0.1.0, com.digitalarsenal.analysis.optical-laser-link; modules 6f51c93cc, PR #302, stack #707 / CAP-141); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local free-space optical and inter-satellite laser terminal link budgets with Klein-Degnan truncated Gaussian gain, Hemmati/Toyoshima pointing jitter, $OEM Point-Ahead Angle, Andrews-Phillips HV_5/7 turbulence and Gamma-Gamma fade, ITU-R P.1814-0/P.1817-1 aerosol and $WXF cloud extinction, PIN/APD/EDFA/SNSPD M-PPM quantum-limit receivers, and batched constellation ISL/OGS links with ground site diversity"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "constellation-scale-ops",
+      "name": "Constellation-scale astrodynamics: 5,000+ Walker, 3D DEM terrain LOS, 4-shape FOV, >1,024-sensor coverage & chain routing ($SIT/$OEM/$OMM/$SNR/$DTT/$ACW/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "5,000+-satellite multi-body Walker Delta/Star generator with SSO/RGT solvers, pure-WASM 3D $DTT DEM ray-marching terrain-masked access & 4-shape spherical FOV engine, 5,040-satellite spatially culled access, >1,024-sensor coverage & coupled constellation+ground-site Pareto co-design, and dynamic multi-hop chain routing with relay-failure failover",
+      "summary": "Executes mega-constellation astrodynamics, terrain-masked line of sight, analytical spherical FOV access, >1,024-sensor coverage, coupled ground-segment Pareto co-design and capacity-constrained chain routing in pure C++17 WASM over canonical Space Data Standards ($SIT/$OEM/$OMM/$SNR/$DTT/$ACW/$PCE): generates 5,000+-satellite Walker Delta and Walker Star constellations around Earth, Moon, Mars or custom ellipsoids with pluggable Two-Body, J2 secular and J2+J4 Brouwer propagators plus exact Sun-Synchronous inclination and J2 Repeat-Ground-Track Newton-Raphson solvers; computes pure-WASM 3D $DTT DEM ray-marching terrain-masked access (4-point bicubic Lagrange + golden-section/Brent peak refinement) combined with all 4 analytical spherical FOV shapes (circular cone, rolled rectangular pyramid, convex/concave spherical polygon via Spherical Jordan curve theorem and annular keep-out masks); sweeps 5,040-satellite constellation-scale site and ISL access with exact zero-false-negative latitude-band, orbital-plane and slot-cone culling before Brent <1e-9 s edge refinement; evaluates >1,024-sensor multi-body Fibonacci coverage with exact continuous-time revisit gap and random-arrival response time alongside coupled Walker plus C(M,K) ground-site Pareto co-design; and routes competing multi-commodity flows over time-evolving ISL/SGL graphs with mid-pass relay-failure failover recovery.",
+      "capabilities": [
+        "Multi-body Walker Delta (360-deg RAAN) and Walker Star (180-deg polar) constellation generator scaling past 5,000+ satellites around Earth, Moon, Mars or custom central bodies with pluggable TWO_BODY, J2_SECULAR and J2_J4_BROUWER propagators, exact Sun-Synchronous inclination solver and J2 Repeat-Ground-Track (RGT) Newton-Raphson solver emitting canonical $OMM and $PCE records (CAP-131) (generate_walker_constellation -> $OMM/$PCE)",
+        "Pure-WASM 3D DEM ray-marching terrain-masked line of sight over canonical $DTT heightmaps (4-point bicubic Lagrange interpolation + golden-section/Brent terrain peak refinement on Earth, Moon, Mars or custom bodies) coupled with all 4 analytical $SNR sensor FOV shapes—circular cone, rolled rectangular pyramid, convex and non-convex spherical polygons via exact Spherical Jordan curve theorem on S^2, and annular/keep-out inner-cone and clock-angle sectors—with Brent <1e-9 s $ACW window refinement (CAP-114, CAP-174) (evaluate_terrain_masked_access -> $ACW/$PCE)",
+        "High-throughput constellation-scale site-to-constellation and inter-satellite access engine verified at 5,040-satellite scale using exact zero-false-negative latitude-band, orbital-plane normal and O(1) in-plane slot-cone temporal culling before Brent <1e-9 s rise/set edge refinement, matching exhaustive brute-force sweeps with zero missed or false windows (CAP-117) (compute_constellation_scale_access -> $ACW/$PCE)",
+        "Spatially indexed equal-area Fibonacci multi-body coverage across >1,024 active sensors on Earth, Moon or Mars computing N-fold coverage, exact continuous-time time-averaged revisit gap and random-arrival mean response time T_wait = sum(g_k^2)/(2*T_span), plus coupled Walker constellation and C(M,K) planetary ground-site subset multi-objective Pareto co-design optimization (CAP-123, CAP-132) (evaluate_constellation_scale_coverage_and_codesign -> $PCE)",
+        "Dynamic multi-commodity capacity-constrained minimum-latency successive shortest-path routing over time-evolving constellation ISL and SGL graphs enforcing per-link bandwidth and terminal caps with mid-pass relay/link failure injection computing instantaneous failover detour paths, exact latency penalty, switchover bit loss and rerouted throughput recovery, verified byte-identical across Chromium headless shell and WasmEdge (CAP-121) (route_constellation_chains -> $ACW/$PCE)"
+      ],
+      "standards": [
+        "SDS SIT",
+        "CCSDS OEM",
+        "CCSDS OMM",
+        "SDS SNR",
+        "SDS DTT",
+        "SDS ACW",
+        "SDS PCE",
+        "IAU 2015"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/constellation-scale-ops 0.1.0, com.digitalarsenal.analysis.constellation-scale-ops; modules e69a9edfd, PR #303, stack #706, #709, #711, #712, #584, #705 / CAP-114, CAP-117, CAP-121, CAP-123, CAP-131, CAP-132, CAP-174); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local 5,000+-satellite multi-body Walker Delta/Star generation with SSO/RGT solvers, pure-WASM 3D $DTT DEM terrain-masked access and 4-shape analytical spherical FOVs, 5,040-satellite spatially culled access, >1,024-sensor multi-body coverage and coupled Walker plus ground-site Pareto co-design, and dynamic multi-hop ISL/SGL chain routing with relay-failure failover"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -4086,6 +4191,9 @@
         "ew-iq-scanning",
         "dis-hla-gateway",
         "report-parameter-catalog",
+        "geospatial-formats",
+        "optical-laser-link",
+        "constellation-scale-ops",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4142,6 +4250,9 @@
         "multibody-access-coverage",
         "dis-hla-gateway",
         "report-parameter-catalog",
+        "geospatial-formats",
+        "optical-laser-link",
+        "constellation-scale-ops",
         "ground-ops-forecast",
         "ground-contact",
         "camera-cinematics",
@@ -4164,6 +4275,8 @@
         "rf-link-physics",
         "multibody-access-coverage",
         "ew-iq-scanning",
+        "optical-laser-link",
+        "constellation-scale-ops",
         "ground-ops-forecast",
         "operations-scheduling",
         "fastest-path",
@@ -4210,7 +4323,8 @@
         "weather-voxel-tiler",
         "flood-surface",
         "multi-domain-platforms",
-        "tactical-feeds"
+        "tactical-feeds",
+        "geospatial-formats"
       ],
       "pricing": "request",
       "price": null
@@ -4251,6 +4365,9 @@
         "ew-iq-scanning",
         "dis-hla-gateway",
         "report-parameter-catalog",
+        "geospatial-formats",
+        "optical-laser-link",
+        "constellation-scale-ops",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4363,7 +4480,10 @@
         "multibody-access-coverage",
         "ew-iq-scanning",
         "dis-hla-gateway",
-        "report-parameter-catalog"
+        "report-parameter-catalog",
+        "geospatial-formats",
+        "optical-laser-link",
+        "constellation-scale-ops"
       ],
       "pricing": "request",
       "price": null
