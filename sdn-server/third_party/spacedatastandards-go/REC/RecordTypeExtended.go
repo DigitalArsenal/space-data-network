@@ -74,6 +74,18 @@ const (
 	RecordTypeExtendedSRM  RecordTypeExtended = 312
 	RecordTypeExtendedBFT  RecordTypeExtended = 313
 	RecordTypeExtendedSSF  RecordTypeExtended = 314
+	RecordTypeExtendedADF  RecordTypeExtended = 315
+	RecordTypeExtendedACH  RecordTypeExtended = 316
+	RecordTypeExtendedACU  RecordTypeExtended = 317
+	RecordTypeExtendedDCK  RecordTypeExtended = 318
+	RecordTypeExtendedGNC  RecordTypeExtended = 319
+	RecordTypeExtendedGSD  RecordTypeExtended = 320
+	RecordTypeExtendedIHE  RecordTypeExtended = 321
+	RecordTypeExtendedMSC  RecordTypeExtended = 322
+	RecordTypeExtendedMVW  RecordTypeExtended = 323
+	RecordTypeExtendedTHM  RecordTypeExtended = 324
+	RecordTypeExtendedFBL  RecordTypeExtended = 325
+	RecordTypeExtendedSCA  RecordTypeExtended = 326
 )
 
 var EnumNamesRecordTypeExtended = map[RecordTypeExtended]string{
@@ -137,6 +149,18 @@ var EnumNamesRecordTypeExtended = map[RecordTypeExtended]string{
 	RecordTypeExtendedSRM:  "SRM",
 	RecordTypeExtendedBFT:  "BFT",
 	RecordTypeExtendedSSF:  "SSF",
+	RecordTypeExtendedADF:  "ADF",
+	RecordTypeExtendedACH:  "ACH",
+	RecordTypeExtendedACU:  "ACU",
+	RecordTypeExtendedDCK:  "DCK",
+	RecordTypeExtendedGNC:  "GNC",
+	RecordTypeExtendedGSD:  "GSD",
+	RecordTypeExtendedIHE:  "IHE",
+	RecordTypeExtendedMSC:  "MSC",
+	RecordTypeExtendedMVW:  "MVW",
+	RecordTypeExtendedTHM:  "THM",
+	RecordTypeExtendedFBL:  "FBL",
+	RecordTypeExtendedSCA:  "SCA",
 }
 
 var EnumValuesRecordTypeExtended = map[string]RecordTypeExtended{
@@ -200,6 +224,18 @@ var EnumValuesRecordTypeExtended = map[string]RecordTypeExtended{
 	"SRM":  RecordTypeExtendedSRM,
 	"BFT":  RecordTypeExtendedBFT,
 	"SSF":  RecordTypeExtendedSSF,
+	"ADF":  RecordTypeExtendedADF,
+	"ACH":  RecordTypeExtendedACH,
+	"ACU":  RecordTypeExtendedACU,
+	"DCK":  RecordTypeExtendedDCK,
+	"GNC":  RecordTypeExtendedGNC,
+	"GSD":  RecordTypeExtendedGSD,
+	"IHE":  RecordTypeExtendedIHE,
+	"MSC":  RecordTypeExtendedMSC,
+	"MVW":  RecordTypeExtendedMVW,
+	"THM":  RecordTypeExtendedTHM,
+	"FBL":  RecordTypeExtendedFBL,
+	"SCA":  RecordTypeExtendedSCA,
 }
 
 func (v RecordTypeExtended) String() string {

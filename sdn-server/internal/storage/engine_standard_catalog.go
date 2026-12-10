@@ -31,6 +31,24 @@ const engineStandardCatalogGraph = `
     NOTE:string;
     SIGNATURE:[ubyte];
   }
+  table ACH {
+    ANALYSIS_ID:string;
+    ENVELOPE_KIND:byte;
+    RESULT_STATE:byte;
+    SEARCH_MODE:byte;
+    SOURCE_OBJECT_ID:string;
+    SERVICE_RATE_BPS:double;
+    MAX_HOPS:uint16;
+    MAX_CANDIDATE_PATHS:uint16;
+    STUDY_START_S:double;
+    STUDY_END_S:double;
+    TOTAL_SERVICE_DURATION_S:double;
+    SERVICE_AVAILABILITY_FRACTION:double;
+    LOST_DURATION_S:double;
+    SOURCE_DIGEST_SHA256:string;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table ACI {
     ACI_ID:string;
     NAME:string;
@@ -129,8 +147,87 @@ const engineStandardCatalogGraph = `
     EXTERNAL_ADDRESS:string;
     LINKED:bool;
   }
+  table ACU {
+    ACTUATOR_BANK_ID:string;
+    OBJECT_ID:string;
+    ENVELOPE_KIND:byte;
+    RCS_ALLOCATION_MODE:byte;
+    EPOCH_S:double;
+    DT_S:double;
+    SPACECRAFT_MASS_KG:double;
+    RCS_PULSE_QUANTUM_S:double;
+    RCS_DUTY_CYCLE:double;
+    RCS_FORCE_WEIGHT:double;
+    RCS_TORQUE_WEIGHT:double;
+    DESIRED_FORCE_BODY_X_N:double;
+    DESIRED_FORCE_BODY_Y_N:double;
+    DESIRED_FORCE_BODY_Z_N:double;
+    DESIRED_TORQUE_BODY_X_NM:double;
+    DESIRED_TORQUE_BODY_Y_NM:double;
+    DESIRED_TORQUE_BODY_Z_NM:double;
+    REALIZED_FORCE_BODY_X_N:double;
+    REALIZED_FORCE_BODY_Y_N:double;
+    REALIZED_FORCE_BODY_Z_N:double;
+    REALIZED_TORQUE_BODY_X_NM:double;
+    REALIZED_TORQUE_BODY_Y_NM:double;
+    REALIZED_TORQUE_BODY_Z_NM:double;
+    DELTA_MASS_KG:double;
+    SATURATED:bool;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table ACW {
     REQUEST:ubyte;
+  }
+  table ADF {
+    ID:string;
+    NAME:string;
+    SHORT_DESCRIPTION:string;
+    SUBTITLE:string;
+    CLAIM:string;
+    CLAIM_KIND:byte;
+    CLAIM_TYPE_TEXT:string;
+    LIFECYCLE_STATUS:byte;
+    STATUS_TEXT:string;
+    KIND:string;
+    MOVING:bool;
+    KNOWN_HOST:bool;
+    BATCH_COUNT:uint32;
+    VIEWER_KIND:byte;
+    RA_DEG:double;
+    DEC_DEG:double;
+    HAS_COORDS:bool;
+    EPOCH_MJD:double;
+    HAS_EPOCH_MJD:bool;
+    DISCOVERER:string;
+    DISCOVERED_DATE:string;
+    OBSERVED_BY:string;
+    MEASURED_BY:string;
+    FOUND_BY:string;
+    SURVEY:string;
+    DATA_RELEASE:string;
+    USAGE_RULES:string;
+    KNOWN_CHECK_DATE:string;
+    KNOWN_CHECK_RESULT:string;
+    REPORTED_TO:string;
+    REGISTRY_NAME:string;
+    SOURCE_REPO:string;
+    SOURCE_URL:string;
+    PREVIEW_URL:string;
+    PR_NUMBER:uint32;
+    COMMIT_SHA:string;
+    CONTENT_SHA256:string;
+    PUBLISHED_AT_MS:int64;
+    REPRODUCE_COMMAND:string;
+    REPRODUCE_REPO:string;
+    DATA_INPUTS:string;
+    EVIDENCE:string;
+    MEASURED:string;
+    INFERRED:string;
+    CONFIDENCE:string;
+    LEFT_OUT:string;
+    OPEN_QUESTIONS:string;
+    CORRECTIONS:string;
   }
   table AEM {
     CCSDS_AEM_VERS:string;
@@ -945,6 +1042,25 @@ const engineStandardCatalogGraph = `
     BODY_REF_TOKEN:uint64;
     BODY_REF_SIZE:uint64;
   }
+  table DCK {
+    CASE_ID:string;
+    CONTACT_MODE:byte;
+    FINAL_DOCKING_PHASE:byte;
+    TOUCHDOWN_CLASS:byte;
+    MAX_STEP_S:double;
+    DURATION_S:double;
+    FIRST_CONTACT_TIME_S:double;
+    HAS_FIRST_CONTACT:bool;
+    SOFT_CAPTURE_TIME_S:double;
+    HARD_MATE_TIME_S:double;
+    PEAK_INTERFACE_FORCE_N:double;
+    PEAK_BODY_TORQUE_NM:double;
+    JOINED_MASS_KG:double;
+    LINEAR_MOMENTUM_DRIFT_NS:double;
+    ANGULAR_MOMENTUM_DRIFT_NMS:double;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table DCL {
     ID:string;
     CREATED_AT_MS:int64;
@@ -1370,6 +1486,48 @@ const engineStandardCatalogGraph = `
     GAIA_DR3_ID:string;
     SIMBAD_ID:string;
   }
+  table FBL {
+    EVENT_ID:string;
+    NETWORK:byte;
+    NETWORK_NAME:string;
+    PEAK_TIME_UTC:string;
+    PEAK_TIME_MS:int64;
+    SHOWER_NAME:string;
+    IS_SHOWER_MEMBER:bool;
+    LATITUDE_DEG:double;
+    LONGITUDE_DEG:double;
+    HAS_LOCATION:bool;
+    ALTITUDE_KM:double;
+    HAS_ALTITUDE:bool;
+    SPEED_KM_S:double;
+    HAS_SPEED:bool;
+    VX_KM_S:double;
+    VY_KM_S:double;
+    VZ_KM_S:double;
+    HAS_VELOCITY_VECTOR:bool;
+    RADIATED_ENERGY_J:double;
+    HAS_RADIATED_ENERGY:bool;
+    IMPACT_ENERGY_KT:double;
+    HAS_IMPACT_ENERGY:bool;
+    PEAK_MAGNITUDE:double;
+    HAS_PEAK_MAGNITUDE:bool;
+    DURATION_S:double;
+    HAS_DURATION:bool;
+    RADIANT_RA_DEG:double;
+    RADIANT_DEC_DEG:double;
+    HAS_RADIANT:bool;
+    ORBIT_SEMI_MAJOR_AXIS_AU:double;
+    ORBIT_ECCENTRICITY:double;
+    ORBIT_INCLINATION_DEG:double;
+    ORBIT_ASC_NODE_DEG:double;
+    ORBIT_ARG_PERIHELION_DEG:double;
+    ORBIT_PERIHELION_AU:double;
+    HAS_ORBIT:bool;
+    STATION_COUNT:uint32;
+    SOURCE_CID:string;
+    SOURCE_DIGEST:string;
+    RETRIEVED_AT:string;
+  }
   table FCK {
     SELF_OFFSET:ulong;
     PREVIOUS:ulong;
@@ -1568,6 +1726,34 @@ const engineStandardCatalogGraph = `
     ID:string;
     NAME:string;
   }
+  table GNC {
+    INVOCATION_ID:string;
+    OBJECT_ID:string;
+    STACK_ID:string;
+    PROFILE_ID:string;
+    ENVELOPE_KIND:byte;
+    ATTITUDE_LAW:byte;
+    POINTING_REF:byte;
+    GATE_STATUS:byte;
+    ACTIVE_MODE:string;
+    INVOCATION_TIME_NS:int64;
+    DT_S:double;
+    THRUST_ALIGN_TOL_RAD:double;
+    POINTING_ERROR_RAD:double;
+    FUEL_RESERVE_MIN_KG:double;
+    KEEP_OUT_RADIUS_M:double;
+    BURN_REQUESTED:bool;
+    BURN_APPLIED:bool;
+    CMD_ACCEL_ECI_X_M_S2:double;
+    CMD_ACCEL_ECI_Y_M_S2:double;
+    CMD_ACCEL_ECI_Z_M_S2:double;
+    CMD_TORQUE_BODY_X_NM:double;
+    CMD_TORQUE_BODY_Y_NM:double;
+    CMD_TORQUE_BODY_Z_NM:double;
+    STATE_HASH_SHA256:string;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table GNM {
     SATELLITE_ID:string;
     CONSTELLATION:byte;
@@ -1638,6 +1824,19 @@ const engineStandardCatalogGraph = `
     J4:double;
     J5:double;
     J6:double;
+  }
+  table GSD {
+    SIMULATION_ID:string;
+    ENVELOPE_KIND:byte;
+    CADENCE_S:double;
+    LATENCY_S:double;
+    STALE_AFTER_S:double;
+    PREDICTION_STEP_S:double;
+    CURRENT_TIME_S:double;
+    ACCEPTED_PACKET_COUNT:uint32;
+    REJECTED_PACKET_COUNT:uint32;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
   }
   table GST {
     STATION_ID:string;
@@ -1786,6 +1985,24 @@ const engineStandardCatalogGraph = `
     ID:string;
     NAME:string;
     DATA_MODE:byte;
+  }
+  table IHE {
+    EVALUATION_ID:string;
+    CHASER_OBJECT_ID:string;
+    TARGET_OBJECT_ID:string;
+    LEADING_HYPOTHESIS:byte;
+    LEADING_POSTERIOR:double;
+    ENTROPY_BITS:double;
+    WINDOW_START_EPOCH_S:double;
+    WINDOW_END_EPOCH_S:double;
+    MIN_RANGE_M:double;
+    TOTAL_DELTA_V_M_S:double;
+    MANEUVER_COUNT:uint32;
+    IS_FORECAST:bool;
+    DATA_AVAILABLE_UTC:string;
+    PROVENANCE_DIGEST_SHA256:string;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
   }
   table ION {
     ID:string;
@@ -2201,6 +2418,21 @@ const engineStandardCatalogGraph = `
     OBJECT_ID:string;
     TARGET_OBJECT_ID:string;
   }
+  table MSC {
+    SCHEDULE_ID:string;
+    ENVELOPE_KIND:byte;
+    SOLVER_MODE:byte;
+    SOLVE_STATUS:byte;
+    HORIZON_START_S:double;
+    HORIZON_END_S:double;
+    CANDIDATE_COUNT:uint32;
+    SELECTED_COUNT:uint32;
+    TOTAL_VALUE:double;
+    EXACT_OPTIMALITY_PROVEN:bool;
+    NODES_EXPLORED:uint64;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table MSL {
     POSITION_X:double;
     POSITION_Y:double;
@@ -2295,6 +2527,28 @@ const engineStandardCatalogGraph = `
     P8:string;
     P9:uint32;
     P10:uint16;
+  }
+  table MVW {
+    PLAN_ID:string;
+    CHASER_OBJECT_ID:string;
+    TARGET_OBJECT_ID:string;
+    OPERATION_KIND:byte;
+    GUIDANCE_MODE:byte;
+    OUTPUT_FRAME:byte;
+    RESULT_STATE:byte;
+    CENTRAL_BODY_NAIF_ID:int32;
+    EPOCH_S:double;
+    INITIAL_MASS_KG:double;
+    FINAL_MASS_KG:double;
+    DRY_MASS_KG:double;
+    ISP_S:double;
+    TOTAL_DELTA_V_M_S:double;
+    TOTAL_PROPELLANT_KG:double;
+    RESIDUAL_POS_M:double;
+    RESIDUAL_VEL_M_S:double;
+    HORIZON_STEPS:uint16;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
   }
   table NAV {
     POSITION_X:double;
@@ -3462,6 +3716,34 @@ const engineStandardCatalogGraph = `
     INPUT_MASS_KG:double;
     OUTPUT_MASS_KG:double;
   }
+  table SCA {
+    DESIGNATION:string;
+    NUMBER:uint;
+    FULL_NAME:string;
+    UNCONFIRMED:bool;
+    ORBIT_ID:string;
+    BODY:string;
+    BODY_NAIF_ID:int;
+    TIME_SYSTEM:string;
+    TCA:string;
+    TCA_JD:double;
+    TCA_UNCERTAINTY_3SIGMA:double;
+    TCA_UNCERTAINTY_IS_BOUND:bool;
+    NOMINAL_DISTANCE:double;
+    MIN_DISTANCE:double;
+    MAX_DISTANCE:double;
+    RELATIVE_VELOCITY:double;
+    V_INFINITY:double;
+    ABSOLUTE_MAGNITUDE:double;
+    DIAMETER:double;
+    DIAMETER_SIGMA:double;
+    OBSERVATION_COUNT:uint;
+    ORBIT_ARC:double;
+    NEO_SCORE:double;
+    PHA_SCORE:double;
+    IMPACT_RATING:byte;
+    SOLUTION_EPOCH:string;
+  }
   table SCC {
     MESSAGE_KIND:byte;
     TRACE_ID:string;
@@ -4118,6 +4400,27 @@ const engineStandardCatalogGraph = `
     FACILITY_TYPE:byte;
     NAME:string;
   }
+  table THM {
+    NETWORK_ID:string;
+    OBJECT_ID:string;
+    ENVELOPE_KIND:byte;
+    RESULT_STATE:byte;
+    CENTRAL_BODY_NAIF_ID:int32;
+    LOAD_NODE_ID:string;
+    LOSS_NODE_ID:string;
+    SOLAR_IRRADIANCE_W_M2:double;
+    PLANET_ALBEDO:double;
+    PLANET_IR_W_M2:double;
+    EARTH_QUADRATURE_ORDER:uint16;
+    MAX_STEP_S:double;
+    NODE_COUNT:uint16;
+    SAMPLE_COUNT:uint32;
+    AGGREGATE_MIN_TEMP_K:double;
+    AGGREGATE_MAX_TEMP_K:double;
+    MAX_ENERGY_RESIDUAL_W:double;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table THP {
     THP_ID:string;
     NAME:string;
@@ -4434,12 +4737,15 @@ const engineStandardCatalogGraph = `
 // together and can never disagree.
 var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"ABA.fbs":  {Table: "ABA", FileID: "$ABA"},
+	"ACH.fbs":  {Table: "ACH", FileID: "$ACH"},
 	"ACI.fbs":  {Table: "ACI", FileID: "$ACI"},
 	"ACL.fbs":  {Table: "ACL", FileID: "$ACL"},
 	"ACM.fbs":  {Table: "ACM", FileID: "$ACM"},
 	"ACR.fbs":  {Table: "ACR", FileID: "$ACR"},
 	"ACT.fbs":  {Table: "ACT", FileID: "$ACT"},
+	"ACU.fbs":  {Table: "ACU", FileID: "$ACU"},
 	"ACW.fbs":  {Table: "ACW", FileID: "$ACW"},
+	"ADF.fbs":  {Table: "ADF", FileID: "$ADF"},
 	"AEM.fbs":  {Table: "AEM", FileID: "$AEM"},
 	"AGP.fbs":  {Table: "AGP", FileID: "$AGP"},
 	"AGR.fbs":  {Table: "AGR", FileID: "$AGR"},
@@ -4495,6 +4801,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"CVR.fbs":  {Table: "CVR", FileID: "$CVR"},
 	"CZM.fbs":  {Table: "CZM", FileID: "$CZM"},
 	"DAV.fbs":  {Table: "DAV", FileID: "$DAV"},
+	"DCK.fbs":  {Table: "DCK", FileID: "$DCK"},
 	"DCL.fbs":  {Table: "DCL", FileID: "$DCL"},
 	"DCO.fbs":  {Table: "DCO", FileID: "$DCO"},
 	"DFH.fbs":  {Table: "DFH", FileID: "$DFH"},
@@ -4521,6 +4828,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"EVL.fbs":  {Table: "EVL", FileID: "$EVL"},
 	"EWR.fbs":  {Table: "EWR", FileID: "$EWR"},
 	"EXO.fbs":  {Table: "EXO", FileID: "$EXO"},
+	"FBL.fbs":  {Table: "FBL", FileID: "$FBL"},
 	"FCK.fbs":  {Table: "FCK", FileID: "$FCK"},
 	"FCS.fbs":  {Table: "FCS", FileID: "$FCS"},
 	"FIL.fbs":  {Table: "FIL", FileID: "$FIL"},
@@ -4539,11 +4847,13 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"GEO.fbs":  {Table: "GEO", FileID: "$GEO"},
 	"GJN.fbs":  {Table: "GJN", FileID: "$GJN"},
 	"GLX.fbs":  {Table: "GLX", FileID: "$GLX"},
+	"GNC.fbs":  {Table: "GNC", FileID: "$GNC"},
 	"GNM.fbs":  {Table: "GNM", FileID: "$GNM"},
 	"GNO.fbs":  {Table: "GNO", FileID: "$GNO"},
 	"GNP.fbs":  {Table: "GNP", FileID: "$GNP"},
 	"GPX.fbs":  {Table: "GPX", FileID: "$GPX"},
 	"GRV.fbs":  {Table: "GRV", FileID: "$GRV"},
+	"GSD.fbs":  {Table: "GSD", FileID: "$GSD"},
 	"GST.fbs":  {Table: "GST", FileID: "$GST"},
 	"GVH.fbs":  {Table: "GVH", FileID: "$GVH"},
 	"HEL.fbs":  {Table: "HEL", FileID: "$HEL"},
@@ -4551,6 +4861,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"HYP.fbs":  {Table: "HYP", FileID: "$HYP"},
 	"ICN.fbs":  {Table: "ICN", FileID: "$ICN"},
 	"IDM.fbs":  {Table: "IDM", FileID: "$IDM"},
+	"IHE.fbs":  {Table: "IHE", FileID: "$IHE"},
 	"ION.fbs":  {Table: "ION", FileID: "$ION"},
 	"IQC.fbs":  {Table: "IQC", FileID: "$IQC"},
 	"IRM.fbs":  {Table: "IRM", FileID: "$IRM"},
@@ -4584,9 +4895,11 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"MOR.fbs":  {Table: "MOR", FileID: "$MOR"},
 	"MPE.fbs":  {Table: "MPE", FileID: "$MPE"},
 	"MPL.fbs":  {Table: "MPL", FileID: "$MPL"},
+	"MSC.fbs":  {Table: "MSC", FileID: "$MSC"},
 	"MSL.fbs":  {Table: "MSL", FileID: "$MSL"},
 	"MST.fbs":  {Table: "MST", FileID: "$MST"},
 	"MTI.fbs":  {Table: "MTI", FileID: "$MTI"},
+	"MVW.fbs":  {Table: "MVW", FileID: "$MVW"},
 	"NAV.fbs":  {Table: "NAV", FileID: "$NAV"},
 	"NCD.fbs":  {Table: "NCD", FileID: "$NCD"},
 	"NDS.fbs":  {Table: "NDS", FileID: "$NDS"},
@@ -4668,6 +4981,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"SBC.fbs":  {Table: "SBC", FileID: "$SBC"},
 	"SBD.fbs":  {Table: "SBD", FileID: "$SBD"},
 	"SBM.fbs":  {Table: "SBM", FileID: "$SBM"},
+	"SCA.fbs":  {Table: "SCA", FileID: "$SCA"},
 	"SCC.fbs":  {Table: "SCC", FileID: "$SCC"},
 	"SCM.fbs":  {Table: "SCM", FileID: "$SCM"},
 	"SCN.fbs":  {Table: "SCN", FileID: "$SCN"},
@@ -4719,6 +5033,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"TCT.fbs":  {Table: "TCT", FileID: "$TCT"},
 	"TDM.fbs":  {Table: "TDM", FileID: "$TDM"},
 	"TFN.fbs":  {Table: "TFN", FileID: "$TFN"},
+	"THM.fbs":  {Table: "THM", FileID: "$THM"},
 	"THP.fbs":  {Table: "THP", FileID: "$THP"},
 	"TIM.fbs":  {Table: "TIM", FileID: "$TIM"},
 	"TKG.fbs":  {Table: "TKG", FileID: "$TKG"},

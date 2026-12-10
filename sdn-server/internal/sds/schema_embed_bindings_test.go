@@ -5,12 +5,15 @@ package sds
 
 import (
 	bABA "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ABA"
+	bACH "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACH"
 	bACI "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACI"
 	bACL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACL"
 	bACM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACM"
 	bACR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACR"
 	bACT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACT"
+	bACU "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACU"
 	bACW "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACW"
+	bADF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ADF"
 	bAEM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AEM"
 	bAGP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AGP"
 	bAGR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/AGR"
@@ -66,6 +69,7 @@ import (
 	bCVR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CVR"
 	bCZM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CZM"
 	bDAV "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DAV"
+	bDCK "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DCK"
 	bDCL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DCL"
 	bDCO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DCO"
 	bDFH "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DFH"
@@ -92,6 +96,7 @@ import (
 	bEVL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/EVL"
 	bEWR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/EWR"
 	bEXO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/EXO"
+	bFBL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FBL"
 	bFCK "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FCK"
 	bFCS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FCS"
 	bFIL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/FIL"
@@ -110,11 +115,13 @@ import (
 	bGEO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GEO"
 	bGJN "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GJN"
 	bGLX "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GLX"
+	bGNC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GNC"
 	bGNM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GNM"
 	bGNO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GNO"
 	bGNP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GNP"
 	bGPX "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GPX"
 	bGRV "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GRV"
+	bGSD "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GSD"
 	bGST "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GST"
 	bGVH "github.com/DigitalArsenal/spacedatastandards.org/lib/go/GVH"
 	bHEL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/HEL"
@@ -122,6 +129,7 @@ import (
 	bHYP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/HYP"
 	bICN "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ICN"
 	bIDM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/IDM"
+	bIHE "github.com/DigitalArsenal/spacedatastandards.org/lib/go/IHE"
 	bION "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ION"
 	bIQC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/IQC"
 	bIRM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/IRM"
@@ -156,9 +164,11 @@ import (
 	bMOR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MOR"
 	bMPE "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MPE"
 	bMPL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MPL"
+	bMSC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MSC"
 	bMSL "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MSL"
 	bMST "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MST"
 	bMTI "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MTI"
+	bMVW "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MVW"
 	bNAV "github.com/DigitalArsenal/spacedatastandards.org/lib/go/NAV"
 	bNCD "github.com/DigitalArsenal/spacedatastandards.org/lib/go/NCD"
 	bNDS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/NDS"
@@ -237,6 +247,7 @@ import (
 	bSBC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SBC"
 	bSBD "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SBD"
 	bSBM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SBM"
+	bSCA "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SCA"
 	bSCC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SCC"
 	bSCM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SCM"
 	bSCN "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SCN"
@@ -289,6 +300,7 @@ import (
 	bTCT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/TCT"
 	bTDM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/TDM"
 	bTFN "github.com/DigitalArsenal/spacedatastandards.org/lib/go/TFN"
+	bTHM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/THM"
 	bTHP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/THP"
 	bTIM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/TIM"
 	bTKG "github.com/DigitalArsenal/spacedatastandards.org/lib/go/TKG"
@@ -327,12 +339,15 @@ var driftGuardedSchemas = []struct {
 	binding interface{}
 }{
 	{"ABA.fbs", &bABA.ABA{}},
+	{"ACH.fbs", &bACH.ACH{}},
 	{"ACI.fbs", &bACI.ACI{}},
 	{"ACL.fbs", &bACL.ACL{}},
 	{"ACM.fbs", &bACM.ACM{}},
 	{"ACR.fbs", &bACR.ACR{}},
 	{"ACT.fbs", &bACT.ACT{}},
+	{"ACU.fbs", &bACU.ACU{}},
 	{"ACW.fbs", &bACW.ACW{}},
+	{"ADF.fbs", &bADF.ADF{}},
 	{"AEM.fbs", &bAEM.AEM{}},
 	{"AGP.fbs", &bAGP.AGP{}},
 	{"AGR.fbs", &bAGR.AGR{}},
@@ -388,6 +403,7 @@ var driftGuardedSchemas = []struct {
 	{"CVR.fbs", &bCVR.CVR{}},
 	{"CZM.fbs", &bCZM.CZM{}},
 	{"DAV.fbs", &bDAV.DAV{}},
+	{"DCK.fbs", &bDCK.DCK{}},
 	{"DCL.fbs", &bDCL.DCL{}},
 	{"DCO.fbs", &bDCO.DCO{}},
 	{"DFH.fbs", &bDFH.DFH{}},
@@ -414,6 +430,7 @@ var driftGuardedSchemas = []struct {
 	{"EVL.fbs", &bEVL.EVL{}},
 	{"EWR.fbs", &bEWR.EWR{}},
 	{"EXO.fbs", &bEXO.EXO{}},
+	{"FBL.fbs", &bFBL.FBL{}},
 	{"FCK.fbs", &bFCK.FCK{}},
 	{"FCS.fbs", &bFCS.FCS{}},
 	{"FIL.fbs", &bFIL.FIL{}},
@@ -432,11 +449,13 @@ var driftGuardedSchemas = []struct {
 	{"GEO.fbs", &bGEO.GEO{}},
 	{"GJN.fbs", &bGJN.GJN{}},
 	{"GLX.fbs", &bGLX.GLX{}},
+	{"GNC.fbs", &bGNC.GNC{}},
 	{"GNM.fbs", &bGNM.GNM{}},
 	{"GNO.fbs", &bGNO.GNO{}},
 	{"GNP.fbs", &bGNP.GNP{}},
 	{"GPX.fbs", &bGPX.GPX{}},
 	{"GRV.fbs", &bGRV.GRV{}},
+	{"GSD.fbs", &bGSD.GSD{}},
 	{"GST.fbs", &bGST.GST{}},
 	{"GVH.fbs", &bGVH.GVH{}},
 	{"HEL.fbs", &bHEL.HEL{}},
@@ -444,6 +463,7 @@ var driftGuardedSchemas = []struct {
 	{"HYP.fbs", &bHYP.HYP{}},
 	{"ICN.fbs", &bICN.ICN{}},
 	{"IDM.fbs", &bIDM.IDM{}},
+	{"IHE.fbs", &bIHE.IHE{}},
 	{"ION.fbs", &bION.ION{}},
 	{"IQC.fbs", &bIQC.IQC{}},
 	{"IRM.fbs", &bIRM.IRM{}},
@@ -478,9 +498,11 @@ var driftGuardedSchemas = []struct {
 	{"MOR.fbs", &bMOR.MOR{}},
 	{"MPE.fbs", &bMPE.MPE{}},
 	{"MPL.fbs", &bMPL.MPL{}},
+	{"MSC.fbs", &bMSC.MSC{}},
 	{"MSL.fbs", &bMSL.MSL{}},
 	{"MST.fbs", &bMST.MST{}},
 	{"MTI.fbs", &bMTI.MTI{}},
+	{"MVW.fbs", &bMVW.MVW{}},
 	{"NAV.fbs", &bNAV.NAV{}},
 	{"NCD.fbs", &bNCD.NCD{}},
 	{"NDS.fbs", &bNDS.NDS{}},
@@ -559,6 +581,7 @@ var driftGuardedSchemas = []struct {
 	{"SBC.fbs", &bSBC.SBC{}},
 	{"SBD.fbs", &bSBD.SBD{}},
 	{"SBM.fbs", &bSBM.SBM{}},
+	{"SCA.fbs", &bSCA.SCA{}},
 	{"SCC.fbs", &bSCC.SCC{}},
 	{"SCM.fbs", &bSCM.SCM{}},
 	{"SCN.fbs", &bSCN.SCN{}},
@@ -611,6 +634,7 @@ var driftGuardedSchemas = []struct {
 	{"TCT.fbs", &bTCT.TCT{}},
 	{"TDM.fbs", &bTDM.TDM{}},
 	{"TFN.fbs", &bTFN.TFN{}},
+	{"THM.fbs", &bTHM.THM{}},
 	{"THP.fbs", &bTHP.THP{}},
 	{"TIM.fbs", &bTIM.TIM{}},
 	{"TKG.fbs", &bTKG.TKG{}},
