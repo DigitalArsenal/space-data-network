@@ -2442,6 +2442,36 @@
         "Open Apache-2.0 browser-local and node-local ground-operations pass link yield, DVB-S2/S2X/SCCC MODCOD scheduling, ITU-R/radar weather attenuation, antenna calibration, TLE-age beam-hold probability, pool demand/contention forecasting, CRPS delivery auditing and rain-discriminating jamming detection"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "cislunar-design-od",
+      "name": "Cislunar design & OD: continuation, manifolds, Poincare sections, connections & multi-body IOD/OD ($TBP/$OEM/$TDM/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "CR3BP periodic-orbit family continuation & bifurcation detection, 4-branch invariant manifolds, arbitrary Poincare sections, ballistic heteroclinic/homoclinic connections and multi-body CR3BP/BCR4BP IOD & orbit determination",
+      "summary": "Designs cislunar multi-body trajectories and performs cislunar orbit determination over canonical Space Data Standards: continues CR3BP periodic-orbit families (DRO, L1/L2 Lyapunov, Northern/Southern Halo, 9:2 NRHO, 3D Vertical and 3D Axial) via bordered pseudo-arclength and natural-parameter continuation with Broucke stability and bifurcation localization matched to 27 NASA/JPL Periodic Orbit API v1.0 reference members, transports 4-branch stable/unstable invariant manifolds (Wu+, Wu-, Ws+, Ws-) through arbitrary hyperplane and sphere Poincare sections to shoot zero-Delta-V ballistic heteroclinic and homoclinic connections, and estimates cislunar orbits with multi-body CR3BP/BCR4BP IOD and Householder SRIF, Batch-LSQ and Joseph-form EKF over $TDM DSN range/Doppler, optical RA/Dec and lunar/cislunar crosslink tracking.",
+      "capabilities": [
+        "Bordered Pseudo-Arclength Continuation (PAC, Keller/Doedel/Grebow) and Natural-Parameter Continuation (C, T, x0, z0) across Earth-Moon DRO, L1/L2 Planar Lyapunov, 3D Vertical, 3D Axial, Northern/Southern Halo, 9:2 NRHO and general 3D periodic-orbit families verified against 27 NASA/JPL Periodic Orbit API v1.0 reference members, with full-period closure, Jacobi conservation, symplectic monodromy, balanced Hessenberg-QR Broucke stability tracking (nu1, nu2) and pitchfork/tangent and period-doubling bifurcation localization (continue_orbit_family -> $TBP/$PCE)",
+        "Four-branch stable and unstable invariant manifolds (Wu+, Wu-, Ws+, Ws-) transported along periodic orbits via monodromy Floquet eigenvectors and 6x6 STM propagation with Jacobi conservation, Floquet exponential departure verification, CR3BP time-reversal symmetry verification, lunar/Earth periapsis close-approach extraction and stopping-plane/sphere termination (compute_manifolds_and_sections -> $TBP/$OEM/$PCE)",
+        "Arbitrary hyperplane (n_r . r + n_v . v = d) and constant-radius sphere (||r - r_c|| = R_s) Poincare sections with Brent-Newton crossing refinement (|g| < 1e-13) and directional filtering, plus general zero-Delta-V ballistic heteroclinic (L1 <-> L2) and homoclinic (L1 -> L1, L2 -> L2) connection search and 2D Newton section shooting (< 1e-6 m/s) (compute_manifolds_and_sections -> $TBP/$OEM/$PCE)",
+        "Multi-body RKF78 CR3BP and Sun-perturbed BCR4BP cislunar orbit determination (iterated Batch-LSQ, Joseph-form EKF and Householder Square-Root Information Filter SRIF) over canonical $TDM Earth DSN 2-way range and Doppler, Earth optical RA/Dec, lunar-surface optical and $OEM cislunar crosslink tracking with 6x6 SPD synodic/ECI covariance and NEES/NIS calibration reporting (estimate_cislunar_orbit -> $TBP/$OEM/$PCE)",
+        "Multi-body CR3BP boundary-value initial orbit determination (Range+Angles and Angles-Only double-r shooting) benchmarked directly against classical two-body Earth-centered Lambert IOD, plus zero-apriori autonomous iod_and_od over canonical SDS binary ports ($TBP, $OEM, $TDM, $PCE, MCFG) with bit-identical Chromium headless shell and WasmEdge parity (estimate_cislunar_orbit)"
+      ],
+      "standards": [
+        "SDS TBP",
+        "CCSDS OEM",
+        "CCSDS TDM",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/cislunar-design-od 0.1.0, com.digitalarsenal.analysis.cislunar-design-od; modules 99fb0a70d, PR #290, stack #750, #757 / CAP-098, CAP-100, CAP-101, CAP-104); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local cislunar periodic-orbit family continuation, bifurcation detection, 4-branch invariant manifolds, arbitrary Poincare sections, ballistic heteroclinic/homoclinic connections and multi-body CR3BP/BCR4BP IOD and orbit determination"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3715,6 +3745,7 @@
         "radar-performance",
         "eoir-radiometry",
         "orbit-estimation",
+        "cislunar-design-od",
         "covariance-analysis",
         "catalog-composer",
         "maneuver-detection",
@@ -3744,6 +3775,7 @@
       "modules": [
         "maneuver-planning",
         "mission-maneuvers",
+        "cislunar-design-od",
         "scenario-runner",
         "ffm",
         "propagator-suite",
@@ -3867,6 +3899,7 @@
         "rf-propagation-network",
         "scenario-runner",
         "ground-ops-forecast",
+        "cislunar-design-od",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -3969,7 +4002,8 @@
         "mission-maneuvers",
         "rf-propagation-network",
         "scenario-runner",
-        "ground-ops-forecast"
+        "ground-ops-forecast",
+        "cislunar-design-od"
       ],
       "pricing": "request",
       "price": null
