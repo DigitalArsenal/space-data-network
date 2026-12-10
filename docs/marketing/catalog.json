@@ -2624,6 +2624,71 @@
         "Open Apache-2.0 browser-local and node-local ITU-R P.372-16 environmental noise temperature and Friis G/T cascade, dynamic C/N and relativistic Doppler Brent $ACW access, ITU-R P.526/P.452/Longley-Rice ITM terrain diffraction and troposcatter, COST 231 and ITU-R P.1411 urban multipath, ITU-R S.1503-3 EPFD/C/(N+I)/IM3 interference and time-dynamic gimbal/phased-array steered MSI radar patterns"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "space-radiation-dose",
+      "name": "Space radiation dose, SAA windows, shielding trades & space environment suite ($OEM/$SPW/$ACW/$PCE)",
+      "category": "space-safety",
+      "tagline": "IGRF-13 & McIlwain (B/B0, L) geomagnetic tracing, AP-8/AE-8/SEP/GCR orbit TID/NIEL/SEU dosimetry, Brent-refined SAA $ACW windows, SHIELDOSE-2 multi-material & graded-Z shielding trades, and unified space environment effects suite",
+      "summary": "Computes deterministic spacecraft ionizing radiation dosimetry, South Atlantic Anomaly crossings, shielding mass trades and unified orbit space-environment risk over canonical Space Data Standards: synthesizes IAGA IGRF-13 geomagnetic fields and McIlwain (B/B0, L) drift-shell invariants to evaluate NASA AP-8/AE-8 trapped proton and electron fluxes, JPL-91/ESP solar energetic particles, ISO 15390 Badhwar-O'Neill galactic cosmic rays, Silicon NIEL/DDD and Bendel/Weibull SEU rates along $OEM trajectories and $SPW space weather; refines exact South Atlantic Anomaly entry and exit $ACW windows via Brent root-finding; solves SHIELDOSE-2 / NIST PSTAR & ESTAR depth-dose curves, NIST XAAMDI Z-dependent bremsstrahlung and minimum shield thickness across Al, Ta, PE, Ti, Si, H2O and graded-Z (Al+Ta+Al) geometries; and rolls up radiation, SAA, shielding, Stefan-Boltzmann thermal equilibrium bounds and Grun/ORDEM micrometeoroid/debris impact risk in a single pass.",
+      "capabilities": [
+        "Orbit ionizing radiation dose synthesis computing IAGA IGRF-13 (2020.0 degree 1-13 + SV 2020-2025 degree 1-8) geomagnetic fields, RK4 field-line tracing with Hilton (1971) McIlwain (B/B0, L) invariants, NASA NSSDC AP-8 (MIN/MAX, 0.1-400 MeV) trapped protons, AE-8 (MIN/MAX, 0.04-7 MeV) trapped electrons, JPL-91/ESP SEP fluence with Stormer geomagnetic cutoff, ISO 15390 Badhwar-O'Neill GCR spectra, Total Ionizing Dose [krad(Si)], Silicon NIEL/DDD [MeV/g(Si)] and Bendel/Weibull SEU rates over $OEM and $SPW (evaluate_orbit_radiation_dose -> $PCE)",
+        "Continuous Hermite-interpolated South Atlantic Anomaly (SAA) crossing extraction evaluating coupled IGRF-13 and AP-8 proton flux (E > 10/30/50 MeV or configurable threshold) with Brent root-refinement (< 1e-6 s) to emit canonical $ACW entry/exit windows plus per-pass peak flux, peak geodetic coordinates, minimum |B|, fluence and pass TID (compute_saa_windows -> $ACW/$PCE)",
+        "SHIELDOSE-2 / NIST PSTAR & ESTAR primary proton and electron depth-dose transport with NIST XAAMDI Z-dependent bremsstrahlung attenuation across Aluminum, Tantalum, Polyethylene, Titanium, Silicon, Water and multi-layer Graded-Z (Al+Ta+Al) in solid-sphere, finite-slab and 4pi ray-traced spacecraft box geometries, with exact Brent minimum-thickness and shield-mass solver for a target TID budget and Radiation Design Margin (evaluate_shielding_trade -> $PCE)",
+        "Unified single-pass space environment effects suite combining ionizing radiation TID/DDD/SEU, Brent-refined SAA $ACW windows, shielding thickness trade curve and minimum mass, solar/albedo/Earth-IR Stefan-Boltzmann thermal equilibrium bounds with conical Earth eclipse, and Grun/ORDEM micrometeoroid and orbital debris impact risk, verified byte-identical across Chromium headless shell and WasmEdge (evaluate_space_environment_suite -> $ACW/$PCE)"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "SDS SPW",
+        "SDS ACW",
+        "SDS PCE",
+        "IAGA IGRF-13",
+        "NASA AP-8/AE-8",
+        "ISO 15390",
+        "SHIELDOSE-2",
+        "NIST PSTAR/ESTAR"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/space-radiation-dose 0.1.0, com.digitalarsenal.analysis.space-radiation-dose; modules 80613b188, PR #296, stack #700, #702, #704 / CAP-193, CAP-194, CAP-195, CAP-196); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local IGRF-13 and McIlwain (B/B0, L) geomagnetic tracing, AP-8/AE-8/SEP/GCR orbit TID/NIEL/SEU dosimetry, Brent-refined SAA $ACW windows, SHIELDOSE-2 multi-material and graded-Z shielding trades, and unified space environment effects suite"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "multibody-access-coverage",
+      "name": "Multi-body access, coverage, custom FOM & constellation link graph ($SIT/$OEM/$SNR/$ACW/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "IAU 2015 oblate & triaxial central-body ellipsoid/frame library, 360-deg planetary ground-site horizon masks, area-target polygons, Brent-refined multi-body $ACW access, Fibonacci/polygon coverage with custom qualitative FOM expressions, and time-evolving constellation link graph & multi-hop Dijkstra routing",
+      "summary": "Computes multi-body central-body geometry, visibility access, coverage figures of merit and time-evolving constellation network routing over canonical Space Data Standards: provides an IAU 2015 oblate and triaxial ellipsoid/frame library (Earth WGS-84, Moon IAU/GRAIL, Mars, Mercury, Venus, Jupiter, Saturn, Europa, Titan, Phobos, Ceres and custom triaxial bodies) with planetodetic/body-fixed/inertial transforms, ENU frames and ray-ellipsoid occlusion; models 360-deg azimuth-dependent terrain horizon elevation masks for planetary ground sites and exact geodesic/ellipsoidal area-target polygons; refines multi-body spacecraft-to-site, spacecraft-to-region and inter-spacecraft $ACW access intervals via Brent root-finding (< 1e-9 s); evaluates equal-area Fibonacci, lat-lon and polygon-clipped coverage grids with N-fold coverage, revisit gaps, GDOP/PDOP and custom qualitative FOM expressions; and builds time-evolving constellation link graphs with algebraic connectivity (Fiedler lambda_2) and shortest-latency / max-bottleneck-capacity multi-hop Dijkstra routing with handover tracking.",
+      "capabilities": [
+        "IAU 2015 central-body oblate and triaxial ellipsoid and rotational frame library (Earth WGS-84, Moon IAU/GRAIL, Mars, Mercury, Venus, Jupiter, Saturn, Europa, Titan, Phobos, Ceres and custom triaxial bodies) with exact planetodetic/body-fixed Cartesian round-trip transforms, local ENU frames, body-fixed/inertial rotations, ray-ellipsoid limb occlusion, 360-deg piecewise-linear and periodic cubic-spline terrain horizon masks (CAP-003), and planetary area-target polygon ellipsoidal/Gauss-Bonnet geodesic area, centroid, point-in-polygon testing and equal-area interior grid sampling (CAP-004) (evaluate_body_frame_and_geometry -> $PCE)",
+        "Multi-body spacecraft-to-site, spacecraft-to-region and inter-spacecraft access interval finder over $OEM, $SIT and $SNR with Brent-Dekker root-finding (< 1e-9 s) enforcing 360-deg azimuth-dependent terrain masks, area-target visibility, sensor FOV cones, central-body limb occultation, slant-range bounds and solar lighting/eclipse constraints (CAP-118) (evaluate_multibody_sites_and_access -> $ACW/$PCE)",
+        "Equal-area Fibonacci, regular lat-lon and polygon-clipped multi-body coverage grid evaluator across any central body's ellipsoid computing area-weighted 1/2/4/N-fold coverage, Brent-refined max/mean/p95 revisit gap and response time, elevation/range statistics, GDOP/PDOP, weighted composite scores and arbitrary safe custom qualitative Figure of Merit (FOM) expression scoring with EXCELLENT/GOOD/MARGINAL/POOR tiers (CAP-128, CAP-124) (evaluate_multibody_coverage_and_fom -> $PCE)",
+        "Time-evolving constellation link graph and multi-hop routing over multi-satellite $OEM trajectories, $SIT ground stations and $SNR RF/optical terminals enforcing ISL/SGL range, central-body limb clearance, cone angles, terrain masks and concurrent terminal caps, emitting per-link Brent-refined $ACW intervals, weighted adjacency matrices (latency, capacity, margin), algebraic connectivity (Fiedler lambda_2), connected components, diameter, average degree and shortest-latency / max-bottleneck-capacity multi-hop Dijkstra paths with temporal handover counts, verified byte-identical across Chromium headless shell and WasmEdge (CAP-120) (compute_constellation_link_graph -> $ACW/$PCE)"
+      ],
+      "standards": [
+        "SDS SIT",
+        "CCSDS OEM",
+        "SDS SNR",
+        "SDS ACW",
+        "SDS PCE",
+        "IAU 2015"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/multibody-access-coverage 0.1.0, com.digitalarsenal.analysis.multibody-access-coverage; modules bf1a975e2, PR #297, stack #711, #709, #706 / CAP-003, CAP-004, CAP-118, CAP-120, CAP-124, CAP-128); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local IAU 2015 multi-body ellipsoid and frame transforms, 360-deg planetary ground-site horizon masks, area-target polygon geometry, Brent-refined multi-body $ACW access intervals, multi-body Fibonacci/polygon coverage with custom qualitative FOM expressions, and time-evolving constellation link graph and multi-hop Dijkstra latency routing"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3868,6 +3933,7 @@
         "threat-matrix",
         "coa-synthesizer",
         "radiation-belts-effects",
+        "space-radiation-dose",
         "threat-matrix-compute-offload",
         "analyze-toolkit",
         "mission-timeline",
@@ -3912,6 +3978,7 @@
         "scenario-runner",
         "mbse-exercise-engine",
         "rf-link-physics",
+        "multibody-access-coverage",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -3960,10 +4027,12 @@
         "optimal-control",
         "optimizer-core",
         "debris-flux",
+        "space-radiation-dose",
         "launch-reentry",
         "multi-domain-platforms",
         "rf-propagation-network",
         "rf-link-physics",
+        "multibody-access-coverage",
         "ground-ops-forecast",
         "ground-contact",
         "camera-cinematics",
@@ -3984,6 +4053,7 @@
         "rf-link-analysis",
         "rf-propagation-network",
         "rf-link-physics",
+        "multibody-access-coverage",
         "ground-ops-forecast",
         "operations-scheduling",
         "fastest-path",
@@ -4066,6 +4136,8 @@
         "operations-scheduling",
         "mbse-exercise-engine",
         "rf-link-physics",
+        "space-radiation-dose",
+        "multibody-access-coverage",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4173,7 +4245,9 @@
         "tactical-feeds",
         "operations-scheduling",
         "mbse-exercise-engine",
-        "rf-link-physics"
+        "rf-link-physics",
+        "space-radiation-dose",
+        "multibody-access-coverage"
       ],
       "pricing": "request",
       "price": null
