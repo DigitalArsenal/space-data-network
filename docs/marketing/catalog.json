@@ -661,7 +661,8 @@
         "Two-body reference propagator",
         "Ephemeris interpolation",
         "Atmospheric density model",
-        "Circular restricted three-body cislunar propagation and Pumpkyn CR3BP mission design (Halo, L1/L2 Planar and Vertical Lyapunov, Tulip, Pumpkin and NRHO periodic orbits, continuation, invariant manifolds, TargetPoint STM station-keeping, Lunar South Pole GDOP/PDOP/TDOP, moving-target CR3BP STM rendezvous and minimum-delta-v/Lambert/low-thrust transfers)",
+        "Circular restricted three-body cislunar propagation (RKF78 CR3BP + full 6x6 variational STM, exact Euler quintic L1-L5 collinear/triangular equilibria and algebraic Routh stability) and Newton-projected Zero-Velocity Curves (zero_velocity_curves) across arbitrary three-body mass ratios",
+        "Pumpkyn CR3BP periodic orbits and low-energy mission design (Halo, DRO, L1/L2 Planar and Vertical Lyapunov, Tulip, Pumpkin and 9:2 NRHO families validated against NASA/JPL Three-Body Periodic Orbits closure and Broucke stability indices, continuation, invariant manifolds, TargetPoint STM station-keeping, Lunar South Pole GDOP/PDOP/TDOP, moving-target CR3BP STM rendezvous, KLMR L1-L2 heteroclinic manifold connections, BCR4BP Ballistic Lunar / Weak Stability Boundary transfers and staging-orbit selection via design_low_energy_transfer)",
         "Hypersonic flight conditions"
       ],
       "standards": [
@@ -674,7 +675,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm com.orbpro.sgp4 1.1.0, com.orbpro.keplerian.reference 1.0.0, com.digitalarsenal.propagator.ephemeris 0.1.1, atmosphere-model 0.1.0, cislunar-propagator 0.1.0 (source upgraded to propagator/cislunar 0.5.0 with Pumpkyn CR3BP $TBP, L1/L2 planar/vertical Lyapunov correction and moving-target CR3BP STM rendezvous in modules 411306e49, PR #254, stack #1920), hypersonics-propagator 0.1.1; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13)",
+      "evidence": "live modules.pmm com.orbpro.sgp4 1.1.0, com.orbpro.keplerian.reference 1.0.0, com.digitalarsenal.propagator.ephemeris 0.1.1, atmosphere-model 0.1.0, cislunar-propagator 0.1.0 (source upgraded to propagator/cislunar 0.6.0 in modules 976338041, PR #274, stack #742 / CAP-092..102: RKF78 CR3BP + 6x6 STM, exact Euler quintic L1-L5 & Routh stability, zero_velocity_curves, NASA/JPL Three-Body Periodic Orbits closure & Broucke stability validation across 10 reference orbits, KLMR L1-L2 heteroclinic connections, BCR4BP BLT/WSB low-energy transfers and staging selection via design_low_energy_transfer; builds on 0.5.0 PR #254; not yet published to live modules.pmm), hypersonics-propagator 0.1.1; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13)",
       "plan": "free"
     },
     {
@@ -882,6 +883,7 @@
         "19 bodies with surface imagery, each one click from becoming the centered globe",
         "Interactive Atlas Layer (Major Features) for every central body: hybrid imagery and pickable, zoomable feature entities",
         "Multi-band Solar Synoptic Map (SDO AIA 171/193/211/304, HMI continuum & magnetogram, NSO/GONG H-alpha & PFSS HCS/PIL/coronal holes, GOES-19 SUVI filaments & prominences, SWPC active regions & CCMC multi-agency flare probabilities)",
+        "Live SDN space-weather and small-body analysis cards in the SOL mode: NOAA OVATION Prime aurora & D-RAP HF blackout grids (SOL:AURORA & HF), 10-band solar disk & GOES-19 CCOR-1 / SOHO LASCO coronagraphs with DONKI WSA-ENLIL CME arrivals (SOL:CME & CORONA), 29+ live space-weather series including Kyoto Dst, NOAA R/S/G scales, GFZ Hp30/ap30, TCI, Planetary Drag Barometer and CRASH Clock (SOL:SPACEWX SUITE), and NASA/JPL CNEOS atmospheric fireballs & Earth/Moon/Scout NEO close approaches (SOL:FIREBALLS & NEOS)",
         "Orbits for every body, a body card, and Return to Earth",
         "Zoom from the ground to 1e22 m and back from any view",
         "Planet positions and orientation within 0.06 arcseconds of JPL Horizons",
@@ -906,7 +908,12 @@
       ],
       "access": "free",
       "delivery": "console",
-      "covers": [],
+      "covers": [
+        "SOL:AURORA & HF",
+        "SOL:CME & CORONA",
+        "SOL:SPACEWX SUITE",
+        "SOL:FIREBALLS & NEOS"
+      ],
       "learnMore": "https://spaceaware.io",
       "evidence": "Landed 2026-10-15 (multi-body rounds 3-4): OrbPro scene.bodies/setCentralBody (OrbPro eff2b00a9b), modules propagator/solar-system-bodies, data-source/lowell-astorb, naif-kernels, body-imagery, keplerian-reference 1.8.2 (modules d8b7fb1d), console SOLAR SYSTEM search group, Center chip and settings (SpaceAware-UI 608ed18, landed in dae4edd); clean-build checks 2026-10-15: nav 19/19 clicks centered with imagery, 1e22 m and back from pitch -0.15/-0.6/-1.2/+0.3, ACC drawn 0.056 arcsec, D9 cutoff, phone. Not on spaceaware.io until the console is republished (publish hold 2026-10-15).",
       "plan": "free"
@@ -1880,6 +1887,93 @@
         "Open Apache-2.0 browser-local and node-local antenna parameter and phased-array weight optimization"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "laser-clearinghouse",
+      "name": "Laser Clearinghouse predictive avoidance ($ACW/$PCE)",
+      "category": "space-safety",
+      "tagline": "Predictive avoidance blackout windows and Gaussian radiometric screening",
+      "summary": "Screens ground, airborne and spaceborne laser firing geometry and Gaussian beam radiometric exposure against the entire catalog of satellite trajectories, computing Brent root-refined per-satellite blackout windows and merged authorized open-fire intervals.",
+      "capabilities": [
+        "Exact WGS-84 topocentric and moving-platform line-of-sight geometry with Earth limb occultation, minimum-elevation gating, cubic Hermite $OEM and analytical Kepler/J2 $OMM target evaluation",
+        "Siegman Gaussian beam waist propagation, far-field Fraunhofer off-axis irradiance, pulsed single-pulse fluence and Beer-Lambert atmospheric extinction screening",
+        "Brent root-refined blackout entry/exit timing with sub-step pass capture and target-tracking firing modes",
+        "Multi-satellite blackout interval union and authorized open-fire complement windows over typed SDS contracts ($SIT, $OEM, $OMM, MCFG) emitting $ACW and SHA-256 verified $PCE reports"
+      ],
+      "standards": [
+        "SDS SIT",
+        "CCSDS OEM",
+        "CCSDS OMM",
+        "SDS ACW",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/laser-clearinghouse 0.1.0, com.digitalarsenal.analysis.laser-clearinghouse; modules 14db55e73, PR #273, stack #752 / CAP-189); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local Laser Clearinghouse predictive avoidance and radiometric screening"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "debris-flux",
+      "name": "Space debris & micrometeoroid flux and shielding risk ($SEO/$PCE)",
+      "category": "space-safety",
+      "tagline": "Micrometeoroid, orbital debris flux and ballistic shielding reliability",
+      "summary": "Evaluates Grün 1985 / ECSS-E-ST-10-04C interplanetary micrometeoroid flux, ORDEM-class orbital debris spatial density with $SPW F10.7 solar-flux drag scaling, Christiansen Whipple and Cour-Palais ballistic limit equations, and Poisson probability of no penetration along any orbit.",
+      "capabilities": [
+        "Grün (1985) / ECSS-E-ST-10-04C interplanetary micrometeoroid flux with Earth gravitational focusing and geometrical shielding across altitude",
+        "Kessler/ORDEM-class LEO/MEO/GEO orbital debris spatial density, inclination-dependent impact velocity, 6-face directional flux and $SPW F10.7 thermospheric drag scaling",
+        "Christiansen single-wall Cour-Palais and three-regime dual-wall Whipple ballistic limit critical-diameter equations with eccentric $OMM and sampled $OEM orbit averaging",
+        "Poisson probability of no penetration (PNP) mission reliability over typed SDS contracts ($OMM, $OEM, $SPW, MCFG) emitting $SEO flux profiles and SHA-256 verified $PCE reports"
+      ],
+      "standards": [
+        "CCSDS OMM",
+        "CCSDS OEM",
+        "SDS SPW",
+        "SDS SEO",
+        "SDS PCE",
+        "ECSS-E-ST-10-04C"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/debris-flux 0.1.0, com.digitalarsenal.analysis.debris-flux; modules 14db55e73, PR #273, stack #752 / CAP-198); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local micrometeoroid, orbital debris flux and Whipple shielding assessment"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "optimizer-core",
+      "name": "General nonlinear IPM, NSGA-II Pareto & derivative optimizer core ($PCE)",
+      "category": "flight-dynamics",
+      "tagline": "Primal-dual interior-point NLP, deterministic NSGA-II Pareto and analytic derivative verification",
+      "summary": "Solves general bound-, equality- and inequality-constrained nonlinear programs via a sparse primal-dual interior-point method, computes constrained multi-objective Pareto fronts with deterministic NSGA-II, and verifies user-supplied analytic gradients and sparse CSR/COO Jacobians over typed $PCE envelopes.",
+      "capabilities": [
+        "Primal-Dual Interior-Point NLP solver (solve_nlp) with sparse symmetric indefinite Bunch-Kaufman LDL^T KKT factorization, Sylvester inertia regularization, Wächter-Biegler filter line search and Mehrotra predictor-corrector / monotone barrier updates",
+        "Deterministic seeded NSGA-II multi-objective Pareto optimizer (solve_pareto) with Deb constrained domination, crowding distance, bounded SBX/polynomial mutation and exact hypervolume, IGD and spacing metrics",
+        "User-supplied analytic gradients, sparse CSR/COO or dense constraint Jacobians, optional Lagrangian Hessians and typed binary expression tapes with central finite-difference, 4th-order Richardson and complex-step derivative checking (check_derivatives)",
+        "Typed SDS contracts ($PCE, MCFG) emitting primal/dual KKT solutions, non-dominated Pareto fronts, derivative-audit diagnostics and SHA-256 verified $PCE reports"
+      ],
+      "standards": [
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/optimizer-core 0.1.0, com.digitalarsenal.analysis.optimizer-core; modules d91513f99, PR #275, stack #741 / CAP-253..255); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local primal-dual IPM-NLP, NSGA-II Pareto optimization and derivative verification"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -2261,7 +2355,8 @@
       "modules": [
         "ffm",
         "catalog-screening",
-        "propagator-suite"
+        "propagator-suite",
+        "debris-flux"
       ],
       "terms": "GFZ CC BY 4.0; NOAA public domain",
       "licenseClass": "Reproducible",
@@ -3052,6 +3147,8 @@
         "intent-hypothesis",
         "rpo-engagement-guidance",
         "launch-reentry",
+        "laser-clearinghouse",
+        "debris-flux",
         "threat-matrix",
         "coa-synthesizer",
         "radiation-belts-effects",
@@ -3088,6 +3185,7 @@
         "intent-hypothesis",
         "mission-scheduler",
         "site-placement",
+        "laser-clearinghouse",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -3123,6 +3221,8 @@
         "ground-segment-sim",
         "campaign-runner",
         "optimal-control",
+        "optimizer-core",
+        "debris-flux",
         "launch-reentry",
         "ground-contact",
         "camera-cinematics",
@@ -3196,6 +3296,7 @@
         "propagator-suite",
         "basilisk-runtime",
         "campaign-runner",
+        "optimizer-core",
         "study-review",
         "embed-api",
         "nei-model-monitor",
@@ -3277,7 +3378,10 @@
         "rpo-engagement-guidance",
         "site-placement",
         "optimal-control",
-        "antenna-optimizer"
+        "antenna-optimizer",
+        "laser-clearinghouse",
+        "debris-flux",
+        "optimizer-core"
       ],
       "pricing": "request",
       "price": null
@@ -3376,7 +3480,11 @@
     "MNV:ATTITUDE",
     "ANL:SUBSYSTEMS",
     "SOL:RETURN",
-    "SOL:ECLIPSE"
+    "SOL:ECLIPSE",
+    "SOL:AURORA & HF",
+    "SOL:CME & CORONA",
+    "SOL:SPACEWX SUITE",
+    "SOL:FIREBALLS & NEOS"
   ],
   "notListed": [
     {

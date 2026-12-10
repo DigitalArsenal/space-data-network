@@ -77,6 +77,9 @@
     { "match": "com.digitalarsenal.analysis.site-placement", "policy": "open", "note": "Open Apache-2.0 P16 ground-terminal and sensor site-placement optimizer ($SIT/$ACW/$SCV/$CVG/$PCE) module (#753)." },
     { "match": "com.digitalarsenal.analysis.optimal-control", "policy": "open", "note": "Open Apache-2.0 P16 direct collocation optimal-control ($MNV/$OEM/$PCE) module (#753)." },
     { "match": "com.digitalarsenal.analysis.antenna-optimizer", "policy": "open", "note": "Open Apache-2.0 P16 antenna parameter and phased-array SNR optimizer ($SNR/$RFB/$RFL/$PAP/$PCE) module (#753)." },
+    { "match": "com.digitalarsenal.analysis.laser-clearinghouse", "policy": "open", "note": "Open Apache-2.0 P15 Laser Clearinghouse predictive avoidance and illumination screening ($SIT/$OEM/$OMM/$ACW/$PCE) module (#752)." },
+    { "match": "com.digitalarsenal.analysis.debris-flux", "policy": "open", "note": "Open Apache-2.0 P15 space debris and micrometeoroid flux & shielding risk ($OMM/$OEM/$SPW/$SEO/$PCE) module (#752)." },
+    { "match": "com.digitalarsenal.analysis.optimizer-core", "policy": "open", "note": "Open Apache-2.0 P04 primal-dual IPM-NLP, deterministic NSGA-II Pareto, and analytic-derivative optimizer core ($PCE) module (#741)." },
 
     { "match": "com.spaceaware.test.add-two", "policy": "open", "note": "Test fixture for the SDN test page." },
     { "match": "com.digitalarsenal.examples.remote-sdn-live-e2e", "policy": "open", "note": "Test fixture for the SDN test page and the live E2E." },
