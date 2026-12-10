@@ -329,6 +329,15 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 		}
 	}
 	engineRoot := filepath.Join(root, marker.Dir)
+	if opt.Store == nil {
+		// The engine's DAG caches keep scratch files under <engine root>/dagcache
+		// (FlatSQL 3.12.18+, stack #1366, #1735). They hold nothing the streams do
+		// not, and an engine that was fenced or killed never unlinks them, so every
+		// open, a reopen after a fence included, starts with none.
+		if err := os.RemoveAll(filepath.Join(engineRoot, "dagcache")); err != nil {
+			log.Warnf("format 5: the DAG cache scratch files could not be removed: %v", err)
+		}
+	}
 	if opt.Create == OpenExisting || opt.Create == CreateFresh {
 		// A layout-2 init refuses the whole store at a registration of a
 		// reserved identifier a format-4 conversion kept (catalog.go).
