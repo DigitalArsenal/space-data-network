@@ -2263,6 +2263,67 @@
         "Open Apache-2.0 browser-local and node-local canonical $AEM/$APM attitude profiles, body-frame attitude-sphere coverage and rigid-body/dual-spin spinner dynamics"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "multi-domain-platforms",
+      "name": "Multi-domain air, sea & ground platform physics ($OEM/$SIT/$WXF/$GJN/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "US76 atmosphere & $WXF wind, 6 aircraft templates & propulsion cycles, flight procedures & air-launch to LEO, Karney maritime geodesics, DEM ground mobility and 4-domain scenarios",
+      "summary": "Simulates Space, Air, Sea and Ground platform physics over canonical Space Data Standards: US76 0-71 km atmosphere and 3D $WXF wind fields, 6 aircraft templates with turbofan/turbojet/prop/rotorcraft/ramjet/scramjet propulsion and Sutton-Graves heating, Breguet cruise-climb with aerial refueling and payload drop, flight phases/procedures with L1 autopilot and 6 aerobatics, air-launch from a moving carrier to LEO with RTB, Karney WGS-84 maritime geodesics with ocean currents, terrain-following ground vehicles over $WXF DEMs, and synchronized 4-domain scenarios.",
+      "capabilities": [
+        "US Standard Atmosphere 1976 (0-86 km, validated 0-71 km) and 3D $WXF wind triangle, 6 parameterized aircraft templates (transport_turbofan, fighter_afterburner, hale_uav, general_aviation_prop, vtol_rotorcraft, hypersonic_vehicle) with compressibility drag polars, Mattingly/Raymer turbofan/turbojet/turboprop/piston/rotorcraft/ramjet/scramjet propulsion cycles (MIL-E-5008B inlet recovery, Rayleigh thermal choking, Sutton-Graves stagnation heating), and RK4 Breguet cruise-climb with aerial refueling, fuel dump and payload drop (evaluate_aircraft_propulsion_and_flight)",
+        "Typed flight phases and procedures (takeoff/climb, $GJN enroute airways, racetrack holding, VTOL takeoff/transition/hover/land, ILS approach/landing), closed-loop altitude/airspeed/Mach/L1 lateral-track autopilot guidance, and 6 canonical aerobatic maneuvers (coordinated turn, vertical loop, Immelmann, Split-S, chandelle, barrel roll) emitting WGS-84 $OEM trajectories (simulate_flight_procedures_and_maneuvers)",
+        "Air-launch from a moving carrier aircraft departing a $SIT airfield to release altitude/Mach with exact state handoff into multi-stage 3D rotating-Earth rocket ascent to LEO (Tsiolkovsky delta-v and loss breakdown, SECO orbital elements, ground-launch baseline comparison) plus carrier breakaway turn and RTB emitting dual $OEM ephemerides (simulate_air_launch)",
+        "Maritime ships on Karney 6th-order WGS-84 geodesics and ellipsoidal rhumb lines with cubic speed-power resistance, rudder turn kinematics and $WXF ocean currents, plus terrain-following ground vehicles over analytical or $WXF gridded DEMs with terrain-clamped altitude, local surface-normal pitch/roll alignment, grade-limited traction/braking and 3D arc-length conservation (propagate_surface_platform)",
+        "Synchronized 4-domain Space ($OEM), Air, Sea and Ground scenario evaluation on a unified WGS-84 ECEF/ECI epoch grid emitting a unified 4-block $OEM and exact cross-domain slant range, topocentric elevation/azimuth and ellipsoidal Earth-occultation line-of-sight access across all 6 domain pairs (evaluate_multidomain_scenario)"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "SDS SIT",
+        "SDS WXF",
+        "SDS GJN",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/multi-domain-platforms 0.1.0, com.digitalarsenal.analysis.multi-domain-platforms; modules 6888a1b8d, PR #283, stack #751 / CAP-006, CAP-207..211, CAP-214..217, CAP-219, CAP-226..227); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local multi-domain air, sea, ground and 4-domain flight dynamics, propulsion, air-launch and surface mobility"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "mission-maneuvers",
+      "name": "Mission maneuvers: GEO relocation, perturbed Lambert, B-plane, MGA, blowdown propulsion & sequencer ($MNV/$OEM/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "GEO drift/relocation & E-W/N-S station-keeping, multi-rev perturbed Lambert, 3-DOF hyperbolic B-plane targeting, MGA/MGA-1DSM deep-space design, blowdown/electric propulsion networks and segmented mission sequencer",
+      "summary": "Plans GEO longitude drift, 2-burn relocation and E-W/N-S station-keeping maneuvers, solves multi-revolution perturbed Lambert boundary-value problems under J2-J4 + J22 + drag + SRP + Sun/Moon gravity, computes 2-DOF/3-DOF hyperbolic B-plane TCM targeting, designs Voyager/Mariner/Galileo-class MGA and MGA-1DSM deep-space gravity-assist trajectories, models isothermal/adiabatic blowdown fuel tanks with electric propulsion and multi-tank valve-manifold networks, and executes segmented mission sequences with root-refined stopping conditions, execution logs and calculation objects.",
+      "capabilities": [
+        "GEO longitude drift, analytical and finite-burn 2-burn East/West relocation verified by RKF7(8) propagation, triaxial J22 East-West and luni-solar North-South station-keeping, plus period-matching, plane-change and co-orbital phasing maneuvers (plan_geo_maneuvers -> $MNV/$OEM/$PCE)",
+        "Multi-revolution perturbed Lambert boundary-value solver (solve_perturbed_lambert) under J2-J4 zonal, J22 tesseral, US76 exponential drag, smooth conical-penumbra SRP and third-body Sun/Moon gravity using exact Izzo seeding, frozen-step STM shooting, damped Levenberg-Marquardt/Newton and homotopy continuation",
+        "Hyperbolic approach Kizner/JPL B-plane coordinates (S/T/R triad, B_T/B_R, clock angle, turn angle, LTOF/TCA, gravity-assist v_infinity+) and 2-DOF/3-DOF multi-body TCM differential correction (solve_bplane_targeting), plus multi-leg segmented deep-space MGA and MGA-1DSM trajectory design with unpowered/powered Oberth flybys and RKF7(8) multiple shooting validated on Voyager 2, Mariner 10 and Galileo baselines (design_deep_space_trajectory)",
+        "Multi-tank isothermal and polytropic/adiabatic blowdown and pressure-regulated propulsion networks (simulate_propulsion_network) combining pressure-dependent chemical thrust/Isp curves, power-limited 1/r^2 electric propulsion, conductance-balanced parallel and sequential latch-valve manifolds with isolation valves, exact depletion root-refinement and 3D spacecraft CG tracking",
+        "Segmented mission sequence executor (execute_mission_sequence) chaining Coast, Impulsive Burn, Finite Blowdown Burn, Differential-Corrector Target and Brent root-refined Stopping-Condition segments (duration, epoch, apoapsis, periapsis, ascending/descending node, altitude, propellant_empty) with per-segment execution logs, cumulative maneuver summaries and pre/post Calculation Objects"
+      ],
+      "standards": [
+        "CCSDS OPM",
+        "CCSDS OEM",
+        "SDS MNV",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/mission-maneuvers 0.1.0, com.digitalarsenal.analysis.mission-maneuvers; modules eb1e9ac9b, PR #284, stack #746 / CAP-071, CAP-074, CAP-076, CAP-078, CAP-088, CAP-090, CAP-205); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local GEO relocation/station-keeping, perturbed multi-rev Lambert, B-plane targeting, deep-space MGA/MGA-1DSM, blowdown propulsion networks and segmented mission sequencing"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3495,6 +3556,7 @@
         "covariance-analysis",
         "maneuver-detection",
         "maneuver-planning",
+        "mission-maneuvers",
         "optimal-control",
         "rpo-control",
         "mission-executive",
@@ -3543,6 +3605,7 @@
         "site-placement",
         "laser-clearinghouse",
         "geometry-tools",
+        "multi-domain-platforms",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -3561,6 +3624,7 @@
       "audience": "Mission designers and flight dynamics teams",
       "modules": [
         "maneuver-planning",
+        "mission-maneuvers",
         "ffm",
         "propagator-suite",
         "semi-analytic",
@@ -3587,6 +3651,7 @@
         "optimizer-core",
         "debris-flux",
         "launch-reentry",
+        "multi-domain-platforms",
         "ground-contact",
         "camera-cinematics",
         "mission-timeline",
@@ -3646,7 +3711,8 @@
         "orion-wx-source",
         "nws-alerts-source",
         "weather-voxel-tiler",
-        "flood-surface"
+        "flood-surface",
+        "multi-domain-platforms"
       ],
       "pricing": "request",
       "price": null
@@ -3672,6 +3738,8 @@
         "radar-performance",
         "eoir-radiometry",
         "attitude-coverage",
+        "multi-domain-platforms",
+        "mission-maneuvers",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -3769,7 +3837,9 @@
         "analytic-ephemeris",
         "radar-performance",
         "eoir-radiometry",
-        "attitude-coverage"
+        "attitude-coverage",
+        "multi-domain-platforms",
+        "mission-maneuvers"
       ],
       "pricing": "request",
       "price": null
