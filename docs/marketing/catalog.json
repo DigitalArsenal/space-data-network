@@ -2846,6 +2846,33 @@
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     },
     {
+      "id": "geospatial-tile-server",
+      "name": "Self-hosted terrain, imagery and 3D Tiles server",
+      "category": "earth-sky",
+      "tagline": "Self-host Quantized-Mesh 1.0 terrain, XYZ/TMS/WMTS imagery and OGC 3D Tiles 1.0/1.1 with multi-tenant access control",
+      "summary": "Zero-dependency self-hosted geospatial tile server for Space Data Network nodes: builds and serves gzip-compressed Cesium Quantized-Mesh 1.0 terrain tiles (88-byte WGS-84 ECEF header, zig-zag delta vertices, high-water-mark CCW indices, edge lists, octvertexnormals extension and SDS $DTT FlatBuffer ingest) from SQLite or directories; serves XYZ, TMS and OGC WMTS 1.0.0 imagery from MBTiles 1.3 or directory trees; hosts validated OGC 3D Tiles 1.0 (B3DM/PNTS/I3DM/CMPT) and 3D Tiles 1.1 (glTF 2.0 GLB + implicit .subtree) with HTTP Range streaming, HEAD, ETag/304, CORS, path-traversal protection and multi-tenant Bearer token isolation.",
+      "capabilities": [
+        "Authentic Cesium Quantized-Mesh 1.0 binary encoder, decoder, elevation-grid tiler and canonical SDS $DTT FlatBuffer ingest backed by node:sqlite or directory storage, serving layer.json and gzip-compressed .terrain tiles with octvertexnormals extension (CAP-250 / STK-178)",
+        "MBTiles 1.3 (node:sqlite) and filesystem imagery server delivering PNG/JPEG/WebP tiles in XYZ and TMS addressing alongside TileJSON metadata.json and OGC WMTS 1.0.0 WMTSCapabilities.xml with ETag/304 caching and CORS (CAP-250 / STK-178)",
+        "OGC 3D Tiles 1.0 (B3DM, PNTS, I3DM, CMPT) and 3D Tiles 1.1 (glTF 2.0 GLB and implicit tiling .subtree) publisher and validator with HTTP Range (206 Partial Content), HEAD, path-traversal and symlink-escape defenses, plus packB3dm and minimal glTF 2.0 binary builders (CAP-250 / STK-179)",
+        "Unified composable HTTP server (/healthz, /api/v1/geospatial/catalog with SHA-256 dataset manifest digests, /api/v1/terrain/*, /api/v1/imagery/*, /api/v1/3dtiles/*) with pluggable multi-tenant Bearer authorization (401/403/200) and sdn-server accessgate public read-only route registration (CAP-250)"
+      ],
+      "standards": [
+        "Cesium Quantized-Mesh 1.0",
+        "OGC 3D Tiles 1.0/1.1",
+        "glTF 2.0",
+        "OGC WMTS 1.0.0",
+        "MBTiles 1.3",
+        "SDS DTT"
+      ],
+      "access": "free",
+      "delivery": "node",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/network.html",
+      "evidence": "Self-hosted MIT Node package (packages/sdn-geospatial-server 0.1.0, stack #758 / CAP-250 / STK-178 / STK-179) and sdn-server/internal/accessgate/accessgate.go public read-only route prefixes (/api/v1/terrain/, /api/v1/imagery/, /api/v1/3dtiles/, /api/v1/geospatial/); verified by loopback HTTP E2E (packages/sdn-geospatial-server/test/geospatial-server.e2e.mjs)",
+      "plan": "free"
+    },
+    {
       "id": "optical-laser-link",
       "name": "Free-space optical & inter-satellite laser terminal link budget ($SIT/$SNR/$OEM/$WXF/$RFL/$ACW/$PCE)",
       "category": "comms-rf",
@@ -4416,6 +4443,7 @@
         "multi-domain-platforms",
         "tactical-feeds",
         "geospatial-formats",
+        "geospatial-tile-server",
         "emitter-geolocation"
       ],
       "pricing": "request",
@@ -4458,6 +4486,7 @@
         "dis-hla-gateway",
         "report-parameter-catalog",
         "geospatial-formats",
+        "geospatial-tile-server",
         "optical-laser-link",
         "constellation-scale-ops",
         "emitter-geolocation",
@@ -4576,6 +4605,7 @@
         "dis-hla-gateway",
         "report-parameter-catalog",
         "geospatial-formats",
+        "geospatial-tile-server",
         "optical-laser-link",
         "constellation-scale-ops",
         "emitter-geolocation",

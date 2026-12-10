@@ -1,0 +1,43 @@
+{
+  "name": "@spacedatanetwork/sdn-geospatial-server",
+  "version": "0.1.0",
+  "description": "Zero-dependency self-hosted Quantized-Mesh 1.0 terrain, XYZ/TMS/WMTS imagery, and OGC 3D Tiles 1.0/1.1 tile server with multi-tenant access control for Space Data Network",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "bin": {
+    "sdn-geospatial-server": "./bin/sdn-geospatial-server.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./quantized-mesh": "./src/quantizedMesh.mjs",
+    "./terrain": "./src/terrainService.mjs",
+    "./imagery": "./src/imageryService.mjs",
+    "./3dtiles": "./src/threeDTilesService.mjs",
+    "./server": "./src/server.mjs"
+  },
+  "scripts": {
+    "test": "node test/geospatial-server.e2e.mjs"
+  },
+  "keywords": [
+    "space-data-network",
+    "quantized-mesh",
+    "terrain",
+    "imagery",
+    "mbtiles",
+    "wmts",
+    "3d-tiles",
+    "b3dm",
+    "gltf",
+    "geospatial"
+  ],
+  "author": "Space Data Network",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md"
+  ]
+}
