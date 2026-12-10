@@ -1,0 +1,35 @@
+{
+  "name": "@spacedatanetwork/sdn-enterprise-auth",
+  "version": "0.1.0",
+  "description": "Enterprise identity management (OAuth 2.0 + PKCE, OIDC, SAML 2.0) and hosted multi-organization tenant isolation, RBAC, per-tenant envelope encryption, and tamper-evident audit logging for Space Data Network",
+  "type": "module",
+  "main": "src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./enterprise-identity": "./src/enterprise-identity.mjs",
+    "./multi-tenant-host": "./src/multi-tenant-host.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/enterprise-auth.e2e.test.mjs"
+  },
+  "keywords": [
+    "oauth2",
+    "pkce",
+    "oidc",
+    "saml2",
+    "multi-tenant",
+    "rbac",
+    "envelope-encryption",
+    "audit-log",
+    "space-data-network"
+  ],
+  "author": "Space Data Network",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ]
+}
