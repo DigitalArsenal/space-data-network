@@ -49,7 +49,7 @@
     { "match": "org.spacedata.analysis.conjunction.assessment", "policy": "open", "note": "Free (App 1 conjunction)." },
     { "match": "com.digitalarsenal.analysis.radiation-belts", "policy": "open", "note": "Open M4 #700 radiation belt flux module." },
     { "match": "com.digitalarsenal.analysis.radiation-effects", "policy": "open", "note": "Open M4 #702 radiation effects module." },
-    { "match": "com.digitalarsenal.analysis.asat-reach", "policy": "open", "note": "Open M5a direct-ascent ASAT reach analyzer." },
+    { "match": "com.digitalarsenal.analysis.asat-reach", "policy": "open", "note": "Open M5a direct-ascent ASAT reach and NASA EVOLVE 4.0 SSBM breakup consequence ($SBM/$PCE) analyzer (#738)." },
     { "match": "com.digitalarsenal.analysis.coplanar-approach", "policy": "open", "note": "Open M5a co-orbital / RPO approach analyzer." },
     { "match": "com.digitalarsenal.analysis.directed-energy", "policy": "open", "note": "Open M5a optical / laser directed-energy analyzer." },
     { "match": "com.digitalarsenal.analysis.space-env-threat", "policy": "open", "note": "Open M5a space environment & storm drag analyzer." },
@@ -86,6 +86,9 @@
     { "match": "com.digitalarsenal.analysis.flood-surface", "policy": "open", "note": "Open Apache-2.0 Bates et al. (2010) 2D local-inertial 3D flash-flood water surface solver ($WXF, $FIL, $PCE, CIDv1 $PNM) (#1841)." },
     { "match": "com.digitalarsenal.flows.orion-wx-ingest", "policy": "open", "note": "Open ORION-WX 3D volumetric weather ingest & 3D Tiles 2.0 voxel tiling SDN flow (#1841)." },
     { "match": "com.digitalarsenal.flows.nws-alerts-ingest", "policy": "open", "note": "Open NWS severe weather & flash-flood alerts ($WXA) ingest SDN flow (#1841)." },
+    { "match": "com.digitalarsenal.analysis.geometry-tools", "policy": "open", "note": "Open Apache-2.0 P03 time interval algebra, WGS-84 line-target access, composable vector/TRIAD attitude frames, CSG spatial conditions, and 3D RF SNR/GDOP volumetric grids ($ACW/$GJN/$OEM/$CVG/$PCE) module (#740)." },
+    { "match": "com.digitalarsenal.propagator.semi-analytic", "policy": "open", "note": "Open Apache-2.0 P06 analytic J2/J4 Brouwer-Lyddane and DSST-class MEE semi-analytic propagator with flat-plate SRP, outgassing, and 5-set element conversions ($OMM/$OPM/$OEM/$SPW/$PCE) module (#743)." },
+    { "match": "com.digitalarsenal.ephemeris.analytic-ephemeris", "policy": "open", "note": "Open Apache-2.0 P06 compact Meeus/ELP-2000/Standish analytic solar-system ephemeris and NAIF SPICE DAF/SPK Type 2/9 binary kernel writer and reader ($OEM/$NCD/$PCE) module (#743)." },
 
     { "match": "com.spaceaware.test.add-two", "policy": "open", "note": "Test fixture for the SDN test page." },
     { "match": "com.digitalarsenal.examples.remote-sdn-live-e2e", "policy": "open", "note": "Test fixture for the SDN test page and the live E2E." },
