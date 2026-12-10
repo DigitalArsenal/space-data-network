@@ -1,0 +1,35 @@
+{
+  "name": "@spacedatanetwork/sdn-cluster-scheduler",
+  "version": "0.1.0",
+  "description": "Zero-dependency multi-server distributed job scheduler, work-stealing worker pool, lease failover with zombie fencing, and deterministic canonical campaign aggregation for Space Data Network",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./coordinator": "./src/coordinator.mjs",
+    "./worker-agent": "./src/worker-agent.mjs",
+    "./determinism": "./src/determinism.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/cluster-scheduler.e2e.test.mjs"
+  },
+  "keywords": [
+    "space-data-network",
+    "distributed-scheduler",
+    "cluster",
+    "work-stealing",
+    "worker-pool",
+    "wasm",
+    "deterministic",
+    "fault-tolerance"
+  ],
+  "author": "Space Data Network",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ]
+}
