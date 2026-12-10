@@ -14,6 +14,37 @@
 export { createModuleRunner } from "./runner.js";
 export { decryptArtifact, encryptArtifact } from "./artifact-crypto.js";
 export {
+  sha256Hex,
+  canonicalJson,
+  canonicalDigest,
+  assertNoSymlinkPath,
+  ensureDirNoFollow,
+  readFileNoFollow,
+  writeFileNoFollow,
+  writeJsonNoFollow,
+} from "./fs-safe.mjs";
+export {
+  validateScenarioSafe,
+  runScenarioPipeline,
+  createContinuationHandoff,
+  computeScenarioDigest,
+  readFlatBufferIdentifier,
+  inspectGncFlatBuffer,
+  encodeGncInvocationFlatBuffer,
+  patchGncCheckpointStepsPerCall,
+} from "./scenario-runner.mjs";
+export {
+  ReviewStore,
+  verifyReviewSlice,
+  assertReadOnlySql,
+  parseExactDecimal,
+  formatExactDecimal,
+  truncateDecimalString,
+  subtractExactDecimals,
+  compareExactDecimals,
+  absExactDecimal,
+} from "./review-store.mjs";
+export {
   loadModule,
   inspectModule,
 } from "space-data-module-sdk/host/isomorphic";

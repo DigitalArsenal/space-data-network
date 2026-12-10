@@ -23,6 +23,8 @@ interface CliOptions {
   port: number;
   apiUrl?: string;
   token?: string;
+  moduleRoots?: string[];
+  stateDir?: string;
   help: boolean;
 }
 
@@ -49,6 +51,17 @@ export function parseArgs(argv: string[]): CliOptions {
       case "--sdn-api-token":
         opts.token = argv[++i];
         break;
+      case "--module-roots": {
+        const val = argv[++i] ?? "";
+        opts.moduleRoots = val
+          .split(/[:,]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        break;
+      }
+      case "--state-dir":
+        opts.stateDir = argv[++i];
+        break;
       case "--help":
       case "-h":
         opts.help = true;
@@ -69,11 +82,15 @@ Options:
   --port <port>          Port for --http mode
   --sdn-api-url <url>    SDN node admin API base URL (overrides SDN_API_URL)
   --sdn-api-token <tok>  Wallet session token (overrides SDN_API_TOKEN)
+  --module-roots <dirs>  Comma/colon separated directories scanned for WASM analysis modules
+  --state-dir <dir>      Directory for durable execution ledger and review store
   -h, --help             Show this help
 
 Environment:
-  SDN_API_URL    default ${DEFAULT_SDN_API_URL}
-  SDN_API_TOKEN  sdn_wallet_session cookie value (needed for publishing on auth-enabled nodes)
+  SDN_API_URL        default ${DEFAULT_SDN_API_URL}
+  SDN_API_TOKEN      sdn_wallet_session cookie value (needed for publishing on auth-enabled nodes)
+  SDN_MODULE_ROOTS   colon/comma separated module root directories
+  SDN_MCP_STATE_DIR  persistent directory for durable ledger & review store
 `;
 
 async function main(): Promise<void> {
@@ -86,10 +103,17 @@ async function main(): Promise<void> {
   const config = loadConfig();
   if (opts.apiUrl) config.baseUrl = opts.apiUrl.replace(/\/+$/, "");
   if (opts.token) config.token = opts.token;
+  if (opts.moduleRoots?.length) config.moduleRoots = opts.moduleRoots;
+  if (opts.stateDir) config.stateDir = opts.stateDir;
+
+  const analysisOptions = {
+    moduleRoots: config.moduleRoots,
+    stateDir: config.stateDir,
+  };
 
   if (!opts.http) {
     const client = new SdnClient(config);
-    const server = createServer(client);
+    const server = createServer(client, analysisOptions);
     await server.connect(new StdioServerTransport());
     // Keep logs off stdout — it carries the JSON-RPC stream.
     console.error(`${SERVER_NAME} v${SERVER_VERSION} on stdio (SDN node: ${config.baseUrl})`);
@@ -105,7 +129,7 @@ async function main(): Promise<void> {
     }
     try {
       const client = new SdnClient(config);
-      const server = createServer(client);
+      const server = createServer(client, analysisOptions);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on("close", () => {
         void transport.close();

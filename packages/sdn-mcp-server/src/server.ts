@@ -10,9 +10,32 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import { SdnClient, SdnConnectionError, SdnHttpError } from "./client.js";
+import {
+  ANALYSIS_TOOL_NAMES,
+  registerAnalysisTools,
+  type AnalysisRuntimeOptions,
+} from "./analysis-tools.js";
+export {
+  ANALYSIS_TOOL_NAMES,
+  createAnalysisRuntime,
+  discoverLocalModules,
+  registerAnalysisTools,
+  type AnalysisRuntimeContext,
+  type AnalysisRuntimeOptions,
+  type DiscoveredModule,
+} from "./analysis-tools.js";
+export {
+  DurableOperationLedger,
+  LedgerError,
+  type ApprovalGrant,
+  type ConsumeGrantResult,
+  type DurableRunRecord,
+  type IssueGrantRequest,
+  type RunStatus,
+} from "./durable-ledger.js";
 
 export const SERVER_NAME = "sdn-mcp-server";
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.2.0";
 
 function ok(payload: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
@@ -48,14 +71,19 @@ async function tryCall<T>(fn: () => Promise<T>): Promise<T | { error: string }> 
   }
 }
 
-export function createServer(client: SdnClient): McpServer {
+export function createServer(
+  client: SdnClient,
+  analysisOptions?: AnalysisRuntimeOptions,
+): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
       instructions:
-        "Tools for interacting with a Space Data Network (SDN) node: inspect node identity " +
-        "and health, list peers and SDS schemas, query stored FlatBuffer records, read the " +
-        "publication log, resolve provider identities, and publish validated SDS records. " +
+        "Unified Space Data Network (SDN) data-fabric and astrodynamics analysis MCP server: " +
+        "inspect node identity and health, list peers and SDS schemas, query stored FlatBuffer " +
+        "records, read the publication log, resolve provider identities, publish validated SDS " +
+        "records, discover and invoke local WASM analysis modules, run grant-gated durable " +
+        "scenarios with continuation handoffs, and audit persisted scientific review studies. " +
         "Schema names are SpaceDataStandards.org file names like OMM.fbs, CAT.fbs, EPM.fbs.",
     }
   );
@@ -389,6 +417,9 @@ export function createServer(client: SdnClient): McpServer {
       };
     }
   );
+
+  // ---- analysis, durable execution & scientific review tools ---------------
+  registerAnalysisTools(server, analysisOptions);
 
   return server;
 }
