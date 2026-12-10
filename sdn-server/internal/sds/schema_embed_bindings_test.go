@@ -330,6 +330,7 @@ import (
 	bWKS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WKS"
 	bWPN "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WPN"
 	bWTH "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WTH"
+	bWXA "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WXA"
 	bWXF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WXF"
 	bXMT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XMT"
 	bXTC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XTC"
@@ -666,6 +667,7 @@ var driftGuardedSchemas = []struct {
 	{"WKS.fbs", &bWKS.WKS{}},
 	{"WPN.fbs", &bWPN.WPN{}},
 	{"WTH.fbs", &bWTH.WTH{}},
+	{"WXA.fbs", &bWXA.WXA{}},
 	{"WXF.fbs", &bWXF.WXF{}},
 	{"XMT.fbs", &bXMT.XMT{}},
 	{"XTC.fbs", &bXTC.XTC{}},
