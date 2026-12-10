@@ -2472,6 +2472,82 @@
         "Open Apache-2.0 browser-local and node-local cislunar periodic-orbit family continuation, bifurcation detection, 4-branch invariant manifolds, arbitrary Poincare sections, ballistic heteroclinic/homoclinic connections and multi-body CR3BP/BCR4BP IOD and orbit determination"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "tactical-feeds",
+      "name": "Tactical live feeds & interoperability: Link 16, STANAG 4607/4609, NMEA/AIS/NRTI/TENA, CoT, Esri, CSV/HDF5 & replay ($TRK/$OEM/$GDI/$PCE)",
+      "category": "network",
+      "tagline": "MIL-STD-6016 Link 16 J-series, NATO STANAG 4607 GMTI & STANAG 4609/MISB ST 0601 KLV footprint projection, NMEA/AIS/NRTI/TENA, bidirectional CoT & Esri GeoEvent, CSV/HDF5 v0/v2 import, live track propagation, rule alerts/CPA and capture/replay",
+      "summary": "Decodes, converts and streams heterogeneous tactical and geospatial feeds over canonical Space Data Standards: MIL-STD-6016 Link 16 70-bit J-series words, NATO AEDP-7 / STANAG 4607 Ed. 3 GMTI packets, STANAG 4609 / SMPTE ST 336 BER-OID KLV + MISB ST 0601/0102 with exact WGS-84 ray-ellipsoid frustum footprints and GSD, NMEA 0183 / ITU-R M.1371-5 AIS / NRTI / TENA frames, bidirectional TAK / MIL-STD-2525 Cursor on Target v2.0 XML and Esri GeoEvent EPSG:4326/3857 FeatureSets, declarative schema-mapped CSV/TSV/fixed-width and binary HDF5 v0/v2 import, plus live track correlation and dead-reckoning/Keplerian-J2 propagation, stateful geofence/CPA/threshold alerts and bit-exact indexed capture/replay archiving.",
+      "capabilities": [
+        "Pure C++17 MIL-STD-6016 Link 16 70-bit J-series binary word decoder (J2.2, J2.3, J2.5, J2.6, J3.2, J3.3, J3.5, J3.6) with exact 21/22/23-bit signed BAM coordinates, 13-bit altitude, 9-bit course, 11-bit speed, 15-bit STN, IFF/callsign C1 words and J3.6 Space Track ECI/geodetic conversion into canonical $TRK and $OEM records (decode_link16_jseries)",
+        "NATO AEDP-7 / STANAG 4607 Edition 3 GMTI binary packet decoder parsing 32-byte Packet Headers, Mission Segments, Dwell Segments with 64-bit existence masks (BA32/SA32/S32 sensor and dwell geometry) and Target Reports with radial/wrap velocity, SNR, classification, RCS and uncertainties into $TRK (decode_stanag4607_gmti)",
+        "STANAG 4609 / SMPTE ST 336 BER-OID KLV + MISB ST 0601 UAS Datalink Local Set and MISB ST 0102 security local set decoder with strict Tag 1 BCC-16 checksum verification, exact WGS-84 ray-ellipsoid intersection of all four sensor frustum corners and frame center, and exact Ground Sample Distance (GSD) into $TRK/$GDI/$PCE (decode_stanag4609_klv)",
+        "Multi-protocol parser for NMEA 0183 ($GPGGA, $GPRMC, $GPVTG, $GPHDT with strict XOR checksum checks), ITU-R M.1371-5 AIS (!AIVDM 6-bit armored Message Types 1/2/3), NRTI binary track frames and TENA SDO/TSPI spatial state frames with bidirectional NRTI/TENA binary encoding (decode_nmea_nrti_tena)",
+        "Bidirectional TAK / MIL-STD-2525 Cursor on Target v2.0 XML <-> $TRK gateway with affiliation/dimension mapping and bit-exact round-trip preservation (convert_cursor_on_target), plus bidirectional Esri GeoEvent / ArcGIS Tracking Server EPSG:4326 and EPSG:3857/102100 (exact Gudermannian Web Mercator) FeatureSet <-> $TRK adapter (decode_esri_tracking_feed)",
+        "Declarative schema-mapped CSV/TSV/whitespace/fixed-width tabular importer (unit conversions, linear scaling, header skip, missing-value policy) plus pure C++17 binary HDF5 v0/v2 reader (Jenkins lookup3 checksums, OHDR v1/v2, dataspace, IEEE-754 float64/float32 and int32/int64 contiguous/compact layouts) into $TRK and $OEM (import_mapped_custom_data)",
+        "Live track ingest, correlation and dead-reckoning / Keplerian-J2 RK4 extrapolation, stateful rule engine (GEOFENCE_ENTER/EXIT ray-casting, ALTITUDE_ABOVE/BELOW, SPEED_ABOVE, exact analytical 3D PROXIMITY_CPA, AFFILIATION_MATCH, STALE_TRACK with hysteresis and debounce), and self-indexed binary capture/replay archive with O(log N) seek, window slicing, variable playback rate and bit-exact round-trip reconstruction over Chromium headless shell and WasmEdge (process_live_track_stream)"
+      ],
+      "standards": [
+        "SDS TRK",
+        "CCSDS OEM",
+        "SDS GDI",
+        "SDS PCE",
+        "MIL-STD-6016",
+        "NATO STANAG 4607",
+        "NATO STANAG 4609",
+        "MISB ST 0601",
+        "NMEA 0183",
+        "ITU-R M.1371-5",
+        "Cursor on Target v2.0",
+        "HDF5"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (files/tactical-feeds 0.1.0, com.digitalarsenal.files.tactical-feeds; modules 72047b77b, PR #291, stack #759 / CAP-275, CAP-276, CAP-277, CAP-278, CAP-280, CAP-281, CAP-282, CAP-283, CAP-284, CAP-288); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local MIL-STD-6016 Link 16, STANAG 4607 GMTI, STANAG 4609/MISB ST 0601 KLV + WGS-84 footprint projection, NMEA/AIS/NRTI/TENA, bidirectional CoT XML and Esri GeoEvent conversion, schema-mapped CSV and binary HDF5 v0/v2 import, live track propagation, geofence/CPA rule alerts and bit-exact capture/replay archiving"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "operations-scheduling",
+      "name": "Operations scheduling: sensor tasking, MOE/MOP, test replanning, contact booking, backups, what-if & store-and-forward ($ACI/$ACW/$EOO/$RFO/$PCE)",
+      "category": "sda",
+      "tagline": "Slew/dwell EO-radar-RF sensor tasking, hierarchical MOE/MOP sensitivity engine, live test-point replanning, optimal DP/branch-and-bound multi-network contact booking, weather backup swapping, counterfactual what-if, provenance-gated approvals and Min-Cost Max-Flow IoT store-and-forward",
+      "summary": "Plans and optimizes space and ground operations over canonical Space Data Standards: solves priority-weighted EO, radar and passive-RF sensor tasking with triangular/trapezoidal eigenaxis slew kinematics, illumination/SNR gating and realistic noisy/false-alarm $EOO/$RFO synthesis; evaluates hierarchical MOE/MOP utility trees with exact reverse-mode analytical sensitivities; monitors and deterministically replans slipped mission test points; books multi-network ground-station contacts via exact Weighted Interval Scheduling DP and multi-antenna branch-and-bound; recommends low-case p10 weather-threatened backup passes with exact cancel deadlines; evaluates counterfactual operations what-if scenarios; enforces provenance-gated operator approval queues with strict deadline expiration; and routes multi-satellite IoT/D2D store-and-forward traffic via exact integer-bit Min-Cost Max-Flow certified against Ford-Fulkerson Max-Flow Min-Cut.",
+      "capabilities": [
+        "Conflict-free priority-weighted EO, radar and passive-RF sensor tasking with exact bang-bang triangular and rate-saturated trapezoidal eigenaxis slew kinematics, settle and dwell constraints, solar illumination/eclipse/phase and radar/passive-RF SNR gating, and realistic noisy/biased observation plus Poisson false-alarm synthesis ($EOO/$RFO) strictly inside tasked dwells (schedule_sensor_tasking_observations)",
+        "Hierarchical Mission Objective -> MOE -> MOP evaluation engine supporting HIGHER_IS_BETTER, LOWER_IS_BETTER and BAND_RANGE polarities, piecewise-linear, sigmoidal and binary utility mappings, weighted additive/geometric/weakest-link rollups, pass/marginal/fail status margins and exact reverse-mode analytical sensitivities d(MOE)/d(MOP_i) (evaluate_moe_mop)",
+        "Near-real-time mission and flight-test monitoring over a live scenario clock with incoming telemetry completion events, slipped/missed/degraded test-point detection, coverage and schedule-slack reporting, and deterministic priority-maximizing replanning under time, precedence and slew/turnaround constraints (monitor_and_replan_test_points)",
+        "Exact Weighted Interval Scheduling DP and component-decomposed branch-and-bound multi-network ground-station contact booking for multi-antenna pools and per-satellite non-overlap maximizing risk-adjusted expected data yield with lead-time, turnaround and cost-budget enforcement (plan_network_contacts -> $ACI/$PCE)",
+        "Weather-threatened booked-pass detection, conflict-free alternate ground-station recovery search ranked strictly by low-case (p10) forecast yield with exact cancel deadlines and net low-case bit recovery deltas (recommend_weather_backup_passes), plus counterfactual operations what-if re-solving across STATION_DOWN, ANTENNA_OUTAGE, WORSE_WEATHER_QUANTILE, ADDED_ANTENNA, ADDED_SATELLITE and SATELLITE_OUTAGE scenarios (evaluate_ops_what_if)",
+        "Deterministic PENDING -> APPROVED | DECLINED | EXPIRED operator approval-hold queue requiring explicit per-figure provenance (source_id, data_available_epoch, forecast/nowcast, [low, median, high] bounds), emitting canonical mission-control dispatch records on timely approval and expiring post-deadline attempts with zero dispatch (process_operator_approval_queue)",
+        "Exact integer-bit time-expanded contact-graph Min-Cost Max-Flow (successive shortest augmenting path with Johnson potentials) across multi-satellite IoT and direct-to-device fleets with finite onboard solid-state recorder capacity bounds, optional ISL relay hops and ground-gateway downlinks, certified against Ford-Fulkerson Max-Flow Min-Cut and minimum end-to-end collection-to-downlink latency over Chromium headless shell and WasmEdge (schedule_store_and_forward -> $ACI/$PCE)"
+      ],
+      "standards": [
+        "SDS ACI",
+        "SDS ACW",
+        "SDS SIT",
+        "SDS SNR",
+        "CCSDS OEM",
+        "SDS EOO",
+        "SDS RFO",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/operations-scheduling 0.1.0, com.digitalarsenal.analysis.operations-scheduling; modules 7b9e83016, PR #292, stack #755 / CAP-065, CAP-302, CAP-304, CAP-319, CAP-320, CAP-321, CAP-323, CAP-331); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local EO/radar/RF sensor tasking, hierarchical MOE/MOP sensitivity evaluation, live test-point replanning, optimal DP/branch-and-bound ground-station contact booking, weather backup pass swapping, counterfactual operations what-if analysis, provenance-gated operator approvals and Min-Cost Max-Flow IoT store-and-forward scheduling"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3751,6 +3827,8 @@
         "maneuver-detection",
         "intent-hypothesis",
         "mission-scheduler",
+        "operations-scheduling",
+        "tactical-feeds",
         "site-placement",
         "laser-clearinghouse",
         "geometry-tools",
@@ -3794,6 +3872,7 @@
         "mission-executive",
         "access-chains",
         "mission-scheduler",
+        "operations-scheduling",
         "site-placement",
         "radar-performance",
         "eoir-radiometry",
@@ -3825,6 +3904,7 @@
         "rf-link-analysis",
         "rf-propagation-network",
         "ground-ops-forecast",
+        "operations-scheduling",
         "fastest-path",
         "access-chains",
         "ground-segment-sim",
@@ -3868,7 +3948,8 @@
         "nws-alerts-source",
         "weather-voxel-tiler",
         "flood-surface",
-        "multi-domain-platforms"
+        "multi-domain-platforms",
+        "tactical-feeds"
       ],
       "pricing": "request",
       "price": null
@@ -3900,6 +3981,8 @@
         "scenario-runner",
         "ground-ops-forecast",
         "cislunar-design-od",
+        "tactical-feeds",
+        "operations-scheduling",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4003,7 +4086,9 @@
         "rf-propagation-network",
         "scenario-runner",
         "ground-ops-forecast",
-        "cislunar-design-od"
+        "cislunar-design-od",
+        "tactical-feeds",
+        "operations-scheduling"
       ],
       "pricing": "request",
       "price": null
