@@ -260,7 +260,9 @@
         "Selected-spacecraft flight-dynamics operations display with live $OMM orbital status, pluggable propagator readout, SDN ground-site and weather pass readiness, and interactive CAP-323 provenance-tagged operator approval hold-queue actions backed by operations-scheduling WASM (ANL:FLIGHT DYNAMICS OPS)",
         "Interactive 2D iso-contour carpet plot and Pareto trade-space explorer over live WASM campaign ($CMP) and behavior trade-study ($PCE) outputs anchored to the selected SDN spacecraft, with sheared constant-X and constant-Y lattice curves, Z2 iso-contours, toggleable infeasible-band requirement sliders, pairwise non-dominated Pareto frontier markers and hover/click cursor inspection (ANL:CARPET PLOT)",
         "Mission-language and Connect script editor with live lexer/parser syntax diagnostics (exact 1-based line and column checks across segment verbs, differential targeters, loops, conditionals and subroutines), context-aware auto-complete and scenario-runner WASM ($SCN/$PCE) execution reporting per-segment results and cumulative delta-V (ANL:MISSION SCRIPT)",
-        "Operator-built automations block builder for Trigger -> Price -> Decide -> Deliver pipelines over live SDN lanes ($OMM/$CAT/$SIT/$WXA/$ACI/$PNM), with strict zero-delivery dry-run Test Run mode, mandatory per-figure provenance bounds and an immutable SHA-256 IndexedDB Published Versions ledger with isolated drafts, diff summary and rollback (ANL:AUTOMATIONS)"
+        "Operator-built automations block builder for Trigger -> Price -> Decide -> Deliver pipelines over live SDN lanes ($OMM/$CAT/$SIT/$WXA/$ACI/$PNM), with strict zero-delivery dry-run Test Run mode, mandatory per-figure provenance bounds and an immutable SHA-256 IndexedDB Published Versions ledger with isolated drafts, diff summary and rollback (ANL:AUTOMATIONS)",
+        "Interactive pure-SVG Graph Builder with 6 general plot types (XY line/scatter, polar Az/El skyplot, grouped bar, interactive 3D scatter cube, 3D surface mesh and marching-squares contour), Station-Keeping deadband/eccentricity/delta-V suite (mission-maneuvers $PCE) and Optimizer Convergence objective/KKT-residual suite (optimizer-core $PCE) with live replay cursor, figure provenance bar and RFC 4180 CSV/SVG export (ANL:GRAPH BUILDER)",
+        "Synchronized multi-window Output Workspace with live Parameter Watch and sortable Data Grid over live SDN $OMM/$CAT records (report-parameter-catalog $PCE, CSV and CRC-32 binary SDNR v1 export), 1x1/2x1/2x2 tiling, tab grouping, detached Pop-Out windows over BroadcastChannel, multi-speed replay clock transport and keyframed WebM video recording (ANL:OUTPUT WORKSPACE)"
       ],
       "standards": [
         "RIC frame",
@@ -278,10 +280,12 @@
         "ANL:FLIGHT DYNAMICS OPS",
         "ANL:CARPET PLOT",
         "ANL:MISSION SCRIPT",
-        "ANL:AUTOMATIONS"
+        "ANL:AUTOMATIONS",
+        "ANL:GRAPH BUILDER",
+        "ANL:OUTPUT WORKSPACE"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts; P08 (#745) & P25 (#762) SpaceAware-UI d130adb (pinned sdn f77c8c7): modes/modeCards.ts (ANL:CARPET PLOT CAP-251/STK-135, ANL:MISSION SCRIPT CAP-262, ANL:AUTOMATIONS CAP-324/CS-20), studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts, studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts, studio/AutomationsCard.svelte, studio/automations.svelte.ts, studio/studioWasmBridge.ts",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts; P08 (#745) & P25 (#762) SpaceAware-UI d130adb (pinned sdn f77c8c7): modes/modeCards.ts (ANL:CARPET PLOT CAP-251/STK-135, ANL:MISSION SCRIPT CAP-262, ANL:AUTOMATIONS CAP-324/CS-20), studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts, studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts, studio/AutomationsCard.svelte, studio/automations.svelte.ts, studio/studioWasmBridge.ts; P19 (#756) SpaceAware-UI 129f92e (pinned sdn eeb864d): modes/modeCards.ts (ANL:GRAPH BUILDER CAP-236/241/242, ANL:OUTPUT WORKSPACE CAP-237/238/239/243), workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts, workspace/OutputWorkspaceCard.svelte, workspace/outputSync.svelte.ts, workspace/p19WasmBridge.ts, workspace/plotMath.ts, workspace/popoutWindow.ts, workspace/videoRecorder.ts",
       "plan": "free"
     },
     {
@@ -1989,7 +1993,7 @@
       "tagline": "Primal-dual interior-point NLP, deterministic NSGA-II Pareto and analytic derivative verification",
       "summary": "Solves general bound-, equality- and inequality-constrained nonlinear programs via a sparse primal-dual interior-point method, computes constrained multi-objective Pareto fronts with deterministic NSGA-II, and verifies user-supplied analytic gradients and sparse CSR/COO Jacobians over typed $PCE envelopes.",
       "capabilities": [
-        "Primal-Dual Interior-Point NLP solver (solve_nlp) with sparse symmetric indefinite Bunch-Kaufman LDL^T KKT factorization, Sylvester inertia regularization, Wächter-Biegler filter line search and Mehrotra predictor-corrector / monotone barrier updates",
+        "Primal-Dual Interior-Point NLP solver (solve_nlp) with sparse symmetric indefinite Bunch-Kaufman LDL^T KKT factorization, Sylvester inertia regularization, Wächter-Biegler filter line search and Mehrotra predictor-corrector / monotone barrier updates (wired to console ANL:GRAPH BUILDER Optimizer Convergence suite, CAP-242)",
         "Deterministic seeded NSGA-II multi-objective Pareto optimizer (solve_pareto) with Deb constrained domination, crowding distance, bounded SBX/polynomial mutation and exact hypervolume, IGD and spacing metrics",
         "User-supplied analytic gradients, sparse CSR/COO or dense constraint Jacobians, optional Lagrangian Hessians and typed binary expression tapes with central finite-difference, 4th-order Richardson and complex-step derivative checking (check_derivatives)",
         "Typed SDS contracts ($PCE, MCFG) emitting primal/dual KKT solutions, non-dominated Pareto fronts, derivative-audit diagnostics and SHA-256 verified $PCE reports"
@@ -1999,9 +2003,11 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:GRAPH BUILDER"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/optimizer-core 0.1.0, com.digitalarsenal.analysis.optimizer-core; modules d91513f99, PR #275, stack #741 / CAP-253..255); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/optimizer-core 0.1.0, com.digitalarsenal.analysis.optimizer-core; modules d91513f99, PR #275, stack #741 / CAP-253..255); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI 129f92e (pinned sdn eeb864d): ANL:GRAPH BUILDER (CAP-242 Optimizer Convergence suite) via workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts and workspace/p19WasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local primal-dual IPM-NLP, NSGA-II Pareto optimization and derivative verification"
@@ -2329,7 +2335,7 @@
       "tagline": "GEO drift/relocation & E-W/N-S station-keeping, multi-rev perturbed Lambert, 3-DOF hyperbolic B-plane targeting, MGA/MGA-1DSM deep-space design, blowdown/electric propulsion networks and segmented mission sequencer",
       "summary": "Plans GEO longitude drift, 2-burn relocation and E-W/N-S station-keeping maneuvers, solves multi-revolution perturbed Lambert boundary-value problems under J2-J4 + J22 + drag + SRP + Sun/Moon gravity, computes 2-DOF/3-DOF hyperbolic B-plane TCM targeting, designs Voyager/Mariner/Galileo-class MGA and MGA-1DSM deep-space gravity-assist trajectories, models isothermal/adiabatic blowdown fuel tanks with electric propulsion and multi-tank valve-manifold networks, and executes segmented mission sequences with root-refined stopping conditions, execution logs and calculation objects.",
       "capabilities": [
-        "GEO longitude drift, analytical and finite-burn 2-burn East/West relocation verified by RKF7(8) propagation, triaxial J22 East-West and luni-solar North-South station-keeping, plus period-matching, plane-change and co-orbital phasing maneuvers (plan_geo_maneuvers -> $MNV/$OEM/$PCE)",
+        "GEO longitude drift, analytical and finite-burn 2-burn East/West relocation verified by RKF7(8) propagation, triaxial J22 East-West and luni-solar North-South station-keeping, plus period-matching, plane-change and co-orbital phasing maneuvers (plan_geo_maneuvers -> $MNV/$OEM/$PCE; wired to console ANL:GRAPH BUILDER Station-Keeping suite, CAP-241)",
         "Multi-revolution perturbed Lambert boundary-value solver (solve_perturbed_lambert) under J2-J4 zonal, J22 tesseral, US76 exponential drag, smooth conical-penumbra SRP and third-body Sun/Moon gravity using exact Izzo seeding, frozen-step STM shooting, damped Levenberg-Marquardt/Newton and homotopy continuation",
         "Hyperbolic approach Kizner/JPL B-plane coordinates (S/T/R triad, B_T/B_R, clock angle, turn angle, LTOF/TCA, gravity-assist v_infinity+) and 2-DOF/3-DOF multi-body TCM differential correction (solve_bplane_targeting), plus multi-leg segmented deep-space MGA and MGA-1DSM trajectory design with unpowered/powered Oberth flybys and RKF7(8) multiple shooting validated on Voyager 2, Mariner 10 and Galileo baselines (design_deep_space_trajectory)",
         "Multi-tank isothermal and polytropic/adiabatic blowdown and pressure-regulated propulsion networks (simulate_propulsion_network) combining pressure-dependent chemical thrust/Isp curves, power-limited 1/r^2 electric propulsion, conductance-balanced parallel and sequential latch-valve manifolds with isolation valves, exact depletion root-refinement and 3D spacecraft CG tracking",
@@ -2343,9 +2349,11 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:GRAPH BUILDER"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/mission-maneuvers 0.1.0, com.digitalarsenal.analysis.mission-maneuvers; modules eb1e9ac9b, PR #284, stack #746 / CAP-071, CAP-074, CAP-076, CAP-078, CAP-088, CAP-090, CAP-205); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/mission-maneuvers 0.1.0, com.digitalarsenal.analysis.mission-maneuvers; modules eb1e9ac9b, PR #284, stack #746 / CAP-071, CAP-074, CAP-076, CAP-078, CAP-088, CAP-090, CAP-205); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI 129f92e (pinned sdn eeb864d): ANL:GRAPH BUILDER (CAP-241 Station-Keeping suite) via workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts and workspace/p19WasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local GEO relocation/station-keeping, perturbed multi-rev Lambert, B-plane targeting, deep-space MGA/MGA-1DSM, blowdown propulsion networks and segmented mission sequencing"
@@ -2800,8 +2808,8 @@
       "summary": "Evaluates a 380-parameter GMAT/STK-class named parameter and user-defined calculation library across 10 canonical astrodynamics and mission families and produces reproducible multi-format mission reports over canonical Space Data Standards: publishes deterministic parameter metadata ($PCE PCEParameterCatalog) covering Cartesian/frames, Keplerian/equinoctial/Delaunay/Brouwer mean elements, geodetic/ground-track, Sun/Moon/eclipse, topocentric AER access, attitude/rigid-body kinematics, propulsion/perturbations, RF link/payload/power subsystems, time systems and covariance/space-environment metrics; evaluates requested subsets or all 380 parameters over $OEM, $SIT, $AEM, $RFB and $SPW with chained recursive-descent user-defined calculation expressions and exact time-series reductions; and renders declarative custom reports with SI target unit conversions, boolean row filters and summary footers in fixed-width columnar text, RFC 4180 CSV/TSV, Markdown tables and bit-exact IEEE-754 float64 CRC-32/SHA-256 verified binary SDNR v1.",
       "capabilities": [
         "Canonical 380-parameter metadata library across 10 astrodynamics and mission families (Cartesian & Frames; Keplerian, Equinoctial, Delaunay & Brouwer Mean Elements; Geodetic, Ground Track & Planetary; Sun, Moon, Lighting & Eclipse Geometry; Ground-Station Access & Topocentric AER; Attitude & Rigid-Body Kinematics; Propulsion, Mass, Force & Perturbations; RF Link, Payload & Power Subsystems; Time Systems; Covariance, Uncertainty & Space Environment) published with SI units, types, frame dependencies and SHA-256 digest so scenarios, UIs and CLIs share parameters deterministically (CAP-235) (list_parameter_catalog -> $PCE)",
-        "Deterministic evaluation of any requested subset or all 380 named parameters over canonical SDS inputs ($OEM primary/secondary ephemeris, $SIT ground site, $AEM attitude, $RFB RF band, $SPW space weather, $PCE and MCFG), executing chained recursive-descent user-defined calculations (+ - * / ^, comparisons, if(cond,a,b), math functions and physical constants) and exact time-series reductions (SERIES_MIN, SERIES_MAX, SERIES_MEAN, SERIES_RMS, SERIES_STD, SERIES_INTEGRAL, SERIES_FIRST, SERIES_LAST) (CAP-235) (evaluate_parameter_catalog -> $PCE)",
-        "Declarative multi-format general report designer over user-chosen ordered catalog parameters and chained calculations with exact SI display unit conversions, per-column precision and numeric format control, boolean row filter expressions, optional summary statistics footers and 4 output formats: Fixed-Width Columnar Text, RFC 4180 CSV/TSV, Markdown Study Table and Canonical Binary SDNR v1 with CRC-32 and SHA-256 footer (CAP-234) (generate_custom_report -> $PCE)",
+        "Deterministic evaluation of any requested subset or all 380 named parameters over canonical SDS inputs ($OEM primary/secondary ephemeris, $SIT ground site, $AEM attitude, $RFB RF band, $SPW space weather, $PCE and MCFG), executing chained recursive-descent user-defined calculations (+ - * / ^, comparisons, if(cond,a,b), math functions and physical constants) and exact time-series reductions (SERIES_MIN, SERIES_MAX, SERIES_MEAN, SERIES_RMS, SERIES_STD, SERIES_INTEGRAL, SERIES_FIRST, SERIES_LAST) (CAP-235) (evaluate_parameter_catalog -> $PCE; wired to console ANL:GRAPH BUILDER General Plots and ANL:OUTPUT WORKSPACE Live Watch & Data Grid)",
+        "Declarative multi-format general report designer over user-chosen ordered catalog parameters and chained calculations with exact SI display unit conversions, per-column precision and numeric format control, boolean row filter expressions, optional summary statistics footers and 4 output formats: Fixed-Width Columnar Text, RFC 4180 CSV/TSV, Markdown Study Table and Canonical Binary SDNR v1 with CRC-32 and SHA-256 footer (CAP-234) (generate_custom_report -> $PCE; wired to console ANL:OUTPUT WORKSPACE CSV and CRC-32 binary SDNR v1 export)",
         "Bit-exact canonical binary SDNR v1 mission report reader and integrity verifier validating magic header, column schema consistency, IEEE 802.3 CRC-32 and SHA-256 footer while recovering 100% bit-exact IEEE-754 float64 column arrays and summary statistics, verified byte-identical across Chromium headless shell and WasmEdge (CAP-234) (read_binary_report -> $PCE)"
       ],
       "standards": [
@@ -2816,9 +2824,12 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:GRAPH BUILDER",
+        "ANL:OUTPUT WORKSPACE"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/report-parameter-catalog 0.1.0, com.digitalarsenal.analysis.report-parameter-catalog; modules 023a5f712, PR #300, stack #756 / CAP-234, CAP-235); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/report-parameter-catalog 0.1.0, com.digitalarsenal.analysis.report-parameter-catalog; modules 023a5f712, PR #300, stack #756 / CAP-234, CAP-235); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI 129f92e (pinned sdn eeb864d): ANL:GRAPH BUILDER (CAP-236 General Plots) and ANL:OUTPUT WORKSPACE (CAP-237/238/239/243 Live Watch, Data Grid, Tiling/Pop-Out, Synced Replay & WebM Export) via workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts, workspace/OutputWorkspaceCard.svelte, workspace/outputSync.svelte.ts, workspace/popoutWindow.ts, workspace/videoRecorder.ts and workspace/p19WasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local 380-parameter GMAT/STK-class named parameter evaluation across 10 astrodynamics and mission families, chained recursive-descent user-defined calculation expressions and time-series reductions, and multi-format report generation and verification in fixed-width text, RFC 4180 CSV/TSV, Markdown and CRC-32/SHA-256 binary SDNR v1"
@@ -3053,6 +3064,38 @@
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local pure-C++17 ARINC 424-22 132-byte fixed-width and FAA NASR / OurAirports RFC 4180 CSV aeronautical navigation catalog ingest into canonical SDS $TFN/$AVL/$SIT/$PCE with Karney WGS-84 geodesic runway reciprocals, airspace arc densification, spatial radius/bounding-box facility queries and ILS glidepath obstacle clearance checks"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "sda-operations-scoring",
+      "name": "SDA live tracking & tasking feeds, collector scheduling & after-action scoring ($TDM/$RDO/$EOO/$PCE)",
+      "category": "sda",
+      "tagline": "CCSDS 503.0-B-2 TDM KVN, IAU MPC 80-col, ADES PSV & RFC 4180 tracking/tasking feed ingest, closed-loop radar/optical collector tasking with Joseph-form 6x6 EKF info-gain, deterministic scenario after-action scoring (RMSE, NEES, Hungarian maneuver F1, KOZ/Pc, multi-COA) and fresh external-reference validation suite",
+      "summary": "Ingests live commercial and government tracking and tasking feeds, plans closed-loop radar and optical collector schedules, and scores operational SDA scenarios in pure C++17 WASM over canonical Space Data Standards ($TDM/$RDO/$EOO/$PCE): parses CCSDS 503.0-B-2 TDM KVN (single- and multi-segment radar/optical with exact light-time-to-range conversion), IAU MPC 80-column optical astrometry, IAU ADES PSV and RFC 4180 collector tasking and status CSV feeds into canonical $TDM, $RDO, $EOO and $PCE records with strict malformed-input refusal; schedules conflict-free radar and optical observatory collects maximizing exact Joseph-form 6x6 EKF covariance information gain under monostatic radar range-equation SNR (2019 SI exact k_B), twilight Sun depression, cylindrical Earth umbra shadow, Moon exclusion, Lambertian diffuse-sphere visual magnitude and slew/dwell/capacity constraints; and computes deterministic scenario after-action reports combining 3D position RMSE, 6-DOF/3-DOF Mahalanobis NEES, custody fraction and first custody break timestamp, Kuhn-Munkres Hungarian optimal maneuver-detection precision/recall/F1/latency/delta-V error, RPO minimum miss distance, KOZ breach compliance and Pc adherence, collector efficiency and revisit gaps, propellant/timeline margin, weighted composite score [0..100], readiness grade, chronological root-cause deltas, Core/Live/Pro tier entitlements and multi-COA comparison, backed by the cross-domain fresh external-reference validation suite (13/13 suites, 288 Chromium headless shell === native WasmEdge byte-identical parity cases, 13/13 ML-DSA-65 signatures).",
+      "capabilities": [
+        "Live commercial and government radar and optical tracking and tasking wire-feed parser ingesting CCSDS 503.0-B-2 TDM KVN (single- and multi-segment radar/optical with RANGE_UNITS=s light-time-to-km conversion), IAU MPC 80-column optical astrometry, IAU ADES PSV and RFC 4180 tasking/status CSV feeds into canonical SDS $TDM, $RDO, $EOO and IEEE-754 float64 $PCE records with strict malformed-input refusal (CAP-066) (parse_tracking_tasking_feed -> $TDM/$RDO/$EOO/$PCE)",
+        "Closed-loop radar and optical collector tasking scheduler computing monostatic radar range-equation SNR (Skolnik, 2019 SI exact k_B), optical observatory visibility (Sun depression >= 12 deg, cylindrical Earth umbra shadow, Moon exclusion and Lambertian diffuse-sphere visual magnitude) and exact Joseph-form 6x6 EKF covariance information gain (delta tr(P) cross-checked against analytical scalar variance and full correlated 6x6 Information-matrix inverse) under conflict-free slew, dwell and capacity constraints (CAP-066) (closed-loop radar/optical tasking -> $PCE)",
+        "Deterministic scenario after-action scoring engine computing 3D orbit RMSE, 6-DOF/3-DOF Mahalanobis NEES, custody fraction and exact first custody break epoch, Kuhn-Munkres Hungarian maneuver-detection precision/recall/F1, latency and delta-V error, RPO minimum miss distance, KOZ breach count/duration and Pc adherence, collector efficiency and revisit gaps, propellant and timeline margin, weighted composite readiness score [0..100], readiness grade, chronological root-cause timeline deltas, Core/Live/Pro tier entitlements and multi-COA (COA-A vs COA-B) comparison (CAP-303) (score_after_action_report -> $PCE)",
+        "Reproducible cross-domain fresh external-reference validation suite and signed receipt (run-fresh-validation-suite.mjs) verifying 13/13 authoritative astrodynamics, RF, radar, EO/IR, optical, geolocation, launch COLA, geospatial, aeronautical and SDA operations suites across 288 Chromium headless shell === native WasmEdge byte-identical parity cases and 13/13 ML-DSA-65 artifact signatures (CAP-299)"
+      ],
+      "standards": [
+        "CCSDS TDM",
+        "SDS RDO",
+        "SDS EOO",
+        "SDS PCE",
+        "IAU MPC 80-col",
+        "IAU ADES PSV",
+        "RFC 4180 CSV"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/sda-operations-scoring 0.1.0, com.digitalarsenal.analysis.sda-operations-scoring; modules fd589ff27, PR #308, stack #718 / CAP-066, CAP-303, CAP-299); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); ML-DSA-65 signed with 13/13 Chromium===WasmEdge byte-identical parity cases and 13/13 suites (288 parity cases) verified in docs/validation/fresh-validation-receipt.json; not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local CCSDS TDM KVN / IAU MPC 80-column / IAU ADES PSV / RFC 4180 tracking and tasking feed ingest ($TDM/$RDO/$EOO/$PCE), closed-loop radar and optical collector tasking with Joseph-form 6x6 EKF information gain, deterministic scenario after-action scoring (3D RMSE, 6-DOF NEES, Kuhn-Munkres maneuver P/R/F1, RPO/KOZ compliance, multi-COA comparison) and reproducible 13/13 cross-domain external-reference validation receipt"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
@@ -4303,6 +4346,7 @@
         "ew-iq-scanning",
         "report-parameter-catalog",
         "spacecraft-pointing-cov",
+        "sda-operations-scoring",
         "threat-matrix-compute-offload",
         "analyze-toolkit",
         "mission-timeline",
@@ -4357,6 +4401,7 @@
         "emitter-geolocation",
         "spacecraft-pointing-cov",
         "aeronautical-catalog",
+        "sda-operations-scoring",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4541,6 +4586,7 @@
         "emitter-geolocation",
         "spacecraft-pointing-cov",
         "aeronautical-catalog",
+        "sda-operations-scoring",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4660,7 +4706,8 @@
         "constellation-scale-ops",
         "emitter-geolocation",
         "spacecraft-pointing-cov",
-        "aeronautical-catalog"
+        "aeronautical-catalog",
+        "sda-operations-scoring"
       ],
       "pricing": "request",
       "price": null
@@ -4769,7 +4816,9 @@
     "ANL:FLIGHT DYNAMICS OPS",
     "ANL:AUTOMATIONS",
     "ANL:CARPET PLOT",
-    "ANL:MISSION SCRIPT"
+    "ANL:MISSION SCRIPT",
+    "ANL:GRAPH BUILDER",
+    "ANL:OUTPUT WORKSPACE"
   ],
   "notListed": [
     {
