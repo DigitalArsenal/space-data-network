@@ -5,10 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/ipfs/go-cid"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -18,11 +22,16 @@ import (
 )
 
 const (
-	openGrantSchemaV1       = "SDN-OPEN-GRANT-V1"
-	openGrantPrefix         = "/artifacts/open-grant/"
-	artifactsPrefix         = "/artifacts/"
-	immutableArtifactCache  = "public, max-age=31536000, immutable, no-transform"
-	sharedPublicMetadataTTL = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600, stale-if-error=86400"
+	openGrantSchemaV1             = "SDN-OPEN-GRANT-V1"
+	openGrantPrefix               = "/artifacts/open-grant/"
+	artifactsPrefix               = "/artifacts/"
+	immutableArtifactCache        = "public, max-age=31536000, immutable, no-transform"
+	sharedPublicMetadataTTL       = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600, stale-if-error=86400"
+	defaultArtifactRatePerSecond  = 10.0 // 600 req/min per client IP
+	defaultArtifactBurst          = 200
+	artifactRateLimiterMaxEntries = 8192
+	artifactRateLimiterIdleTTL    = 10 * time.Minute
+	artifactRateLimiterSweepEvery = time.Minute
 )
 
 // openGrantSource supplies the node identity, grant-signing key, and plugin
@@ -134,20 +143,207 @@ func writeArtifactError(w http.ResponseWriter, status int, message string) {
 	http.Error(w, message, status)
 }
 
+type artifactsHandlerConfig struct {
+	rateLimitPerSecond float64
+	rateLimitBurst     int
+	now                func() time.Time
+}
+
+type artifactsHandlerOption func(*artifactsHandlerConfig)
+
+func withArtifactsRateLimit(perSecond float64, burst int) artifactsHandlerOption {
+	return func(cfg *artifactsHandlerConfig) {
+		cfg.rateLimitPerSecond = perSecond
+		cfg.rateLimitBurst = burst
+	}
+}
+
+type artifactIPBucket struct {
+	tokens   float64
+	lastSeen time.Time
+}
+
+type artifactIPRateLimiter struct {
+	mu         sync.Mutex
+	rate       float64
+	burst      float64
+	maxEntries int
+	idleTTL    time.Duration
+	now        func() time.Time
+	lastSweep  time.Time
+	buckets    map[string]*artifactIPBucket
+}
+
+func newArtifactIPRateLimiter(perSecond float64, burst int, now func() time.Time) *artifactIPRateLimiter {
+	if perSecond <= 0 || burst <= 0 {
+		return nil
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &artifactIPRateLimiter{
+		rate:       perSecond,
+		burst:      float64(burst),
+		maxEntries: artifactRateLimiterMaxEntries,
+		idleTTL:    artifactRateLimiterIdleTTL,
+		now:        now,
+		lastSweep:  now(),
+		buckets:    make(map[string]*artifactIPBucket),
+	}
+}
+
+func (l *artifactIPRateLimiter) allow(clientIP string) (bool, int) {
+	if l == nil {
+		return true, 0
+	}
+	if clientIP == "" {
+		clientIP = "unknown"
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := l.now()
+	if now.Sub(l.lastSweep) >= artifactRateLimiterSweepEvery || len(l.buckets) >= l.maxEntries {
+		l.sweepLocked(now)
+	}
+
+	b, ok := l.buckets[clientIP]
+	if !ok {
+		if len(l.buckets) >= l.maxEntries {
+			l.evictOneLocked()
+		}
+		b = &artifactIPBucket{
+			tokens:   l.burst,
+			lastSeen: now,
+		}
+		l.buckets[clientIP] = b
+	} else if elapsed := now.Sub(b.lastSeen).Seconds(); elapsed > 0 {
+		b.tokens += elapsed * l.rate
+		if b.tokens > l.burst {
+			b.tokens = l.burst
+		}
+		b.lastSeen = now
+	}
+
+	if b.tokens >= 1 {
+		b.tokens -= 1
+		return true, 0
+	}
+	retryAfter := int(math.Ceil((1 - b.tokens) / l.rate))
+	if retryAfter < 1 {
+		retryAfter = 1
+	}
+	return false, retryAfter
+}
+
+func (l *artifactIPRateLimiter) sweepLocked(now time.Time) {
+	l.lastSweep = now
+	for ip, b := range l.buckets {
+		if now.Sub(b.lastSeen) >= l.idleTTL {
+			delete(l.buckets, ip)
+		}
+	}
+}
+
+func (l *artifactIPRateLimiter) evictOneLocked() {
+	var oldestIP string
+	var oldestSeen time.Time
+	first := true
+	for ip, b := range l.buckets {
+		if first || b.lastSeen.Before(oldestSeen) {
+			oldestIP = ip
+			oldestSeen = b.lastSeen
+			first = false
+		}
+	}
+	if !first {
+		delete(l.buckets, oldestIP)
+	}
+}
+
+// artifactClientIP resolves the client IP for per-IP rate limiting on /artifacts/.
+// Forwarding headers (CF-Connecting-IP, X-Forwarded-For, X-Real-IP) are honoured
+// only when the direct TCP peer is loopback (e.g. local cloudflared/nginx proxy),
+// preventing remote clients from spoofing headers to bypass per-IP limits.
+func artifactClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	host = strings.TrimSpace(host)
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String()
+	}
+	if !isLoopbackRequestAddr(r.RemoteAddr) {
+		return host
+	}
+	if cfIP := parseHeaderIP(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
+		return cfIP
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		for _, part := range strings.Split(xff, ",") {
+			if ip := parseHeaderIP(part); ip != "" {
+				return ip
+			}
+		}
+	}
+	if realIP := parseHeaderIP(r.Header.Get("X-Real-IP")); realIP != "" {
+		return realIP
+	}
+	return host
+}
+
+func parseHeaderIP(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if ip := net.ParseIP(trimmed); ip != nil {
+		return ip.String()
+	}
+	if host, _, err := net.SplitHostPort(trimmed); err == nil {
+		if ip := net.ParseIP(strings.TrimSpace(host)); ip != nil {
+			return ip.String()
+		}
+	}
+	return ""
+}
+
 // newArtifactsHandler serves Cloudflare-default-cacheable .bin artifacts under
 // /artifacts/:
 //   - GET/HEAD /artifacts/open-grant/<moduleId>/<version>.bin
 //     ML-DSA-65-signed open-grant records ONLY for modules whose effective
-//     grant policy is open (paid/allowlist/refused modules return 403 no-store).
+//     grant policy is open and whose rule does not set open_grant_artifact: false
+//     (paid/allowlist/refused/interactive-only modules return 403 no-store).
 //   - GET/HEAD /artifacts/<cid>.bin (and /artifacts/<cid>/<subpath>)
 //     Held IPFS content proxied through Kubo (only-if-cached) with immutable
 //     Cloudflare caching and CORP headers.
-func newArtifactsHandler(src openGrantSource, ipfsProxy http.Handler) http.Handler {
+func newArtifactsHandler(src openGrantSource, ipfsProxy http.Handler, opts ...artifactsHandlerOption) http.Handler {
+	cfg := artifactsHandlerConfig{
+		rateLimitPerSecond: defaultArtifactRatePerSecond,
+		rateLimitBurst:     defaultArtifactBurst,
+		now:                time.Now,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	limiter := newArtifactIPRateLimiter(cfg.rateLimitPerSecond, cfg.rateLimitBurst, cfg.now)
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		applySharedCacheHeaders(w.Header(), "", "")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if limiter != nil {
+			if allowed, retryAfter := limiter.allow(artifactClientIP(r)); !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				writeArtifactError(w, http.StatusTooManyRequests, "artifact rate limit exceeded")
+				return
+			}
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
@@ -204,6 +400,10 @@ func serveOpenGrantArtifact(w http.ResponseWriter, r *http.Request, src openGran
 	decision := license.EvaluatePublication(asset, reg.GrantPolicyConfig())
 	if !decision.Publish || !license.IsOpenGrantPolicy(decision.Policy) {
 		writeArtifactError(w, http.StatusForbidden, "module is not open-grant eligible")
+		return
+	}
+	if !reg.GrantPolicyConfig().AllowsOpenGrantArtifact(asset.ID) {
+		writeArtifactError(w, http.StatusForbidden, "open grant artifact disabled for module; use interactive module-delivery handshake")
 		return
 	}
 

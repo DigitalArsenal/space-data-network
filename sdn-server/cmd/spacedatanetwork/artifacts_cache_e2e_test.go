@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -312,6 +313,326 @@ func TestCloudflareSubdomainArtifactCachingE2E(t *testing.T) {
 		}
 		if w.Header().Get("ETag") == "" {
 			t.Fatalf("%s missing strong ETag", ep)
+		}
+	}
+}
+
+// TestArtifactsCacheHardeningE2E verifies end-to-end #1975 hardening across the
+// full HTTP stack:
+//   - open_grant_artifact: false disables static /artifacts/open-grant/ key export
+//     (403 no-store) while EvaluatePublication still reports Publish: true, Policy: open
+//     so interactive $LCH/$LPF/$LGR module delivery stays unaffected;
+//   - per-IP rate limiting on /artifacts/ returns 429 no-store + Retry-After on burst
+//     exhaustion while preserving 200 immutable + CORS/CORP headers on normal hits,
+//     isolating distinct proxied CF-Connecting-IP clients behind loopback, and ignoring
+//     spoofed forwarding headers from direct non-loopback peers;
+//   - deployment/license/grant-policy.json parses and validates cleanly with
+//     LoadGrantPolicyConfig and enforces the expected weather-core and ORION-WX rules.
+func TestArtifactsCacheHardeningE2E(t *testing.T) {
+	t.Parallel()
+
+	privKey, _, err := crypto.GenerateSecp256k1Key(bytes.NewReader(bytes.Repeat([]byte{0x53}, 64)))
+	if err != nil {
+		t.Fatalf("GenerateSecp256k1Key: %v", err)
+	}
+	h, err := libp2p.New(libp2p.NoListenAddrs, libp2p.Identity(privKey))
+	if err != nil {
+		t.Fatalf("libp2p.New: %v", err)
+	}
+	defer h.Close()
+	peerID := h.ID()
+	peerHost := strings.TrimPrefix(nodeSiteURL(peerID), "https://")
+	grantSeed := bytes.Repeat([]byte{0x41}, pqcrypto.MLDSASeedSize)
+	grantPub, err := pqcrypto.MLDSA65PublicKey(grantSeed)
+	if err != nil {
+		t.Fatalf("MLDSA65PublicKey: %v", err)
+	}
+
+	root := t.TempDir()
+	openKey := bytes.Repeat([]byte{0xaa}, pqcrypto.HybridSeedSize)
+	weatherKey := bytes.Repeat([]byte{0xcc}, pqcrypto.HybridSeedSize)
+	orionKey := bytes.Repeat([]byte{0xdd}, pqcrypto.HybridSeedSize)
+	const openVer = "1.147.0"
+	const weatherVer = "1.0.0"
+	const orionVer = "0.1.0"
+
+	for name, content := range map[string][]byte{
+		"core.enc":    []byte("encrypted-core-payload"),
+		"core.key":    []byte(base64.RawStdEncoding.EncodeToString(openKey)),
+		"weather.enc": []byte("encrypted-weather-core-payload"),
+		"weather.key": []byte(base64.RawStdEncoding.EncodeToString(weatherKey)),
+		"orion.enc":   []byte("encrypted-orion-wx-payload"),
+		"orion.key":   []byte(base64.RawStdEncoding.EncodeToString(orionKey)),
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	catalogBytes, err := json.Marshal(license.PluginCatalogFile{
+		Plugins: []license.PluginCatalogEntry{
+			{
+				ID:            "com.orbpro.wasm-engine",
+				Version:       openVer,
+				EncryptedPath: "core.enc",
+				KeyPath:       "core.key",
+			},
+			{
+				ID:            "com.orbpro.weather-core",
+				Version:       weatherVer,
+				EncryptedPath: "weather.enc",
+				KeyPath:       "weather.key",
+			},
+			{
+				ID:            "com.digitalarsenal.data-source.orion-wx-source",
+				Version:       orionVer,
+				EncryptedPath: "orion.enc",
+				KeyPath:       "orion.key",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "catalog.json"), catalogBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Load the real fleet grant-policy.json into this plugin root so the E2E
+	// exercises the exact policy file shipped in deployment/license/grant-policy.json.
+	repoPolicyDir := filepath.Join("..", "..", "..", "deployment", "license")
+	repoPolicyCfg, err := license.LoadGrantPolicyConfig(repoPolicyDir)
+	if err != nil {
+		t.Fatalf("LoadGrantPolicyConfig(%s): %v", repoPolicyDir, err)
+	}
+	repoPolicyBytes, err := os.ReadFile(filepath.Join(repoPolicyDir, license.GrantPolicyFileName))
+	if err != nil {
+		t.Fatalf("read deployment/license/grant-policy.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, license.GrantPolicyFileName), repoPolicyBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reg, err := license.LoadPluginRegistry(root)
+	if err != nil {
+		t.Fatalf("LoadPluginRegistry: %v", err)
+	}
+
+	// 1. Validate real deployment/license/grant-policy.json rules.
+	if repoPolicyCfg.AllowsOpenGrantArtifact("com.orbpro.weather-core") {
+		t.Fatal("deployment/license/grant-policy.json must disable open_grant_artifact for com.orbpro.weather-core")
+	}
+	if !repoPolicyCfg.AllowsOpenGrantArtifact("com.orbpro.wasm-engine") {
+		t.Fatal("deployment/license/grant-policy.json must keep open_grant_artifact enabled for com.orbpro.wasm-engine")
+	}
+	weatherAsset, ok := reg.Get("com.orbpro.weather-core")
+	if !ok {
+		t.Fatal("com.orbpro.weather-core missing from registry")
+	}
+	weatherDecision := license.EvaluatePublication(weatherAsset, reg.GrantPolicyConfig())
+	if !weatherDecision.Publish || weatherDecision.Policy != license.GrantPolicyOpen {
+		t.Fatalf("com.orbpro.weather-core EvaluatePublication = {Publish:%v Policy:%q}, want {Publish:true Policy:%q} so interactive $LCH/$LPF/$LGR delivery stays open",
+			weatherDecision.Publish, weatherDecision.Policy, license.GrantPolicyOpen)
+	}
+	for _, id := range []string{
+		"com.digitalarsenal.data-source.orion-wx-source",
+		"com.digitalarsenal.data-source.nws-alerts-source",
+		"com.digitalarsenal.analysis.weather-voxel-tiler",
+		"com.digitalarsenal.analysis.flood-surface",
+		"com.digitalarsenal.flows.orion-wx-ingest",
+		"com.digitalarsenal.flows.nws-alerts-ingest",
+	} {
+		dec := license.EvaluatePublication(&license.PluginAsset{ID: id, Version: "0.1.0"}, repoPolicyCfg)
+		if dec.Policy != license.GrantPolicyAllowlist || dec.Publish {
+			t.Fatalf("%s EvaluatePublication = {Publish:%v Policy:%q}, want fail-closed {Publish:false Policy:%q}",
+				id, dec.Publish, dec.Policy, license.GrantPolicyAllowlist)
+		}
+	}
+
+	// Build the full HTTP handler stack with a tight deterministic rate limit (burst 3).
+	heldDigest, err := mh.Sum([]byte("held-weather-tile-bytes"), mh.SHA2_256, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heldCID := cid.NewCidV1(cid.Raw, heldDigest).String()
+
+	kubo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ipfs/"+heldCID {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Vary", "Origin, Accept-Encoding")
+			w.Header().Set("ETag", `"`+heldCID+`"`)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("held-weather-tile-bytes"))
+			return
+		}
+		w.WriteHeader(http.StatusPreconditionFailed)
+	}))
+	defer kubo.Close()
+
+	kuboURL, err := url.Parse(kubo.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipfsProxy := newIPFSGatewayProxy(kuboURL)
+	openSrc := fakeOpenGrantSource{peerID: peerID, grantSeed: grantSeed, reg: reg}
+
+	policy, err := accessgate.New(accessgate.DefaultPublic, nil, nil)
+	if err != nil {
+		t.Fatalf("accessgate.New: %v", err)
+	}
+	publicCheck := func(method, path string) bool {
+		return policy.Public(method, path) || isPublicAPIRequest(method, path)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/ipfs/", ipfsProxy)
+	mux.Handle("/artifacts/", newArtifactsHandler(openSrc, ipfsProxy, withArtifactsRateLimit(0.01, 3)))
+
+	wall := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveAdminMuxRequest(w, r, mux, true, false, &auth.Handler{}, publicCheck, nil, false)
+	})
+	secured := adminSecurityMiddleware(wall, tlsmgr.ModeDisabled, publicCheck)
+	gw := &siteGateway{self: peerID}
+	handler := gw.wrap(secured)
+
+	// 2. Interactive-only open module (open_grant_artifact: false) returns 403 no-store
+	//    with zero key leakage, while com.orbpro.wasm-engine still serves 200 immutable.
+	wxReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/open-grant/com.orbpro.weather-core/"+weatherVer+".bin", nil)
+	wxReq.Host = peerHost
+	wxReq.RemoteAddr = "127.0.0.1:40100"
+	wxReq.Header.Set("CF-Connecting-IP", "203.0.113.1")
+	wxReq.Header.Set("Origin", "https://spaceaware.io")
+	wxRec := httptest.NewRecorder()
+	handler.ServeHTTP(wxRec, wxReq)
+	if wxRec.Code != http.StatusForbidden {
+		t.Fatalf("weather-core open-grant status = %d body=%q, want 403", wxRec.Code, wxRec.Body.String())
+	}
+	if got := wxRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("weather-core refusal Cache-Control = %q, want no-store", got)
+	}
+	if !strings.Contains(wxRec.Body.String(), "open grant artifact disabled for module; use interactive module-delivery handshake") {
+		t.Fatalf("weather-core refusal body = %q, want interactive handshake guidance", wxRec.Body.String())
+	}
+	if strings.Contains(wxRec.Body.String(), hex.EncodeToString(weatherKey)) {
+		t.Fatal("weather-core refusal leaked bundle key material")
+	}
+
+	coreReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/open-grant/com.orbpro.wasm-engine/"+openVer+".bin", nil)
+	coreReq.Host = peerHost
+	coreReq.RemoteAddr = "127.0.0.1:40101"
+	coreReq.Header.Set("CF-Connecting-IP", "203.0.113.2")
+	coreReq.Header.Set("Origin", "https://spaceaware.io")
+	coreRec := httptest.NewRecorder()
+	handler.ServeHTTP(coreRec, coreReq)
+	if coreRec.Code != http.StatusOK {
+		t.Fatalf("wasm-engine open-grant status = %d body=%q, want 200", coreRec.Code, coreRec.Body.String())
+	}
+	if got := coreRec.Header().Get("Cache-Control"); got != immutableArtifactCache {
+		t.Fatalf("wasm-engine open-grant Cache-Control = %q, want %q", got, immutableArtifactCache)
+	}
+	var parsed openGrantResponse
+	if err := json.Unmarshal(coreRec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("decode wasm-engine open-grant: %v", err)
+	}
+	stmt := openGrantCanonicalStatement(
+		parsed.ProviderPeerID, parsed.GrantVerifierPublicKey, parsed.ModuleID, parsed.ModuleVersion,
+		parsed.KeyID, parsed.BundleSHA256, parsed.SizeBytes, parsed.ContentKeyHex,
+	)
+	sigBytes, err := hex.DecodeString(parsed.SignatureHex)
+	if err != nil {
+		t.Fatalf("decode signatureHex: %v", err)
+	}
+	if err := pqcrypto.MLDSA65Verify(grantPub, []byte(stmt), sigBytes); err != nil {
+		t.Fatalf("MLDSA65Verify wasm-engine open-grant failed: %v", err)
+	}
+
+	// Allowlisted server-side ORION-WX module returns 403 no-store with zero key leakage.
+	orionReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/open-grant/com.digitalarsenal.data-source.orion-wx-source/"+orionVer+".bin", nil)
+	orionReq.Host = peerHost
+	orionReq.RemoteAddr = "127.0.0.1:40102"
+	orionReq.Header.Set("CF-Connecting-IP", "203.0.113.3")
+	orionRec := httptest.NewRecorder()
+	handler.ServeHTTP(orionRec, orionReq)
+	if orionRec.Code != http.StatusForbidden || orionRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("orion-wx-source open-grant status=%d cc=%q, want 403 no-store", orionRec.Code, orionRec.Header().Get("Cache-Control"))
+	}
+	if strings.Contains(orionRec.Body.String(), hex.EncodeToString(orionKey)) {
+		t.Fatal("orion-wx-source refusal leaked bundle key material")
+	}
+
+	// 3. Per-IP rate limiting on /artifacts/<cid>.bin: burst 3 succeeds with 200 immutable
+	//    and all required CORS/CORP headers; 4th request returns 429 no-store + Retry-After.
+	for i := 1; i <= 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/"+heldCID+".bin", nil)
+		req.Host = peerHost
+		req.RemoteAddr = "127.0.0.1:41000"
+		req.Header.Set("CF-Connecting-IP", "203.0.113.10")
+		req.Header.Set("Origin", "https://spaceaware.io")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.String() != "held-weather-tile-bytes" {
+			t.Fatalf("burst req %d status=%d body=%q, want 200", i, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != immutableArtifactCache {
+			t.Fatalf("burst req %d Cache-Control = %q, want %q", i, got, immutableArtifactCache)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Fatalf("burst req %d ACAO = %q, want *", i, got)
+		}
+		if got := rec.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
+			t.Fatalf("burst req %d CORP = %q, want cross-origin", i, got)
+		}
+		if got := strings.ToLower(strings.Join(rec.Header().Values("Vary"), ",")); strings.Contains(got, "origin") {
+			t.Fatalf("burst req %d Vary = %q must not contain Origin", i, got)
+		}
+		if got := rec.Header().Get("Set-Cookie"); got != "" {
+			t.Fatalf("burst req %d Set-Cookie = %q, want empty", i, got)
+		}
+	}
+
+	limitedReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/"+heldCID+".bin", nil)
+	limitedReq.Host = peerHost
+	limitedReq.RemoteAddr = "127.0.0.1:41000"
+	limitedReq.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	limitedReq.Header.Set("Origin", "https://spaceaware.io")
+	limitedRec := httptest.NewRecorder()
+	handler.ServeHTTP(limitedRec, limitedReq)
+	if limitedRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("4th request from same IP status = %d body=%q, want 429", limitedRec.Code, limitedRec.Body.String())
+	}
+	if got := limitedRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+	retryAfter, err := strconv.Atoi(limitedRec.Header().Get("Retry-After"))
+	if err != nil || retryAfter < 1 {
+		t.Fatalf("429 Retry-After = %q, want positive integer seconds", limitedRec.Header().Get("Retry-After"))
+	}
+
+	// Distinct client IP behind loopback still gets 200 immutable.
+	otherIPReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/"+heldCID+".bin", nil)
+	otherIPReq.Host = peerHost
+	otherIPReq.RemoteAddr = "127.0.0.1:41001"
+	otherIPReq.Header.Set("CF-Connecting-IP", "203.0.113.11")
+	otherIPRec := httptest.NewRecorder()
+	handler.ServeHTTP(otherIPRec, otherIPReq)
+	if otherIPRec.Code != http.StatusOK || otherIPRec.Header().Get("Cache-Control") != immutableArtifactCache {
+		t.Fatalf("distinct client IP status=%d cc=%q, want 200 immutable", otherIPRec.Code, otherIPRec.Header().Get("Cache-Control"))
+	}
+
+	// Direct non-loopback peer cannot bypass rate limit by spoofing CF-Connecting-IP / X-Forwarded-For.
+	for i := 1; i <= 4; i++ {
+		spoofReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/"+heldCID+".bin", nil)
+		spoofReq.Host = peerHost
+		spoofReq.RemoteAddr = "198.51.100.50:44321"
+		spoofReq.Header.Set("CF-Connecting-IP", "10.0.0."+strconv.Itoa(i))
+		spoofReq.Header.Set("X-Forwarded-For", "10.0.1."+strconv.Itoa(i))
+		spoofRec := httptest.NewRecorder()
+		handler.ServeHTTP(spoofRec, spoofReq)
+		if i <= 3 && spoofRec.Code != http.StatusOK {
+			t.Fatalf("direct peer req %d status=%d, want 200", i, spoofRec.Code)
+		}
+		if i == 4 && (spoofRec.Code != http.StatusTooManyRequests || spoofRec.Header().Get("Cache-Control") != "no-store") {
+			t.Fatalf("direct peer spoofed 4th req status=%d cc=%q, want 429 no-store", spoofRec.Code, spoofRec.Header().Get("Cache-Control"))
 		}
 	}
 }
