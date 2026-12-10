@@ -1,0 +1,42 @@
+{
+  "name": "@sdn/connectors",
+  "version": "1.0.0",
+  "description": "Space Data Network P22 live-feed & interoperability connectors (ground telemetry intake, mission-control adapters, external result delivery, SQL/ODBC bridge, and customer-authorized external library publishing)",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./sds-flatbuffer": "./src/sds-flatbuffer.mjs",
+    "./ground-telemetry-intake": "./src/ground-telemetry-intake.mjs",
+    "./mission-control": "./src/mission-control.mjs",
+    "./result-delivery": "./src/result-delivery.mjs",
+    "./sql-odbc-bridge": "./src/sql-odbc-bridge.mjs",
+    "./external-library-publisher": "./src/external-library-publisher.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/sdn-connectors.e2e.test.mjs"
+  },
+  "keywords": [
+    "space-data-network",
+    "sds",
+    "flatbuffers",
+    "ground-station",
+    "openmct",
+    "openc3-cosmos",
+    "anduril-lattice",
+    "sigv4",
+    "prometheus",
+    "otlp",
+    "odbc",
+    "udl"
+  ],
+  "author": "Space Data Network",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ]
+}
