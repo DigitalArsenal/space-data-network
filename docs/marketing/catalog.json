@@ -2725,6 +2725,72 @@
         "Open Apache-2.0 browser-local and node-local measured complex I/Q STFT waterfall and PDW extraction (CW/pulsed/LFM/BPSK/QPSK), Bayesian and Dempster-Shafer EW emitter track classification, 7-mode dynamic scanning sensor kinematics and WGS-84 ground swath, chronologically split Student-t and split-conformal blue-belief uncertainty calibration, and NASA CARA / Alfano and curving GEO Yoshida-6 multistep brute-force Monte Carlo conjunction Pc"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "dis-hla-gateway",
+      "name": "DIS v7 & HLA Evolved RPR-FOM v2 interoperability gateway ($TRK/$OEM/$RFO/$PCE)",
+      "category": "network",
+      "tagline": "Bidirectional IEEE 1278.1-2012 DIS v7 binary PDUs (Entity State + Articulations, EE, Transmitter, Signal, Fire/Detonation & DRM dead reckoning), IEEE 1516-2010 / 1516.2 HLA Evolved OMT/RPR-FOM v2.0 binary codecs and lossless DIS <-> SDS <-> HLA bridge",
+      "summary": "Bridges distributed simulation federations and canonical Space Data Standards bidirectionally in pure C++17 WASM: reads, writes and dead-reckoning extrapolates IEEE 1278.1-2012 DIS v7 big-endian binary PDUs (Entity State with Articulation Parameters, Electromagnetic Emission, Transmitter, Signal, Fire and Detonation) with exact 12-byte headers, 31-bit fractional-hour timestamps, closed-form Rodrigues finite-angle rotation (DRM Static/FPW/RPW/FVW/RVW) and WGS-84 geodetic/ECEF/Tait-Bryan transforms; parses and generates IEEE 1516-2010 HLA Evolved OMT XML (<objectModel>), Federation Management envelopes and exact IEEE 1516.2 octet-aligned SISO-STD-001.1 RPR-FOM v2.0 SpatialVariantStruct, EmitterBeam and RadioTransmitter binary payloads; and converts losslessly between DIS v7, canonical SDS ($TRK/$OEM/$RFO/$PCE) and HLA RPR-FOM v2.0.",
+      "capabilities": [
+        "Bidirectional IEEE 1278.1-2012 DIS v7 big-endian binary PDU reader and writer supporting exact 12-byte PDU headers, 31-bit fractional-hour relative/absolute timestamps (2^31 / 3600 ticks/s), Entity State PDUs (Type 1, 144+ bytes with Articulation Parameters), Fire PDUs (Type 2, 96 bytes), Detonation PDUs (Type 3, 104+ bytes), Electromagnetic Emission PDUs (Type 23), Transmitter PDUs (Type 25) and Signal PDUs (Type 26) with canonical SDS $TRK/$OEM/$RFO conversion (CAP-279) (encode_decode_dis_pdu -> $TRK/$OEM/$RFO/$PCE)",
+        "Exact IEEE 1278.1 Dead-Reckoning Model extrapolation (DRM Static, FPW, RPW, FVW, RVW and body-frame variants) using closed-form Rodrigues rotation exp([omega]_x * dt) and WGS-84 geodetic <-> ECEF + Tait-Bryan (psi, theta, phi) Euler orientation transforms (CAP-279) (encode_decode_dis_pdu -> $TRK/$OEM/$PCE)",
+        "IEEE 1516-2010 HLA Evolved Object Model Template (OMT) <objectModel> XML parser and generator extracting object classes, attributes, interactions and datatype alignments alongside HLA Federation Management envelope serialization (RegisterObjectInstance, ReflectAttributeValues, SendInteraction, DeleteObjectInstance) (CAP-279) (encode_decode_hla_fom -> $PCE)",
+        "Exact IEEE 1516.2 octet-boundary aligned SISO-STD-001.1 RPR-FOM v2.0 binary codecs for HLAfixedRecord, HLAfixedArray, HLAvariableArray, SpatialVariantStruct (SpatialStatic 48B, SpatialFPW 60B, SpatialRPW 72B, SpatialFVW 72B, SpatialRVW 84B), EmitterBeam and RadioTransmitter attributes, plus direct lossless DIS v7 <-> SDS ($TRK/$OEM/$RFO) <-> HLA RPR-FOM v2.0 bridging verified byte-identical across Chromium headless shell and WasmEdge (CAP-279) (encode_decode_hla_fom -> $TRK/$OEM/$RFO/$PCE)"
+      ],
+      "standards": [
+        "SDS TRK",
+        "CCSDS OEM",
+        "SDS RFO",
+        "SDS PCE",
+        "IEEE 1278.1-2012 DIS v7",
+        "IEEE 1516 HLA",
+        "IEEE 1516.2 OMT",
+        "SISO-STD-001.1 RPR-FOM v2.0"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (files/dis-hla-gateway 0.1.0, com.digitalarsenal.files.dis-hla-gateway; modules c0dce03ed, PR #299, stack #28 / CAP-279); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local IEEE 1278.1-2012 DIS v7 binary PDU codec (Entity State + Articulations, EE, Transmitter, Signal, Fire/Detonation) and DRM dead reckoning, IEEE 1516-2010 / 1516.2 HLA Evolved OMT/RPR-FOM v2.0 binary codecs and OMT XML parser/generator, and lossless DIS <-> SDS <-> HLA bridge"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "report-parameter-catalog",
+      "name": "Named parameter & calculation library and multi-format report designer ($OEM/$SIT/$AEM/$RFB/$SPW/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "380-parameter GMAT/STK-class named parameter & user-defined calculation library across 10 astrodynamics/mission families, plus declarative report designer writing fixed-width text, CSV/TSV, Markdown and CRC-32/SHA-256 binary SDNR v1 reports",
+      "summary": "Evaluates a 380-parameter GMAT/STK-class named parameter and user-defined calculation library across 10 canonical astrodynamics and mission families and produces reproducible multi-format mission reports over canonical Space Data Standards: publishes deterministic parameter metadata ($PCE PCEParameterCatalog) covering Cartesian/frames, Keplerian/equinoctial/Delaunay/Brouwer mean elements, geodetic/ground-track, Sun/Moon/eclipse, topocentric AER access, attitude/rigid-body kinematics, propulsion/perturbations, RF link/payload/power subsystems, time systems and covariance/space-environment metrics; evaluates requested subsets or all 380 parameters over $OEM, $SIT, $AEM, $RFB and $SPW with chained recursive-descent user-defined calculation expressions and exact time-series reductions; and renders declarative custom reports with SI target unit conversions, boolean row filters and summary footers in fixed-width columnar text, RFC 4180 CSV/TSV, Markdown tables and bit-exact IEEE-754 float64 CRC-32/SHA-256 verified binary SDNR v1.",
+      "capabilities": [
+        "Canonical 380-parameter metadata library across 10 astrodynamics and mission families (Cartesian & Frames; Keplerian, Equinoctial, Delaunay & Brouwer Mean Elements; Geodetic, Ground Track & Planetary; Sun, Moon, Lighting & Eclipse Geometry; Ground-Station Access & Topocentric AER; Attitude & Rigid-Body Kinematics; Propulsion, Mass, Force & Perturbations; RF Link, Payload & Power Subsystems; Time Systems; Covariance, Uncertainty & Space Environment) published with SI units, types, frame dependencies and SHA-256 digest so scenarios, UIs and CLIs share parameters deterministically (CAP-235) (list_parameter_catalog -> $PCE)",
+        "Deterministic evaluation of any requested subset or all 380 named parameters over canonical SDS inputs ($OEM primary/secondary ephemeris, $SIT ground site, $AEM attitude, $RFB RF band, $SPW space weather, $PCE and MCFG), executing chained recursive-descent user-defined calculations (+ - * / ^, comparisons, if(cond,a,b), math functions and physical constants) and exact time-series reductions (SERIES_MIN, SERIES_MAX, SERIES_MEAN, SERIES_RMS, SERIES_STD, SERIES_INTEGRAL, SERIES_FIRST, SERIES_LAST) (CAP-235) (evaluate_parameter_catalog -> $PCE)",
+        "Declarative multi-format general report designer over user-chosen ordered catalog parameters and chained calculations with exact SI display unit conversions, per-column precision and numeric format control, boolean row filter expressions, optional summary statistics footers and 4 output formats: Fixed-Width Columnar Text, RFC 4180 CSV/TSV, Markdown Study Table and Canonical Binary SDNR v1 with CRC-32 and SHA-256 footer (CAP-234) (generate_custom_report -> $PCE)",
+        "Bit-exact canonical binary SDNR v1 mission report reader and integrity verifier validating magic header, column schema consistency, IEEE 802.3 CRC-32 and SHA-256 footer while recovering 100% bit-exact IEEE-754 float64 column arrays and summary statistics, verified byte-identical across Chromium headless shell and WasmEdge (CAP-234) (read_binary_report -> $PCE)"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "SDS SIT",
+        "CCSDS AEM",
+        "SDS RFB",
+        "SDS SPW",
+        "SDS PCE",
+        "RFC 4180 CSV",
+        "SDNR v1"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/report-parameter-catalog 0.1.0, com.digitalarsenal.analysis.report-parameter-catalog; modules 023a5f712, PR #300, stack #756 / CAP-234, CAP-235); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local 380-parameter GMAT/STK-class named parameter evaluation across 10 astrodynamics and mission families, chained recursive-descent user-defined calculation expressions and time-series reductions, and multi-format report generation and verification in fixed-width text, RFC 4180 CSV/TSV, Markdown and CRC-32/SHA-256 binary SDNR v1"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3971,6 +4037,7 @@
         "radiation-belts-effects",
         "space-radiation-dose",
         "ew-iq-scanning",
+        "report-parameter-catalog",
         "threat-matrix-compute-offload",
         "analyze-toolkit",
         "mission-timeline",
@@ -4017,6 +4084,8 @@
         "rf-link-physics",
         "multibody-access-coverage",
         "ew-iq-scanning",
+        "dis-hla-gateway",
+        "report-parameter-catalog",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4071,6 +4140,8 @@
         "rf-propagation-network",
         "rf-link-physics",
         "multibody-access-coverage",
+        "dis-hla-gateway",
+        "report-parameter-catalog",
         "ground-ops-forecast",
         "ground-contact",
         "camera-cinematics",
@@ -4178,6 +4249,8 @@
         "space-radiation-dose",
         "multibody-access-coverage",
         "ew-iq-scanning",
+        "dis-hla-gateway",
+        "report-parameter-catalog",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4288,7 +4361,9 @@
         "rf-link-physics",
         "space-radiation-dose",
         "multibody-access-coverage",
-        "ew-iq-scanning"
+        "ew-iq-scanning",
+        "dis-hla-gateway",
+        "report-parameter-catalog"
       ],
       "pricing": "request",
       "price": null
