@@ -262,7 +262,8 @@
         "Mission-language and Connect script editor with live lexer/parser syntax diagnostics (exact 1-based line and column checks across segment verbs, differential targeters, loops, conditionals and subroutines), context-aware auto-complete and scenario-runner WASM ($SCN/$PCE) execution reporting per-segment results and cumulative delta-V (ANL:MISSION SCRIPT)",
         "Operator-built automations block builder for Trigger -> Price -> Decide -> Deliver pipelines over live SDN lanes ($OMM/$CAT/$SIT/$WXA/$ACI/$PNM), with strict zero-delivery dry-run Test Run mode, mandatory per-figure provenance bounds and an immutable SHA-256 IndexedDB Published Versions ledger with isolated drafts, diff summary and rollback (ANL:AUTOMATIONS)",
         "Interactive pure-SVG Graph Builder with 6 general plot types (XY line/scatter, polar Az/El skyplot, grouped bar, interactive 3D scatter cube, 3D surface mesh and marching-squares contour), Station-Keeping deadband/eccentricity/delta-V suite (mission-maneuvers $PCE) and Optimizer Convergence objective/KKT-residual suite (optimizer-core $PCE) with live replay cursor, figure provenance bar and RFC 4180 CSV/SVG export (ANL:GRAPH BUILDER)",
-        "Synchronized multi-window Output Workspace with live Parameter Watch and sortable Data Grid over live SDN $OMM/$CAT records (report-parameter-catalog $PCE, CSV and CRC-32 binary SDNR v1 export), 1x1/2x1/2x2 tiling, tab grouping, detached Pop-Out windows over BroadcastChannel, multi-speed replay clock transport and keyframed WebM video recording (ANL:OUTPUT WORKSPACE)"
+        "Synchronized multi-window Output Workspace with live Parameter Watch and sortable Data Grid over live SDN $OMM/$CAT records (report-parameter-catalog $PCE, CSV and CRC-32 binary SDNR v1 export), 1x1/2x1/2x2 tiling, tab grouping, detached Pop-Out windows over BroadcastChannel, multi-speed replay clock transport and keyframed WebM video recording (ANL:OUTPUT WORKSPACE)",
+        "Side-by-side 4-phase dual-mode shared-tank (chemical + electric) vs chemical-only propulsion comparison over live selected SDN spacecraft, live SDN $SPW space weather and CAM warning parameters (dual-mode-propulsion $PCE) with 1-year drag station-keeping, Clohessy-Wiltshire CAM, reserve-constrained minimum-time slot recovery, maximum remaining-propellant plane change, interactive SVG propellant waterfall and trade charts, figure provenance bar and WebM video export (ANL:DUAL-MODE PROPULSION)"
       ],
       "standards": [
         "RIC frame",
@@ -270,7 +271,8 @@
         "SDS CAT",
         "CCSDS OMM",
         "SDS CMP",
-        "SDS PCE"
+        "SDS PCE",
+        "SDS SPW"
       ],
       "access": "free",
       "delivery": "console",
@@ -282,10 +284,11 @@
         "ANL:MISSION SCRIPT",
         "ANL:AUTOMATIONS",
         "ANL:GRAPH BUILDER",
-        "ANL:OUTPUT WORKSPACE"
+        "ANL:OUTPUT WORKSPACE",
+        "ANL:DUAL-MODE PROPULSION"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts; P08 (#745) & P25 (#762) SpaceAware-UI d130adb (pinned sdn f77c8c7): modes/modeCards.ts (ANL:CARPET PLOT CAP-251/STK-135, ANL:MISSION SCRIPT CAP-262, ANL:AUTOMATIONS CAP-324/CS-20), studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts, studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts, studio/AutomationsCard.svelte, studio/automations.svelte.ts, studio/studioWasmBridge.ts; P19 (#756) SpaceAware-UI 129f92e (pinned sdn eeb864d): modes/modeCards.ts (ANL:GRAPH BUILDER CAP-236/241/242, ANL:OUTPUT WORKSPACE CAP-237/238/239/243), workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts, workspace/OutputWorkspaceCard.svelte, workspace/outputSync.svelte.ts, workspace/p19WasmBridge.ts, workspace/plotMath.ts, workspace/popoutWindow.ts, workspace/videoRecorder.ts",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts; P08 (#745) & P25 (#762) SpaceAware-UI d130adb (pinned sdn f77c8c7): modes/modeCards.ts (ANL:CARPET PLOT CAP-251/STK-135, ANL:MISSION SCRIPT CAP-262, ANL:AUTOMATIONS CAP-324/CS-20), studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts, studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts, studio/AutomationsCard.svelte, studio/automations.svelte.ts, studio/studioWasmBridge.ts; P19 (#756) SpaceAware-UI 129f92e (pinned sdn eeb864d): modes/modeCards.ts (ANL:GRAPH BUILDER CAP-236/241/242, ANL:OUTPUT WORKSPACE CAP-237/238/239/243), workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts, workspace/OutputWorkspaceCard.svelte, workspace/outputSync.svelte.ts, workspace/p19WasmBridge.ts, workspace/plotMath.ts, workspace/popoutWindow.ts, workspace/videoRecorder.ts; CAP-351/OEL-120 (#1349) SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): modes/modeCards.ts (ANL:DUAL-MODE PROPULSION CAP-351/OEL-120), propulsion/DualModePropulsionCard.svelte, propulsion/dualModePropulsion.svelte.ts, propulsion/dualModeWasmBridge.ts, propulsion/dualModeVideoExporter.ts",
       "plan": "free"
     },
     {
@@ -629,6 +632,7 @@
       "capabilities": [
         "Prograde, retrograde, radial and plane-change burns",
         "Hohmann transfers and single- or multi-revolution both-branch (short- and long-period) Izzo Lambert rendezvous with departure-by-arrival delta-V grid search",
+        "Interactive 3D Lambert drag-to-edit planner with draggable Departure, Midcourse (TOF) and Arrival RIC target handles over native WASM $MPL replanning across Impulsive 2-Burn, Finite Burn (Thrust/Isp-limited) and Multi-Rev (0/1 rev, short/long way, low/high branch) burn modes with Free TOF, Min-dV Bounded, Propellant Cap and KOZ Safe Corridor constraints (MNV:LAMBERT PLANNER, CAP-081 / XG-08)",
         "Phasing, catch-up and formation flying",
         "Orbit basics delta-v and period trades (MNV:ORBIT BASICS) and element-set RPO characterization (MNV:RPO)",
         "Conjunction avoidance maneuver (CAM) planning validated end-to-end with post-burn 2D collision probability reduction",
@@ -641,10 +645,11 @@
       "access": "account",
       "delivery": "console",
       "covers": [
-        "MNV"
+        "MNV",
+        "MNV:LAMBERT PLANNER"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:293-380; modes/mnv/surface.ts:101-117; engine/applyManeuvers.ts; live modules.pmm maneuver-planner 0.6.1, com.orbpro.lambert-izzo 0.2.0; source upgraded to analysis/lambert-izzo 0.3.0 (modules 13265eb01, PR #261, stack #1920/#1921: multi-revolution short/long branches with safeguarded Halley T_min(M) detection and WASI invoke fix); analysis/maneuver 0.8.0 externally validated end-to-end with analysis/conjunction-assessment 0.20.3 for pre-burn -> CAM -> post-burn 2D Pc across 0.5/1.0/1.5 rev leads in modules fbf18b11d (PR #278, stack #738 / CAP-190; not yet published to live modules.pmm)",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:293-380; modes/mnv/surface.ts:101-117; engine/applyManeuvers.ts; live modules.pmm maneuver-planner 0.6.1, com.orbpro.lambert-izzo 0.2.0; source upgraded to analysis/lambert-izzo 0.3.0 (modules 13265eb01, PR #261, stack #1920/#1921: multi-revolution short/long branches with safeguarded Halley T_min(M) detection and WASI invoke fix); analysis/maneuver 0.8.0 externally validated end-to-end with analysis/conjunction-assessment 0.20.3 for pre-burn -> CAM -> post-burn 2D Pc across 0.5/1.0/1.5 rev leads in modules fbf18b11d (PR #278, stack #738 / CAP-190; not yet published to live modules.pmm); CAP-081/XG-08 (#718) SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): modes/modeCards.ts (MNV:LAMBERT PLANNER CAP-081/XG-08), modes/mnv/LambertDragEditor.svelte, modes/mnv/lambertDragController.ts, modes/mnv/MnvPanel.svelte, modes/mnv/surface.ts, store/maneuverPlan.ts",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
     },
@@ -3098,6 +3103,36 @@
         "Open Apache-2.0 browser-local and node-local CCSDS TDM KVN / IAU MPC 80-column / IAU ADES PSV / RFC 4180 tracking and tasking feed ingest ($TDM/$RDO/$EOO/$PCE), closed-loop radar and optical collector tasking with Joseph-form 6x6 EKF information gain, deterministic scenario after-action scoring (3D RMSE, 6-DOF NEES, Kuhn-Munkres maneuver P/R/F1, RPO/KOZ compliance, multi-COA comparison) and reproducible 13/13 cross-domain external-reference validation receipt"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "dual-mode-propulsion",
+      "name": "Dual-mode propulsion vs chemical-only 4-phase mission comparison ($PCE)",
+      "category": "flight-dynamics",
+      "tagline": "Shared-tank chemical + electric vs chemical-only 4-phase trade: 1-year F10.7/Ap drag station-keeping, Clohessy-Wiltshire CAM, reserve-constrained minimum-time slot recovery, max remaining-propellant plane change and ANL:DUAL-MODE PROPULSION console card with WebM export",
+      "summary": "Compares a dual-mode spacecraft drawing high-thrust chemical and high-Isp electric propulsion from one shared propellant tank against an identical conventional chemical-only baseline across four chained mission phases in pure C++17 WASM over canonical Space Data Standards ($PCE/MCFG): (1) 1-year aerodynamic drag station-keeping under F10.7/Ap space weather using a Vallado Table 8-4 calibrated thermospheric density model across changing wet mass; (2) high-thrust chemical conjunction avoidance maneuver (Clohessy-Wiltshire radial/in-track miss phasing); (3) reserve-constrained minimum-time constellation slot recovery comparing 2-burn impulsive chemical phasing, continuous electric bang-bang / bang-coast-bang phasing and optimal hybrid chemical-kick + electric-trim recovery while preserving a strict propellant reserve floor; and (4) maximum achievable inclination change from remaining propellant comparing impulsive Vallado Eq. 6-26 / Curtis Eq. 6.23 against Edelbaum (1961) / Burt (1967) analytical 2/pi and numerical multi-orbit Gauss Variational Equation (GVE) integration with antinode switching and continuous mass depletion. Carries exact surviving wet mass and global shared-tank mass balance (< 1e-12 kg) across all four phases, drives the ANL:DUAL-MODE PROPULSION console card anchored to live selected SDN spacecraft and $SPW space weather with interactive SVG propellant waterfall and trade charts, and exports synchronized 4D WebM video.",
+      "capabilities": [
+        "Phase 1 — 1-year space-weather aerodynamic drag station-keeping (compute_drag_station_keeping -> $PCE): built-in solar-geomagnetic F10.7/Ap exospheric-temperature thermospheric density model calibrated to Vallado 4th Ed. Table 8-4 integrating changing wet mass for periodic impulsive chemical Hohmann reboosts versus continuous low-thrust electric compensation with exact Tsiolkovsky mass conservation",
+        "Phase 2 — High-thrust chemical conjunction avoidance maneuver (CAM): Clohessy-Wiltshire phasing delta-V carrying exact post-Phase-1 surviving wet mass and shared-tank propellant forward for both dual-mode and chemical-only spacecraft",
+        "Phase 3 — Reserve-constrained minimum-time constellation slot recovery (compute_slot_recovery_and_plane_change_limits -> $PCE): enforces a strict post-maneuver propellant reserve floor while comparing 2-burn impulsive chemical phasing, pure continuous electric bang-bang / bang-coast-bang phasing and optimal hybrid chemical-kick plus electric-trim recovery",
+        "Phase 4 — Maximum remaining-propellant inclination change: compares impulsive chemical plane change (Vallado Eq. 6-26 / Curtis Eq. 6.23) against low-thrust electric Edelbaum (1961) / Burt (1967) analytical 2/pi and numerical multi-orbit Gauss Variational Equation (GVE) quadrature with antinode switching and continuous mass depletion",
+        "Full 4-phase chained comparison and console visualization (compare_dual_mode_four_phase -> $PCE; wired to ANL:DUAL-MODE PROPULSION, CAP-351 / OEL-120): emits per-phase propellant, delta-V, duration, inclination gain, feasibility, percentage advantages, global tank mass-balance verification (< 1e-12 kg), interactive SVG propellant waterfall and trade charts, synchronized 4D time-series curves and CSP-clean WebM video export"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS SPW"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [
+        "ANL:DUAL-MODE PROPULSION"
+      ],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/dual-mode-propulsion 0.1.0, com.digitalarsenal.analysis.dual-mode-propulsion; modules 0b270e24e, PR #309, stack #1349 / CAP-351, OEL-120); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); ML-DSA-65 signed with 10/10 cases (115 assertions) verified byte-identical across Chromium headless shell === native WasmEdge; not yet published to live modules.pmm; console wiring SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): ANL:DUAL-MODE PROPULSION via propulsion/DualModePropulsionCard.svelte, propulsion/dualModePropulsion.svelte.ts, propulsion/dualModeWasmBridge.ts and propulsion/dualModeVideoExporter.ts",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local 4-phase dual-mode shared-tank (chemical + electric) vs chemical-only propulsion comparison ($PCE/MCFG): 1-year F10.7/Ap Vallado Table 8-4 drag station-keeping, Clohessy-Wiltshire chemical CAM, reserve-constrained minimum-time impulsive/electric/hybrid slot recovery, Vallado Eq. 6-26 & Edelbaum/GVE maximum remaining-propellant plane change, plus ANL:DUAL-MODE PROPULSION console card and WebM video export"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -4347,6 +4382,7 @@
         "report-parameter-catalog",
         "spacecraft-pointing-cov",
         "sda-operations-scoring",
+        "dual-mode-propulsion",
         "threat-matrix-compute-offload",
         "analyze-toolkit",
         "mission-timeline",
@@ -4402,6 +4438,7 @@
         "spacecraft-pointing-cov",
         "aeronautical-catalog",
         "sda-operations-scoring",
+        "dual-mode-propulsion",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4421,6 +4458,7 @@
       "modules": [
         "maneuver-planning",
         "mission-maneuvers",
+        "dual-mode-propulsion",
         "cislunar-design-od",
         "scenario-runner",
         "mbse-exercise-engine",
@@ -4587,6 +4625,7 @@
         "spacecraft-pointing-cov",
         "aeronautical-catalog",
         "sda-operations-scoring",
+        "dual-mode-propulsion",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4707,7 +4746,8 @@
         "emitter-geolocation",
         "spacecraft-pointing-cov",
         "aeronautical-catalog",
-        "sda-operations-scoring"
+        "sda-operations-scoring",
+        "dual-mode-propulsion"
       ],
       "pricing": "request",
       "price": null
@@ -4818,7 +4858,9 @@
     "ANL:CARPET PLOT",
     "ANL:MISSION SCRIPT",
     "ANL:GRAPH BUILDER",
-    "ANL:OUTPUT WORKSPACE"
+    "ANL:OUTPUT WORKSPACE",
+    "MNV:LAMBERT PLANNER",
+    "ANL:DUAL-MODE PROPULSION"
   ],
   "notListed": [
     {
