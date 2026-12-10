@@ -2689,6 +2689,42 @@
         "Open Apache-2.0 browser-local and node-local IAU 2015 multi-body ellipsoid and frame transforms, 360-deg planetary ground-site horizon masks, area-target polygon geometry, Brent-refined multi-body $ACW access intervals, multi-body Fibonacci/polygon coverage with custom qualitative FOM expressions, and time-evolving constellation link graph and multi-hop Dijkstra latency routing"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "ew-iq-scanning",
+      "name": "EW I/Q waterfall & emitter ID, dynamic scanning sensors, blue-belief calibration & CARA multistep Monte Carlo Pc ($IQC/$RFO/$TRK/$OEM/$CDM/$SNR/$AEM/$PCE)",
+      "category": "comms-rf",
+      "tagline": "Measured complex I/Q STFT waterfall & PDW extractor (CW/pulsed/LFM/BPSK/QPSK), Bayesian & Dempster-Shafer EW emitter track classifier, 7-mode dynamic scanning sensor kinematics & WGS-84 ground swath, independently calibrated Student-t & split-conformal blue-belief uncertainty, and NASA CARA / Alfano & curving GEO Yoshida-6 multistep brute-force Monte Carlo conjunction Pc",
+      "summary": "Computes measured RF/EW I/Q spectrum analysis, multi-intercept emitter track classification, rate- and acceleration-limited dynamic scanning sensor kinematics, zero-leakage predictive tracking uncertainty calibration, and short- and long-encounter Monte Carlo conjunction probability over canonical Space Data Standards: runs pure-C++17 radix-2 Cooley-Tukey Hann-windowed STFT spectrograms with Parseval power verification, 2D censored CA-CFAR detection, channelized DDC PDW extraction (CW, pulsed, LFM chirp, BPSK and QPSK modulation-on-pulse) and ELINT matching over $IQC; classifies multi-intercept EW emitter tracks with exact Bayesian Gaussian/categorical posteriors, Dempster-Shafer belief mass fusion, cross-intercept association and chi-square unknown-emitter rejection into $TRK; generates 7-mode dynamic scanning sensor kinematics (RASTER, WHISKBROOM, PUSHBROOM, CONICAL, CIRCULAR_SEARCH, HELICAL and STEP_STARE) with mechanical az/el/rate/acceleration enforcement, CCSDS $AEM quaternions, WGS-84 ray-ellipsoid IFOV footprints and cumulative swath coverage; calibrates formal 6D blue-belief covariances on strict chronological calibration/holdout splits via isotropic/RIC scaling, heavy-tail Student-t MLE and split Conformal Prediction quantiles with holdout coverage, NEES, PIT KS, NLL and CRPS diagnostics; and evaluates NASA CARA / Alfano / Chan 64x64 Gauss-Legendre B-plane Pc cross-checked against deterministic PCG64 short-encounter Monte Carlo with Clopper-Pearson confidence intervals plus Yoshida-6 two-body+J2 nonlinear multistep brute-force Monte Carlo with cubic-Hermite sub-step refinement for curving GEO regimes.",
+      "capabilities": [
+        "Measured complex I/Q STFT waterfall spectrogram and Pulse Descriptor Word (PDW) extraction over $IQC using radix-2 Cooley-Tukey Hann-windowed FFTs with Parseval power-conservation verification, 2D global-floor-capped censored CA-CFAR detection, channelized DDC TOA/RF/PW/PRI/BW/SNR and CW/pulsed/LFM-chirp/BPSK/QPSK cyclostationary modulation-on-pulse classification, and ELINT library matching (CAP-152) (analyze_iq_waterfall_and_pdw -> $IQC/$RFO/$PCE)",
+        "Multi-intercept operational EW emitter track classifier ingesting $RFO and PDW intercepts (RF, PW, constant/staggered/jittered/dwell-switch PRI, scan period/type and MOP) against multi-mode ELINT libraries via exact analytical Bayesian Gaussian/categorical log-likelihoods, Dempster-Shafer belief mass fusion, cross-intercept track-to-emitter association, ambiguity flagging and chi-square unknown-emitter rejection (CAP-153) (classify_ew_emitter_tracks -> $TRK/$PCE)",
+        "Seven-mode dynamic scanning sensor kinematics (RASTER, WHISKBROOM, PUSHBROOM, CONICAL, CIRCULAR_SEARCH, HELICAL and STEP_STARE) over $OEM and $SNR enforcing mechanical azimuth/elevation, angular rate and angular acceleration limits with bang-bang/trapezoidal slew and dwell timing, emitting body-to-boresight CCSDS $AEM quaternions, ECI/ECEF boresights, exact WGS-84 ray-ellipsoid boresight and 4-corner IFOV intersections, and deduplicated cumulative ground swath coverage (CAP-178) (evaluate_dynamic_scanning_sensor -> $AEM/$PCE)",
+        "Zero-leakage chronologically split blue-belief predictive uncertainty calibration over formal 6D covariance predictions and truth residuals ($OEM/$PCE), fitting isotropic and RIC/regime covariance scales, heavy-tail multivariate Student-t degrees of freedom via EM/MLE, and distribution-free split Conformal Prediction Mahalanobis quantiles with independent holdout 68.3%/90%/95.4%/99.7% coverage, NEES/chi-square realism, PIT Kolmogorov-Smirnov uniformity, NLL and exact closed-form Gaussian and Student-t CRPS (CAP-068) (calibrate_blue_belief_uncertainty -> $PCE)",
+        "NASA CARA / Alfano / Chan singularity-free 64x64 Gauss-Legendre 2D B-plane conjunction Pc over $CDM and $OEM cross-checked against deterministic PCG64 Box-Muller short-encounter Monte Carlo with exact Clopper-Pearson binomial confidence intervals, plus Yoshida-6 two-body+J2 nonlinear multistep brute-force Monte Carlo with cubic-Hermite sub-step closest-approach refinement for curving GEO/co-orbital low-relative-velocity encounters, verified byte-identical across Chromium headless shell and WasmEdge (CAP-184) (compute_cara_montecarlo_pc -> $CDM/$PCE)"
+      ],
+      "standards": [
+        "SDS IQC",
+        "SDS RFO",
+        "SDS TRK",
+        "CCSDS OEM",
+        "CCSDS CDM",
+        "SDS SNR",
+        "CCSDS AEM",
+        "SDS PCE",
+        "SigMF",
+        "NASA CARA"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/ew-iq-scanning 0.1.0, com.digitalarsenal.analysis.ew-iq-scanning; modules b325da9ce, PR #298, stack #718, #191 / CAP-152, CAP-153, CAP-178, CAP-068, CAP-184); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local measured complex I/Q STFT waterfall and PDW extraction (CW/pulsed/LFM/BPSK/QPSK), Bayesian and Dempster-Shafer EW emitter track classification, 7-mode dynamic scanning sensor kinematics and WGS-84 ground swath, chronologically split Student-t and split-conformal blue-belief uncertainty calibration, and NASA CARA / Alfano and curving GEO Yoshida-6 multistep brute-force Monte Carlo conjunction Pc"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3934,6 +3970,7 @@
         "coa-synthesizer",
         "radiation-belts-effects",
         "space-radiation-dose",
+        "ew-iq-scanning",
         "threat-matrix-compute-offload",
         "analyze-toolkit",
         "mission-timeline",
@@ -3979,6 +4016,7 @@
         "mbse-exercise-engine",
         "rf-link-physics",
         "multibody-access-coverage",
+        "ew-iq-scanning",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4054,6 +4092,7 @@
         "rf-propagation-network",
         "rf-link-physics",
         "multibody-access-coverage",
+        "ew-iq-scanning",
         "ground-ops-forecast",
         "operations-scheduling",
         "fastest-path",
@@ -4138,6 +4177,7 @@
         "rf-link-physics",
         "space-radiation-dose",
         "multibody-access-coverage",
+        "ew-iq-scanning",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4247,7 +4287,8 @@
         "mbse-exercise-engine",
         "rf-link-physics",
         "space-radiation-dose",
-        "multibody-access-coverage"
+        "multibody-access-coverage",
+        "ew-iq-scanning"
       ],
       "pricing": "request",
       "price": null
