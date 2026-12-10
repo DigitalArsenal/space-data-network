@@ -2324,6 +2324,78 @@
         "Open Apache-2.0 browser-local and node-local GEO relocation/station-keeping, perturbed multi-rev Lambert, B-plane targeting, deep-space MGA/MGA-1DSM, blowdown propulsion networks and segmented mission sequencing"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "rf-propagation-network",
+      "name": "RF propagation, 3D ray tracing, mounted coupling, beamforming, 5G/NTN & deep-space latency ($RFL/$PAP/$PCE)",
+      "category": "comms-rf",
+      "tagline": "BVH 3D RF ray tracing & diffraction, mounted antenna coupling & reciprocity, LCMV/MVDR beamforming, 3GPP 5G/NTN networks and relativistic Shapiro link latency",
+      "summary": "Models physical RF propagation and wireless networks over canonical Space Data Standards: BVH-accelerated 3D Shooting-and-Bouncing Rays with ITU-R P.2040-3 complex TE/TM Fresnel reflections and Fresnel-Kirchhoff / ITU-R P.526-15 diffraction, vehicle-mounted antenna pattern distortion and Maxwell-reciprocal time-varying S-parameter coupling, ULA/MRC/LCMV adaptive multipath beamforming, 3GPP TR 38.901/38.811/TS 38.214 5G/6G terrestrial and NTN multi-cell networks with greedy site placement, and iterative retarded one-way/two-way deep-space light-time with general-relativistic Shapiro gravitational delay.",
+      "capabilities": [
+        "BVH-accelerated 3D Shooting-and-Bouncing Rays (SBR) and exact image-method multi-bounce specular reflection with Balanis / ITU-R P.2040-3 complex TE/TM Fresnel coefficients, Brewster-angle physics and exact Fresnel-Kirchhoff / ITU-R P.526-15 knife-edge diffraction over 3D Tiles, terrain and urban-canyon triangle meshes, emitting multipath PDP, RMS delay spread and $RFL obstructions (trace_rf_scene)",
+        "Phased-array ULA/MRC/LCMV adaptive beamforming and interferer null-steering directly over 3D ray-traced multipath channels with SINR gain, Shannon capacity and synthesized complex array weights ($PAP/$RFL/$PCE via trace_rf_scene)",
+        "Vehicle- and spacecraft-mounted installed radiation patterns using exact PEC ground-plane image theory, BVH bus shadowing and edge diffraction, plus Maxwell-reciprocal complex antenna-to-antenna coupling matrices S_ij(t) across articulated rotating solar panels, inter-platform $OEM motion and co-site receiver desensitization (evaluate_mounted_coupling -> $PAP/$PCE)",
+        "3GPP TR 38.901 (UMa/UMi/RMa) terrestrial and TR 38.811 (S/Ka-band) 5G/6G NTN multi-cell cellular network modeling with LOS probability, clutter/shadowing, co-channel interference, max-RSRP serving selection, handover tracking, 3GPP TS 38.214 5G NR MCS throughput, 5th-percentile cell-edge SINR and greedy infrastructure site-placement optimization (evaluate_cellular_ntn_network -> $RFL/$PCE)",
+        "Exact iterative retarded one-way and two-way light-time across heliocentric, cislunar, LEO and GEO trajectories with cancellation-free general-relativistic Shapiro gravitational delay (Moyer 2003 JPL DESCANSO Ch. 8), ITU-R P.531 dispersive ionospheric (1/f^2) and tropospheric group delays, special-relativistic Doppler shift and latency-rate time series (evaluate_link_latency -> $RFL/$PCE)"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "SDS SIT",
+        "SDS SNR",
+        "SDS RFB",
+        "SDS PAP",
+        "SDS RFL",
+        "SDS PCE",
+        "ITU-R P.526",
+        "ITU-R P.531",
+        "ITU-R P.2040",
+        "3GPP TR 38.901",
+        "3GPP TR 38.811",
+        "3GPP TS 38.214"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/rf-propagation-network 0.1.0, com.digitalarsenal.analysis.rf-propagation-network; modules e91e49d4d, PR #285, stack #749 / CAP-122, CAP-139, CAP-140, CAP-146, CAP-148, CAP-149, CAP-150); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local 3D RF ray tracing, diffraction, mounted antenna coupling, LCMV beamforming, 3GPP 5G/NTN cellular networks and relativistic deep-space link latency"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "scenario-runner",
+      "name": "Scenario runner: mission sequence engine, Connect protocol & HLA/FMI event orchestrator ($SCN/$MNV/$ACW/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "Mission sequence interpreter with loops, subroutines, differential corrector & finite burns, live Connect commands over $SCN, and IEEE 1516 HLA / FMI 2.0-3.0 event orchestration",
+      "summary": "Executes Astrogator/GMAT-class scripted mission sequences with loops, conditionals, scoped subroutines, nested Target/Vary/Achieve differential correctors and finite burns, drives live stateful Connect command sessions over canonical $SCN scenarios with atomic transactions, and coordinates orbital and external events across heterogeneous federates using conservative IEEE 1516 HLA and FMI 2.0-3.0 superdense-time management.",
+      "capabilities": [
+        "Astrogator/GMAT-class mission sequence interpreter (execute_mission_sequence -> $SCN/$OEM/$MNV/$PCE) supporting RKF7(8)/RK4 propagation (two-body + J2/J4 + exponential drag + SRP) with 11 Hermite/Brent sub-nanosecond stopping conditions, impulsive VNC/RIC/Inertial Tsiolkovsky and 7-state finite-burn maneuvers, nested Target/Vary/Achieve Newton-Raphson/Broyden differential correctors, Nelder-Mead/Powell optimization, While/For loops, If/ElseIf/Else conditionals, scoped Subroutine/Call stacks and live Calculation Object expressions",
+        "Stateful Connect command protocol over canonical $SCN scenarios (execute_connect_session -> $SCN/$ACW/$OEM/$PCE) supporting object lifecycle (New/Unload/Clone/Rename across Scenario, Satellite, Facility, Sensor, AreaTarget, GroundVehicle, Aircraft and Ship), clock and state configuration (SetTimePeriod, SetEpoch, Animate, SetState, SetPosition, SetSensor, SetConstraint), root-refined Access and multi-hop Chain computation, Report_RM data tables, RunSequence, lossless $SCN SaveScenario/LoadScenario and atomic BeginTransaction/Commit/Rollback",
+        "IEEE 1516 HLA and FMI 2.0-3.0 conservative co-simulation time-management and event-orchestration coordinator (orchestrate_external_events -> $ACW/$OEM/$PCE) synchronizing Hermite/Brent orbital event detection (apsis, nodes, cylindrical Earth umbra eclipse, ground-station elevation, altitude and user guards) across heterogeneous external federates with TAR/NER/TAG, exact LBTS = min_j(T_j + L_j), FMI zero-crossing step contraction, superdense (t, microstep) deterministic ordering and live causality verification",
+        "Deterministic wasm32-wasip1-threads execution over canonical SDS binary contracts ($SCN, $OPM, $OEM, $MNV, $ACW, $PCE, MCFG) with bit-identical $SCN save/reload round-trips and Chromium headless shell === WasmEdge byte parity"
+      ],
+      "standards": [
+        "SDS SCN",
+        "CCSDS OPM",
+        "CCSDS OEM",
+        "SDS MNV",
+        "SDS ACW",
+        "SDS PCE",
+        "IEEE 1516 HLA",
+        "FMI 2.0/3.0"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/scenario-runner 0.1.0, com.digitalarsenal.analysis.scenario-runner; modules a70d96df2, PR #287, stack #739 / CAP-261, CAP-268, CAP-292); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local mission sequence execution, differential correction, live $SCN Connect command sessions and IEEE 1516 HLA / FMI 2.0-3.0 event orchestration"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3606,6 +3678,7 @@
         "laser-clearinghouse",
         "geometry-tools",
         "multi-domain-platforms",
+        "scenario-runner",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -3625,6 +3698,7 @@
       "modules": [
         "maneuver-planning",
         "mission-maneuvers",
+        "scenario-runner",
         "ffm",
         "propagator-suite",
         "semi-analytic",
@@ -3652,6 +3726,7 @@
         "debris-flux",
         "launch-reentry",
         "multi-domain-platforms",
+        "rf-propagation-network",
         "ground-contact",
         "camera-cinematics",
         "mission-timeline",
@@ -3669,6 +3744,7 @@
       "modules": [
         "ground-contact",
         "rf-link-analysis",
+        "rf-propagation-network",
         "fastest-path",
         "access-chains",
         "ground-segment-sim",
@@ -3740,6 +3816,8 @@
         "attitude-coverage",
         "multi-domain-platforms",
         "mission-maneuvers",
+        "rf-propagation-network",
+        "scenario-runner",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -3839,7 +3917,9 @@
         "eoir-radiometry",
         "attitude-coverage",
         "multi-domain-platforms",
-        "mission-maneuvers"
+        "mission-maneuvers",
+        "rf-propagation-network",
+        "scenario-runner"
       ],
       "pricing": "request",
       "price": null
