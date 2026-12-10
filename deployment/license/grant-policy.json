@@ -74,6 +74,9 @@
     { "match": "com.digitalarsenal.analysis.ground-segment-sim", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 ground-segment operator-knowledge simulator ($GSD) module (#1923)." },
     { "match": "com.digitalarsenal.analysis.campaign-runner", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 Monte Carlo, sensitivity, and Controller Bench campaign engine ($CMP) module (#1924)." },
     { "match": "com.digitalarsenal.analysis.study-review", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 scientific study record and typed evidence review ($STD) module (#1924)." },
+    { "match": "com.digitalarsenal.analysis.site-placement", "policy": "open", "note": "Open Apache-2.0 P16 ground-terminal and sensor site-placement optimizer ($SIT/$ACW/$SCV/$CVG/$PCE) module (#753)." },
+    { "match": "com.digitalarsenal.analysis.optimal-control", "policy": "open", "note": "Open Apache-2.0 P16 direct collocation optimal-control ($MNV/$OEM/$PCE) module (#753)." },
+    { "match": "com.digitalarsenal.analysis.antenna-optimizer", "policy": "open", "note": "Open Apache-2.0 P16 antenna parameter and phased-array SNR optimizer ($SNR/$RFB/$RFL/$PAP/$PCE) module (#753)." },
 
     { "match": "com.spaceaware.test.add-two", "policy": "open", "note": "Test fixture for the SDN test page." },
     { "match": "com.digitalarsenal.examples.remote-sdn-live-e2e", "policy": "open", "note": "Test fixture for the SDN test page and the live E2E." },
