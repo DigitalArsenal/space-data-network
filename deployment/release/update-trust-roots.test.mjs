@@ -6,7 +6,7 @@
 // (derived from a published seed). It is replaced by the demo root.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,7 +23,16 @@ const require = createRequire(import.meta.url);
 const { decodeTrustedRoot } = require('./sdn-updater/manifest');
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..', '..');
-const DEMO_ROOT = { '12cb25de07c0': 'MCowBQYDK2VwAyEAi0cVzY4ICSRzddR7HYHKgEPXmXXFh1uvFizfMb/V5ZM=' };
+// The legacy Ed25519 demo root (fleet root until #1629 Hop 2): a fixture for
+// the classical-refusal checks.
+const DEMO_ROOT_ID = '12cb25de07c0';
+const DEMO_ROOT = { [DEMO_ROOT_ID]: 'MCowBQYDK2VwAyEAi0cVzY4ICSRzddR7HYHKgEPXmXXFh1uvFizfMb/V5ZM=' };
+// The ML-DSA-65 fleet update root (public SPKI), live since #1629 Hop 2.
+const FLEET_ROOT_ID = '77e5c18bb45c';
+const FLEET_ROOT = {
+  [FLEET_ROOT_ID]:
+    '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',
+};
 const LEAKED_ID = 'd4a971a7e534';
 const LEAKED_SPKI = 'MCowBQYDK2VwAyEADYDh/V+aTjTf3zag4VK9maZc//i8xsqydXtISuRC/Iw=';
 
@@ -35,26 +44,31 @@ function pemOf(privateKey) {
   return privateKey.export({ type: 'pkcs8', format: 'pem' });
 }
 
-test('fleet-trust-roots.json is exactly the demo root, and the compiled-in roots are the same bytes', async () => {
+test('fleet-trust-roots.json is exactly the ML-DSA-65 fleet root, and the compiled-in roots are the same bytes', async () => {
   const fleetBytes = await readFile(join(here, 'fleet-trust-roots.json'));
-  assert.deepEqual(JSON.parse(fleetBytes), DEMO_ROOT);
+  assert.deepEqual(JSON.parse(fleetBytes), FLEET_ROOT);
   assert.equal(Object.hasOwn(JSON.parse(fleetBytes), LEAKED_ID), false, 'the SEC-001 root is gone');
+  // #1629 Hop 2 rotated the fleet off the Ed25519 demo root for good.
+  assert.equal(Object.hasOwn(JSON.parse(fleetBytes), DEMO_ROOT_ID), false, 'the Ed25519 demo root is gone');
   const compiled = await readFile(join(repoRoot, 'sdn-server', 'internal', 'update', 'default_update_roots.json'));
   assert.deepEqual(compiled, fleetBytes);
-  // Listed under its own key id.
-  const raw = Buffer.from(DEMO_ROOT['12cb25de07c0'], 'base64').subarray(-32);
-  assert.equal(createHash('sha256').update(raw).digest('hex').slice(0, 12), '12cb25de07c0');
-  // #1629: the demo root is Ed25519, so it now verifies nothing. A PQ
-  // (ML-DSA-65) release root has to be minted and rolled out before a signed
-  // feed can install anywhere again.
-  assert.throws(() => decodeTrustedRoot(DEMO_ROOT['12cb25de07c0']), /classical update root refused/);
+  // Listed under its own key id, and it decodes as an ML-DSA-65 verifier.
+  const publicKey = createPublicKey({ key: Buffer.from(FLEET_ROOT[FLEET_ROOT_ID], 'base64'), format: 'der', type: 'spki' });
+  assert.equal(publicKey.asymmetricKeyType, 'ml-dsa-65');
+  assert.equal(rootKeyId(publicKey), FLEET_ROOT_ID);
+  assert.doesNotThrow(() => decodeTrustedRoot(FLEET_ROOT[FLEET_ROOT_ID]));
+  // The legacy Ed25519 demo root (kept here as a fixture) is still listed
+  // under its own id and still refused as classical.
+  const raw = Buffer.from(DEMO_ROOT[DEMO_ROOT_ID], 'base64').subarray(-32);
+  assert.equal(createHash('sha256').update(raw).digest('hex').slice(0, 12), DEMO_ROOT_ID);
+  assert.throws(() => decodeTrustedRoot(DEMO_ROOT[DEMO_ROOT_ID]), /classical update root refused/);
 });
 
-test('the fleet and UI publishers default to the demo root', async () => {
+test('the fleet and UI publishers default to the ML-DSA-65 fleet root', async () => {
   for (const script of ['publish-fleet-update.mjs', 'publish-ui-update.mjs']) {
     const text = await readFile(join(here, script), 'utf8');
     const defaults = [...text.matchAll(/arg\('key-id', '([^']*)'\)/g)].map((m) => m[1]);
-    assert.deepEqual(defaults, ['12cb25de07c0'], `${script} --key-id default`);
+    assert.deepEqual(defaults, [FLEET_ROOT_ID], `${script} --key-id default`);
     assert.doesNotMatch(text, new RegExp(LEAKED_ID), `${script} still names the SEC-001 root`);
   }
 });

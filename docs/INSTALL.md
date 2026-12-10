@@ -629,16 +629,15 @@ account can write the install folder, a helper process stops the daemon,
 replaces the bundle in place, restarts it and reverts a build that fails the
 health gate. Windows needs a writable install folder.
 
-**The update root is a demo key.** Every bundle trusts exactly one root, key
-id `12cb25de07c0`:
-
-```json
-{"12cb25de07c0":"MCowBQYDK2VwAyEAi0cVzY4ICSRzddR7HYHKgEPXmXXFh1uvFizfMb/V5ZM="}
-```
+**The update root is an ML-DSA-65 key.** Every bundle trusts exactly one
+root, key id `77e5c18bb45c` (public key in
+`deployment/release/fleet-trust-roots.json`). It replaced the Ed25519 demo
+root `12cb25de07c0` in release 1.2.1 (#1629); post-quantum builds refuse
+classical roots.
 
 It is the bundle's `trust/update-roots.json`, and the same set is compiled
 into the binary for a bundle whose trust file is missing (a trust file that
-is present always wins). It is a demo key: whoever holds its private half can
+is present always wins). It is a test key: whoever holds its private half can
 sign an update every install accepts. A release signed by a current root can
 replace the roots (its `trust_roots`).
 
