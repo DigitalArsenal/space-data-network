@@ -313,7 +313,14 @@ test('docs: docker exec commands run through the entrypoint', () => {
     }
   }
   assert.match(docs['docs/INSTALL.md'], /\/app\/entrypoint\.sh show-identity --config \/app\/config\/full-docker\.yaml --show-mnemonic/);
-  assert.match(docs['docs/onboarding.html'], /\/app\/entrypoint\.sh show-identity --config \/app\/config\/full-docker\.yaml --show-mnemonic/);
+  // onboarding.html was converted to the Coming Soon signup page (#1820) and links to INSTALL.md;
+  // if docker exec instructions are restored there, the loop above enforces /app/entrypoint.sh,
+  // otherwise onboarding.html must keep linking operators to INSTALL.md.
+  if (/docker exec /.test(docs['docs/onboarding.html'])) {
+    assert.match(docs['docs/onboarding.html'], /\/app\/entrypoint\.sh show-identity --config \/app\/config\/full-docker\.yaml --show-mnemonic/);
+  } else {
+    assert.match(docs['docs/onboarding.html'], /href="INSTALL\.md"/);
+  }
 });
 
 // A recipe that writes the secret and chmods afterwards leaves it readable by
