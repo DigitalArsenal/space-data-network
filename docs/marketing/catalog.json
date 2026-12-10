@@ -257,13 +257,17 @@
         "Constellation conjunction and off-nominal recovery decision trades (ANL:DECISIONS)",
         "3D terrain and structure placement view under the camera (ANL:PLACE 3D)",
         "Live SDN constellation health grouping by constellation, operator or orbital shell with epoch freshness tiers, bounded-span RAAN plane spacing, altitude/inclination spread, outlier flags, PackedEntityBlock 3D health-tier masks and click-to-focus (ANL:CONSTELLATION HEALTH)",
-        "Selected-spacecraft flight-dynamics operations display with live $OMM orbital status, pluggable propagator readout, SDN ground-site and weather pass readiness, and interactive CAP-323 provenance-tagged operator approval hold-queue actions backed by operations-scheduling WASM (ANL:FLIGHT DYNAMICS OPS)"
+        "Selected-spacecraft flight-dynamics operations display with live $OMM orbital status, pluggable propagator readout, SDN ground-site and weather pass readiness, and interactive CAP-323 provenance-tagged operator approval hold-queue actions backed by operations-scheduling WASM (ANL:FLIGHT DYNAMICS OPS)",
+        "Interactive 2D iso-contour carpet plot and Pareto trade-space explorer over live WASM campaign ($CMP) and behavior trade-study ($PCE) outputs anchored to the selected SDN spacecraft, with sheared constant-X and constant-Y lattice curves, Z2 iso-contours, toggleable infeasible-band requirement sliders, pairwise non-dominated Pareto frontier markers and hover/click cursor inspection (ANL:CARPET PLOT)",
+        "Mission-language and Connect script editor with live lexer/parser syntax diagnostics (exact 1-based line and column checks across segment verbs, differential targeters, loops, conditionals and subroutines), context-aware auto-complete and scenario-runner WASM ($SCN/$PCE) execution reporting per-segment results and cumulative delta-V (ANL:MISSION SCRIPT)",
+        "Operator-built automations block builder for Trigger -> Price -> Decide -> Deliver pipelines over live SDN lanes ($OMM/$CAT/$SIT/$WXA/$ACI/$PNM), with strict zero-delivery dry-run Test Run mode, mandatory per-figure provenance bounds and an immutable SHA-256 IndexedDB Published Versions ledger with isolated drafts, diff summary and rollback (ANL:AUTOMATIONS)"
       ],
       "standards": [
         "RIC frame",
         "SDS SCN",
         "SDS CAT",
         "CCSDS OMM",
+        "SDS CMP",
         "SDS PCE"
       ],
       "access": "free",
@@ -271,10 +275,13 @@
       "covers": [
         "ANL",
         "ANL:CONSTELLATION HEALTH",
-        "ANL:FLIGHT DYNAMICS OPS"
+        "ANL:FLIGHT DYNAMICS OPS",
+        "ANL:CARPET PLOT",
+        "ANL:MISSION SCRIPT",
+        "ANL:AUTOMATIONS"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts; P08 (#745) & P25 (#762) SpaceAware-UI d130adb (pinned sdn f77c8c7): modes/modeCards.ts (ANL:CARPET PLOT CAP-251/STK-135, ANL:MISSION SCRIPT CAP-262, ANL:AUTOMATIONS CAP-324/CS-20), studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts, studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts, studio/AutomationsCard.svelte, studio/automations.svelte.ts, studio/studioWasmBridge.ts",
       "plan": "free"
     },
     {
@@ -1754,7 +1761,7 @@
       "summary": "Runs deterministic seeded Monte Carlo and orbital-delivery dispersion campaigns, Cartesian parameter sweeps, Morris and Sobol global sensitivity rankings, and Controller Bench multi-stack comparisons with SHA-256 digests.",
       "capabilities": [
         "Seeded SplitMix64 + Box-Muller Monte Carlo and Clohessy-Wiltshire orbital-delivery dispersion campaigns",
-        "Cartesian parameter sweeps with empirical quantile summaries (min, P05, P50, P95, P99, max)",
+        "Cartesian parameter sweeps with empirical quantile summaries (min, P05, P50, P95, P99, max; wired to console ANL:CARPET PLOT)",
         "Morris (1991) randomized OAT elementary effects and Saltelli/Jansen Sobol variance-based global sensitivity over Sobol/Halton sequences",
         "Controller Bench multi-stack comparative scoring with FIPS 180-4 SHA-256 result digests"
       ],
@@ -1764,9 +1771,11 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:CARPET PLOT"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/campaign-runner 0.1.0, com.digitalarsenal.analysis.campaign-runner; modules f8de8b9ef, PR #270, stack #1372/#1924/#745); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/campaign-runner 0.1.0, com.digitalarsenal.analysis.campaign-runner; modules f8de8b9ef, PR #270, stack #1372/#1924/#745); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI d130adb (pinned sdn f77c8c7): ANL:CARPET PLOT (CAP-251 / STK-135) via studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts and studio/studioWasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local Monte Carlo and sensitivity campaigns"
@@ -2389,8 +2398,8 @@
       "tagline": "Mission sequence interpreter with loops, subroutines, differential corrector & finite burns, live Connect commands over $SCN, and IEEE 1516 HLA / FMI 2.0-3.0 event orchestration",
       "summary": "Executes Astrogator/GMAT-class scripted mission sequences with loops, conditionals, scoped subroutines, nested Target/Vary/Achieve differential correctors and finite burns, drives live stateful Connect command sessions over canonical $SCN scenarios with atomic transactions, and coordinates orbital and external events across heterogeneous federates using conservative IEEE 1516 HLA and FMI 2.0-3.0 superdense-time management.",
       "capabilities": [
-        "Astrogator/GMAT-class mission sequence interpreter (execute_mission_sequence -> $SCN/$OEM/$MNV/$PCE) supporting RKF7(8)/RK4 propagation (two-body + J2/J4 + exponential drag + SRP) with 11 Hermite/Brent sub-nanosecond stopping conditions, impulsive VNC/RIC/Inertial Tsiolkovsky and 7-state finite-burn maneuvers, nested Target/Vary/Achieve Newton-Raphson/Broyden differential correctors, Nelder-Mead/Powell optimization, While/For loops, If/ElseIf/Else conditionals, scoped Subroutine/Call stacks and live Calculation Object expressions",
-        "Stateful Connect command protocol over canonical $SCN scenarios (execute_connect_session -> $SCN/$ACW/$OEM/$PCE) supporting object lifecycle (New/Unload/Clone/Rename across Scenario, Satellite, Facility, Sensor, AreaTarget, GroundVehicle, Aircraft and Ship), clock and state configuration (SetTimePeriod, SetEpoch, Animate, SetState, SetPosition, SetSensor, SetConstraint), root-refined Access and multi-hop Chain computation, Report_RM data tables, RunSequence, lossless $SCN SaveScenario/LoadScenario and atomic BeginTransaction/Commit/Rollback",
+        "Astrogator/GMAT-class mission sequence interpreter (execute_mission_sequence -> $SCN/$OEM/$MNV/$PCE; wired to console ANL:MISSION SCRIPT) supporting RKF7(8)/RK4 propagation (two-body + J2/J4 + exponential drag + SRP) with 11 Hermite/Brent sub-nanosecond stopping conditions, impulsive VNC/RIC/Inertial Tsiolkovsky and 7-state finite-burn maneuvers, nested Target/Vary/Achieve Newton-Raphson/Broyden differential correctors, Nelder-Mead/Powell optimization, While/For loops, If/ElseIf/Else conditionals, scoped Subroutine/Call stacks and live Calculation Object expressions",
+        "Stateful Connect command protocol over canonical $SCN scenarios (execute_connect_session -> $SCN/$ACW/$OEM/$PCE; wired to console ANL:MISSION SCRIPT) supporting object lifecycle (New/Unload/Clone/Rename across Scenario, Satellite, Facility, Sensor, AreaTarget, GroundVehicle, Aircraft and Ship), clock and state configuration (SetTimePeriod, SetEpoch, Animate, SetState, SetPosition, SetSensor, SetConstraint), root-refined Access and multi-hop Chain computation, Report_RM data tables, RunSequence, lossless $SCN SaveScenario/LoadScenario and atomic BeginTransaction/Commit/Rollback",
         "IEEE 1516 HLA and FMI 2.0-3.0 conservative co-simulation time-management and event-orchestration coordinator (orchestrate_external_events -> $ACW/$OEM/$PCE) synchronizing Hermite/Brent orbital event detection (apsis, nodes, cylindrical Earth umbra eclipse, ground-station elevation, altitude and user guards) across heterogeneous external federates with TAR/NER/TAG, exact LBTS = min_j(T_j + L_j), FMI zero-crossing step contraction, superdense (t, microstep) deterministic ordering and live causality verification",
         "Deterministic wasm32-wasip1-threads execution over canonical SDS binary contracts ($SCN, $OPM, $OEM, $MNV, $ACW, $PCE, MCFG) with bit-identical $SCN save/reload round-trips and Chromium headless shell === WasmEdge byte parity"
       ],
@@ -2406,9 +2415,11 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:MISSION SCRIPT"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/scenario-runner 0.1.0, com.digitalarsenal.analysis.scenario-runner; modules a70d96df2, PR #287, stack #739 / CAP-261, CAP-268, CAP-292); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/scenario-runner 0.1.0, com.digitalarsenal.analysis.scenario-runner; modules a70d96df2, PR #287, stack #739 / CAP-261, CAP-268, CAP-292); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI d130adb (pinned sdn f77c8c7): ANL:MISSION SCRIPT (CAP-262, stack #762) via studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts and studio/studioWasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local mission sequence execution, differential correction, live $SCN Connect command sessions and IEEE 1516 HLA / FMI 2.0-3.0 event orchestration"
@@ -2542,8 +2553,8 @@
         "Hierarchical Mission Objective -> MOE -> MOP evaluation engine supporting HIGHER_IS_BETTER, LOWER_IS_BETTER and BAND_RANGE polarities, piecewise-linear, sigmoidal and binary utility mappings, weighted additive/geometric/weakest-link rollups, pass/marginal/fail status margins and exact reverse-mode analytical sensitivities d(MOE)/d(MOP_i) (evaluate_moe_mop)",
         "Near-real-time mission and flight-test monitoring over a live scenario clock with incoming telemetry completion events, slipped/missed/degraded test-point detection, coverage and schedule-slack reporting, and deterministic priority-maximizing replanning under time, precedence and slew/turnaround constraints (monitor_and_replan_test_points)",
         "Exact Weighted Interval Scheduling DP and component-decomposed branch-and-bound multi-network ground-station contact booking for multi-antenna pools and per-satellite non-overlap maximizing risk-adjusted expected data yield with lead-time, turnaround and cost-budget enforcement (plan_network_contacts -> $ACI/$PCE)",
-        "Weather-threatened booked-pass detection, conflict-free alternate ground-station recovery search ranked strictly by low-case (p10) forecast yield with exact cancel deadlines and net low-case bit recovery deltas (recommend_weather_backup_passes), plus counterfactual operations what-if re-solving across STATION_DOWN, ANTENNA_OUTAGE, WORSE_WEATHER_QUANTILE, ADDED_ANTENNA, ADDED_SATELLITE and SATELLITE_OUTAGE scenarios (evaluate_ops_what_if)",
-        "Deterministic PENDING -> APPROVED | DECLINED | EXPIRED operator approval-hold queue requiring explicit per-figure provenance (source_id, data_available_epoch, forecast/nowcast, [low, median, high] bounds), emitting canonical mission-control dispatch records on timely approval and expiring post-deadline attempts with zero dispatch (process_operator_approval_queue; wired to console ANL:FLIGHT DYNAMICS OPS)",
+        "Weather-threatened booked-pass detection, conflict-free alternate ground-station recovery search ranked strictly by low-case (p10) forecast yield with exact cancel deadlines and net low-case bit recovery deltas (recommend_weather_backup_passes; wired to console ANL:AUTOMATIONS), plus counterfactual operations what-if re-solving across STATION_DOWN, ANTENNA_OUTAGE, WORSE_WEATHER_QUANTILE, ADDED_ANTENNA, ADDED_SATELLITE and SATELLITE_OUTAGE scenarios (evaluate_ops_what_if)",
+        "Deterministic PENDING -> APPROVED | DECLINED | EXPIRED operator approval-hold queue requiring explicit per-figure provenance (source_id, data_available_epoch, forecast/nowcast, [low, median, high] bounds), emitting canonical mission-control dispatch records on timely approval and expiring post-deadline attempts with zero dispatch (process_operator_approval_queue; wired to console ANL:FLIGHT DYNAMICS OPS and ANL:AUTOMATIONS)",
         "Exact integer-bit time-expanded contact-graph Min-Cost Max-Flow (successive shortest augmenting path with Johnson potentials) across multi-satellite IoT and direct-to-device fleets with finite onboard solid-state recorder capacity bounds, optional ISL relay hops and ground-gateway downlinks, certified against Ford-Fulkerson Max-Flow Min-Cut and minimum end-to-end collection-to-downlink latency over Chromium headless shell and WasmEdge (schedule_store_and_forward -> $ACI/$PCE)"
       ],
       "standards": [
@@ -2559,10 +2570,11 @@
       "access": "free",
       "delivery": "sdn-module",
       "covers": [
-        "ANL:FLIGHT DYNAMICS OPS"
+        "ANL:FLIGHT DYNAMICS OPS",
+        "ANL:AUTOMATIONS"
       ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/operations-scheduling 0.1.0, com.digitalarsenal.analysis.operations-scheduling; modules 7b9e83016, PR #292, stack #755 / CAP-065, CAP-302, CAP-304, CAP-319, CAP-320, CAP-321, CAP-323, CAP-331); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): ANL:FLIGHT DYNAMICS OPS (CAP-296 / FF-120) via operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts and operations/opsWasmBridge.ts",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/operations-scheduling 0.1.0, com.digitalarsenal.analysis.operations-scheduling; modules 7b9e83016, PR #292, stack #755 / CAP-065, CAP-302, CAP-304, CAP-319, CAP-320, CAP-321, CAP-323, CAP-331); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): ANL:FLIGHT DYNAMICS OPS (CAP-296 / FF-120) via operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts and operations/opsWasmBridge.ts; SpaceAware-UI d130adb (pinned sdn f77c8c7): ANL:AUTOMATIONS (CAP-324 / CS-20, stack #762) via studio/AutomationsCard.svelte, studio/automations.svelte.ts and studio/studioWasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local EO/radar/RF sensor tasking, hierarchical MOE/MOP sensitivity evaluation, live test-point replanning, optimal DP/branch-and-bound ground-station contact booking, weather backup pass swapping, counterfactual operations what-if analysis, provenance-gated operator approvals and Min-Cost Max-Flow IoT store-and-forward scheduling"
@@ -2580,7 +2592,7 @@
         "Mixed-fidelity MBSE System-of-Systems architecture evaluator with hierarchical SYSTEM -> SUBSYSTEM -> COMPONENT block graphs, L0_ANALYTICAL / L1_PARAMETRIC / L2_HIGH_FIDELITY bindings and cross-tier consistency checks, typed interface flow-port verification, algebraic power/mass-contingency/data-storage parametric budgets, exact series-parallel and heterogeneous k-out-of-n Reliability Block Diagrams, and SATISFY/VERIFY/DERIVE/REFINE Requirements Traceability Matrix auditing with orphan and unverified detection (evaluate_mbse_architecture)",
         "OMG SysML v1.6 / UML 2.5 composite and orthogonal concurrent State Machine run-to-completion executor coupled to the mission scenario clock, $OEM and $ACW with shallow history restoration, entry/do/exit actions, guards, exact after(dt)/at(t) timers and analytical when(var op val) change triggers over continuous battery SOC, thermal and data-buffer ODEs (execute_sysml_behavior)",
         "Petri/UML token-flow Activity Diagram executor (InitialNode, Action, Decision/Merge, strict Fork/Join synchronization barrier, ActivityFinalNode) enforcing exact token conservation and zero invariant violations over $SCN/$OEM/$ACW/$PCE (execute_sysml_behavior)",
-        "Full-factorial parametric behavior trade-study engine executing live SysML behavior and MBSE rollups per design point to extract exact non-dominated Pareto frontiers with dominance witnesses, minimax-regret rankings and ANOVA main-effect policy sensitivities with bit-identical Chromium headless shell and WasmEdge parity (run_behavior_trade_study -> $SCN/$OEM/$ACW/$PCE)"
+        "Full-factorial parametric behavior trade-study engine executing live SysML behavior and MBSE rollups per design point to extract exact non-dominated Pareto frontiers with dominance witnesses, minimax-regret rankings and ANOVA main-effect policy sensitivities with bit-identical Chromium headless shell and WasmEdge parity (run_behavior_trade_study -> $SCN/$OEM/$ACW/$PCE; wired to console ANL:CARPET PLOT)"
       ],
       "standards": [
         "SDS SCN",
@@ -2592,9 +2604,11 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:CARPET PLOT"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/mbse-exercise-engine 0.1.0, com.digitalarsenal.analysis.mbse-exercise-engine; modules c092c0e44, PR #293, stack #762, #745 / CAP-008, CAP-009, CAP-010, CAP-259); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/mbse-exercise-engine 0.1.0, com.digitalarsenal.analysis.mbse-exercise-engine; modules c092c0e44, PR #293, stack #762, #745 / CAP-008, CAP-009, CAP-010, CAP-259); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm; console wiring SpaceAware-UI d130adb (pinned sdn f77c8c7): ANL:CARPET PLOT (CAP-251 / STK-135) via studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts and studio/studioWasmBridge.ts",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local exercise/training scenario grading and AAR, mixed-fidelity MBSE System-of-Systems RBD/RTM auditing, OMG SysML v1.6 State Machine and Activity Diagram execution coupled to orbital ODEs, and Pareto/minimax-regret behavior trade studies"
@@ -3007,6 +3021,38 @@
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local spacecraft engineering model (Steiner inertia, BOL-to-EOL propellant CG shift, articulated solar wings, box-wing SRP, drag and thermal balance), multi-body FIXED/TRACK/SCAN optical/RF boresight pointing with retarded light-time aberration and instrument gimbal limits ($AEM), and 6-regime (VLEO/LEO/MEO/GEO/HEO/Cislunar) 3-DOF chi-square realism-gated screening covariance calibration ($CDM)"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "aeronautical-catalog",
+      "name": "Aeronautical navigation catalog reader: ARINC 424-22 & FAA NASR / OurAirports CSV ($TFN/$AVL/$SIT/$PCE)",
+      "category": "earth-sky",
+      "tagline": "Pure-C++17 ARINC 424-22 132-byte fixed-width and FAA NASR / OurAirports RFC 4180 CSV ingest into canonical SDS $TFN/$AVL/$SIT/$PCE with Karney WGS-84 geodesic reciprocal and radius checks, airspace arc densification and ILS glidepath clearance",
+      "summary": "Decodes aeronautical navigation databases and global airfield catalogs directly in pure C++17 WASM into canonical Space Data Standards ($TFN/$AVL/$SIT/$PCE): parses ARINC 424-22 132-byte fixed-width records for Airports (PA), Runways (PG), Localizer/Glide Slope (PI), VHF and NDB Navaids (D/DB/PN), Enroute/Terminal Waypoints (EA/PC), Enroute Airways (ER) and Controlled/Restrictive Airspace (UC/UR) with exact hundredths-of-arcsecond coordinates, exact foot and nautical-mile SI conversions and CCW outer ring normalization; ingests OurAirports (airports.csv, runways.csv, navaids.csv), FAA NASR (APT/RWY/NAV) and airspace polygon/circle RFC 4180 CSV tables into identical canonical records; and evaluates Karney 6th-order WGS-84 direct/inverse geodesic runway reciprocal ends, circle and arc densification, spatial radius and bounding-box facility queries, ILS glidepath and obstacle clearance checks, and airport-runway-navaid-airspace cross-index links.",
+      "capabilities": [
+        "ARINC 424-22 132-byte fixed-width navigation database parser decoding Airports (PA), Runways (PG), Localizer/Glide Slope (PI), VHF Navaids (D), NDB Navaids (DB/PN), Enroute/Terminal Waypoints (EA/PC), Enroute Airways (ER) and Controlled/Restrictive Airspace (UC/UR) with exact Nddmmssss/Wdddmmssss coordinate decoding, ft->m and nmi->m conversions, VHF/NDB frequency scaling, CCW outer ring normalization and strict malformed/short-record rejection into canonical SDS $TFN, $AVL, $SIT and $PCE records (CAP-213) (parse_arinc424_catalog -> $TFN/$AVL/$SIT/$PCE)",
+        "RFC 4180 CSV aeronautical catalog ingest supporting OurAirports (airports.csv, runways.csv, navaids.csv), FAA NASR (APT/RWY/NAV) and airspace polygon/circle tables with quoted-comma, escaped-quote and unclosed-quote refusal into identical canonical $TFN, $AVL, $SIT and $PCE records cross-verified against ARINC 424-22 (CAP-213) (parse_airfield_csv_catalog -> $TFN/$AVL/$SIT/$PCE)",
+        "Karney 6th-order WGS-84 direct/inverse geodesic runway reciprocal end computation, controlled/restrictive airspace circle and arc densification, spatial radius and bounding-box search across airports, navaids, waypoints and airspace volumes, ILS glidepath height-above-threshold and obstacle clearance pass/fail evaluation, and airport-to-runway-to-navaid-to-airspace cross-index linking verified byte-identical across Chromium headless shell and WasmEdge (CAP-213)"
+      ],
+      "standards": [
+        "SDS TFN",
+        "SDS AVL",
+        "SDS SIT",
+        "SDS PCE",
+        "ARINC 424-22",
+        "FAA NASR",
+        "RFC 4180 CSV",
+        "WGS-84"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (files/aeronautical-catalog 0.1.0, com.digitalarsenal.files.aeronautical-catalog; modules 75b1b4ffe, PR #307, stack #35 / CAP-213); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); ML-DSA-65 signed with 8/8 Chromium===WasmEdge byte-identical parity; not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local pure-C++17 ARINC 424-22 132-byte fixed-width and FAA NASR / OurAirports RFC 4180 CSV aeronautical navigation catalog ingest into canonical SDS $TFN/$AVL/$SIT/$PCE with Karney WGS-84 geodesic runway reciprocals, airspace arc densification, spatial radius/bounding-box facility queries and ILS glidepath obstacle clearance checks"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
@@ -4310,6 +4356,7 @@
         "constellation-scale-ops",
         "emitter-geolocation",
         "spacecraft-pointing-cov",
+        "aeronautical-catalog",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -4370,6 +4417,7 @@
         "optical-laser-link",
         "constellation-scale-ops",
         "spacecraft-pointing-cov",
+        "aeronautical-catalog",
         "ground-ops-forecast",
         "ground-contact",
         "camera-cinematics",
@@ -4444,7 +4492,8 @@
         "tactical-feeds",
         "geospatial-formats",
         "geospatial-tile-server",
-        "emitter-geolocation"
+        "emitter-geolocation",
+        "aeronautical-catalog"
       ],
       "pricing": "request",
       "price": null
@@ -4491,6 +4540,7 @@
         "constellation-scale-ops",
         "emitter-geolocation",
         "spacecraft-pointing-cov",
+        "aeronautical-catalog",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4609,7 +4659,8 @@
         "optical-laser-link",
         "constellation-scale-ops",
         "emitter-geolocation",
-        "spacecraft-pointing-cov"
+        "spacecraft-pointing-cov",
+        "aeronautical-catalog"
       ],
       "pricing": "request",
       "price": null
@@ -4715,7 +4766,10 @@
     "SOL:FIREBALLS & NEOS",
     "ANL:WEATHER & ALERTS",
     "ANL:CONSTELLATION HEALTH",
-    "ANL:FLIGHT DYNAMICS OPS"
+    "ANL:FLIGHT DYNAMICS OPS",
+    "ANL:AUTOMATIONS",
+    "ANL:CARPET PLOT",
+    "ANL:MISSION SCRIPT"
   ],
   "notListed": [
     {
