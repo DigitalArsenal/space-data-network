@@ -302,10 +302,10 @@
       "capabilities": [
         "Screen against the full catalog or a single object",
         "Group-vs-group conjunction screening (CNJ:SCREEN GROUP) across constellations, SQL cohorts or selections",
-        "Collision probability where available; unavailable results remain unassessed",
+        "Collision probability where available (2D Pc validated against NASA CARA / Foster-Estes and Alfano benchmarks); unavailable results remain unassessed",
         "Source or empirical covariance provenance retained when probability is unavailable",
         "Conjunction data messages in CCSDS 508.0-B-1 KVN and XML, as FlatBuffer or JSON, with OCM orbits",
-        "Avoidance burn with post-burn miss distance and collision probability where available",
+        "Avoidance burn with post-burn miss distance and post-burn collision probability validated against independent 2D Gauss-Legendre quadrature where available",
         "Operator notification package ready to send",
         "Close events and export results"
       ],
@@ -320,7 +320,7 @@
         "CNJ"
       ],
       "learnMore": "https://spacedatanetwork.org/collision-avoidance.html",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:243-292; modes/cnj/surface.ts:599-610,743-770; modes/cnj/cdmExport.e2e.test.ts; modes/cnj/CnjPanel.svelte:220-243; modules analysis/conjunction-assessment tests/cdmCcsdsConformance.e2e.mjs (xmllint against the CCSDS NDM/XML 4.0.0 schema, Orekit CdmParser); source verification: UI e154dba7dc src/tools/ca-unavailable-verify.mjs and modules fc3771b48c analysis/conjunction-assessment/tests/lowVelocityCovariance.test.mjs (retained covariance and explicitly unavailable Pc, browser and native WasmEdge); modules fc3771b48c analysis/conjunction-assessment/tests/ncCascade.e2e.mjs verifies sequential 2D-Nc, 3D-Nc and sampled Pc with published CARA references, analytic Lebedev sphere integrals, independent angular/time refinement and finite-window diagnostics. Sampling is SDMC-style two-body propagation; high-fidelity BFMC is not implemented. Source validation is not evidence of a refreshed live deployment.",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:243-292; modes/cnj/surface.ts:599-610,743-770; modes/cnj/cdmExport.e2e.test.ts; modes/cnj/CnjPanel.svelte:220-243; modules analysis/conjunction-assessment tests/cdmCcsdsConformance.e2e.mjs (xmllint against the CCSDS NDM/XML 4.0.0 schema, Orekit CdmParser); source verification: UI e154dba7dc src/tools/ca-unavailable-verify.mjs and modules fc3771b48c analysis/conjunction-assessment/tests/lowVelocityCovariance.test.mjs (retained covariance and explicitly unavailable Pc, browser and native WasmEdge); modules fc3771b48c analysis/conjunction-assessment/tests/ncCascade.e2e.mjs verifies sequential 2D-Nc, 3D-Nc and sampled Pc with published CARA references, analytic Lebedev sphere integrals, independent angular/time refinement and finite-window diagnostics. Sampling is SDMC-style two-body propagation; high-fidelity BFMC is not implemented. P01 external validation (modules fbf18b11d, PR #278, stack #738 / CAP-190): analysis/conjunction-assessment 0.20.3 and analysis/maneuver 0.8.0 validated on 20 NASA CARA / Foster-Estes 2D Pc benchmarks (max rel err 4.71e-4), Alfano 2005/2009 cases (max rel err 1.11e-4), and pre-burn -> CAM -> post-burn Pc across 0.5/1.0/1.5 rev leads matching 64x64 2D Gauss-Legendre quadrature to <=9.41e-7 relative error (Chromium === WasmEdge parity). Source validation is not evidence of a refreshed live deployment.",
       "plan": "analysis",
       "freeCapabilities": [
         "Published close-approach results from free sources"
@@ -349,7 +349,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/whitepapers/fast-conjunction-assessment.html",
-      "evidence": "live modules.pmm conjunction-assessment 0.18.0 (CONTENT_HASH e3a79fdd93a071492809b711aeaed4a8db2f6676a0a4e4c41f1438fa3a49a4cc, ACTIVE); space-data-network-modules commits 40d04048, b9bb45f5, aa06ae30, beff6f1b (all-vs-all GPU/CPU, time windows, covariance Pc); live artifact /modules/conjunction-assessment/0.18.0/module.wasm exports coarse_grid, refine_candidates, screen_window, screen_catalog; every modules.pmm row named here is ANONYMOUS (live manifest 2026-12-06); source validation: modules 26772d7db analysis/conjunction-assessment/tests/ncCascade.e2e.mjs checks numerical convergence separately from Nc applicability and retains covariance when CQR cannot represent the fallback probability method. The source refinement has not been verified on the live deployment.",
+      "evidence": "live modules.pmm conjunction-assessment 0.18.0 (CONTENT_HASH e3a79fdd93a071492809b711aeaed4a8db2f6676a0a4e4c41f1438fa3a49a4cc, ACTIVE); space-data-network-modules commits 40d04048, b9bb45f5, aa06ae30, beff6f1b (all-vs-all GPU/CPU, time windows, covariance Pc); live artifact /modules/conjunction-assessment/0.18.0/module.wasm exports coarse_grid, refine_candidates, screen_window, screen_catalog; every modules.pmm row named here is ANONYMOUS (live manifest 2026-12-06); source validation: modules 26772d7db analysis/conjunction-assessment/tests/ncCascade.e2e.mjs checks numerical convergence separately from Nc applicability and retains covariance when CQR cannot represent the fallback probability method; P01 external validation (modules fbf18b11d, PR #278, stack #738 / CAP-190) further validates analysis/conjunction-assessment 0.20.3 on 20 NASA CARA / Foster-Estes and Alfano 2D Pc benchmarks and pre-/post-burn CAM Pc against 64x64 Gauss-Legendre quadrature. The source refinements have not been verified on the live deployment.",
       "plan": "analysis",
       "freeCapabilities": [
         "Published public catalog-screening results"
@@ -422,7 +422,7 @@
         "Ascent reconstruction with ground track, impact point and insertion orbit",
         "Earth WGS-84 and Mars IAU/DE440 + J2 planetary surface launch-ascent trajectories with MCD v6.2 atmospheric column interpolation and pitch-program orbital insertion optimization",
         "Projected insertion orbit for a scheduled launch",
-        "Reentry trajectory analysis and dynamic vs frozen-atmosphere multi-model orbital decay baselines (NRLMSISE-00, Jacchia/CIRA-72, exponential)",
+        "3-DOF ballistic and lifting reentry trajectory analysis (evaluate_reentry -> $REM/$PCE: substep-resolved peak deceleration validated against Allen-Eggers and Vinh, 120 km entry-interface crossing detection and ballistic-coefficient ground dispersion footprints) and dynamic vs frozen-atmosphere multi-model orbital decay baselines (NRLMSISE-00, Jacchia/CIRA-72, exponential)",
         "Upcoming launch notices from a public launch registry",
         "Launch, reentry and hazard-area notices (NOTAMs, temporary flight restrictions, navigation warnings) as airspace volumes"
       ],
@@ -431,13 +431,14 @@
         "SDS LDM",
         "SDS AVL",
         "SDS RDM",
-        "SDS REM"
+        "SDS REM",
+        "SDS PCE"
       ],
       "access": "free",
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgrades: analysis/launch-ascent 0.2.0 (modules 5a30e0a27, PR #263, stack #1921) and analysis/reentry 0.13.0 (modules 13265eb01, PR #261, stack #1921); data-source/notam 0.1.0 (modules 72232dc6a, stack #1649) publishes $AVL 1.191.1 volumes on the AVL.fbs notam/notices lane of the local NOTAM provider node (stack deployment/notam-provider-node, stack #1650); it is not yet in the live modules.pmm, and no host serves the lane yet",
+      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgrades: analysis/launch-ascent 0.2.0 (modules 5a30e0a27, PR #263, stack #1921) and analysis/reentry 0.14.0 (modules fbf18b11d, PR #278, stack #738 / CAP-192: typed binary evaluate_reentry emitting $REM/$PCE with substep peak deceleration validated against Allen-Eggers 1958 and Vinh 1980, 120 km entry-interface crossing detection and ground dispersion footprint polygon; builds on 0.13.0 PR #261; not yet published to live modules.pmm); data-source/notam 0.1.0 (modules 72232dc6a, stack #1649) publishes $AVL 1.191.1 volumes on the AVL.fbs notam/notices lane of the local NOTAM provider node (stack deployment/notam-provider-node, stack #1650); it is not yet in the live modules.pmm, and no host serves the lane yet",
       "plan": "analysis",
       "freeCapabilities": [
         "Launch events and public launch data",
@@ -605,6 +606,7 @@
         "Hohmann transfers and single- or multi-revolution both-branch (short- and long-period) Izzo Lambert rendezvous with departure-by-arrival delta-V grid search",
         "Phasing, catch-up and formation flying",
         "Orbit basics delta-v and period trades (MNV:ORBIT BASICS) and element-set RPO characterization (MNV:RPO)",
+        "Conjunction avoidance maneuver (CAM) planning validated end-to-end with post-burn 2D collision probability reduction",
         "New orbit shown on the globe and gantt"
       ],
       "standards": [
@@ -617,7 +619,7 @@
         "MNV"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:293-380; modes/mnv/surface.ts:101-117; engine/applyManeuvers.ts; live modules.pmm maneuver-planner 0.6.1, com.orbpro.lambert-izzo 0.2.0; source upgraded to analysis/lambert-izzo 0.3.0 (modules 13265eb01, PR #261, stack #1920/#1921: multi-revolution short/long branches with safeguarded Halley T_min(M) detection and WASI invoke fix)",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:293-380; modes/mnv/surface.ts:101-117; engine/applyManeuvers.ts; live modules.pmm maneuver-planner 0.6.1, com.orbpro.lambert-izzo 0.2.0; source upgraded to analysis/lambert-izzo 0.3.0 (modules 13265eb01, PR #261, stack #1920/#1921: multi-revolution short/long branches with safeguarded Halley T_min(M) detection and WASI invoke fix); analysis/maneuver 0.8.0 externally validated end-to-end with analysis/conjunction-assessment 0.20.3 for pre-burn -> CAM -> post-burn 2D Pc across 0.5/1.0/1.5 rev leads in modules fbf18b11d (PR #278, stack #738 / CAP-190; not yet published to live modules.pmm)",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
     },
@@ -1135,6 +1137,7 @@
         "AEM and TDM read and written in KVN",
         "OEM files read into Space Data Standards ephemeris records",
         "SPK, SP3 and Code-500 ephemeris containers",
+        "8th- and 10th-order (or arbitrary degree 1-31) Lagrange and Hermite $OEM ephemeris interpolation (interpolate_ephemeris) over the native epoch axis, validated against CSPICE LGRINT / SPK-9 on IGS SP3 orbits",
         "Malformed messages reported by name, never guessed"
       ],
       "standards": [
@@ -1146,7 +1149,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm com.digitalarsenal.files.ccsds-messages 0.1.0 (live artifact exports read_aem, read_tdm, write_aem, write_tdm only; the ten-message 0.2.0 is on space-data-network-modules main but not published) and com.digitalarsenal.files.orbit-products 0.1.2 (SPK, SP3, Code-500, OEM KVN); every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13)",
+      "evidence": "live modules.pmm com.digitalarsenal.files.ccsds-messages 0.1.0 (live artifact exports read_aem, read_tdm, write_aem, write_tdm only; the ten-message 0.2.0 is on space-data-network-modules main but not published) and com.digitalarsenal.files.orbit-products 0.1.2 (SPK, SP3, Code-500, OEM KVN); every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgraded to files/orbit-products 0.4.0 (modules fbf18b11d, PR #278, stack #738 / CAP-020: interpolate_ephemeris 8th/10th-order Lagrange & Hermite over $OEM validated against CSPICE LGRINT / SPK-9 on IGS SP3 to <=14.7 nm; builds on 0.3.0 Sentinel EOF, NAIF CK type 3 and ocm_to_vcm; not yet published to live modules.pmm)",
       "plan": "free"
     },
     {
@@ -1213,7 +1216,7 @@
       "tagline": "Build your own flows from SDN modules",
       "summary": "Open building blocks for SDN flows: time, frames, orbits, numerics, HTTP, storage, FlatSQL queries and peer discovery, on open Space Data Standards schemas.",
       "capabilities": [
-        "Time, frames, orbits, numerics and attitude math",
+        "Time (exact nanosecond SplitTime IERS Bulletin C and IAU SOFA conversion across UTC, TAI, TT, GPS, GLONASS, GST, QZSS, BDT, NAVIC, UT1, TCG, TDB, TCB, A1 and GMST), frames, orbits, numerics and attitude math",
         "HTTP route and respond, decision gates, clock and file",
         "FlatSQL query and storage ingest",
         "Peer discovery and node status",
@@ -1228,7 +1231,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm CORE foundation and hostcap rows; space-data-network-modules/foundation/*, hostcap/*; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13)",
+      "evidence": "live modules.pmm CORE foundation and hostcap rows; space-data-network-modules/foundation/*, hostcap/*; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgraded to foundation/time 0.2.0 (com.digitalarsenal.foundation.time; modules fbf18b11d, PR #278, stack #738 / CAP-037: exact int64+int32 nanosecond SplitTime across 9-digit ISO-8601 and SUBSECOND_NANOS, validated 0 ns vs IERS Bulletin C leap seconds & IAU SOFA TT-TAI/GPS-TAI and 0.468 ns Fairhead-Bretagnon TDB-TT; not yet published to live modules.pmm)",
       "plan": "free"
     },
     {
@@ -1239,6 +1242,7 @@
       "summary": "Evaluates co-orbital, direct-ascent, RF jammer, GNSS denial, directed-energy, space weather and ISR custody threats against spacecraft states and signed $THP threat lanes over any pluggable propagator.",
       "capabilities": [
         "Co-orbital, direct-ascent, RF jammer, GNSS denial, directed-energy, space weather and ISR custody scoring over pluggable propagators",
+        "Direct-ascent ASAT kinematic reach and deterministic NASA EVOLVE 4.0 Standard Satellite Breakup Model (Johnson et al. 2001 Eqs. 1-12) explosion and collision debris cloud simulation (simulate_breakup -> $SBM/$PCE) with bi-modal log-normal A/M mixture, isotropic ejection delta-V and Gabbard diagram metrics",
         "Full-catalog active-satellite maneuver reachability screening against any target satellite (e.g. ISS or NORAD ID) with configurable delta-v budget and window",
         "Signed $THP threat profile lanes referencing $OMM, $SIT, $RFB and $SWS records",
         "Deterministic chunked $TMX outputs matching between browser WASM and SDN offload",
@@ -1248,6 +1252,8 @@
         "SDS TMX",
         "SDS THP",
         "SDS SCR",
+        "SDS SBM",
+        "SDS PCE",
         "CCSDS OMM"
       ],
       "access": "free",
@@ -1256,7 +1262,7 @@
         "ANL:THREAT MATRIX"
       ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "space-data-network-modules analysis/threat-matrix (com.digitalarsenal.analysis.threat-matrix); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS) for com.digitalarsenal.analysis.threat-matrix; $THP default lanes ship with ACCESS_TIER OPEN",
+      "evidence": "space-data-network-modules analysis/threat-matrix (com.digitalarsenal.analysis.threat-matrix); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS) for com.digitalarsenal.analysis.threat-matrix; $THP default lanes ship with ACCESS_TIER OPEN; companion open M5a module analysis/asat-reach upgraded to 0.2.0 (com.digitalarsenal.analysis.asat-reach; modules fbf18b11d, PR #278, stack #738 / CAP-191: simulate_breakup implementing NASA EVOLVE 4.0 SSBM Eqs. 1-12 into $SBM/$PCE with bi-modal A/M, isotropic ejection delta-V, Gabbard diagnostics and momentum conservation; grant-policy.json sets policy open (ANONYMOUS); not yet published to live modules.pmm)",
       "plan": "analysis",
       "freeCapabilities": [
         "Signed $THP default lanes and browser-local WASM threat matrix evaluation"
@@ -2017,7 +2023,9 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:WEATHER & ALERTS"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
       "evidence": "ANONYMOUS open Apache-2.0 module (data-source/nws-alerts-source 0.1.0, com.digitalarsenal.data-source.nws-alerts-source; modules bc8e3c728, PR #276, stack #1841); verified on NWS Birmingham EF4 Tornado Emergency GeoJSON and NWS Morristown East Ridge Flash Flood CAP v1.2 XML with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "free"
@@ -2032,7 +2040,8 @@
         "Emits both tileset.json (3DTILES_content_voxels + 3DTILES_temporal) and voxels.tileset.gltf (3DTILES_tileset_voxels + 3DTILES_implicit_tiling) matching OrbPro Cesium3DTilesVoxelProvider",
         "Packs self-contained binary .glb voxel tiles (EXT_primitive_voxels + EXT_structural_metadata stormVoxel weather/dynamics VEC4 Float32 attributes) and binary OCTREE .subtree bitstreams",
         "True 2x spatial LOD1 octree refinement sampled directly from source $WXF slices to preserve tight supercell reflectivity cores and mesocyclone azimuthal shear",
-        "Produces deterministic SHA-256 digest receipts ($PCE) and raw CIDv1 $PNM publication notices for immutable IPFS/R2 distribution"
+        "Produces deterministic SHA-256 digest receipts ($PCE) and raw CIDv1 $PNM publication notices for immutable IPFS/R2 distribution",
+        "Powers the console ANL:WEATHER & ALERTS card with Full HD 3D storm voxels, tornado vortex funnels, 3D flash-flood inundation surfaces and live NOAA/NWS warnings ($WXA/$WXF) with Jump-to-3D-Impact and clock-synced scan scrubbing"
       ],
       "standards": [
         "OGC 3D Tiles 2.0",
@@ -2043,7 +2052,9 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:WEATHER & ALERTS"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
       "evidence": "ANONYMOUS open Apache-2.0 module (analysis/weather-voxel-tiler 0.1.0, com.digitalarsenal.analysis.weather-voxel-tiler; modules bc8e3c728, PR #276, stack #1841); verified on 2011-04-27 Tuscaloosa EF4 KBMX multi-scan volume (18 GLB tiles, LOD0+LOD1) with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "free"
@@ -2069,9 +2080,96 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:WEATHER & ALERTS"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
       "evidence": "ANONYMOUS open Apache-2.0 module (analysis/flood-surface 0.1.0, com.digitalarsenal.analysis.flood-surface; modules bc8e3c728, PR #276, stack #1841); verified on analytical lake-at-rest, Manning steady equilibrium and 2025-08-12 East Ridge TN flash flood with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "free"
+    },
+    {
+      "id": "geometry-tools",
+      "name": "Time interval algebra, line-target access, vector/TRIAD frames & 3D volume grids ($ACW/$CVG/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "Boolean interval algebra, WGS-84 line-target access, composable vector/TRIAD attitude frames and 3D RF/GDOP volume grids",
+      "summary": "Computes exact Boolean time-interval algebra and custom instants, arc-length-parameterized WGS-84 line-target access and revisit coverage, composable dynamic vector/plane/angle DAGs with 24-permutation TRIAD aligned-and-constrained and canonical attitude frames, CSG 3D spatial conditions, and Cartesian or geodetic 3D RF SNR and multi-sensor PDOP/GDOP volumetric grids with Earth occultation.",
+      "capabilities": [
+        "Exact sweep-line Boolean time-interval algebra (interval_algebra: union, intersection, complement, difference, symmetric difference, shift/expand/contract, gap merge, duration filter and custom instant membership) over $ACW and $PCE",
+        "Arc-length-parameterized WGS-84 GeoJSON LineString/MultiLineString line-target access and revisit coverage (evaluate_line_target_access) with elevation, slant-range and sensor half-cone constraints and Brent root-refined partial/threshold/complete visibility intervals ($ACW, $CVG)",
+        "Composable dynamic vector/plane/angle DAG and Markley-Crassidis 24-permutation TRIAD aligned-and-constrained plus canonical RIC/RSW, VNC, VVLH, LVLH, ENU, NED and Sun-Nadir attitude frames (evaluate_vector_geometry) emitting right-handed DCM, unit Hamilton quaternion, Euler angles and SO(3) angular velocity",
+        "CSG 3D spatial conditions (primitives, Boolean union/intersection/difference, geographic prisms, Brent trajectory entry/exit) and 3D Cartesian/geodetic volumetric grids (evaluate_volume_grid) for Friis RF SNR/power/flux-density with Earth horizon occultation, multi-sensor visibility/PDOP/GDOP, volume integration and Marching-Squares contour slices"
+      ],
+      "standards": [
+        "SDS ACW",
+        "SDS GJN",
+        "CCSDS OEM",
+        "SDS CVG",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/geometry-tools 0.1.0, com.digitalarsenal.analysis.geometry-tools; modules c73cbce39, PR #277, stack #740 / CAP-005, CAP-039, CAP-045, CAP-119, CAP-127, CAP-201); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local interval algebra, line-target access, vector/TRIAD attitude geometry and 3D volumetric grids"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "semi-analytic",
+      "name": "Analytic J2/J4 Brouwer-Lyddane & DSST semi-analytic propagator ($OMM/$OPM/$OEM)",
+      "category": "flight-dynamics",
+      "tagline": "Analytic J2/J4 secular & Brouwer-Lyddane, DSST-class MEE semi-analytic propagation, flat-plate SRP, outgassing and 5-set element conversions",
+      "summary": "Propagates orbits with Brouwer-Lyddane analytic J2/J4 secular and osculating theory or a DSST-class long-term semi-analytic Modified Equinoctial propagator with zonals, luni-solar gravity, Harris-Priester drag, Montenbruck-Gill flat-plate multi-surface SRP, exponential outgassing events and bidirectional 5-set element conversions.",
+      "capabilities": [
+        "Analytic J2, J2^2 and J4 secular rates (Brouwer/Kozai/Vallado) with nonsingular Brouwer-Lyddane mean-to-osculating short- and long-period reconstruction (propagate_analytic_j2j4)",
+        "DSST-class long-term semi-analytic propagator in nonsingular Modified Equinoctial Elements (propagate_semi_analytic) with RK4/RKF45 averaging over J2-J6 + J2^2 zonals, doubly-averaged Sun/Moon third-body gravity, exponential and Harris-Priester F10.7 drag ($SPW) and cylindrical-shadow SRP",
+        "Montenbruck & Gill flat-plate multi-surface box-wing SRP acceleration (specular, diffuse and absorption) and exponential-decay RTN/body-frame outgassing events integrated in DSST and Cowell modes (evaluate_forces)",
+        "Bidirectional 5-set orbital element conversions (convert_elements: Cartesian ECI, Classical Keplerian, Spherical, Modified Equinoctial I=+/-1 and Brouwer-Lyddane mean elements) over typed SDS contracts ($OMM, $OPM, $SPW, MCFG -> $OEM, $OPM, $PCE)"
+      ],
+      "standards": [
+        "CCSDS OMM",
+        "CCSDS OPM",
+        "CCSDS OEM",
+        "SDS SPW",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (propagator/semi-analytic 0.1.0, com.digitalarsenal.propagator.semi-analytic; modules 57fb43c36, PR #279, stack #743 / CAP-013, CAP-018, CAP-031, CAP-035, CAP-044); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local analytic J2/J4 Brouwer-Lyddane, DSST semi-analytic propagation, flat-plate SRP and element conversions"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "analytic-ephemeris",
+      "name": "Compact analytic solar-system ephemeris & NAIF SPK writer/reader ($OEM/$NCD)",
+      "category": "flight-dynamics",
+      "tagline": "Zero-kernel <150 KiB Meeus/ELP-2000/Standish ephemeris validated against DE440 plus NAIF SPICE DAF/SPK Type 2/9 binary writer and reader",
+      "summary": "Evaluates Sun, Moon, Earth, EMB, SSB and Mercury-Neptune states in a self-contained <150 KiB WASM module with zero external kernel files (validated against NASA/JPL DE440), and writes and reads byte-compliant NAIF SPICE DAF/SPK Type 2 Chebyshev and Type 9 Lagrange binary kernels.",
+      "capabilities": [
+        "Compact <150 KiB zero-kernel analytic solar-system ephemeris (evaluate_ephemeris): Meeus Ch. 25 Sun with IAU 1976 precession, 60-term ELP-2000/82 Moon and Standish/Schlyter Mercury-Neptune, Earth, EMB and SSB validated against NASA/JPL DE440",
+        "Byte-compliant NAIF SPICE DAF/SPK binary kernel writer (write_spk) emitting Type 2 Chebyshev and Type 9 Lagrange (with epoch directory) .bsp segments, DAF summary/name linked records, comment area and FTP integrity string from $OEM or built-in analytic states",
+        "NAIF SPICE DAF/SPK Type 2 and Type 9 binary kernel reader and multi-hop segment-chain evaluator (read_spk) validated against JPL DE440 .bsp readback and independent SPK readers",
+        "Typed SDS binary contracts ($OEM, $NCD framed .bsp containers, MCFG -> $OEM, $NCD, $PCE) with browser === WasmEdge byte parity"
+      ],
+      "standards": [
+        "CCSDS OEM",
+        "SDS NCD",
+        "SDS PCE",
+        "NAIF SPICE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (ephemeris/analytic-ephemeris 0.1.0, com.digitalarsenal.ephemeris.analytic-ephemeris; modules 57fb43c36, PR #279, stack #743 / CAP-048, CAP-049; 149.8 KiB loadable WASM); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "free"
     }
   ],
@@ -2129,7 +2227,8 @@
         "ground-contact",
         "rf-link-analysis",
         "catalog-composer",
-        "data-sources"
+        "data-sources",
+        "semi-analytic"
       ],
       "terms": "CelesTrak usage policy: free to all users, rate-limited; credit CelesTrak",
       "licenseClass": "Reproducible",
@@ -2455,7 +2554,8 @@
         "ffm",
         "catalog-screening",
         "propagator-suite",
-        "debris-flux"
+        "debris-flux",
+        "semi-analytic"
       ],
       "terms": "GFZ CC BY 4.0; NOAA public domain",
       "licenseClass": "Reproducible",
@@ -3298,6 +3398,7 @@
         "conjunction-assessment",
         "catalog-screening",
         "ffm",
+        "semi-analytic",
         "covariance-analysis",
         "maneuver-detection",
         "maneuver-planning",
@@ -3346,6 +3447,7 @@
         "mission-scheduler",
         "site-placement",
         "laser-clearinghouse",
+        "geometry-tools",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -3366,7 +3468,10 @@
         "maneuver-planning",
         "ffm",
         "propagator-suite",
+        "semi-analytic",
+        "analytic-ephemeris",
         "orbit-analysis-toolkit",
+        "geometry-tools",
         "orbit-estimation",
         "spacecraft-resources",
         "spacecraft-actuators",
@@ -3407,6 +3512,7 @@
         "site-placement",
         "antenna-optimizer",
         "orbit-analysis-toolkit",
+        "geometry-tools",
         "sensor-shaders",
         "scene-builder",
         "entity-sensors",
@@ -3435,6 +3541,7 @@
         "star-field",
         "spaceaware-account",
         "solar-system",
+        "analytic-ephemeris",
         "orion-wx-source",
         "nws-alerts-source",
         "weather-voxel-tiler",
@@ -3458,6 +3565,9 @@
         "ccsds-interchange",
         "module-building-blocks",
         "propagator-suite",
+        "semi-analytic",
+        "analytic-ephemeris",
+        "geometry-tools",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -3549,7 +3659,10 @@
         "orion-wx-source",
         "nws-alerts-source",
         "weather-voxel-tiler",
-        "flood-surface"
+        "flood-surface",
+        "geometry-tools",
+        "semi-analytic",
+        "analytic-ephemeris"
       ],
       "pricing": "request",
       "price": null
@@ -3652,7 +3765,8 @@
     "SOL:AURORA & HF",
     "SOL:CME & CORONA",
     "SOL:SPACEWX SUITE",
-    "SOL:FIREBALLS & NEOS"
+    "SOL:FIREBALLS & NEOS",
+    "ANL:WEATHER & ALERTS"
   ],
   "notListed": [
     {
@@ -3740,8 +3854,8 @@
       "reason": "RINEX 3.02 to 3.05 observation files read into GNSS observation records, and GPS, QZSS, Galileo and BeiDou (MEO and IGSO) broadcast ephemerides evaluated into OEM ephemeris states; 13,496 observation values in an IGS station file identical to an independent reader, broadcast GPS positions a median 1.67 m from the CODE final orbits (30 satellites, one day): files/rinex 0.2.0 is not in the live module catalog"
     },
     {
-      "key": "module:orbit-products-0.3.0",
-      "reason": "Sentinel EOF orbit files read into OEM, and NAIF CK type 3 attitude kernels read and written as AEM; a kernel written here reads back in CSPICE to 2.2e-16 rad. The legacy SP Vector/Covariance Message V2.0 text is written from an OCM record and read back value for value, inventing nothing (ocm_to_vcm, which replaced files/vcm-text): files/orbit-products 0.3.0 is not in the live module catalog, which carries 0.1.2"
+      "key": "module:orbit-products-0.4.0",
+      "reason": "8th- and 10th-order Lagrange and Hermite $OEM ephemeris interpolation (interpolate_ephemeris, validated against CSPICE LGRINT / SPK-9 on IGS SP3 orbits to <=14.7 nm), Sentinel EOF orbit files read into OEM, and NAIF CK type 3 attitude kernels read and written as AEM; a kernel written here reads back in CSPICE to 2.2e-16 rad. The legacy SP Vector/Covariance Message V2.0 text is written from an OCM record and read back value for value, inventing nothing (ocm_to_vcm, which replaced files/vcm-text): files/orbit-products 0.4.0 is not in the live module catalog, which carries 0.1.2"
     },
     {
       "key": "source:planet-ephemerides",
