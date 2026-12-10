@@ -50,6 +50,7 @@ import (
 	bCLM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CLM"
 	bCLT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CLT"
 	bCME "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CME"
+	bCMP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CMP"
 	bCMR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CMR"
 	bCMS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CMS"
 	bCMT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/CMT"
@@ -284,6 +285,7 @@ import (
 	bSRT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRT"
 	bSSF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SSF"
 	bSSY "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SSY"
+	bSTD "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STD"
 	bSTF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STF"
 	bSTO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STO"
 	bSTR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STR"
@@ -384,6 +386,7 @@ var driftGuardedSchemas = []struct {
 	{"CLM.fbs", &bCLM.CLM{}},
 	{"CLT.fbs", &bCLT.CLT{}},
 	{"CME.fbs", &bCME.CME{}},
+	{"CMP.fbs", &bCMP.CMP{}},
 	{"CMR.fbs", &bCMR.CMR{}},
 	{"CMS.fbs", &bCMS.CMS{}},
 	{"CMT.fbs", &bCMT.CMT{}},
@@ -618,6 +621,7 @@ var driftGuardedSchemas = []struct {
 	{"SRT.fbs", &bSRT.SRT{}},
 	{"SSF.fbs", &bSSF.SSF{}},
 	{"SSY.fbs", &bSSY.SSY{}},
+	{"STD.fbs", &bSTD.STD{}},
 	{"STF.fbs", &bSTF.STF{}},
 	{"STO.fbs", &bSTO.STO{}},
 	{"STR.fbs", &bSTR.STR{}},

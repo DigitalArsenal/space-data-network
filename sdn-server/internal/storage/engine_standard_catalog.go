@@ -758,6 +758,22 @@ const engineStandardCatalogGraph = `
     REGION_NUMBER:uint32;
     HAS_REGION_NUMBER:bool;
   }
+  table CMP {
+    CAMPAIGN_ID:string;
+    ENVELOPE_KIND:byte;
+    CAMPAIGN_KIND:byte;
+    STATUS:byte;
+    SCENARIO_DIGEST_SHA256:string;
+    MASTER_SEED:uint64;
+    SAMPLE_COUNT:uint32;
+    COMPLETED_COUNT:uint32;
+    SUCCESS_COUNT:uint32;
+    SUCCESS_RATE:double;
+    BEST_CANDIDATE_ID:string;
+    RESULT_DIGEST_SHA256:string;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table CMR {
     MEMBERSHIP_ID:string;
     NORAD_CAT_ID:uint;
@@ -4206,6 +4222,25 @@ const engineStandardCatalogGraph = `
     NAME:string;
     ABBREVIATION:string;
   }
+  table STD {
+    STUDY_ID:string;
+    ENVELOPE_KIND:byte;
+    AUDIT_STATUS:byte;
+    TITLE:string;
+    QUESTION:string;
+    PLAN_SUMMARY:string;
+    CREATED_UTC:string;
+    DECIMAL_PLACES:int32;
+    QUERY_KIND:byte;
+    EXTREMUM_KIND:byte;
+    QUERY_TARGET_EPOCH_S:double;
+    QUERY_SERIES_A:string;
+    QUERY_SERIES_B:string;
+    STUDY_DIGEST_SHA256:string;
+    EXPECTED_DIGEST_SHA256:string;
+    ERROR_CODE:string;
+    ERROR_MESSAGE:string;
+  }
   table STF {
     LISTING_ID:string;
     PROVIDER_PEER_ID:string;
@@ -4782,6 +4817,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"CLM.fbs":  {Table: "CLM", FileID: "$CLM"},
 	"CLT.fbs":  {Table: "CLT", FileID: "$CLT"},
 	"CME.fbs":  {Table: "CME", FileID: "$CME"},
+	"CMP.fbs":  {Table: "CMP", FileID: "$CMP"},
 	"CMR.fbs":  {Table: "CMR", FileID: "$CMR"},
 	"CMS.fbs":  {Table: "CMS", FileID: "$CMS"},
 	"CMT.fbs":  {Table: "CMT", FileID: "$CMT"},
@@ -5018,6 +5054,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"SRT.fbs":  {Table: "SRT", FileID: "$SRT"},
 	"SSF.fbs":  {Table: "SSF", FileID: "$SSF"},
 	"SSY.fbs":  {Table: "SSY", FileID: "$SSY"},
+	"STD.fbs":  {Table: "STD", FileID: "$STD"},
 	"STF.fbs":  {Table: "STF", FileID: "$STF"},
 	"STO.fbs":  {Table: "STO", FileID: "$STO"},
 	"STR.fbs":  {Table: "STR", FileID: "$STR"},
