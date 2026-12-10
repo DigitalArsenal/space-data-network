@@ -2396,6 +2396,52 @@
         "Open Apache-2.0 browser-local and node-local mission sequence execution, differential correction, live $SCN Connect command sessions and IEEE 1516 HLA / FMI 2.0-3.0 event orchestration"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "ground-ops-forecast",
+      "name": "Ground-operations link yield, weather attenuation, demand/contention, audit & jamming detection ($RFL/$ACI/$PCE)",
+      "category": "comms-rf",
+      "tagline": "Adaptive DVB-S2/S2X/SCCC MODCOD pass yield, ITU-R/radar weather attenuation, telemetry link calibration, TLE-age beam-hold probability, pool demand & Erlang/Engset contention, CRPS delivery audit and rain-discriminating jamming detection",
+      "summary": "Forecasts operational ground-station link throughput and antenna-pool performance over canonical Space Data Standards: schedules ETSI EN 302 307-1/2 DVB-S2/DVB-S2X and CCSDS 131.2-B-2 SCCC VCM/ACM MODCODs under station-collocated $WXF radar/nowcast/NWP/climatology weather attenuation (Marshall-Palmer Z-R and ITU-R P.838-3, P.618-13, P.840-9, P.676-13) to integrate expected data volume per pass and UTC antenna-day ($ACI DATA_VOLUME_BITS), calibrates per-antenna and fleet link models via hierarchical Empirical Bayes and Ridge regression, computes TLE-age elliptical beam-hold probability, forecasts 6x10-minute pool demand and Erlang-B/C/Engset antenna contention, audits delivered-vs-possible data and CRPS calibration, and detects measured-noise jamming with radiative-transfer rain thermal noise discrimination.",
+      "capabilities": [
+        "Adaptive DVB-S2 (28 normal-frame MODCODs), DVB-S2X (36 MODCODs through 256APSK 3/4) and CCSDS 131.2-B-2 SCCC (27 ACM modes) per-pass VCM/ACM scheduling with margin, hysteresis and switching dwell emitting canonical $RFL (MODCOD_SET, SELECTED_MODCOD_INDEX, SELECTED_MODCOD_VALID, ACM_MARGIN_DB, ACHIEVED_DATA_RATE_BPS) (forecast_pass_link_yield)",
+        "Station-collocated $WXF radar, nowcast advection, NWP and climatology weather-to-link attenuation joining Marshall-Palmer Z = 200 R^1.6 reflectivity with exact ITU-R P.838-3 rain, ITU-R P.618-13 slant-path effective length, ITU-R P.840-9 double-Debye cloud, ITU-R P.676-13 gaseous absorption and optical station cloud diversity, integrating pass and UTC antenna-day expected data volume quantiles (low <= median <= high <= clear-sky) and sellable minutes in canonical $ACI DATA_VOLUME_BITS and DATA_VOLUME_BY_MODCOD (forecast_pass_link_yield)",
+        "Per-antenna and hierarchical fleet Empirical Bayes plus regularized Ridge nonlinear link telemetry calibration over $RFO/$LKS/$PCE with strict chronological train/holdout splitting, forward-chaining cross-validation and calibrated residual variance (calibrate_antenna_link_model)",
+        "Element-set age quadratic secular RTN SGP4 orbit uncertainty growth from $OMM, topocentric 2x2 angular covariance projection over $SIT/$OEM, exact circular Rayleigh, biased Marcum-Q and anisotropic rotated elliptical 2D Gaussian beam-hold probability integration, plus nightly carrier-lock MLE calibration (evaluate_pass_beam_uncertainty)",
+        "Seasonal damped-trend Holt-Winters plus AR(p) 6x10-minute ground-pool traffic-demand forecasting with calibrated [p10, p50, p90] intervals alongside exact Erlang-B, Erlang-C and finite-source Engset antenna blocking, sweep-line simultaneous pass-overlap windows, per-interval P(antenna_free) and ranked competing NORAD IDs (forecast_pool_demand_and_contention)",
+        "Optimal 1-to-1 temporal IoU pass-to-contact delivery auditing ($ACI/$LKS/$PCE) reporting per-pass, per-station and fleet delivered-vs-possible efficiency, missed/failed/unmatched classification, empirical [p10, p90] in-range calibration and closed-form Gaussian CRPS (audit_pass_delivery_and_forecasts)",
+        "Measured-noise interference and jamming detection ($RFO -> $ACI INTERFERENCE_EVENT/$PCE) combining elevation-dependent clear-sky T_sys baselines, exact radiative-transfer rain thermal noise discrimination T_rain = T_m(1 - 10^(-A/10)) to suppress heavy-rain false alarms, and Neyman-Pearson calibrated GLRT, CUSUM and Page-Hinkley change-point detectors reporting J/N (dB), confidence and calibrated P_FA (detect_link_interference_jamming)"
+      ],
+      "standards": [
+        "SDS SIT",
+        "SDS SNR",
+        "SDS RFB",
+        "CCSDS OEM",
+        "CCSDS OMM",
+        "SDS WXF",
+        "SDS RFO",
+        "SDS LKS",
+        "SDS RFL",
+        "SDS ACI",
+        "SDS PCE",
+        "ETSI EN 302 307-1",
+        "ETSI EN 302 307-2",
+        "CCSDS 131.2-B-2",
+        "ITU-R P.838",
+        "ITU-R P.618",
+        "ITU-R P.840",
+        "ITU-R P.676"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/ground-ops-forecast 0.1.0, com.digitalarsenal.analysis.ground-ops-forecast; modules 0f0fbc646, PR #289, stack #826 / CAP-312, CAP-313, CAP-314, CAP-315, CAP-316, CAP-317, CAP-318, CAP-322, CAP-329); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local ground-operations pass link yield, DVB-S2/S2X/SCCC MODCOD scheduling, ITU-R/radar weather attenuation, antenna calibration, TLE-age beam-hold probability, pool demand/contention forecasting, CRPS delivery auditing and rain-discriminating jamming detection"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3727,6 +3773,7 @@
         "launch-reentry",
         "multi-domain-platforms",
         "rf-propagation-network",
+        "ground-ops-forecast",
         "ground-contact",
         "camera-cinematics",
         "mission-timeline",
@@ -3745,6 +3792,7 @@
         "ground-contact",
         "rf-link-analysis",
         "rf-propagation-network",
+        "ground-ops-forecast",
         "fastest-path",
         "access-chains",
         "ground-segment-sim",
@@ -3818,6 +3866,7 @@
         "mission-maneuvers",
         "rf-propagation-network",
         "scenario-runner",
+        "ground-ops-forecast",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -3919,7 +3968,8 @@
         "multi-domain-platforms",
         "mission-maneuvers",
         "rf-propagation-network",
-        "scenario-runner"
+        "scenario-runner",
+        "ground-ops-forecast"
       ],
       "pricing": "request",
       "price": null
