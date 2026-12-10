@@ -187,6 +187,7 @@ type FlatSQLStore struct {
 	publicationReceipts            map[[32]byte]uint64
 	publicationRecordCount         int
 	publicationReferenceCountBytes int64
+	quotaEvictedRecords            atomic.Int64 // format-1 GarbageCollectToQuota evictions (format 5 reads engine kStQuotaRecords)
 	publicationPayloadCountBytes   int64
 	publicationPendingCounts       map[publicationSourceKey]map[string]int
 	publicationQuarantineStatus    map[string]string
@@ -3880,6 +3881,9 @@ func (s *FlatSQLStore) GarbageCollectToQuota(maxBytes int64) (int64, error) {
 			return totalDeleted, fmt.Errorf("garbage collect to quota: evict: %w", err)
 		}
 		totalDeleted += deleted
+		if deleted > 0 {
+			s.quotaEvictedRecords.Add(deleted)
+		}
 		if deleted == 0 {
 			// No progress possible — stop rather than spin.
 			break

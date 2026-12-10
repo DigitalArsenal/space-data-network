@@ -376,6 +376,11 @@ type Relation struct {
 	Bound                int64
 }
 
+// StatQuotaRecords is flatsql_stats index 43 (kStQuotaRecords, FlatSQL
+// 3.12.19+): records evicted by quota, covering both the engine's own
+// once-a-second pass after flatsql_set_quota and explicit QUOTA_GC calls.
+const StatQuotaRecords = 43
+
 // API is the format-4 store.
 //
 // Every method is goroutine-safe and no Go lock is held across an engine

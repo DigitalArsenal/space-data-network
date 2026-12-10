@@ -32,14 +32,15 @@ type storageDrive struct {
 }
 
 type storageState struct {
-	Path        string         `json:"path"`
-	PendingPath string         `json:"pending_path,omitempty"`
-	MaxSize     string         `json:"max_size"`
-	MaxBytes    int64          `json:"max_bytes"`
-	UsedBytes   int64          `json:"used_bytes"`
-	Drive       storageDrive   `json:"drive"`
-	Drives      []storageDrive `json:"drives"`
-	Editable    bool           `json:"editable"`
+	Path                string         `json:"path"`
+	PendingPath         string         `json:"pending_path,omitempty"`
+	MaxSize             string         `json:"max_size"`
+	MaxBytes            int64          `json:"max_bytes"`
+	UsedBytes           int64          `json:"used_bytes"`
+	QuotaEvictedRecords int64          `json:"quota_evicted_records"`
+	Drive               storageDrive   `json:"drive"`
+	Drives              []storageDrive `json:"drives"`
+	Editable            bool           `json:"editable"`
 }
 
 type storageUpdate struct {
@@ -83,6 +84,7 @@ func (s *storageAPI) state() storageState {
 	state.MaxBytes, _ = s.node.StorageLimitBytes()
 	if store := s.node.Store(); store != nil {
 		state.UsedBytes, _ = store.DiskUsageBytes()
+		state.QuotaEvictedRecords, _ = store.QuotaEvictedRecords()
 	}
 	state.Drive = driveFor(path, drives)
 	return state
