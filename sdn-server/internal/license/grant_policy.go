@@ -129,11 +129,17 @@ const GrantPolicyFileName = "grant-policy.json"
 // entitlement that declares another policy, lists "*" (any account) or lists
 // nobody is refused, and a catalog row that does any of these is not
 // provisioned. Only an allowlist rule may be pinned.
+//
+// OpenGrantArtifact controls whether an open module's bundle content key may
+// also be exported on the static cacheable /artifacts/open-grant/ route. When
+// explicitly false, static open-grant export is disabled (403 no-store) while
+// interactive $LCH/$LPF/$LGR module-delivery handshakes remain unaffected.
 type GrantPolicyRule struct {
-	Match  string `json:"match"`
-	Policy string `json:"policy"`
-	Pinned bool   `json:"pinned,omitempty"`
-	Note   string `json:"note,omitempty"`
+	Match             string `json:"match"`
+	Policy            string `json:"policy"`
+	Pinned            bool   `json:"pinned,omitempty"`
+	OpenGrantArtifact *bool  `json:"open_grant_artifact,omitempty"`
+	Note              string `json:"note,omitempty"`
 }
 
 // GrantPolicyConfig is the on-disk grant-policy.json format.
@@ -610,6 +616,18 @@ func (c *GrantPolicyConfig) Resolve(moduleID, catalogPolicy string) ResolvedGran
 		}
 	}
 	return resolved
+}
+
+// AllowsOpenGrantArtifact reports whether static /artifacts/open-grant/ key
+// export is permitted for moduleID. Returning false disables static open-grant
+// artifact export while leaving interactive $LCH/$LPF/$LGR module-delivery
+// handshakes unaffected for open modules.
+func (c *GrantPolicyConfig) AllowsOpenGrantArtifact(moduleID string) bool {
+	rule, _, matched := c.firstRule(strings.TrimSpace(moduleID))
+	if matched && rule.OpenGrantArtifact != nil && !*rule.OpenGrantArtifact {
+		return false
+	}
+	return true
 }
 
 // firstRule returns the first rule matching moduleID with a valid policy.

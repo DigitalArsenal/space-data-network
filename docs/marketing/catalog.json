@@ -1999,10 +1999,10 @@
         "ICAO METAR"
       ],
       "access": "free",
-      "delivery": "sdn-module",
+      "delivery": "node",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (data-source/orion-wx-source 0.1.0, com.digitalarsenal.data-source.orion-wx-source; modules bc8e3c728, PR #276, stack #1841); verified on 2011-04-27 KBMX Tuscaloosa EF4 supercell and KTCL/KBHM METAR with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "Server-side Apache-2.0 SDN node module (data-source/orion-wx-source 0.1.0, com.digitalarsenal.data-source.orion-wx-source; modules bc8e3c728, PR #276, stack #1841); verified on 2011-04-27 KBMX Tuscaloosa EF4 supercell and KTCL/KBHM METAR with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json sets policy allowlist (#1975) for compiled node binary delivery while published $WXF outputs remain public and readable signed-out; not yet published to live modules.pmm",
       "plan": "free"
     },
     {
@@ -2022,12 +2022,12 @@
         "OASIS CAP v1.2"
       ],
       "access": "free",
-      "delivery": "sdn-module",
+      "delivery": "node",
       "covers": [
         "ANL:WEATHER & ALERTS"
       ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (data-source/nws-alerts-source 0.1.0, com.digitalarsenal.data-source.nws-alerts-source; modules bc8e3c728, PR #276, stack #1841); verified on NWS Birmingham EF4 Tornado Emergency GeoJSON and NWS Morristown East Ridge Flash Flood CAP v1.2 XML with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "Server-side Apache-2.0 SDN node module (data-source/nws-alerts-source 0.1.0, com.digitalarsenal.data-source.nws-alerts-source; modules bc8e3c728, PR #276, stack #1841); verified on NWS Birmingham EF4 Tornado Emergency GeoJSON and NWS Morristown East Ridge Flash Flood CAP v1.2 XML with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json sets policy allowlist (#1975) for compiled node binary delivery while published $WXA outputs remain public and readable signed-out; not yet published to live modules.pmm",
       "plan": "free"
     },
     {
@@ -2051,12 +2051,12 @@
         "SDS PNM"
       ],
       "access": "free",
-      "delivery": "sdn-module",
+      "delivery": "node",
       "covers": [
         "ANL:WEATHER & ALERTS"
       ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/weather-voxel-tiler 0.1.0, com.digitalarsenal.analysis.weather-voxel-tiler; modules bc8e3c728, PR #276, stack #1841); verified on 2011-04-27 Tuscaloosa EF4 KBMX multi-scan volume (18 GLB tiles, LOD0+LOD1) with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "Server-side Apache-2.0 SDN node module (analysis/weather-voxel-tiler 0.1.0, com.digitalarsenal.analysis.weather-voxel-tiler; modules bc8e3c728, PR #276, stack #1841); verified on 2011-04-27 Tuscaloosa EF4 KBMX multi-scan volume (18 GLB tiles, LOD0+LOD1) with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json sets policy allowlist (#1975) for compiled node binary delivery while published 3D Tiles/$PCE/$PNM outputs remain public and readable signed-out; not yet published to live modules.pmm",
       "plan": "free"
     },
     {
@@ -2079,12 +2079,12 @@
         "SDS PNM"
       ],
       "access": "free",
-      "delivery": "sdn-module",
+      "delivery": "node",
       "covers": [
         "ANL:WEATHER & ALERTS"
       ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/flood-surface 0.1.0, com.digitalarsenal.analysis.flood-surface; modules bc8e3c728, PR #276, stack #1841); verified on analytical lake-at-rest, Manning steady equilibrium and 2025-08-12 East Ridge TN flash flood with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "Server-side Apache-2.0 SDN node module (analysis/flood-surface 0.1.0, com.digitalarsenal.analysis.flood-surface; modules bc8e3c728, PR #276, stack #1841); verified on analytical lake-at-rest, Manning steady equilibrium and 2025-08-12 East Ridge TN flash flood with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json sets policy allowlist (#1975) for compiled node binary delivery while published $WXF/$FIL/$PCE/$PNM outputs remain public and readable signed-out; not yet published to live modules.pmm",
       "plan": "free"
     },
     {
@@ -4045,6 +4045,10 @@
     {
       "key": "module:hostcap-ipfs-add",
       "reason": "Node-internal capability: generic $FIL -> ipfs.add -> $PNM hostcap node for node flows. Not a module people buy"
+    },
+    {
+      "key": "module:weather-core",
+      "reason": "com.orbpro.weather-core holds the free visual weather/cloud core (shaders and cloud WASMs, #1975) delivered to signed-out SpaceAware console visitors via interactive $LCH/$LPF/$LGR handshake only (open_grant_artifact: false); not sold as a separate add-on"
     }
   ],
   "plannedCapabilities": [
