@@ -1974,6 +1974,105 @@
         "Open Apache-2.0 browser-local and node-local primal-dual IPM-NLP, NSGA-II Pareto optimization and derivative verification"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "orion-wx-source",
+      "name": "3D volumetric weather ingest (NEXRAD Level II, MRMS, METAR -> $WXF)",
+      "category": "earth-sky",
+      "tagline": "Decode WSR-88D NEXRAD Level II, MRMS 3D mosaics and ICAO METAR ceilings into $WXF",
+      "summary": "Plans public NOAA MRMS, NEXRAD Level II Archive2, ICAO METAR/ASOS and global GFS/WeatherNext pulls, decodes native WSR-88D Message Type 31 radials with 4/3-Earth beam geolocation and azimuthal rotation shear, and emits canonical SDS 1.331.0 $WXF volumetric grids with exact observation vs. data-availability timestamps.",
+      "capabilities": [
+        "Native WSR-88D NEXRAD Level II Archive2 Message Type 31 binary radial decoder with 4/3-Earth spherical beam geolocation (Doviak & Zrnic) and centered-difference cyclonic azimuthal shear (s^-1)",
+        "MRMS 3D reflectivity and hydrometeor mosaic ingestion alongside global GFS/WeatherNext volumetric scan planning",
+        "ICAO METAR/ASOS parser with Barnes-weighted low-altitude cloud-base and ceiling height MSL interpolation ($WXF CloudBaseHeight / CloudCeilingHeight)",
+        "Preserves exact observation epoch vs. data-availability latency (RETRIEVED_AT) and nowcast vs. forecast time basis with browser === WasmEdge byte parity"
+      ],
+      "standards": [
+        "SDS WXF",
+        "NOAA ICD 2620002",
+        "ICAO METAR"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (data-source/orion-wx-source 0.1.0, com.digitalarsenal.data-source.orion-wx-source; modules bc8e3c728, PR #276, stack #1841); verified on 2011-04-27 KBMX Tuscaloosa EF4 supercell and KTCL/KBHM METAR with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "free"
+    },
+    {
+      "id": "nws-alerts-source",
+      "name": "NWS severe weather & flash-flood alerts ($WXA)",
+      "category": "earth-sky",
+      "tagline": "Ingest active NWS GeoJSON and CAP v1.2 severe weather warnings into $WXA",
+      "summary": "Fetches and decodes NOAA National Weather Service active Tornado, Severe Thunderstorm and Flash Flood warnings from GeoJSON and OASIS CAP v1.2 XML into canonical SDS 1.331.0 $WXA FlatBuffers carrying warning polygons, 3D jump-target centroids, recommended camera altitudes and Impact-Based Warning threat metadata.",
+      "capabilities": [
+        "Decodes both api.weather.gov GeoJSON FeatureCollections and OASIS CAP v1.2 XML alert envelopes with zero JSON emission",
+        "Computes area-weighted polygon 3D jump centroids and viewport-scaled recommended camera altitudes for globe fly-to navigation",
+        "Extracts Impact-Based Warning fields (EF-scale estimate, tornado damage threat, peak reflectivity dBZ, rotation shear, cloud base, flood depth and linked $WXF tileset CID)",
+        "Persists directly to anonymous-read WXA.fbs lanes via hostcap/storage-ingest v0.6.6 and flows/nws-alerts-ingest.flow.json"
+      ],
+      "standards": [
+        "SDS WXA",
+        "OASIS CAP v1.2"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (data-source/nws-alerts-source 0.1.0, com.digitalarsenal.data-source.nws-alerts-source; modules bc8e3c728, PR #276, stack #1841); verified on NWS Birmingham EF4 Tornado Emergency GeoJSON and NWS Morristown East Ridge Flash Flood CAP v1.2 XML with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "free"
+    },
+    {
+      "id": "weather-voxel-tiler",
+      "name": "3D Tiles 2.0 volumetric weather voxel tiler",
+      "category": "earth-sky",
+      "tagline": "Pack time-stepped $WXF radar and cloud volumes into streamable 3D Tiles 2.0 voxels",
+      "summary": "Transforms multi-scan $WXF volumetric weather grids and METAR cloud-base ceilings into streamable 3D Tiles 1.1/2.0 OCTREE voxel tilesets (schema.json, tileset.json, voxels.tileset.gltf, binary .subtree and self-contained LOD0/LOD1 .glb payloads) with deterministic CIDv1 $PNM announcements for OrbPro WeatherVoxelLayer.",
+      "capabilities": [
+        "Emits both tileset.json (3DTILES_content_voxels + 3DTILES_temporal) and voxels.tileset.gltf (3DTILES_tileset_voxels + 3DTILES_implicit_tiling) matching OrbPro Cesium3DTilesVoxelProvider",
+        "Packs self-contained binary .glb voxel tiles (EXT_primitive_voxels + EXT_structural_metadata stormVoxel weather/dynamics VEC4 Float32 attributes) and binary OCTREE .subtree bitstreams",
+        "True 2x spatial LOD1 octree refinement sampled directly from source $WXF slices to preserve tight supercell reflectivity cores and mesocyclone azimuthal shear",
+        "Produces deterministic SHA-256 digest receipts ($PCE) and raw CIDv1 $PNM publication notices for immutable IPFS/R2 distribution"
+      ],
+      "standards": [
+        "OGC 3D Tiles 2.0",
+        "glTF 2.0",
+        "SDS WXF",
+        "SDS FIL",
+        "SDS PNM"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/weather-voxel-tiler 0.1.0, com.digitalarsenal.analysis.weather-voxel-tiler; modules bc8e3c728, PR #276, stack #1841); verified on 2011-04-27 Tuscaloosa EF4 KBMX multi-scan volume (18 GLB tiles, LOD0+LOD1) with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "free"
+    },
+    {
+      "id": "flood-surface",
+      "name": "3D flash-flood water surface solver ($WXF/$FIL)",
+      "category": "earth-sky",
+      "tagline": "2D local-inertial shallow-water inundation routing over terrain DEM and rainfall forcing",
+      "summary": "Solves Bates et al. (2010) 2D local-inertial shallow-water momentum and continuity equations with implicit Manning friction over terrain elevation DEMs and radar/MRMS rainfall forcing, emitting terrain-grounded $WXF FloodDepth and WaterSurfaceElevation grids plus binary meshes ($FIL) and CIDv1 $PNM for OrbPro FloodSurfacePrimitive.",
+      "capabilities": [
+        "Bates et al. (2010) local-inertial 2D shallow-water solver with CFL-adaptive time stepping, semi-implicit Manning bed friction and well-balanced wetting/drying",
+        "Verified against analytical lake-at-rest (<1e-12 mass error), 1D steady uniform Manning open-channel equilibrium (0.01% error) and 2025-08-12 East Ridge, TN South Chickamauga Creek flash flood",
+        "Emits time-stepped canonical SDS 1.331.0 $WXF FloodDepth and WaterSurfaceElevation grids alongside OrbPro FLDS binary water-surface meshes ($FIL)",
+        "Deterministic wasm32-wasip1-threads execution with Chromium headless shell === WasmEdge byte-identical SHA-256 parity and CIDv1 $PNM publication"
+      ],
+      "standards": [
+        "SDS WXF",
+        "SDS WXA",
+        "SDS FIL",
+        "SDS PCE",
+        "SDS PNM"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/flood-surface 0.1.0, com.digitalarsenal.analysis.flood-surface; modules bc8e3c728, PR #276, stack #1841); verified on analytical lake-at-rest, Manning steady equilibrium and 2025-08-12 East Ridge TN flash flood with Chromium===WasmEdge byte parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -2772,6 +2871,67 @@
       "termsUrl": "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf"
     },
     {
+      "id": "noaa-nexrad-mrms",
+      "name": "NOAA NEXRAD Level II & NSSL MRMS 3D radar",
+      "provider": "NOAA National Weather Service / NSSL",
+      "url": "https://mrms.ncep.noaa.gov/data/",
+      "data": "WSR-88D NEXRAD Level II Archive2 radial sweeps (reflectivity, radial velocity, spectrum width, azimuthal shear) and MRMS 3D reflectivity/precipitation mosaics.",
+      "arrival": "node-ingest",
+      "via": [
+        "data-source/orion-wx-source",
+        "analysis/weather-voxel-tiler"
+      ],
+      "modules": [
+        "orion-wx-source",
+        "weather-voxel-tiler",
+        "data-sources"
+      ],
+      "terms": "U.S. Government public domain (CC0-1.0); republished with NOAA/NWS/NSSL attribution",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://www.weather.gov/disclaimer"
+    },
+    {
+      "id": "noaa-awc-metar",
+      "name": "NOAA Aviation Weather Center METAR / ASOS ceilings",
+      "provider": "NOAA Aviation Weather Center",
+      "url": "https://aviationweather.gov/api/data/metar",
+      "data": "Surface airport METAR/ASOS observations providing low-altitude cloud-base and ceiling heights MSL.",
+      "arrival": "node-ingest",
+      "via": [
+        "data-source/orion-wx-source"
+      ],
+      "modules": [
+        "orion-wx-source",
+        "weather-voxel-tiler",
+        "data-sources"
+      ],
+      "terms": "U.S. Government public domain (CC0-1.0); republished with NOAA AWC attribution",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://www.weather.gov/disclaimer"
+    },
+    {
+      "id": "nws-cap-alerts",
+      "name": "NOAA NWS Active Alerts (GeoJSON & CAP v1.2)",
+      "provider": "NOAA National Weather Service",
+      "url": "https://api.weather.gov/alerts/active",
+      "data": "Official severe weather, tornado and flash-flood warnings with polygons, severity, urgency and Impact-Based Warning parameters.",
+      "arrival": "node-ingest",
+      "via": [
+        "data-source/nws-alerts-source"
+      ],
+      "modules": [
+        "nws-alerts-source",
+        "flood-surface",
+        "data-sources"
+      ],
+      "terms": "U.S. Government public domain (CC0-1.0); official warnings republished verbatim with NWS attribution",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://www.weather.gov/disclaimer"
+    },
+    {
       "id": "satnogs",
       "name": "SatNOGS DB",
       "provider": "Libre Space Foundation",
@@ -3274,7 +3434,11 @@
         "camera-cinematics",
         "star-field",
         "spaceaware-account",
-        "solar-system"
+        "solar-system",
+        "orion-wx-source",
+        "nws-alerts-source",
+        "weather-voxel-tiler",
+        "flood-surface"
       ],
       "pricing": "request",
       "price": null
@@ -3381,7 +3545,11 @@
         "antenna-optimizer",
         "laser-clearinghouse",
         "debris-flux",
-        "optimizer-core"
+        "optimizer-core",
+        "orion-wx-source",
+        "nws-alerts-source",
+        "weather-voxel-tiler",
+        "flood-surface"
       ],
       "pricing": "request",
       "price": null
