@@ -37,7 +37,7 @@ func (s *publicReadTestStream) SetReadDeadline(time.Time) error { return nil }
 
 func TestAnonymousRecordReadClassification(t *testing.T) {
 	public := map[string]bool{}
-	for _, schema := range []string{"APP.fbs", "CAT.fbs", "DPM.fbs", "EGP.fbs", "EPM.fbs", "LKS.fbs", "MPE.fbs", "NCD.fbs", "OCM.fbs", "OMM.fbs", "PNM.fbs", "RFB.fbs", "SPW.fbs", "WXF.fbs"} {
+	for _, schema := range []string{"APP.fbs", "CAT.fbs", "DPM.fbs", "EGP.fbs", "EPM.fbs", "LKS.fbs", "MPE.fbs", "NCD.fbs", "OCM.fbs", "OMM.fbs", "PNM.fbs", "RFB.fbs", "SPW.fbs", "WXA.fbs", "WXF.fbs"} {
 		public[schema] = true
 	}
 	h := NewFlatSQLSyncHandler(nil)

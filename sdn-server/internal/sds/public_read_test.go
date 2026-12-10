@@ -12,7 +12,7 @@ import (
 
 func TestPublicReadSchemaAdmitsThePublishedStandards(t *testing.T) {
 	for _, schema := range []string{
-		"OMM.fbs", "CAT.fbs", "OCM.fbs", "MPE.fbs", "SPW.fbs", "WXF.fbs", "NCD.fbs", "EGP.fbs",
+		"OMM.fbs", "CAT.fbs", "OCM.fbs", "MPE.fbs", "SPW.fbs", "WXA.fbs", "WXF.fbs", "NCD.fbs", "EGP.fbs",
 		"RFB.fbs", "LKS.fbs",
 		"PNM.fbs", "DPM.fbs", "EPM.fbs", "APP.fbs",
 	} {
@@ -26,7 +26,7 @@ func TestPublicReadSchemaAdmitsThePublishedStandards(t *testing.T) {
 }
 
 func TestPublicReadSchemasExactContents(t *testing.T) {
-	want := []string{"APP.fbs", "CAT.fbs", "DPM.fbs", "EGP.fbs", "EPM.fbs", "LKS.fbs", "MPE.fbs", "NCD.fbs", "OCM.fbs", "OMM.fbs", "PNM.fbs", "RFB.fbs", "SPW.fbs", "WXF.fbs"}
+	want := []string{"APP.fbs", "CAT.fbs", "DPM.fbs", "EGP.fbs", "EPM.fbs", "LKS.fbs", "MPE.fbs", "NCD.fbs", "OCM.fbs", "OMM.fbs", "PNM.fbs", "RFB.fbs", "SPW.fbs", "WXA.fbs", "WXF.fbs"}
 	got := PublicReadSchemas()
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, want) {

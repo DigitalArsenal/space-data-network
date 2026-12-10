@@ -4732,6 +4732,44 @@ const engineStandardCatalogGraph = `
     NUM_ELEMENTS:uint16;
     CHECKSUM:uint32;
   }
+  table WXA {
+    ALERT_ID:string;
+    SENDER_ID:string;
+    SENDER_NAME:string;
+    EVENT:string;
+    HAZARD_KIND:byte;
+    SEVERITY:byte;
+    URGENCY:byte;
+    CERTAINTY:byte;
+    STATUS:byte;
+    MESSAGE_TYPE:byte;
+    HEADLINE:string;
+    DESCRIPTION:string;
+    INSTRUCTION:string;
+    AREA_DESC:string;
+    SENT_TIME_MS:uint64;
+    EFFECTIVE_TIME_MS:uint64;
+    ONSET_TIME_MS:uint64;
+    EXPIRES_TIME_MS:uint64;
+    RETRIEVED_AT:uint64;
+    CENTROID_LAT_DEG:double;
+    CENTROID_LON_DEG:double;
+    CENTROID_ALT_M:double;
+    RECOMMENDED_CAMERA_ALT_M:double;
+    MAX_REFLECTIVITY_DBZ:float;
+    ROTATION_SHEAR_S1:float;
+    TORNADO_DAMAGE_THREAT:string;
+    EF_SCALE_EST:int8;
+    CLOUD_BASE_M:float;
+    FLOOD_DEPTH_MAX_M:float;
+    WXF_TILESET_CID:string;
+    FLOOD_MESH_CID:string;
+    ORIGIN_ID:string;
+    SOURCE_URL:string;
+    LICENSE_URL:string;
+    CITATION:string;
+    PRODUCER_PEER_ID:string;
+  }
   table WXF {
     FIELD_ID:string;
     MODEL_CLASS:byte;
@@ -5098,6 +5136,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"WKS.fbs":  {Table: "WKS", FileID: "$WKS"},
 	"WPN.fbs":  {Table: "WPN", FileID: "$WPN"},
 	"WTH.fbs":  {Table: "WTH", FileID: "$WTH"},
+	"WXA.fbs":  {Table: "WXA", FileID: "$WXA"},
 	"WXF.fbs":  {Table: "WXF", FileID: "$WXF"},
 	"XMT.fbs":  {Table: "XMT", FileID: "$XMT"},
 	"XTC.fbs":  {Table: "XTC", FileID: "$XTC"},
