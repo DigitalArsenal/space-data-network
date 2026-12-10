@@ -537,10 +537,12 @@
       "name": "Orbit fitting and estimation",
       "category": "sda",
       "tagline": "Fit element sets to operator ephemeris",
-      "summary": "Fits OMM element sets to operator ephemeris and runs sequential, batch, relative-navigation and 6-DOF attitude/orbit Kalman-filter estimation, as SDN modules your node runs.",
+      "summary": "Fits OMM element sets to operator ephemeris and runs sequential (EKF, UKF, Householder SRIF, Schmidt-Kalman consider), batch, relative-navigation and 6-DOF attitude/orbit estimation, as SDN modules your node runs.",
       "capabilities": [
         "OMM fitted to operator ephemeris and bounded-parameter batch least-squares orbit determination",
-        "Six/eight-state EKF, Wan-Merwe UKF, linear KF with RTS smoothing, Epistemic Support-Point Filter (ESPF) and ellipsoidal set-membership filtering",
+        "Six/eight-state EKF, Wan-Merwe UKF, linear KF with RTS smoothing, Householder Square-Root Information Filter (SRIF), Schmidt-Kalman consider filter, Epistemic Support-Point Filter (ESPF) and ellipsoidal set-membership filtering",
+        "Coherent multi-leg measurement models (DSN 2/3-way, TDRS 4-leg, BRTS range and Doppler) with sequential ground-station offset, transponder group-delay and impulsive Delta-V maneuver state augmentation",
+        "Extended initial orbit determination (Gooding 3-observation angles-only, GEO near-circular optical and multi-epoch ECEF GNSS kinematic fixes), ILRS CRD v2 and CCSDS TDM 2.0 KVN tracking-data sigma editing, and track-to-truth RIC / Mahalanobis NEES-NIS fit-vs-holdout comparison",
         "Attitude estimation (Markley MEKF, Crassidis-Markley USQUE/InertialUKF) and 12-state Joint 6-DOF Orbit+Attitude EKF",
         "Relative-navigation EKFs (HCW, Schweighart-Sedwick J2, Tschauner-Hempel, Yamanaka-Ankersen) with angles-only, range and range-rate measurements, innovation recovery and Levenberg-Marquardt batch relative OD",
         "Orbit-determination observation-treatment comparator across fit, holdout and excluded partitions",
@@ -551,13 +553,16 @@
         "CCSDS OMM",
         "CCSDS OCM",
         "CCSDS AEM",
-        "SDS ODR"
+        "CCSDS TDM",
+        "SDS CRD",
+        "SDS ODR",
+        "SDS TRH"
       ],
       "access": "free",
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm orbit-determination 0.1.2, com.orbpro.od-fit-pipeline 0.1.0, com.digitalarsenal.analysis.estimation 0.2.0; space-data-network-modules/analysis/od, analysis/estimation; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgraded to analysis/estimation 0.9.0 Extension v7 (modules 8dbc06dba, PR #268, stack #1922/#744: attitude MEKF/USQUE/12-state 6-DOF EKF, nonlinear relnav measurement models, fit_relative_batch, compare_observation_treatments; not yet published to live modules.pmm)",
+      "evidence": "live modules.pmm orbit-determination 0.1.2, com.orbpro.od-fit-pipeline 0.1.0, com.digitalarsenal.analysis.estimation 0.2.0; space-data-network-modules/analysis/od, analysis/estimation; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgraded to analysis/estimation 0.10.0 Extension v8 (modules 6463cf30c / f99f43753, PR #271, stack #744: Householder SRIF, Schmidt-Kalman consider filter, coherent DSN/TDRS/BRTS multi-leg models, sequential station-offset/transponder-delay/impulsive-Delta-V estimation, Gooding/GEO-optical/GNSS extended IOD, ILRS CRD v2 and CCSDS TDM 2.0 KVN sigma editor, track-to-truth RIC/Mahalanobis holdout comparator; builds on 0.9.0 Extension v7 PR #268; not yet published to live modules.pmm)",
       "plan": "analysis",
       "freeCapabilities": [
         "Public orbit-fit products and reference ephemerides"
@@ -727,7 +732,7 @@
       "name": "Link budget and RF analysis",
       "category": "comms-rf",
       "tagline": "Link margins and interference from physical models",
-      "summary": "Compute link budgets, footprints and margins, path loss to your site and interference from your own transmitters, from rain, cloud, gas, diffraction, terrain and antenna-pattern models.",
+      "summary": "Compute link budgets, footprints and margins, path loss to your site, phased-array beamforming patterns and interference from your own transmitters, from rain, cloud, gas, diffraction, terrain and antenna-pattern models.",
       "capabilities": [
         "Link budget, downlink footprint and uplink margin by band",
         "Path loss from each spacecraft to your site",
@@ -737,6 +742,7 @@
         "Ground figure of merit (FSPL, link margin, received power and PFD) painted on the globe and managed on the RF Gantt (RF:GROUND FOM)",
         "Jammer denied ground footprint (RF:JAM AREA) and link countermeasures (RF:COUNTERMEASURES)",
         "Co-site and aggregate interference modules for your node",
+        "Phased-array beamforming and reference-pattern synthesis (electronic steering, Balanis aperture taper efficiency, full-cut interpolated -3 dB HPBW, failed-element-safe MVDR/LCMV adaptive nulling, Balanis Airy and ITU-R S.1528/S.465-6/S.580-6/F.1245-3 reference patterns, and beam-hop footprints)",
         "Rain, gaseous, cloud and fog, diffraction, terrain and antenna-pattern models"
       ],
       "standards": [
@@ -744,7 +750,15 @@
         "ITU-R P.838",
         "ITU-R P.840",
         "ITU-R P.526",
-        "Longley-Rice ITM"
+        "ITU-R S.465",
+        "ITU-R S.580",
+        "ITU-R S.1528",
+        "ITU-R F.1245",
+        "Longley-Rice ITM",
+        "SDS PAP",
+        "SDS BEM",
+        "SDS RFL",
+        "SDS CVP"
       ],
       "access": "add-on",
       "delivery": "console",
@@ -755,7 +769,7 @@
         "COM:UPLINK"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/com/surface.ts:232-279,430-438; modes/rf/surface.ts:175-228; store/moduleHost.ts:10; live modules.pmm com.orbpro.rf-* (link-budget 0.6.0, longley-rice 0.3.0, rain 0.3.0, cloud-fog 0.2.0, atmospheric-gaseous 0.3.0, diffraction 0.4.0, antenna-pattern 0.3.0, emi-cosite 0.1.0, aggregate-interference 0.1.0) ENTITLED; modes/rf/engine.ts:428-457 (co-channel C/I, I/N); modes/rf/surface.ts:193 (EMITTER LOG armable)",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/com/surface.ts:232-279,430-438; modes/rf/surface.ts:175-228; store/moduleHost.ts:10; live modules.pmm com.orbpro.rf-* (link-budget 0.6.0, longley-rice 0.3.0, rain 0.3.0, cloud-fog 0.2.0, atmospheric-gaseous 0.3.0, diffraction 0.4.0, antenna-pattern 0.3.0, emi-cosite 0.1.0, aggregate-interference 0.1.0) ENTITLED; source upgraded to analysis/rf-phased-array 0.2.0 (com.orbpro.rf-phased-array; modules 6463cf30c / f99f43753, PR #271, stack #708: full-cut interpolated -3 dB HPBW, failed-element-safe LCMV nulling, Balanis aperture taper efficiency, synthesize_reference for Balanis Airy and ITU-R S.1528/S.465-6/S.580-6/F.1245-3; ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN; not yet published to live modules.pmm); modes/rf/engine.ts:428-457 (co-channel C/I, I/N); modes/rf/surface.ts:193 (EMITTER LOG armable)",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
     },
@@ -1772,6 +1786,100 @@
       "evidence": "ENTITLED restricted closed module (space-data-network-closed-modules packages/rpo-engagement-guidance 0.1.0, com.digitalarsenal.closed.rpo-engagement-guidance; commit 552d97557, PR #50, stack #763/#1372/#1920); deployment/license/grant-policy.json pins policy=allowlist (never open on SDN)",
       "plan": "spaceedge",
       "planNote": "Restricted SpaceEdge capability delivered only to authorized key-gated allowlist accounts."
+    },
+    {
+      "id": "site-placement",
+      "name": "Ground-terminal & sensor site-placement optimizer ($SIT/$CVG)",
+      "category": "sda",
+      "tagline": "Optimal ground-terminal and sensor site selection for coverage and revisit",
+      "summary": "Selects optimal subsets of candidate ground terminals and optical or radar sensors over access and coverage windows using exact branch-and-bound and accelerated CELF lazy greedy with 1-swap local search under cardinality, cost and k-fold redundancy budgets.",
+      "capabilities": [
+        "Exact branch-and-bound global optimization (up to 28 candidate sites) with admissible submodular top-K / fractional-knapsack upper bounds and monotone suffix-union revisit-gap lower bounds",
+        "Accelerated CELF lazy greedy submodular maximization and best-improvement 1-swap local search for large candidate pools",
+        "Cardinality and per-site cost budgets, k-fold coverage redundancy, weighted coverage maximization, minimax revisit-gap minimization and weighted dual objectives",
+        "Typed SDS contracts ($SIT, $ACW, $SCV, $PCE, MCFG) emitting selected $SIT records, $CVG coverage figure-of-merit and SHA-256 verified $PCE solver reports"
+      ],
+      "standards": [
+        "SDS SIT",
+        "SDS ACW",
+        "SDS SCV",
+        "SDS CVG",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/site-placement 0.1.0, com.digitalarsenal.analysis.site-placement; modules f99f43753, PR #272, stack #753 / CAP-257); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local ground-terminal and sensor site-placement optimization"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "optimal-control",
+      "name": "Direct collocation optimal control ($MNV/$OEM)",
+      "category": "flight-dynamics",
+      "tagline": "Multi-phase Hermite-Simpson and LGL collocation across segmented burn/coast arcs",
+      "summary": "Solves multi-phase segmented-arc trajectory optimal-control problems using Hermite-Simpson and Legendre-Gauss-Lobatto collocation, exact analytic sparse defect Jacobians, and Augmented-Lagrangian Projected L-BFGS plus Active-Set SQP-BFGS polish.",
+      "capabilities": [
+        "Hermite-Simpson (4th-order Lobatto IIIA) and 3-, 4- and 5-point Legendre-Gauss-Lobatto (LGL) collocation across segmented burn/coast/burn arcs with fixed or free phase durations",
+        "Two-stage Augmented-Lagrangian Projected L-BFGS and Active-Set SQP-BFGS KKT polish using exact analytic sparse defect Jacobians",
+        "Pluggable 1D double-integrator, planar polar low-thrust two-body (with mass depletion), 3D Clohessy-Wiltshire relative motion and 3D Cartesian two-body low-thrust dynamics",
+        "Typed SDS contracts ($PCE, MCFG) emitting $MNV maneuver profiles, $OEM state+acceleration trajectories and SHA-256 verified $PCE solver reports, alongside the header-only SQP optimizer shared with analysis/targeting"
+      ],
+      "standards": [
+        "SDS MNV",
+        "CCSDS OEM",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/optimal-control 0.1.0, com.digitalarsenal.analysis.optimal-control; modules f99f43753, PR #272, stack #753 / CAP-256); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local direct collocation optimal control"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "antenna-optimizer",
+      "name": "Antenna parameter & phased-array SNR optimizer ($SNR/$PAP/$RFL)",
+      "category": "comms-rf",
+      "tagline": "Parabolic aperture, frequency and Dolph-Chebyshev/Taylor array optimization",
+      "summary": "Optimizes parabolic reflector parameters (aperture diameter, illumination edge taper and operating frequency under Ruze surface loss and atmospheric/rain fade) for SNR, G/T, EIRP or minimum mass, and synthesizes linear and planar Dolph-Chebyshev and Taylor phased-array weights against ITU-R sidelobe envelopes.",
+      "capabilities": [
+        "Parabolic aperture diameter, illumination taper and frequency optimization balancing Balanis aperture efficiency, Ruze surface-RMS loss, pointing loss and ITU-R P.676/P.838 atmospheric and rain attenuation",
+        "SNR, G/T, EIRP and minimum-mass/power terminal sizing under structural mass, power and Eb/N0 link-margin constraints",
+        "ITU-R S.465-6, S.580-6, S.1528-0 and F.1245-3 sidelobe-envelope compliance verification",
+        "Exact Dolph-Chebyshev and Taylor linear and steered planar phased-array amplitude-taper synthesis emitting $SNR, $RFL, $PAP and SHA-256 verified $PCE reports"
+      ],
+      "standards": [
+        "SDS SNR",
+        "SDS RFB",
+        "SDS RFL",
+        "SDS PAP",
+        "SDS PCE",
+        "ITU-R P.676",
+        "ITU-R P.838",
+        "ITU-R S.465",
+        "ITU-R S.580",
+        "ITU-R S.1528",
+        "ITU-R F.1245"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/antenna-optimizer 0.1.0, com.digitalarsenal.analysis.antenna-optimizer; modules f99f43753, PR #272, stack #753 / CAP-258); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local antenna parameter and phased-array weight optimization"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -2661,14 +2769,16 @@
       "name": "ITU-R propagation recommendations",
       "provider": "International Telecommunication Union",
       "url": "https://www.itu.int/rec/R-REC-P",
-      "data": "Path loss, rain, gas, cloud and fog, diffraction and terrain models and their tables (P.525, P.526, P.530, P.618, P.676, P.835, P.838, P.840, P.452, P.1812).",
+      "data": "Path loss, rain, gas, cloud and fog, diffraction, terrain and antenna reference-pattern models and their tables (P.525, P.526, P.530, P.618, P.676, P.835, P.838, P.840, P.452, P.1812, S.465, S.580, S.1528, F.1245).",
       "arrival": "built-in",
       "via": [
-        "com.orbpro.rf-*"
+        "com.orbpro.rf-*",
+        "com.digitalarsenal.analysis.antenna-optimizer"
       ],
       "modules": [
         "rf-link-analysis",
-        "ground-contact"
+        "ground-contact",
+        "antenna-optimizer"
       ],
       "terms": "Models implemented from the published ITU-R Recommendations, cited",
       "licenseClass": "Reproducible"
@@ -2936,6 +3046,7 @@
         "covariance-analysis",
         "maneuver-detection",
         "maneuver-planning",
+        "optimal-control",
         "rpo-control",
         "mission-executive",
         "intent-hypothesis",
@@ -2976,6 +3087,7 @@
         "maneuver-detection",
         "intent-hypothesis",
         "mission-scheduler",
+        "site-placement",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -3007,8 +3119,10 @@
         "mission-executive",
         "access-chains",
         "mission-scheduler",
+        "site-placement",
         "ground-segment-sim",
         "campaign-runner",
+        "optimal-control",
         "launch-reentry",
         "ground-contact",
         "camera-cinematics",
@@ -3030,6 +3144,8 @@
         "fastest-path",
         "access-chains",
         "ground-segment-sim",
+        "site-placement",
+        "antenna-optimizer",
         "orbit-analysis-toolkit",
         "sensor-shaders",
         "scene-builder",
@@ -3158,7 +3274,10 @@
         "ground-segment-sim",
         "campaign-runner",
         "study-review",
-        "rpo-engagement-guidance"
+        "rpo-engagement-guidance",
+        "site-placement",
+        "optimal-control",
+        "antenna-optimizer"
       ],
       "pricing": "request",
       "price": null
