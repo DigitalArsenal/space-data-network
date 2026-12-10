@@ -4,8 +4,14 @@
   "description": "Isomorphic WASM module runner using the space-data-module-sdk browser harness",
   "type": "module",
   "main": "src/index.js",
+  "bin": {
+    "sdn-scenario": "./bin/sdn-scenario.mjs"
+  },
   "exports": {
-    ".": "./src/index.js"
+    ".": "./src/index.js",
+    "./scenario-runner": "./src/scenario-runner.mjs",
+    "./review-store": "./src/review-store.mjs",
+    "./fs-safe": "./src/fs-safe.mjs"
   },
   "scripts": {
     "test": "node --experimental-vm-modules tests/runner.test.mjs"

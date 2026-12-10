@@ -13,6 +13,8 @@
 export interface SdnConfig {
   baseUrl: string;
   token?: string;
+  moduleRoots?: string[];
+  stateDir?: string;
 }
 
 export const DEFAULT_SDN_API_URL = "http://127.0.0.1:5001";
@@ -20,5 +22,11 @@ export const DEFAULT_SDN_API_URL = "http://127.0.0.1:5001";
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SdnConfig {
   const baseUrl = (env.SDN_API_URL ?? DEFAULT_SDN_API_URL).replace(/\/+$/, "");
   const token = env.SDN_API_TOKEN?.trim() || undefined;
-  return { baseUrl, token };
+  const rawRoots = (env.SDN_MODULE_ROOTS ?? "")
+    .split(/[:,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const moduleRoots = rawRoots.length > 0 ? rawRoots : undefined;
+  const stateDir = env.SDN_MCP_STATE_DIR?.trim() || undefined;
+  return { baseUrl, token, moduleRoots, stateDir };
 }

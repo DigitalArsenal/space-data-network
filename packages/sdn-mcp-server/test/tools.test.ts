@@ -40,17 +40,28 @@ afterAll(async () => {
 });
 
 describe("tool registration", () => {
-  it("lists all seven SDN tools", async () => {
+  it("lists all seven SDN data-fabric tools plus the unified analysis & review tools", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      "sdn_describe_capabilities",
+      "sdn_export_study_report",
+      "sdn_handoff_scenario",
+      "sdn_invoke_analysis_module",
+      "sdn_issue_approval_grant",
       "sdn_list_peers",
+      "sdn_list_saved_queries",
       "sdn_list_schemas",
       "sdn_node_status",
+      "sdn_poll_run",
       "sdn_publish_record",
       "sdn_query_records",
       "sdn_recent_messages",
       "sdn_resolve_identity",
+      "sdn_review_query",
+      "sdn_start_run",
+      "sdn_validate_scenario",
+      "sdn_verify_study_replay",
     ]);
   });
 });

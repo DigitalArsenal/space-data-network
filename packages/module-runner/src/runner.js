@@ -39,15 +39,43 @@ import { decodePluginManifest } from "space-data-module-sdk/manifest";
  * @param {boolean} [options.logOutput]    — pipe WASM stdout/stderr to console
  * @returns {Promise<ModuleRunner>}
  */
+async function resolveDefaultWasmEdgeBinary() {
+  if (typeof globalThis.window !== "undefined" && typeof globalThis.document !== "undefined") {
+    return undefined;
+  }
+  try {
+    const [{ existsSync }, osMod, pathMod] = await Promise.all([
+      import("node:fs"),
+      import("node:os"),
+      import("node:path"),
+    ]);
+    const os = osMod.default ?? osMod;
+    const path = pathMod.default ?? pathMod;
+    const envBin = process.env.WASMEDGE_BIN?.trim();
+    if (envBin && existsSync(envBin)) return envBin;
+    const pathEntries = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+    for (const dir of pathEntries) {
+      const candidate = path.join(dir, "wasmedge");
+      if (existsSync(candidate)) return candidate;
+    }
+    const homeCandidate = path.join(os.homedir(), ".wasmedge", "bin", "wasmedge");
+    if (existsSync(homeCandidate)) return homeCandidate;
+  } catch {
+    // Non-Node runtime or restricted fs — let SDK resolve default.
+  }
+  return undefined;
+}
+
 export async function createModuleRunner(options = {}) {
   const {
     wasmSource,
     libp2p = null,
     capabilities = [],
     args = [],
-    env = {},
+    env,
     surface,
     logOutput = false,
+    wasmEdgeBinary,
   } = options;
 
   if (!wasmSource) throw new TypeError("wasmSource is required");
@@ -57,15 +85,21 @@ export async function createModuleRunner(options = {}) {
     capabilities: capabilities.length > 0 ? capabilities : undefined,
   });
 
-  // Load the module via the isomorphic harness
-  const harness = await loadModule({
+  const resolvedWasmEdge = wasmEdgeBinary ?? (await resolveDefaultWasmEdgeBinary());
+
+  // Load the module via the isomorphic harness.
+  // Only pass `env` when explicitly provided so WasmEdge inherits process.env (including PATH).
+  const loadOpts = {
     wasmSource,
     host,
     args,
-    env,
     surface,
     logOutput,
-  });
+  };
+  if (env !== undefined) loadOpts.env = env;
+  if (resolvedWasmEdge) loadOpts.wasmEdgeBinary = resolvedWasmEdge;
+
+  const harness = await loadModule(loadOpts);
 
   // Decode the embedded manifest FlatBuffer (if present)
   let manifest = null;
