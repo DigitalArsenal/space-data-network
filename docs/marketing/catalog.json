@@ -538,12 +538,13 @@
       "name": "Orbit fitting and estimation",
       "category": "sda",
       "tagline": "Fit element sets to operator ephemeris",
-      "summary": "Fits OMM element sets to operator ephemeris and runs sequential (EKF, UKF, Householder SRIF, Schmidt-Kalman consider), batch, relative-navigation and 6-DOF attitude/orbit estimation, as SDN modules your node runs.",
+      "summary": "Fits OMM element sets to operator ephemeris and runs sequential (EKF, UKF, Householder SRIF, Schmidt-Kalman consider, Myers-Tapley adaptive Q/R), iterated batch/SRIF parameter estimation, unknown-epoch maneuver recovery, relative-navigation and 6-DOF attitude/orbit estimation across 113 ODTK measurement models, as SDN modules your node runs.",
       "capabilities": [
         "OMM fitted to operator ephemeris and bounded-parameter batch least-squares orbit determination",
-        "Six/eight-state EKF, Wan-Merwe UKF, linear KF with RTS smoothing, Householder Square-Root Information Filter (SRIF), Schmidt-Kalman consider filter, Epistemic Support-Point Filter (ESPF) and ellipsoidal set-membership filtering",
-        "Coherent multi-leg measurement models (DSN 2/3-way, TDRS 4-leg, BRTS range and Doppler) with sequential ground-station offset, transponder group-delay and impulsive Delta-V maneuver state augmentation",
-        "Extended initial orbit determination (Gooding 3-observation angles-only, GEO near-circular optical and multi-epoch ECEF GNSS kinematic fixes), ILRS CRD v2 and CCSDS TDM 2.0 KVN tracking-data sigma editing, and track-to-truth RIC / Mahalanobis NEES-NIS fit-vs-holdout comparison",
+        "Six/eight-state EKF, Wan-Merwe UKF, linear KF with RTS smoothing, Householder Square-Root Information Filter (SRIF), Schmidt-Kalman consider filter, Myers-Tapley / Sage-Husa adaptive process and measurement noise (Q/R), Epistemic Support-Point Filter (ESPF) and ellipsoidal set-membership filtering",
+        "113 ODTK-class measurement models covering DSN 1/2/3-way, TDRS 2/4-leg and BRTS 4-leg coherent Moyer (2003) relativistic Doppler and range, multi-session 48h 4-station ILRS CRD v2 SLR with Marini-Murray (1973) troposphere, Orekit 13.1-verified optical RA/Dec angles-only, radar, passive-RF, GNSS, ISL crosslink and 5-source asynchronous fusion with TETK (STK-191)",
+        "Iterated deviation-form SRIF simultaneous 3-station ECEF survey and range-bias estimation, exponential outgassing (a0, tau) plus drag/SRP estimation, finite-burn thrust/duration/VNC-pointing estimation with switching-time saltation, and sequential GLRT + Levenberg-Marquardt MAP unknown-epoch multi-maneuver (impulsive and finite-burn) auto-recovery",
+        "Extended initial orbit determination (Gooding 3-observation angles-only, GEO near-circular optical and multi-epoch ECEF GNSS kinematic fixes), multi-session ILRS CRD v2 and CCSDS TDM 2.0 KVN tracking-data sigma editing, and track-to-truth RIC / Mahalanobis NEES-NIS fit-vs-holdout comparison",
         "Attitude estimation (Markley MEKF, Crassidis-Markley USQUE/InertialUKF) and 12-state Joint 6-DOF Orbit+Attitude EKF",
         "Relative-navigation EKFs (HCW, Schweighart-Sedwick J2, Tschauner-Hempel, Yamanaka-Ankersen) with angles-only, range and range-rate measurements, innovation recovery and Levenberg-Marquardt batch relative OD",
         "Orbit-determination observation-treatment comparator across fit, holdout and excluded partitions",
@@ -563,7 +564,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm orbit-determination 0.1.2, com.orbpro.od-fit-pipeline 0.1.0, com.digitalarsenal.analysis.estimation 0.2.0; space-data-network-modules/analysis/od, analysis/estimation; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgraded to analysis/estimation 0.10.0 Extension v8 (modules 6463cf30c / f99f43753, PR #271, stack #744: Householder SRIF, Schmidt-Kalman consider filter, coherent DSN/TDRS/BRTS multi-leg models, sequential station-offset/transponder-delay/impulsive-Delta-V estimation, Gooding/GEO-optical/GNSS extended IOD, ILRS CRD v2 and CCSDS TDM 2.0 KVN sigma editor, track-to-truth RIC/Mahalanobis holdout comparator; builds on 0.9.0 Extension v7 PR #268; not yet published to live modules.pmm)",
+      "evidence": "live modules.pmm orbit-determination 0.1.2, com.orbpro.od-fit-pipeline 0.1.0, com.digitalarsenal.analysis.estimation 0.2.0; space-data-network-modules/analysis/od, analysis/estimation; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgraded to analysis/estimation 0.11.0 Extension v9 (modules 21895a07d, PR #295, stack #744 / CAP-035, CAP-054, CAP-056, CAP-058, CAP-059, CAP-060, CAP-062: 113 ODTK measurement models, exact Moyer 2003 Ch. 8 coherent multi-leg Doppler/range, Marini-Murray 1973 troposphere & 48h 4-station multi-session ILRS CRD v2, Orekit 13.1-verified optical RA/Dec SRIF, 5-source async + TETK STK-191 fusion, Myers-Tapley/Sage-Husa adaptive Q/R, iterated deviation-form SRIF 3-station simultaneous ECEF survey, exponential outgassing + drag/SRP and finite-burn estimation, and GLRT + LM MAP unknown-epoch multi-maneuver sequential recovery with Chromium===WasmEdge byte parity; builds on 0.10.0 Extension v8 PR #271 and 0.9.0 Extension v7 PR #268; not yet published to live modules.pmm)",
       "plan": "analysis",
       "freeCapabilities": [
         "Public orbit-fit products and reference ephemerides"
@@ -2548,6 +2549,81 @@
         "Open Apache-2.0 browser-local and node-local EO/radar/RF sensor tasking, hierarchical MOE/MOP sensitivity evaluation, live test-point replanning, optimal DP/branch-and-bound ground-station contact booking, weather backup pass swapping, counterfactual operations what-if analysis, provenance-gated operator approvals and Min-Cost Max-Flow IoT store-and-forward scheduling"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "mbse-exercise-engine",
+      "name": "MBSE, SysML behavior & exercise engine: scenarios, RBD/RTM, State/Activity execution & trade studies ($SCN/$OEM/$ACW/$PCE)",
+      "category": "flight-dynamics",
+      "tagline": "Exercise & training scenario designer with injects/triggers/AAR, mixed-fidelity MBSE architecture & RBD/RTM, OMG SysML v1.6 State Machine & Activity Diagram executor coupled to orbital ODEs, and Pareto/minimax-regret behavior trade studies",
+      "summary": "Designs, models and executes spacecraft and System-of-Systems behavioral scenarios over canonical Space Data Standards: grades exercise and training scenarios with declarative weighted objectives, time- and condition-triggered injects and chronological After-Action Review timelines; audits mixed-fidelity MBSE block hierarchies (L0/L1/L2) with typed flow ports, parametric budgets, exact series-parallel and k-out-of-n Reliability Block Diagrams and SATISFY/VERIFY/DERIVE/REFINE Requirements Traceability Matrices; executes OMG SysML v1.6 / UML 2.5 composite and orthogonal State Machines and Petri/UML token-flow Activity Diagrams coupled to the scenario clock and continuous battery SOC, thermal and data-buffer ODEs; and sweeps full-factorial behavior trade studies to extract exact non-dominated Pareto frontiers, minimax-regret rankings and ANOVA main-effect policy sensitivities.",
+      "capabilities": [
+        "Exercise and training scenario engine over $SCN, $OEM kinematics (including unplanned delta-V impulse detection) and $ACW access/eclipse intervals with declarative weighted objectives, AT_EPOCH and ON_CONDITION debounced/one-shot injects (SENSOR_OUTAGE, RF_JAMMER, UNPLANNED_MANEUVER, LINK_DEGRADATION, WEATHER_SURGE, GROUND_STATION_LOSS), trainee or automated response latency and action grading, deterministic [0, 100] rubric scoring and chronological After-Action Review timelines (evaluate_exercise_scenario)",
+        "Mixed-fidelity MBSE System-of-Systems architecture evaluator with hierarchical SYSTEM -> SUBSYSTEM -> COMPONENT block graphs, L0_ANALYTICAL / L1_PARAMETRIC / L2_HIGH_FIDELITY bindings and cross-tier consistency checks, typed interface flow-port verification, algebraic power/mass-contingency/data-storage parametric budgets, exact series-parallel and heterogeneous k-out-of-n Reliability Block Diagrams, and SATISFY/VERIFY/DERIVE/REFINE Requirements Traceability Matrix auditing with orphan and unverified detection (evaluate_mbse_architecture)",
+        "OMG SysML v1.6 / UML 2.5 composite and orthogonal concurrent State Machine run-to-completion executor coupled to the mission scenario clock, $OEM and $ACW with shallow history restoration, entry/do/exit actions, guards, exact after(dt)/at(t) timers and analytical when(var op val) change triggers over continuous battery SOC, thermal and data-buffer ODEs (execute_sysml_behavior)",
+        "Petri/UML token-flow Activity Diagram executor (InitialNode, Action, Decision/Merge, strict Fork/Join synchronization barrier, ActivityFinalNode) enforcing exact token conservation and zero invariant violations over $SCN/$OEM/$ACW/$PCE (execute_sysml_behavior)",
+        "Full-factorial parametric behavior trade-study engine executing live SysML behavior and MBSE rollups per design point to extract exact non-dominated Pareto frontiers with dominance witnesses, minimax-regret rankings and ANOVA main-effect policy sensitivities with bit-identical Chromium headless shell and WasmEdge parity (run_behavior_trade_study -> $SCN/$OEM/$ACW/$PCE)"
+      ],
+      "standards": [
+        "SDS SCN",
+        "CCSDS OEM",
+        "SDS ACW",
+        "SDS PCE",
+        "OMG SysML v1.6",
+        "OMG UML 2.5"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/mbse-exercise-engine 0.1.0, com.digitalarsenal.analysis.mbse-exercise-engine; modules c092c0e44, PR #293, stack #762, #745 / CAP-008, CAP-009, CAP-010, CAP-259); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local exercise/training scenario grading and AAR, mixed-fidelity MBSE System-of-Systems RBD/RTM auditing, OMG SysML v1.6 State Machine and Activity Diagram execution coupled to orbital ODEs, and Pareto/minimax-regret behavior trade studies"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "rf-link-physics",
+      "name": "RF link physics: environmental noise, dynamic C/N & Doppler access, terrain/urban propagation, EPFD & steered radar patterns ($SIT/$SNR/$RFB/$OEM/$ACW/$PAP/$RFL/$PCE)",
+      "category": "comms-rf",
+      "tagline": "ITU-R P.372-16 Sun/Moon/Earth/Galactic/CMB/rain noise temperature & Friis G/T cascade, dynamic C/N & relativistic Doppler Brent $ACW access, ITU-R P.526/P.452/ITM terrain diffraction & troposcatter, COST 231/ITU-R P.1411 urban multipath, ITU-R S.1503-3 EPFD/IM3 interference and steered Planet/MSI radar patterns",
+      "summary": "Computes physical-accuracy RF environmental noise, link-constrained access, propagation, interference and dynamic antenna patterns over canonical Space Data Standards: models ITU-R P.372-16 Galactic, CMB, solar disk, lunar, Earth nadir and rain thermal noise through multi-stage Friis G/T cascades; solves time-varying C/N and special-relativistic Doppler-constrained $ACW access windows with Brent root refinement; evaluates ITU-R P.526-15 single/multi-knife-edge and smooth-Earth diffraction, ITU-R P.452-17/P.1812-6 troposcatter/ducting and Longley-Rice ITM irregular terrain loss alongside COST 231 Walfisch-Ikegami and ITU-R P.1411-12 urban street-canyon multipath; quantifies ITU-R S.1503-3 / RR Article 22 EPFD, C/(N+I), ACIR and co-site IM3 interference; and parses external Planet/MSI (.msi) radar patterns with time-dynamic mechanical gimbal tracking and electronic phased-array scan-loss steering.",
+      "capabilities": [
+        "Environmental noise temperature and multi-stage Friis cascade computing CMB (2.725 K), ITU-R P.372-16 Eq. (13) Galactic synchrotron (f^-2.75), quiet/active S10.7 solar disk beam-filling and 2D Gauss-Legendre off-boresight convolution, lunar thermal (225 K), spaceborne Earth nadir (290 K), radiative-transfer atmospheric/rain sky temperature, system noise temperature T_sys, noise spectral density N0 and reference-plane-invariant G/T (evaluate_environmental_noise_temperature -> $RFL/$PCE)",
+        "Time-varying dynamic link budgets (FSPL, elevation-dependent atmospheric loss, dynamic T_sys(t), G/T(t), C/N0(t), C/N(t), Eb/N0(t) and margin) with classical and special-relativistic Doppler shift, zenith Doppler rate and transverse relativistic Doppler over quintic-Hermite $OEM trajectories, refining C/N and Doppler-constrained $ACW rise/set window edges via Brent root-finding (evaluate_rf_constrained_access -> $ACW/$RFL/$PCE)",
+        "Irregular terrain and trans-horizon RF propagation implementing ITU-R P.526-15 exact Fresnel-Kirchhoff single knife-edge, Bullington/Epstein-Peterson/Deygout multi-knife-edge and smooth-Earth spherical diffraction, ITU-R P.452-17 / P.1812-6 troposcatter and anomalous ducting, and monotonic Longley-Rice Irregular Terrain Model (ITM) across LOS, diffraction and troposcatter regimes (evaluate_terrain_propagation -> $RFL/$PCE)",
+        "Urban canyon and multipath channel modeling with exact COST 231 Walfisch-Ikegami LOS and NLOS (L_0 + L_rts + L_msd) loss, ITU-R P.1411-12 street-canyon two-slope breakpoint propagation and deterministic multi-bounce building-facade Fresnel power delay profile and RMS delay spread (evaluate_urban_propagation -> $RFL/$PCE)",
+        "RF interference and regulatory compliance computing ITU-R S.1503-3 / RR Article 22 multi-interferer EPFD and non-GSO pass EPFD CDFs, exact C/(N+I) power sums, adjacent-channel interference ratio (ACIR), co-site third-order intermodulation (IM3 = 3*P_in - 2*IIP3) and 1-dB compression (evaluate_rf_interference_epfd -> $RFL/$PCE)",
+        "External Planet/MSI (.msi) H+V cut and 2D (az, el) bilinear radar pattern parser with time-dynamic mechanical gimbal tracking along $OEM trajectories, electronic phased-array steering with cos^p scan loss and monostatic two-way gain G^2, verified byte-identical across Chromium headless shell and WasmEdge (evaluate_dynamic_radar_pattern -> $PAP/$RFL/$PCE)"
+      ],
+      "standards": [
+        "SDS SIT",
+        "SDS SNR",
+        "SDS RFB",
+        "CCSDS OEM",
+        "SDS ACW",
+        "SDS PAP",
+        "SDS RFL",
+        "SDS PCE",
+        "ITU-R P.372",
+        "ITU-R P.526",
+        "ITU-R P.452",
+        "ITU-R P.1812",
+        "ITU-R P.1411",
+        "ITU-R S.1503",
+        "COST 231",
+        "Longley-Rice ITM"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/rf-link-physics 0.1.0, com.digitalarsenal.analysis.rf-link-physics; modules d2db5193e, PR #294, stack #708 / CAP-116, CAP-137, CAP-138, CAP-142, CAP-144, CAP-145, CAP-161); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "plan": "analysis",
+      "freeCapabilities": [
+        "Open Apache-2.0 browser-local and node-local ITU-R P.372-16 environmental noise temperature and Friis G/T cascade, dynamic C/N and relativistic Doppler Brent $ACW access, ITU-R P.526/P.452/Longley-Rice ITM terrain diffraction and troposcatter, COST 231 and ITU-R P.1411 urban multipath, ITU-R S.1503-3 EPFD/C/(N+I)/IM3 interference and time-dynamic gimbal/phased-array steered MSI radar patterns"
+      ],
+      "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     }
   ],
   "licenseClasses": {
@@ -3834,6 +3910,8 @@
         "geometry-tools",
         "multi-domain-platforms",
         "scenario-runner",
+        "mbse-exercise-engine",
+        "rf-link-physics",
         "ground-segment-sim",
         "study-review",
         "analyze-toolkit",
@@ -3855,6 +3933,7 @@
         "mission-maneuvers",
         "cislunar-design-od",
         "scenario-runner",
+        "mbse-exercise-engine",
         "ffm",
         "propagator-suite",
         "semi-analytic",
@@ -3884,6 +3963,7 @@
         "launch-reentry",
         "multi-domain-platforms",
         "rf-propagation-network",
+        "rf-link-physics",
         "ground-ops-forecast",
         "ground-contact",
         "camera-cinematics",
@@ -3903,6 +3983,7 @@
         "ground-contact",
         "rf-link-analysis",
         "rf-propagation-network",
+        "rf-link-physics",
         "ground-ops-forecast",
         "operations-scheduling",
         "fastest-path",
@@ -3983,6 +4064,8 @@
         "cislunar-design-od",
         "tactical-feeds",
         "operations-scheduling",
+        "mbse-exercise-engine",
+        "rf-link-physics",
         "basilisk-runtime",
         "campaign-runner",
         "optimizer-core",
@@ -4088,7 +4171,9 @@
         "ground-ops-forecast",
         "cislunar-design-od",
         "tactical-feeds",
-        "operations-scheduling"
+        "operations-scheduling",
+        "mbse-exercise-engine",
+        "rf-link-physics"
       ],
       "pricing": "request",
       "price": null
