@@ -57,6 +57,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/flowrt"
 	"github.com/spacedatanetwork/sdn-server/internal/flowrt/editor"
 	"github.com/spacedatanetwork/sdn-server/internal/frontend"
+	_ "github.com/spacedatanetwork/sdn-server/internal/fsmeta"
 	"github.com/spacedatanetwork/sdn-server/internal/gateway"
 	"github.com/spacedatanetwork/sdn-server/internal/geoip"
 	"github.com/spacedatanetwork/sdn-server/internal/keys"

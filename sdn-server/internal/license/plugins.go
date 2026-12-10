@@ -86,6 +86,11 @@ type PluginCatalogEntry struct {
 	// through to grant-policy.json. See grant_policy.go.
 	GrantPolicy string `json:"grant_policy,omitempty"`
 
+	// Instances runs this one artifact once per source inside the single node.
+	// Empty means one module whose runtime id is ID, as before. Each name is
+	// a source id; the runtime id is ID + "@" + name.
+	Instances []string `json:"instances,omitempty"`
+
 	// Upload audit fields (set when uploaded via API).
 	SignatureHex    string `json:"signature_hex,omitempty"`
 	SignerPubKeyHex string `json:"signer_pubkey_hex,omitempty"`
@@ -130,6 +135,7 @@ type PluginAsset struct {
 	SignatureHex      string
 	SignerPubKeyHex   string
 	UploadedAt        string
+	Instances         []string
 
 	// PluginType is the module's declared `pluginCategory` IDL SYMBOL, joined
 	// in from the deployed $PMM module catalog by SetPluginTypes. It is NOT
@@ -178,6 +184,9 @@ func (a *PluginAsset) clone() *PluginAsset {
 		cp.AllowedXpubs = append([]string(nil), a.AllowedXpubs...)
 	}
 	cp.Dependencies = cloneDependencies(a.Dependencies)
+	if len(a.Instances) > 0 {
+		cp.Instances = append([]string(nil), a.Instances...)
+	}
 	return &cp
 }
 
@@ -392,6 +401,16 @@ func LoadPluginRegistry(rootPath string) (*PluginRegistry, error) {
 	return reg, nil
 }
 
+// Instances returns the roster of sources one catalog module runs, or nil
+// when the module is a single runtime. The slice is a copy.
+func (r *PluginRegistry) Instances(id string) []string {
+	asset, ok := r.Get(id)
+	if !ok || len(asset.Instances) == 0 {
+		return nil
+	}
+	return append([]string(nil), asset.Instances...)
+}
+
 // Count returns the number of configured plugin assets.
 func (r *PluginRegistry) Count() int {
 	if r == nil {
@@ -590,6 +609,11 @@ func validateCatalogEntry(rootAbs string, entry PluginCatalogEntry) (*PluginAsse
 	asset.GrantPolicy = grantPolicy
 	asset.AllowedXpubs = normalizeAllowedXpubs(entry.AllowedXpubs)
 	asset.Dependencies = normalizeDependencies(entry.Dependencies)
+	instances, err := normalizeInstances(entry.Instances)
+	if err != nil {
+		return nil, err
+	}
+	asset.Instances = instances
 	if asset.MaxGrantTimeoutMs < 0 {
 		return nil, errors.New("max_grant_timeout_ms must be >= 0")
 	}
@@ -896,6 +920,7 @@ func (r *PluginRegistry) saveCatalogLocked() error {
 			Dependencies:      cloneDependencies(a.Dependencies),
 			MaxGrantTimeoutMs: a.MaxGrantTimeoutMs,
 			GrantPolicy:       a.GrantPolicy,
+			Instances:         append([]string(nil), a.Instances...),
 			SignatureHex:      a.SignatureHex,
 			SignerPubKeyHex:   a.SignerPubKeyHex,
 			UploadedAt:        a.UploadedAt,
@@ -934,6 +959,32 @@ func (r *PluginRegistry) saveCatalogLocked() error {
 	catalogPath := filepath.Join(r.rootPath, defaultPluginCatalogFile)
 	return os.WriteFile(catalogPath, data, 0600)
 }
+
+// normalizeInstances checks source ids for a multi-instance catalog module.
+// An empty list is a single runtime. Names are kept in file order.
+func normalizeInstances(values []string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	normalized := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		name := strings.TrimSpace(value)
+		if !retrieverInstancePattern.MatchString(name) {
+			return nil, fmt.Errorf("instance %q is not a source id", value)
+		}
+		if _, ok := seen[name]; ok {
+			return nil, fmt.Errorf("instance %q is repeated", name)
+		}
+		seen[name] = struct{}{}
+		normalized = append(normalized, name)
+	}
+	return normalized, nil
+}
+
+// retrieverInstancePattern is the fleet source-id shape. It excludes '@' so
+// the runtime id module@instance stays unambiguous.
+var retrieverInstancePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
 // normalizeAllowedXpubs trims, drops empties, de-duplicates, and sorts the allowed
 // requester xpubs. Unlike domains these are opaque, case-sensitive BIP-32

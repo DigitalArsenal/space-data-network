@@ -138,6 +138,11 @@ type Module struct {
 	// instructions-per-second ceiling over the longer scheduled window.
 	scheduledInvokeCostLimit uint
 
+	// runtimeID is the plugin-manager id when this object is one instance of
+	// a catalog module (moduleID@instance). Empty means ID() is the manifest
+	// plugin id. It is set before Load and not changed after.
+	runtimeID string
+
 	ctx       context.Context
 	cancel    context.CancelFunc
 	startedAt time.Time
@@ -263,10 +268,25 @@ func (r *CapabilityRegistry) lookupLocked(capability string) (BridgeCapFactory, 
 // NewModule loads a module-sdk WASM binary, reads its manifest, creates a
 // per-module host bridge, and provisions declared capabilities.
 func NewModule(wasmBytes []byte, capReg *CapabilityRegistry, nodeCtx *NodeContext) (*Module, error) {
+	return newModule(wasmBytes, capReg, nodeCtx, "")
+}
+
+// NewModuleInstance is NewModule with a runtime id distinct from the manifest
+// plugin id, so one catalog artifact can run once per retriever source.
+func NewModuleInstance(wasmBytes []byte, capReg *CapabilityRegistry, nodeCtx *NodeContext, runtimeID string) (*Module, error) {
+	runtimeID = strings.TrimSpace(runtimeID)
+	if runtimeID == "" || !strings.Contains(runtimeID, "@") {
+		return nil, errors.New("module instance runtime id must be moduleID@instance")
+	}
+	return newModule(wasmBytes, capReg, nodeCtx, runtimeID)
+}
+
+func newModule(wasmBytes []byte, capReg *CapabilityRegistry, nodeCtx *NodeContext, runtimeID string) (*Module, error) {
 	m := &Module{
 		wasmBytes: append([]byte(nil), wasmBytes...),
 		nodeCtx:   nodeCtx,
 		capReg:    capReg,
+		runtimeID: runtimeID,
 	}
 	if nodeCtx != nil {
 		// Operator-tunable scheduled budget (config
@@ -534,6 +554,9 @@ func capPrefixFromName(cap string) string {
 // --- plugins.Plugin interface ---
 
 func (m *Module) ID() string {
+	if m != nil && m.runtimeID != "" {
+		return m.runtimeID
+	}
 	if manifest := m.Manifest(); manifest != nil {
 		return manifest.PluginID
 	}
