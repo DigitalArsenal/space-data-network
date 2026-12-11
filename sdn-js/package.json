@@ -136,7 +136,7 @@
     "@noble/post-quantum": "0.7.1",
     "flatbuffers": "^25.9.23",
     "flatc-wasm": "26.2.0",
-    "flatsql": "3.12.20",
+    "flatsql": "3.12.21",
     "hd-wallet-ui": "2.4.0",
     "hd-wallet-wasm": "2.4.0",
     "helia": "7.1.12",

@@ -192,6 +192,11 @@ func TestBoundsDefaults(t *testing.T) {
 	if e.deadline != DefaultRequestDeadline || e.writeHang != DefaultWriteHang {
 		t.Fatalf("defaults: deadline %s, write hang %s", e.deadline, e.writeHang)
 	}
+	// A write that gives up before WriteHang ends its own guard, so a hung
+	// engine would never be fenced.
+	if e.writeHang >= e.deadline {
+		t.Fatalf("write hang %s must stay below the request deadline %s", e.writeHang, e.deadline)
+	}
 	e.configure(Options{RequestDeadline: -1, WriteHang: -1})
 	if e.deadline != 0 || e.writeHang != 0 {
 		t.Fatalf("negative must turn the bounds off: deadline %s, write hang %s", e.deadline, e.writeHang)
