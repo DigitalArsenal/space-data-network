@@ -112,7 +112,7 @@ func (s *ipnsTestSigner) publish(w http.ResponseWriter, r *http.Request) {
 func (s *ipnsTestSigner) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/v0/key/list":
-		// Kubo's text encoding, as host-02's Kubo 0.43.2 answers it.
+		// Kubo's text encoding, as host-02's Kubo 0.43.1 answers it.
 		if r.URL.Query().Get("encoding") != "text" || r.URL.Query().Get("l") != "true" {
 			http.Error(w, "key/list expected with l=true&encoding=text", http.StatusBadRequest)
 			return
