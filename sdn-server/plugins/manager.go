@@ -522,6 +522,29 @@ func New() *Manager {
 	}
 }
 
+// PinMethodSchedule sets one method's schedule without replacing the others.
+// Call before StartAll. A schedule persisted in the runtime input state still
+// wins when StartAll loads it.
+func (m *Manager) PinMethodSchedule(pluginID, method string, config CronScheduleConfig) {
+	if m == nil {
+		return
+	}
+	pluginID = strings.TrimSpace(pluginID)
+	method = strings.TrimSpace(method)
+	if pluginID == "" || method == "" {
+		return
+	}
+	m.cronConfigMu.Lock()
+	defer m.cronConfigMu.Unlock()
+	if m.cronConfig == nil {
+		m.cronConfig = make(map[string]map[string]CronScheduleConfig)
+	}
+	if m.cronConfig[pluginID] == nil {
+		m.cronConfig[pluginID] = make(map[string]CronScheduleConfig)
+	}
+	m.cronConfig[pluginID][method] = config
+}
+
 // SetCronConfig sets the cron schedule for all plugins. Call before StartAll.
 // The map is keyed by plugin ID → method name → schedule config.
 func (m *Manager) SetCronConfig(config map[string]map[string]CronScheduleConfig) {
@@ -867,8 +890,48 @@ func (e *DeferredError) Error() string {
 	return fmt.Sprintf("deferred: %s; allowed at %s", e.Reason, e.Until.UTC().Format(time.RFC3339))
 }
 
+// Pulls are the retriever fan-out. Eighteen unsupervised daemons on the
+// owner machine held the load near 30; one node still must not run every
+// source's pull at once. SDN_MODULE_PULL_CONCURRENCY (default 2) is the cap.
+// Other scheduled methods are not pulls and do not take a slot.
+var (
+	pullMu  sync.Mutex
+	pullSem chan struct{}
+	pullN   int
+)
+
+func pullConcurrency() int {
+	raw := strings.TrimSpace(os.Getenv("SDN_MODULE_PULL_CONCURRENCY"))
+	if raw == "" {
+		return 2
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 2
+	}
+	return n
+}
+
+func acquirePullSlot(method string) func() {
+	if method != "pull" {
+		return func() {}
+	}
+	pullMu.Lock()
+	n := pullConcurrency()
+	if pullSem == nil || pullN != n {
+		pullSem = make(chan struct{}, n)
+		pullN = n
+	}
+	sem := pullSem
+	pullMu.Unlock()
+	sem <- struct{}{}
+	return func() { <-sem }
+}
+
 // runScheduledCronMethod runs one scheduled invocation and records it.
 func (m *Manager) runScheduledCronMethod(ctx context.Context, pluginID, method string, cp CronProvider) {
+	release := acquirePullSlot(method)
+	defer release()
 	started := time.Now()
 	log.Infof("Plugin %q cron %q start", pluginID, method)
 	run := RuntimeModuleScheduleRun{

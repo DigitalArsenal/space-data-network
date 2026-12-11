@@ -74,6 +74,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/protocol"
 	sdnpubsub "github.com/spacedatanetwork/sdn-server/internal/pubsub"
+	"github.com/spacedatanetwork/sdn-server/internal/retrieverroster"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
@@ -1435,16 +1436,16 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 	capReg := n.buildCapRegistry()
 
 	var errs []error
+	roster, rosterErr := retrieverroster.Load(n.config.Storage.Path)
+	if rosterErr != nil {
+		log.Warnf("Retriever roster ignored: %v", rosterErr)
+		roster = retrieverroster.Roster{}
+	}
 	// Register dependency-first so a module's dependencies are brought up before
 	// the module that composes with them (WS4.4).
 	for _, pluginID := range catalogRegistrationOrder(reg) {
 		pluginID = strings.TrimSpace(pluginID)
 		if pluginID == "" {
-			continue
-		}
-
-		if existing := n.plugins.Get(pluginID); existing != nil {
-			log.Infof("Plugin %q already registered; skipping catalog registration", pluginID)
 			continue
 		}
 
@@ -1456,26 +1457,52 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 			continue
 		}
 
-		// Use the generic module runner — no plugin-type-specific Go code
-		mod, err := modulert.NewModule(wasmBytes, capReg, nodeCtx)
-		if err != nil {
-			errMsg := fmt.Errorf("plugin %q module load failed: %w", pluginID, err)
-			_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
-			errs = append(errs, errMsg)
-			continue
+		var instances []string
+		if pluginID == roster.Module {
+			instances = roster.Instances
 		}
-
-		if err := n.plugins.Register(mod); err != nil {
-			errMsg := fmt.Errorf("plugin %q registration failed: %w", pluginID, err)
-			_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
-			errs = append(errs, errMsg)
-			continue
+		runtimeIDs := retrieverroster.RuntimeIDs(pluginID, instances)
+		loaded := 0
+		for _, runtimeID := range runtimeIDs {
+			if existing := n.plugins.Get(runtimeID); existing != nil {
+				log.Infof("Plugin %q already registered; skipping catalog registration", runtimeID)
+				continue
+			}
+			// Use the generic module runner — no plugin-type-specific Go code.
+			// A roster instance is the same artifact with its own runtime id,
+			// inputs and pull schedule.
+			var mod *modulert.Module
+			if runtimeID == pluginID {
+				mod, err = modulert.NewModule(wasmBytes, capReg, nodeCtx)
+			} else {
+				mod, err = modulert.NewModuleInstance(wasmBytes, capReg, nodeCtx, runtimeID)
+			}
+			if err != nil {
+				errMsg := fmt.Errorf("plugin %q module load failed: %w", runtimeID, err)
+				_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
+				errs = append(errs, errMsg)
+				continue
+			}
+			if err := n.plugins.Register(mod); err != nil {
+				errMsg := fmt.Errorf("plugin %q registration failed: %w", runtimeID, err)
+				_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
+				errs = append(errs, errMsg)
+				continue
+			}
+			if runtimeID != pluginID && roster.PullInterval != "" {
+				n.plugins.PinMethodSchedule(runtimeID, "pull", plugins.CronScheduleConfig{
+					Enabled:  true,
+					Interval: roster.PullInterval,
+				})
+			}
+			loaded++
+			log.Infof("Registered catalog plugin %q via generic module runner", runtimeID)
 		}
-
-		if err := reg.SetRuntimeStatus(pluginID, "stopped", "registered, waiting for startup"); err != nil {
-			log.Warnf("Unable to update runtime status for plugin %q: %v", pluginID, err)
+		if loaded > 0 {
+			if err := reg.SetRuntimeStatus(pluginID, "stopped", "registered, waiting for startup"); err != nil {
+				log.Warnf("Unable to update runtime status for plugin %q: %v", pluginID, err)
+			}
 		}
-		log.Infof("Registered catalog plugin %q via generic module runner", pluginID)
 	}
 
 	if len(errs) > 0 {

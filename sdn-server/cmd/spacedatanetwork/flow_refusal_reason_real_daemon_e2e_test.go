@@ -30,7 +30,8 @@ func TestFlowRefusalReasonRealDaemon(t *testing.T) {
 		why     = "Invalid catalog ModuleConfig: catalog.object_product_set must be single or gp-xp-ap."
 	)
 	modules := os.Getenv("SDN_E2E_MODULES")
-	if modules == "" {
+	required := modules != ""
+	if !required {
 		modules = filepath.Join("..", "..", "..", "..", "space-data-network-modules")
 	}
 	dist, err := filepath.Abs(filepath.Join(modules, "flows", "catalog-builder", "dist", "flow", "runtime"))
@@ -39,7 +40,10 @@ func TestFlowRefusalReasonRealDaemon(t *testing.T) {
 	}
 	wasm, err := os.ReadFile(filepath.Join(dist, "runtime.wasm"))
 	if err != nil {
-		t.Fatalf("catalog builder flow not found (set SDN_E2E_MODULES): %v", err)
+		if required {
+			t.Fatalf("catalog builder flow not found under %s: %v", modules, err)
+		}
+		t.Skipf("catalog builder flow not found (set SDN_E2E_MODULES): %v", err)
 	}
 
 	d := newPublicationDaemon(t, publicationBinary(t), "flow-refusal", "", "", "keep-all")

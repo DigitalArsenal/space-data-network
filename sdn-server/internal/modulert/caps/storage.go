@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/catalogfeed"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/ingest"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
@@ -750,6 +751,20 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	inserted, err := s.store.StoreBatchWithSourceTags(schema, records, sourcePeer, nil, tags)
 	if err != nil {
 		return errCapJSON("ingest failed: " + err.Error())
+	}
+	// A hosted retriever instance publishes on its own source. The catalog
+	// builder reads catalog-inputs. Copy the builder's schemas across so one
+	// node feeds the other lane without a second daemon. NCD and the other
+	// retriever envelopes are not copied; they stay on the retriever publication.
+	if admission, ok := catalogfeed.Admit(s.producerID, schema, tags.ProviderID, tags.SourceName); ok {
+		mirror := tags
+		mirror.ProviderID = admission.ProviderID
+		mirror.SourceName = admission.SourceName
+		if _, merr := s.store.StoreBatchWithSourceTags(schema, records, sourcePeer, nil, mirror); merr != nil {
+			log.Warnf("catalog-inputs copy of %s from %s failed: %v", schema, s.producerID, merr)
+		} else if summaryErr := s.store.RefreshSourceBatchSummary(schema, mirror.ProviderID, mirror.SourceName, mirror.BatchID); summaryErr != nil {
+			log.Warnf("catalog-inputs summary of %s from %s failed: %v", schema, s.producerID, summaryErr)
+		}
 	}
 
 	// pullBytes is filled in by the optional raw-archive block below; when the
