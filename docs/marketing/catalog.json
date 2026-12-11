@@ -4864,6 +4864,22 @@
   ],
   "notListed": [
     {
+      "key": "AI:RECORDED FLIGHT",
+      "reason": "The signed mission replay, surveyed terrain, vehicle assembly and execution receipt are in branch review. No public entitlement has been approved."
+    },
+    {
+      "key": "storage/record-archive",
+      "reason": "Node infrastructure for storing and recovering verified SDS batches through the R2 connector. It is available only to a provisioned node."
+    },
+    {
+      "key": "storage/mission-index",
+      "reason": "The archive lookup module selects a historical mission snapshot for a provisioned node. It has no separate public offering."
+    },
+    {
+      "key": "data-source/launch-hardware",
+      "reason": "Mission-specific model files and credits accompany verified vehicle assemblies. Public distribution rights remain under review."
+    },
+    {
       "key": "CBT",
       "reason": "Not offered in the public catalog"
     },
