@@ -133,8 +133,11 @@ func (r *Registry) StopStatsWriter() {
 	}
 }
 
-// FlushStats persists the current statistics synchronously. For tests and
-// shutdown paths that need durability now rather than after the debounce.
+// FlushStats runs the registry save now rather than after the debounce. The
+// provider still appends a peer's record for statistics alone only once per
+// advisoryStatsPersistInterval (persistence.go), so a flush does not defeat it.
+// There is no flush of every moved statistic at shutdown on purpose: it would
+// write each peer seen since its last save, one record per peer per restart.
 func (r *Registry) FlushStats() { r.persistSnapshot() }
 
 // clone returns a copy safe to hand to a serializer running outside the

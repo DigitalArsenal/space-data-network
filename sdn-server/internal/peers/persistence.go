@@ -28,6 +28,10 @@ const (
 	defaultPeerRegistryProviderPeerID = "sdn-peer-registry"
 	peerProjectionLoadPageSize        = 1000
 	defaultPeerRecordBufferLength     = 512
+
+	// advisoryStatsPersistInterval bounds how stale a peer's persisted LAST_SEEN,
+	// LAST_CONNECTED and counters may be when nothing else about it changed.
+	advisoryStatsPersistInterval = 24 * time.Hour
 )
 
 // FlatSQLPersistence stores peer registry state as SDS records in the node's
@@ -44,10 +48,13 @@ type FlatSQLPersistence struct {
 	// blank QR (graph task sdn-registry-save-lock-starvation). This
 	// provider owns every write to the projection, so it is read ONCE and
 	// maintained here; only records that actually changed are appended.
-	projMu     sync.Mutex
-	projLoaded bool
-	lastPeers  map[string]peerRegistryRecord
-	lastGroups map[string]peerGroupRecord
+	projMu sync.Mutex
+	// statsInterval is the longest a peer's advisory statistics stay
+	// unsaved while nothing else about the peer changes.
+	statsInterval time.Duration
+	projLoaded    bool
+	lastPeers     map[string]peerRegistryRecord
+	lastGroups    map[string]peerGroupRecord
 }
 
 // NewFlatSQLPersistence creates a peer-registry persistence provider over the
@@ -59,6 +66,7 @@ func NewFlatSQLPersistence(flatStore *storage.FlatSQLStore) (*FlatSQLPersistence
 	return &FlatSQLPersistence{
 		flatStore:      flatStore,
 		providerPeerID: defaultPeerRegistryProviderPeerID,
+		statsInterval:  advisoryStatsPersistInterval,
 	}, nil
 }
 
@@ -94,8 +102,23 @@ func (fp *FlatSQLPersistence) Save(peers map[peer.ID]*TrustedPeer, groups map[st
 		nextPeerIDs[id] = struct{}{}
 		record := peerRegistryRecordFromTrustedPeer(tp, now)
 		record.ProviderPeerID = fp.providerPeerID
-		if prev, ok := fp.lastPeers[id]; ok && !prev.Deleted && peerRecordsEquivalent(prev, record) {
-			continue
+		if prev, ok := fp.lastPeers[id]; ok && !prev.Deleted {
+			// A peer with no ADDED_AT of its own is stamped with the write time;
+			// keep the stored stamp, or every save would look like a change.
+			if tp.AddedAt.IsZero() && prev.AddedAtMs > 0 {
+				record.AddedAtMs = prev.AddedAtMs
+			}
+			if peerRecordsEquivalent(prev, record) {
+				continue
+			}
+			// Only advisory statistics moved: save them once per interval,
+			// not on every sighting. Anything else is saved at once, and
+			// carries the current statistics with it.
+			if peerRecordsEquivalent(withoutAdvisoryStats(prev), withoutAdvisoryStats(record)) &&
+				!firstContact(prev, record) &&
+				!advisoryStatsDue(prev.UpdatedAtMs, now, fp.statsInterval) {
+				continue
+			}
 		}
 		if err := fp.storePeerRecord(record); err != nil {
 			return err
@@ -163,6 +186,33 @@ func peerRecordsEquivalent(a, b peerRegistryRecord) bool {
 	a.UpdatedAtMs, b.UpdatedAtMs = 0, 0
 	a.ProviderSignature, b.ProviderSignature = nil, nil
 	return reflect.DeepEqual(a, b)
+}
+
+// withoutAdvisoryStats clears the fields that only count what the node saw of
+// a peer: LAST_SEEN, LAST_CONNECTED and the counters.
+func withoutAdvisoryStats(r peerRegistryRecord) peerRegistryRecord {
+	r.LastSeenMs, r.LastConnectedMs = 0, 0
+	r.ConnectionCount, r.MessagesReceived, r.MessagesSent = 0, 0, 0
+	r.BytesReceived, r.BytesSent = 0, 0
+	return r
+}
+
+// firstContact reports whether the peer went from never seen, never connected
+// or never counted to seen. Readers test those fields for zero (peer
+// directory, /api/peers/sdn), so the first sighting is saved at once: one
+// extra record per peer, ever.
+func firstContact(prev, next peerRegistryRecord) bool {
+	return (prev.LastSeenMs == 0 && next.LastSeenMs != 0) ||
+		(prev.LastConnectedMs == 0 && next.LastConnectedMs != 0) ||
+		(prev.ConnectionCount == 0 && next.ConnectionCount != 0)
+}
+
+// advisoryStatsDue reports whether a record last written at writtenAtMs may
+// be written again for statistics alone. A clock that went backwards counts as
+// due, so the persisted values cannot freeze.
+func advisoryStatsDue(writtenAtMs, nowMs int64, interval time.Duration) bool {
+	elapsed := nowMs - writtenAtMs
+	return elapsed < 0 || elapsed >= interval.Milliseconds()
 }
 
 func groupRecordsEquivalent(a, b peerGroupRecord) bool {
@@ -505,6 +555,12 @@ func decodePeerRegistryRecord(data []byte) (peerRegistryRecord, error) {
 		}
 		metadata[key] = string(entry.VALUE())
 	}
+	// No metadata is nil, as peerRegistryRecordFromTrustedPeer builds it.
+	// An empty map here made every loaded peer differ from its live record,
+	// so the first save after each restart wrote every peer again.
+	if len(metadata) == 0 {
+		metadata = nil
+	}
 
 	return peerRegistryRecord{
 		ID:                strings.TrimSpace(string(record.PEER_ID())),
@@ -582,6 +638,9 @@ func decodePeerGroupRecord(data []byte) (peerGroupRecord, error) {
 			continue
 		}
 		metadata[key] = string(entry.VALUE())
+	}
+	if len(metadata) == 0 {
+		metadata = nil
 	}
 
 	return peerGroupRecord{
