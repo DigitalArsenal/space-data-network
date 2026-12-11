@@ -337,7 +337,10 @@ flows:
 	fastCallsBeforeCPU := fastCalls.Load()
 	cpuStartedAt := time.Now()
 	cpuHTTP := triggerMethod(cpuLoopFlowID, "timer-cpu-loop", "")
-	publicationAwaitLogFrom(t, d, cpuLogOffset, fmt.Sprintf(`Plugin %q manual run "timer-cpu-loop" start`, cpuLoopFlowID), 15*time.Second)
+	// The fast flow must come second: wait until the CPU loop holds the group,
+	// not for its manual-run start, which comes before its runtime loads and
+	// takes the group (stack #2067: the fast flow won that race on a runner).
+	publicationAwaitLogFrom(t, d, cpuLogOffset, fmt.Sprintf(`Flow service %q: trigger "timer-cpu-loop" holds exclusive group "space-weather"`, cpuLoopFlowID), 15*time.Second)
 	time.Sleep(150 * time.Millisecond)
 
 	fastHTTP2 := triggerMethod(fastFlowID, "timer-gp", `{"force":true}`)

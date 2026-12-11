@@ -577,6 +577,7 @@ func (sf *ServiceFlow) InvokeCron(ctx context.Context, method string, input []by
 			}
 		}
 		releaseSlot = func() { <-slot }
+		log.Infof("Flow service %q: trigger %q holds exclusive group %q", sf.programID, method, group)
 	}
 	return sf.FireTrigger(ctx, method)
 }
