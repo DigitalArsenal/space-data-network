@@ -546,6 +546,14 @@ run_gofmt() {
 # 1579s in runs 43938905898 and 43971615013, of the package's 1676s); the
 # format2 group runs the rest of that package.
 FORMAT2_KILL_GO_TEST="^TestRouterKill9KeepsEveryAckedRecord$"
+# The command package ran 1200s in run 48789197122 (killed at the 20m test
+# limit on an AMD EPYC 7763 runner; 15m on a fast one): seven daemon tests took
+# 1123s of it, one at a time, and the other 245 tests about 80s. command-aot
+# runs the engine-prewarm tests (504s), command-daemon the daemon tests that
+# open a store and sign in (619s); command runs every other test. The two
+# lists are the only place the split is written: command skips exactly them.
+COMMAND_AOT_GO_TESTS="^(TestRunPrewarmAOTWritesEngineArtifactAndIsIdempotent|TestDaemonPrewarmCompilesFormat5EngineForFreshStore|TestDaemonFlowAOTPrewarmAndTimeoutE2E)$"
+COMMAND_DAEMON_GO_TESTS="^(TestStorageLimitKeepsJSONConfigJSON|TestChannelsRetentionRootKeySignIn|TestMigrate4RegistrationKeepsBoundedLayout|TestFlowsWriteIntoTheMigratedPartitions)$"
 
 quick_go_group() {
   case "$1" in
@@ -562,7 +570,7 @@ run_go() {
   export SDN_WASM_ATOMIC_REGRESSION=1
   export SDN_CI_GO_COVERAGE=1
   local group="${SDN_CI_GO_GROUP:-all}"
-  case "$group" in all|general|general-1|general-2|format2|format2-kill|command|engine) ;; *) fail "unknown Go group: $group" ;; esac
+  case "$group" in all|general|general-1|general-2|format2|format2-kill|command|command-aot|command-daemon|engine) ;; *) fail "unknown Go group: $group" ;; esac
 
   step "Go tests (quick: $group)"
   local pkgs failed=0 pkg
@@ -609,12 +617,22 @@ run_go_extended() {
         [[ "$(quick_go_group "$pkg")" == format2 ]] || continue
         skip=(-skip="$FORMAT2_KILL_GO_TEST")
         ;;
+      command-aot|command-daemon)
+        [[ "$(quick_go_group "$pkg")" == command ]] || continue
+        ;;
       *) [[ "$(quick_go_group "$pkg")" == "$group" ]] || continue ;;
     esac
     budget=20m
     case "$pkg" in
       */flatsqlrt|*/format2) budget=30m ;;
-      */cmd/spacedatanetwork) skip=(-skip="${MIGRATION_GO_TESTS}|${UPDATE_GO_TESTS}") ;;
+      */cmd/spacedatanetwork)
+        skip=(-skip="${MIGRATION_GO_TESTS}|${UPDATE_GO_TESTS}")
+        case "$group" in
+          command) skip=(-skip="${MIGRATION_GO_TESTS}|${UPDATE_GO_TESTS}|${COMMAND_AOT_GO_TESTS}|${COMMAND_DAEMON_GO_TESTS}") ;;
+          command-aot) skip+=(-run="$COMMAND_AOT_GO_TESTS"); label="quick-command-aot" ;;
+          command-daemon) skip+=(-run="$COMMAND_DAEMON_GO_TESTS"); label="quick-command-daemon" ;;
+        esac
+        ;;
     esac
     # SDN_CI_KEEP_TEST_BINARIES=1 keeps each test binary in
     # .ci-artifacts/testbin, so a native crash's pc can be symbolized

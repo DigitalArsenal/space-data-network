@@ -26,7 +26,7 @@ env:
   # (sdn-server/go.mod), so the CIDs are the ones the node computes. A
   # workflow-level `env:` cannot call a script, so this is a literal, and
   # scripts/check-kubo-pin.js fails the build if it stops matching go.mod.
-  KUBO_VERSION: v0.43.1
+  KUBO_VERSION: v0.43.2
 
 jobs:
   preflight:

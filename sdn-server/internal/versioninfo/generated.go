@@ -9,7 +9,7 @@ const (
 	HDWalletWasmVersion       = "2.4.0"
 	HDWalletUIVersion         = "2.4.0"
 	IPFSWebUIVersion          = "4.12.0"
-	KuboVersion               = "0.43.1"
+	KuboVersion               = "0.43.2"
 	HeliaVersion              = "7.1.12"
 	DefaultUpdateChannel      = "stable"
 	CurrentAdvertisementFlag  = "spacedatanetwork/1.0.0"
