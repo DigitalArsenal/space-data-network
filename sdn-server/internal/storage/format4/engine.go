@@ -77,9 +77,16 @@ type Options struct {
 // engine's writer thread looping in checkpointAppend and nothing trapping, so
 // nothing fenced the engine. With these bounds such a write fences the engine
 // (the store reopens it, as after a trap) and no request waits forever.
+//
+// The engine compacts a feed on its type's writer and does not tell the node,
+// so a write waits for the whole copy (3.2 GB of PRR on the production hosts,
+// whose live records alone take about 70 s to read there; stack #2034).
+// WriteHang must outlast that: a fence in the middle reopens the store and the
+// copy starts over. RequestDeadline must stay above WriteHang, because a write
+// that gives up first ends its own guard and nothing fences the engine.
 const (
-	DefaultRequestDeadline = 5 * time.Minute
-	DefaultWriteHang       = 2 * time.Minute
+	DefaultRequestDeadline = 15 * time.Minute
+	DefaultWriteHang       = 10 * time.Minute
 )
 
 // ErrUnanswered: the engine did not answer a request within its request
