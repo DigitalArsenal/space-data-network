@@ -171,7 +171,7 @@ type Node struct {
 
 // AgentVersion is the identify agent string for a node whose own agent is
 // sdnAgent: Kubo's, with the node's as its suffix, for example
-// "kubo/0.43.1/spacedatanetwork/1.1.0". SDN membership checks match on the
+// "kubo/0.43.2/spacedatanetwork/1.1.0". SDN membership checks match on the
 // "spacedatanetwork" it contains.
 func AgentVersion(sdnAgent string) string {
 	ipfs.SetUserAgentSuffix(sdnAgent)

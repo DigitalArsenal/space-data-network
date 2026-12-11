@@ -623,7 +623,7 @@ func applyFleetStatus(row *FleetRow, status *update.Status) {
 // ("spacedatanetwork/1.1.9" -> "1.1.9").
 func agentVersionNumber(agent string) string {
 	// A node's agent is Kubo's with the SDN agent as its suffix
-	// ("kubo/0.43.1/spacedatanetwork/1.1.9"): the version after the last
+	// ("kubo/0.43.2/spacedatanetwork/1.1.9"): the version after the last
 	// "spacedatanetwork/".
 	if i := strings.LastIndex(agent, "spacedatanetwork/"); i >= 0 {
 		version, _, _ := strings.Cut(agent[i+len("spacedatanetwork/"):], "/")

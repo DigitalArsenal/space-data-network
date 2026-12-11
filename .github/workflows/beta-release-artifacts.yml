@@ -56,7 +56,7 @@ env:
   # The ipfs CLI that computes and pins the UI asset CIDs: the Kubo SDN links
   # (sdn-server/go.mod), so the CIDs are the ones the node computes.
   # scripts/check-kubo-pin.js holds the two equal.
-  KUBO_VERSION: v0.43.1
+  KUBO_VERSION: v0.43.2
   WASMEDGE_VERSION: 0.16.4
   NFPM_VERSION: v2.42.0
 

@@ -170,7 +170,7 @@
     "vitest": "^3.2.4"
   },
   "overrides": {
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "picomatch": "^4.0.4",
     "hd-wallet-wasm": "2.4.0",
     "flatsql": "$flatsql",

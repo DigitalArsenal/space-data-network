@@ -125,7 +125,7 @@ func resourceAllowlist(bootstrap, trusted []string) []multiaddr.Multiaddr {
 const kuboMinInboundConns = 800
 
 // kuboResourceLimits is kubo's own resource-manager policy
-// (createDefaultLimitConfig in kubo v0.43.1 core/node/libp2p/rcmgr_defaults.go,
+// (createDefaultLimitConfig in kubo v0.43.2 core/node/libp2p/rcmgr_defaults.go,
 // documented in its docs/libp2p-resource-management.md), so this node limits
 // the public swarm the way every kubo node does, plus the SDN raises:
 //
