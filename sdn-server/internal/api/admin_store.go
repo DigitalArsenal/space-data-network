@@ -37,6 +37,7 @@ package api
 // security middleware also rejects foreign-origin cookie-authenticated writes.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -271,7 +272,7 @@ func previewStoreSupersede(store *storage.FlatSQLStore, req storeSupersedeReques
 	keepExists := false
 
 	for offset := 0; ; offset += storePreviewPage {
-		records, err := store.QueryRawRecordRefs(storage.RawRecordQuery{
+		records, err := store.QueryRawRecordMetadata(context.Background(), storage.RawRecordQuery{
 			SchemaName: req.Schema,
 			ProviderID: req.ProviderID,
 			SourceName: req.SourceName,

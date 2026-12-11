@@ -344,7 +344,13 @@ func ScanPageContext(ctx context.Context, store *storage.FlatSQLStore, req Query
 	if strings.TrimSpace(req.Cursor) == "" && !cursor.Resume && !hasProvidedSnapshot && strings.TrimSpace(req.Search) == "" {
 		walkTotal = totalCount
 	}
-	records, err := store.QueryRawRecordsContext(ctx, filter, req.IncludeData)
+	var records []*storage.Record
+	var err error
+	if req.IncludeData {
+		records, err = store.QueryRawRecordsContext(ctx, filter, true)
+	} else {
+		records, err = store.QueryRawRecordMetadata(ctx, filter)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

@@ -2571,6 +2571,9 @@ type RawRecordQuery struct {
 	UseRowIDCursor    bool
 	AfterRowID        int64
 	MaxRowID          int64
+
+	// metadataOnly (QueryRawRecordMetadata) leaves the stored bytes unread.
+	metadataOnly bool
 }
 
 // RawRecordHead summarizes a raw-record result set without hydrating any
@@ -5982,8 +5985,9 @@ func (s *FlatSQLStore) QueryRawRecords(filter RawRecordQuery) ([]*Record, error)
 	return s.queryRawRecords(filter, true)
 }
 
-// QueryRawRecordRefs returns metadata refs without opening FlatSQL backing
-// files. Provider scan paths use this to keep counts/pages cheap.
+// QueryRawRecordRefs returns the records with their STORED bytes (the
+// field-decryption pass is not run). It reads every byte of the page: a caller
+// that does not need them takes QueryRawRecordMetadata.
 func (s *FlatSQLStore) QueryRawRecordRefs(filter RawRecordQuery) ([]*Record, error) {
 	return s.queryRawRecords(filter, false)
 }
@@ -6005,6 +6009,22 @@ func (s *FlatSQLStore) QueryRawRecordsContext(ctx context.Context, filter RawRec
 		return b.queryRawRecordsContext(ctx, filter, hydrate)
 	}
 	return s.queryRawRecords(filter, hydrate)
+}
+
+// QueryRawRecordMetadata is QueryRawRecordRefs without the stored bytes: Data
+// is nil and RecordLength is their length. On a format 5 store the engine does
+// not read them (but for a sync filter on a column it extracts from the
+// record), so a page costs its record count, not its payload (stack #2024).
+func (s *FlatSQLStore) QueryRawRecordMetadata(ctx context.Context, filter RawRecordQuery) ([]*Record, error) {
+	filter.metadataOnly = true
+	records, err := s.QueryRawRecordsContext(ctx, filter, false)
+	for _, r := range records {
+		if r.RecordLength == 0 { // a local EPM states none
+			r.RecordLength = int64(len(r.Data))
+		}
+		r.Data = nil
+	}
+	return records, err
 }
 
 func appendRawRecordRowIDCursorWhere(query string, args []interface{}, qualifier string, filter RawRecordQuery) (string, []interface{}) {

@@ -137,7 +137,7 @@ func (s *AccountEPMStore) AccountEPMPinned(ctx context.Context, cid string) (boo
 		return false, nil
 	}
 
-	records, err := s.store.QueryRawRecordRefs(storage.RawRecordQuery{
+	records, err := s.store.QueryRawRecordMetadata(ctx, storage.RawRecordQuery{
 		SchemaName: accountEPMSchema,
 		CID:        cid,
 		Limit:      1,

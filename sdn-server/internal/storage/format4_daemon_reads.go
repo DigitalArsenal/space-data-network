@@ -646,7 +646,7 @@ func (b format4Backend) queryRawRecordsContext(ctx context.Context, filter RawRe
 	var records []*Record
 	if !nothing {
 		var recs []format4.Rec
-		q.Hydrate = true
+		q.Hydrate = !filter.metadataOnly
 		switch {
 		case filter.UseRowIDCursor:
 			// The datasync cursor: seq order, each record once (A16).
