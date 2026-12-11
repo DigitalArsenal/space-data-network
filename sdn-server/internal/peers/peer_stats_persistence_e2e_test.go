@@ -6,7 +6,8 @@ package peers
 //
 // This runs the real registry over the real FlatSQL store and counts the PRR
 // rows the store holds:
-//   - statistics churn writes nothing inside the persist interval;
+//   - the first sighting of an unseen peer is saved at once, once;
+//   - statistics churn after it writes nothing inside the persist interval;
 //   - a restart over an unchanged registry writes nothing;
 //   - a change to identity, trust, notes, EPM, vCard or a deletion is saved at
 //     once and carries the current statistics, and a failed save is reported;
@@ -84,6 +85,14 @@ func TestPeerStatisticsDoNotAppendRegistryRecords(t *testing.T) {
 			registry.RecordSeen(id)
 		}
 		registry.FlushStats()
+		if r == 0 {
+			// Peers were added unseen: the first sighting is saved at once,
+			// exactly one row per peer, because readers test LAST_SEEN for zero.
+			if got := rows(store); got != afterAdd+peerCount {
+				t.Fatalf("first sightings stored %d new rows, want %d", got-afterAdd, peerCount)
+			}
+			afterAdd += peerCount
+		}
 	}
 	t.Logf("PRR rows: %d after adding %d peers, %d after %d rounds of statistics churn", afterAdd, peerCount, rows(store), rounds)
 	if got := rows(store); got != afterAdd {
@@ -108,6 +117,11 @@ func TestPeerStatisticsDoNotAppendRegistryRecords(t *testing.T) {
 	defer registry.StopStatsWriter()
 	if registry.PeerCount() != peerCount {
 		t.Fatalf("restart loaded %d peers, want %d", registry.PeerCount(), peerCount)
+	}
+	for _, id := range ids {
+		if tp, err := registry.GetPeer(id); err != nil || tp.LastSeen.IsZero() || tp.LastConnected.IsZero() {
+			t.Fatalf("a peer seen before the restart loads as never seen: %+v %v", tp, err)
+		}
 	}
 	registry.FlushStats()
 	t.Logf("PRR rows: %d after restart and a save of the unchanged registry", rows(store))

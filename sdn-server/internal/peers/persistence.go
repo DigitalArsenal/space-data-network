@@ -115,6 +115,7 @@ func (fp *FlatSQLPersistence) Save(peers map[peer.ID]*TrustedPeer, groups map[st
 			// not on every sighting. Anything else is saved at once, and
 			// carries the current statistics with it.
 			if peerRecordsEquivalent(withoutAdvisoryStats(prev), withoutAdvisoryStats(record)) &&
+				!firstContact(prev, record) &&
 				!advisoryStatsDue(prev.UpdatedAtMs, now, fp.statsInterval) {
 				continue
 			}
@@ -194,6 +195,16 @@ func withoutAdvisoryStats(r peerRegistryRecord) peerRegistryRecord {
 	r.ConnectionCount, r.MessagesReceived, r.MessagesSent = 0, 0, 0
 	r.BytesReceived, r.BytesSent = 0, 0
 	return r
+}
+
+// firstContact reports whether the peer went from never seen, never connected
+// or never counted to seen. Readers test those fields for zero (peer
+// directory, /api/peers/sdn), so the first sighting is saved at once: one
+// extra record per peer, ever.
+func firstContact(prev, next peerRegistryRecord) bool {
+	return (prev.LastSeenMs == 0 && next.LastSeenMs != 0) ||
+		(prev.LastConnectedMs == 0 && next.LastConnectedMs != 0) ||
+		(prev.ConnectionCount == 0 && next.ConnectionCount != 0)
 }
 
 // advisoryStatsDue reports whether a record last written at writtenAtMs may
