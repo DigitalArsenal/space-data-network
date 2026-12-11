@@ -1,0 +1,55 @@
+# Local SDN publication staging
+
+This command accepts already-produced, shareable SDS streams and GLB files for an isolated development session. It creates a new FlatSQL store, an offline Kubo repository, and a disposable Ed25519 publisher. It has no public swarm transport, no remote write endpoint and no access to a running node's identity. The stage is local even if its input has a public license.
+
+## Run
+
+Use the repository's patched WasmEdge prefix, Go toolchain, Kubo CLI, and a Node release with `process.execve`. Set `SDN_MODULES_ROOT` to a checkout resolving `space-data-module-sdk/runtime-contracts`. Set `SDS_SCHEMA` to the canonical SDS schema directory containing each standard's `main.fbs`.
+
+From the SDN repository root, with the input paths and a new directory name in the environment, run the following in Bash.
+
+```bash
+cli=sdn-server/cmd/stage-publications
+scripts/go-with-wasmedge.sh build -o "$BINARY" ./cmd/stage-publications
+args=(--feed "$RECORDS" "$METADATA")
+for file in "$MODELS"/*.glb; do args+=(-asset "$file"); done
+node "$cli/stage.mjs" "$BINARY" -schemas "$SDS_SCHEMA" -dir "$SESSION" -reload "${args[@]}"
+```
+
+Omit the model loop for records alone. Supply additional `--feed` pairs for other sources and schemas. Each pair consists of an exact size-prefixed SDS stream followed by its bare SDK IngestRequest. The wrapper checks the normalized digest, count, presence of source identity and retrieval time, and refuses encrypted inputs. The stage checks the digest again, validates the record envelopes through SDN, and indexes the original bare records by CID.
+
+SDN chooses each query window using `IndexedRecordWindowLimitForBytes`. A shard may occupy at most 16 MiB, including the size prefixes. Oversized individual records are rejected. A final short window denotes the end of the batch. The host pins each shard and index, signs its DPM and PNM, then fetches and replays the canonical query with `VerifyDatasetPublicationReplay` before listing the publication. Every exported CID must belong to the input stream, and every input record must occur exactly once. GLBs use the node's asset pin policy with independent byte readback. The receipts directory holds signed size-prefixed PNMs whose FILE_ID is each GLB's SHA-256.
+
+The output directory must be new. Read `origin` and `peer-id` once the host reports readiness. Publish these values only to the local dev connector. A new process creates a fresh publisher, so after an exact cold replay repin the public identity. Fresh signatures and publication clocks can change the publication CIDs. SDS records, model files and their CIDs remain unchanged.
+
+## Retrieve and verify
+
+Proxy the following routes through the development server's own origin. HTTP carries the exact SDN binary payload. The browser uses its normal SHA-256, peer identity, signature and shard checks.
+
+| Method | Route | Response |
+| --- | --- | --- |
+| POST | `/space-data-network/flatsql-sync/2.0.0/list-published` | A syncwire QRP page for the requested schema and source. An empty lane has zero rows. |
+| POST | `/space-data-network/flatsql-sync/2.0.0/read-chunk` | A keyed QRP scan for up to 128 staged CIDs in the named schema, bounded to 64 MiB. |
+| GET | `/ipfs/<cid>` | Exact, staged and verified content from offline Kubo. |
+
+Use `requestFlatSqlPublishedList` to obtain the signing key and the announcement CID. Match its public key to the separately pinned peer ID. Use `requestFlatSqlRecordsByCid` to retrieve the bare PNM, check its CID and restore its four-byte prefix for `verifySignedPnm`. Fetch the announced DPM by CID and check `verifySignedDatasetManifest`, the expected peer, FILE_ID, selected source and UPDATE_ID. A list entry alone cannot authenticate a model or record. A CID obtained from an authenticated record can also address a single staged record through read-chunk.
+
+With a built sdn-js package at `SDN_JS_ROOT`, run the E2E from another terminal with the same file arguments.
+
+```bash
+node "$cli/stage-publications.e2e.mjs" "$SESSION" "${args[@]}"
+```
+
+The check uses sdn-js, rejects altered verifier keys, compares the signed asset lengths and digests, verifies every record against the submitted bytes, checks that a different schema cannot retrieve the same record, and validates GLB pin receipts and bytes.
+
+## Update a running stage
+
+Pass `-reload` at startup to keep its ephemeral signer in memory. Submit updated feed pairs or assets from the same account.
+
+```bash
+node "$cli/stage.mjs" --append "$SESSION" --feed "$NEW_RECORDS" "$NEW_METADATA"
+```
+
+The wrapper queues local NUL-delimited command arguments in the private session inbox. The host accepts only input options and never invokes a shell. A publication with the same schema, provider, source, batch, provenance and bytes is a no-op. A conflicting receipt for that batch is refused. A new batch is listed alongside the prior one under the same peer. Refresh the listing to observe it. This exercises signed publication and retrieval, without opening a live subscription or sending PubSub traffic.
+
+Interrupt the command to stop the server and remove its isolated Kubo repository. The output directory remains available for inspection. Use `-stage-only` for a verification run that exits immediately. Do not point any UI at a stage containing sensitive or restricted inputs.
