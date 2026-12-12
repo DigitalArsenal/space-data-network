@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-10",
+  "updated": "2026-12-12",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -4966,6 +4966,38 @@
     {
       "key": "module:weather-core",
       "reason": "com.orbpro.weather-core holds the free visual weather/cloud core (shaders and cloud WASMs, #1975) delivered to signed-out SpaceAware console visitors via interactive $LCH/$LPF/$LGR handshake only (open_grant_artifact: false); not sold as a separate add-on"
+    },
+    {
+      "key": "module:constellation-bridge",
+      "reason": "com.digitalarsenal.analysis.constellation-bridge converts verified $CDS constellation layouts into canonical $OMM/$OEM ephemerides for mission-preflight flows (#2202); internal analysis bridge, not sold as a separate add-on"
+    },
+    {
+      "key": "module:schedule-bridge",
+      "reason": "com.digitalarsenal.analysis.schedule-bridge transforms $ACH/$ACW access intervals into canonical $MSC schedule requests and $PCE continuity audits for mission-preflight flows (#2202); internal analysis bridge, not sold as a separate add-on"
+    },
+    {
+      "key": "module:mission-sequence",
+      "reason": "com.digitalarsenal.analysis.mission-sequence solves impulsive/event-driven/finite-burn maneuver sequences and audits multi-phase $OEM/$MNV continuity (#2197, #2202); internal mission-preflight solver, not sold as a separate add-on"
+    },
+    {
+      "key": "module:edl-parachute-recovery",
+      "reason": "com.digitalarsenal.analysis.edl-parachute-recovery models 3-DOF atmospheric entry, aerodynamic heating, and multi-stage parachute recovery into $OEM/$PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:structural-mechanics",
+      "reason": "com.digitalarsenal.analysis.structural-mechanics evaluates Euler-Bernoulli modal/static/thermal beam mechanics and 3D ray-AABB sky occlusion into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:astrophysics-survey",
+      "reason": "com.digitalarsenal.analysis.astrophysics-survey evaluates transit inversion, Keplerian RV survey statistics, accretion luminosity, and relativistic interstellar kinematics into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:planetary-geomorphology",
+      "reason": "com.digitalarsenal.analysis.planetary-geomorphology evaluates DEM morphometry, lunar crater chronology, tectonic displacement, and thermal inertia into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:planetary-astrophysics",
+      "reason": "com.digitalarsenal.analysis.planetary-astrophysics evaluates stellar radiative distance, compact-object/galactic dynamics, planetary atmospheres/interiors, and tidal/ring/radar physics into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
     }
   ],
   "plannedCapabilities": [
