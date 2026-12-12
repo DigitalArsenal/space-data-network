@@ -301,6 +301,63 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		t.Fatalf("storage service calls %v, want %v", routes, wantRoutes)
 	}
 
+	// A second reader can return its row objects in any field order.
+	// Observe the names, types, dimensions and cells through the same guest.
+	var page []byte
+	registry.Register("storage_query", func(*modulert.Module) modulert.CapHandler {
+		return func(op string, _ []byte) ([]byte, error) {
+			if op != "storage.query_sandboxed" {
+				return errCapJSON("unexpected read operation"), nil
+			}
+			return page, nil
+		}
+	})
+	reader := load("guest.wasm")
+	readPage := func(doc string, rows, columns any) string {
+		result := map[string]any{"kind": "rows", "json": map[string]int{"$bin": 0}}
+		if rows != nil {
+			result["rows"] = rows
+		}
+		if columns != nil {
+			result["columns"] = columns
+		}
+		page = modulert.PreEncodedEnvelope(map[string]any{"ok": true, "result": result}, [][]byte{[]byte(doc)})
+		return reader.run("t_rows")
+	}
+	doc := `[{"2":9223372036854775807,"1":1.0,"z":null},{"z":9007199254740993,"1":2e0,"2":-9223372036854775808}]`
+	if got := readPage(doc, 2, 3); got != "1 1 2 3 2,1,z|i9223372036854775807 f1 null i-9223372036854775808 f2 i9007199254740993|" {
+		t.Fatalf("storage.query_sandboxed reordered projections: %q", got)
+	}
+	if got := readPage("[]", 0, 5); got != "1 1 0 0 ||" {
+		t.Fatalf("storage.query_sandboxed empty projection: %q", got)
+	}
+	if got := readPage(`[{"\ud83c\udf0d":"\\ud800"}]`, nil, nil); got != `1 1 1 1 🌍|s\ud800|` {
+		t.Fatalf("storage.query_sandboxed escaped Unicode: %q", got)
+	}
+	for _, invalid := range []struct {
+		doc           string
+		rows, columns any
+	}{
+		{`[{"a":1,"b":2},{"a":3}]`, nil, nil},
+		{`[{"a":1},{"b":2}]`, nil, nil},
+		{`[{"a":1,"a":2}]`, nil, nil},
+		{`[{"":1}]`, nil, nil},
+		{`[{"\ud800":1}]`, nil, nil},
+		{`[{"a":"\udc00"}]`, nil, nil},
+		{`[{"a":"` + "\xff" + `"}]`, nil, nil},
+		{`[{"` + strings.Repeat("é", 128) + `":1}]`, nil, nil},
+		{`[{}]`, nil, nil},
+		{`[{"a":9223372036854775808}]`, nil, nil},
+		{`[{"a":1e400}]`, nil, nil},
+		{`[{"a":1}`, nil, nil},
+		{`[] []`, nil, nil},
+		{doc, 1, 3}, {doc, 2, 4}, {doc, "2", 3}, {"[]", 0, 1 << 32},
+	} {
+		if got := readPage(invalid.doc, invalid.rows, invalid.columns); !strings.HasPrefix(got, "0 -1 0 0 ||storage.query_sandboxed: ") {
+			t.Fatalf("expected a complete refusal for %+v, got %q", invalid, got)
+		}
+	}
+
 	// crypto: sha256, ed25519 sign / verify, AES-GCM round trip and a refused short nonce
 	if got := run("t_sha"); got != "1 ba7816bf 32" {
 		t.Fatalf("crypto.hash: %q", got)

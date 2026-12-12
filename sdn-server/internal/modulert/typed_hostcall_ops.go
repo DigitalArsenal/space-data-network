@@ -5,15 +5,19 @@ package modulert
 // defaultTypedAnswer (lower-cased record fields in, upper-cased answer keys out).
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/spacedatanetwork/sdn-server/internal/modulert/hostops"
 )
@@ -317,45 +321,139 @@ func unixMs(v any) int64 {
 	return 0
 }
 
-// orderedRows reads a JSON array of row objects keeping each object's key order (the engine writes columns in
-// projection order): the column names and the row-major cells.
-func orderedRows(doc []byte) ([]string, [][]any, error) {
-	decoder := json.NewDecoder(strings.NewReader(string(doc)))
-	decoder.UseNumber()
-	if tok, err := decoder.Token(); err != nil || tok != json.Delim('[') {
-		return nil, nil, fmt.Errorf("rows are not a JSON array")
+// encoding/json silently substitutes U+FFFD for invalid Unicode. Reject it
+// before decoding so distinct column names cannot collapse to one name.
+func validRowText(doc []byte) bool {
+	if !utf8.Valid(doc) {
+		return false
 	}
-	var columns []string
-	var rows [][]any
-	for decoder.More() {
-		if tok, err := decoder.Token(); err != nil || tok != json.Delim('{') {
-			return nil, nil, fmt.Errorf("a row is not an object")
+	for {
+		i := bytes.IndexByte(doc, '\\')
+		if i < 0 {
+			return true
 		}
-		var row []any
-		col := 0
-		for decoder.More() {
-			key, err := decoder.Token()
-			if err != nil {
-				return nil, nil, err
-			}
-			var value any
-			if err := decoder.Decode(&value); err != nil {
-				return nil, nil, err
-			}
-			if len(rows) == 0 {
-				columns = append(columns, str(key))
-			}
-			row = append(row, value)
-			col++
+		doc = doc[i:]
+		if len(doc) < 2 {
+			return false
 		}
-		decoder.Token() //nolint:errcheck // '}'
-		rows = append(rows, row)
+		if doc[1] != 'u' {
+			doc = doc[2:] // Includes an escaped backslash.
+			continue
+		}
+		if len(doc) < 6 {
+			return false
+		}
+		high, err := strconv.ParseUint(string(doc[2:6]), 16, 16)
+		if err != nil {
+			return false
+		}
+		doc = doc[6:]
+		if utf16.IsSurrogate(rune(high)) {
+			if len(doc) < 6 || doc[0] != '\\' || doc[1] != 'u' {
+				return false
+			}
+			low, err := strconv.ParseUint(string(doc[2:6]), 16, 16)
+			if err != nil || utf16.DecodeRune(rune(high), rune(low)) == utf8.RuneError {
+				return false
+			}
+			doc = doc[6:]
+		}
 	}
-	return columns, rows, nil
 }
 
-// appendSQLCell appends a rows-answer cell (a JSON value) as a tagged SQL value: an integer is i64, any other number
-// f64 (as the SDK's JS hosts tag it: 1.0 is an integer there too).
+// FlatSQL writes the first object in projection order. Other services may
+// serialize subsequent rows in a different order. Keep one row at a time
+// and emit cells against the original column names, preserving JSON numbers.
+func orderedRows(doc []byte, result map[string]any) (*typedAnswer, error) {
+	if !validRowText(doc) {
+		return nil, fmt.Errorf("invalid Unicode in rows")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(doc))
+	decoder.UseNumber()
+	if tok, err := decoder.Token(); err != nil || tok != json.Delim('[') {
+		return nil, fmt.Errorf("expected an array of rows")
+	}
+	var columns []string
+	var cells []byte
+	rows := 0
+	row := make(map[string]any)
+	for decoder.More() {
+		if tok, err := decoder.Token(); err != nil || tok != json.Delim('{') {
+			return nil, fmt.Errorf("expected an object at row %d", rows+1)
+		}
+		clear(row)
+		for decoder.More() {
+			key, err := decoder.Token()
+			name, ok := key.(string)
+			if err != nil || !ok || name == "" || len(name) > hostops.TextValueVALUEMaxLength {
+				return nil, fmt.Errorf("invalid column name at row %d", rows+1)
+			}
+			if _, duplicate := row[name]; duplicate {
+				return nil, fmt.Errorf("duplicate column at row %d", rows+1)
+			}
+			value, err := decoder.Token()
+			if _, nested := value.(json.Delim); err != nil || nested {
+				return nil, fmt.Errorf("invalid SQL cell at row %d", rows+1)
+			}
+			row[name] = value
+			if rows == 0 {
+				columns = append(columns, name)
+			}
+		}
+		if tok, err := decoder.Token(); err != nil || tok != json.Delim('}') {
+			return nil, fmt.Errorf("incomplete row %d", rows+1)
+		}
+		if len(row) == 0 || len(row) != len(columns) {
+			return nil, fmt.Errorf("invalid width at row %d", rows+1)
+		}
+		for _, name := range columns {
+			value, ok := row[name]
+			if !ok {
+				return nil, fmt.Errorf("column names changed at row %d", rows+1)
+			}
+			var err error
+			cells, err = appendSQLCell(cells, value)
+			if err != nil {
+				return nil, err
+			}
+		}
+		rows++
+	}
+	if tok, err := decoder.Token(); err != nil || tok != json.Delim(']') {
+		return nil, fmt.Errorf("incomplete row array")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, fmt.Errorf("trailing data after rows")
+	}
+	// On an empty result the engine can report a projection width but the
+	// row document carries no names. The typed answer has zero named columns.
+	for _, field := range []struct {
+		name        string
+		count, bits int
+	}{
+		{"rows", rows, 64}, {"columns", len(columns), 32},
+	} {
+		if raw, present := result[field.name]; present {
+			number, ok := raw.(json.Number)
+			count, err := strconv.ParseUint(string(number), 10, field.bits)
+			check := field.name == "rows" || rows > 0
+			if !ok || err != nil || (check && count != uint64(field.count)) {
+				return nil, fmt.Errorf("invalid %s count", field.name)
+			}
+		}
+	}
+	names := make([]map[string]any, len(columns))
+	for i, name := range columns {
+		names[i] = map[string]any{"VALUE": name}
+	}
+	return &typedAnswer{
+		result: map[string]any{"KIND": uint8(1), "ROWS": int64(rows), "COLUMNS": int64(len(columns))},
+		lists:  map[string][]map[string]any{"columns": names},
+		raw:    map[string][]byte{"cells": cells},
+	}, nil
+}
+
+// Keep signed integer literals exact. A decimal point or exponent denotes f64.
 func appendSQLCell(out []byte, v any) ([]byte, error) {
 	var word [8]byte
 	switch t := v.(type) {
@@ -368,17 +466,17 @@ func appendSQLCell(out []byte, v any) ([]byte, error) {
 		}
 		return appendSQLValue(out, sqlTagBool, []byte{b}), nil
 	case json.Number:
-		if i, err := t.Int64(); err == nil {
+		if !strings.ContainsAny(string(t), ".eE") {
+			i, err := t.Int64()
+			if err != nil {
+				return nil, fmt.Errorf("integer cell exceeds signed 64-bit range")
+			}
 			binary.LittleEndian.PutUint64(word[:], uint64(i))
 			return appendSQLValue(out, sqlTagI64, word[:]), nil
 		}
 		f, err := t.Float64()
-		if err != nil {
-			return nil, fmt.Errorf("a cell is the number %s", t)
-		}
-		if f == math.Trunc(f) && f >= -(1<<63) && f < 1<<63 {
-			binary.LittleEndian.PutUint64(word[:], uint64(int64(f)))
-			return appendSQLValue(out, sqlTagI64, word[:]), nil
+		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+			return nil, fmt.Errorf("invalid floating-point cell")
 		}
 		binary.LittleEndian.PutUint64(word[:], math.Float64bits(f))
 		return appendSQLValue(out, sqlTagF64, word[:]), nil
@@ -477,24 +575,10 @@ var typedAdapters = map[string]typedAdapter{
 		if !ok {
 			return nil, typedErr("failed", "storage.query_sandboxed: rows answer carries no rows")
 		}
-		columns, rows, err := orderedRows(doc)
+		answer, err := orderedRows(doc, object)
 		if err != nil {
 			return nil, typedErr("failed", "storage.query_sandboxed: %v", err)
 		}
-		answer := &typedAnswer{result: map[string]any{"KIND": uint8(1), "ROWS": int64(len(rows)), "COLUMNS": int64(len(columns))},
-			lists: map[string][]map[string]any{"columns": {}}}
-		for _, c := range columns {
-			answer.lists["columns"] = append(answer.lists["columns"], map[string]any{"VALUE": c})
-		}
-		cells := []byte{}
-		for _, row := range rows {
-			for _, cell := range row {
-				if cells, err = appendSQLCell(cells, cell); err != nil {
-					return nil, typedErr("failed", "storage.query_sandboxed: %v", err)
-				}
-			}
-		}
-		answer.raw = map[string][]byte{"cells": cells}
 		return answer, nil
 	}},
 	"storage.query_surface": {out: func(call *typedCall, result any, _ [][]byte) (*typedAnswer, error) {
