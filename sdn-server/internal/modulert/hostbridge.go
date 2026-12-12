@@ -473,7 +473,7 @@ func (hb *HostBridge) BuildWasmEdgeHostFuncs() []wasmrt.HostFunc {
 		}
 
 		// An SDS $PIV hostcall (typed contracts 1.0) is answered with a $PIV response.
-		if isTypedHostcall(payloadBytes) {
+		if IsTypedHostcall(payloadBytes) {
 			hb.responseBuf = hb.DispatchTyped(append([]byte(nil), payloadBytes...))
 			hb.lastStatus = 0
 			return []interface{}{int32(0)}, wasmedge.Result_Success

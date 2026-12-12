@@ -96,6 +96,9 @@ int t_ingest(int ptr, int len) {
   sdm_piv::put(p.PROVIDER_ID, "typed-test"); p.set_has_PROVIDER_ID(true);
   sdm_piv::put(p.SOURCE_NAME, "typed-src"); p.set_has_SOURCE_NAME(true);
   sdm_piv::put(p.BATCH_ID, "typed-batch-1"); p.set_has_BATCH_ID(true);
+  sdm_piv::put(p.ARCHIVE_SOURCE, "typed-provider"); p.set_has_ARCHIVE_SOURCE(true);
+  sdm_piv::put(p.ARCHIVE_NAME, "raw.bin"); p.set_has_ARCHIVE_NAME(true);
+  const uint8_t raw[] = {0, 255, 1, 0, 2};
   // a 128-byte LICENSE: wider than the 0.9.0 bound (64)
   const std::string license = "LicenseRef-" + std::string(117, 'L');
   sdm_piv::put(p.LICENSE, license); p.set_has_LICENSE(true);
@@ -107,20 +110,34 @@ int t_ingest(int ptr, int len) {
   sdm_piv::put(prov.ETAG, std::string(200, 'e')); prov.set_has_ETAG(true);
   sdm_piv::put(prov.PARSER, std::string(100, 'p')); prov.set_has_PARSER(true);
   prov.NORMALIZED_COUNT = 2;
-  A::ProvenanceAttribute attrs[3]{};
+  prov.RETRIEVED_MS = 9007199254740993ull;
+  prov.FROM_CACHE = true;
+  prov.set_has_CONTENT_TYPE(true); // Present and empty. LAST_MODIFIED is absent.
+  A::ProvenanceAttribute attrs[4]{};
   sdm_piv::put(attrs[0].NAME, "method"); attrs[0].set_has_NAME(true);
   sdm_piv::put(attrs[0].VALUE, "SGP4 mean elements"); attrs[0].set_has_VALUE(true);
   sdm_piv::put(attrs[1].NAME, "units"); attrs[1].set_has_NAME(true);
   sdm_piv::put(attrs[1].VALUE, "rev/day"); attrs[1].set_has_VALUE(true);
   sdm_piv::put(attrs[2].NAME, "date_range"); attrs[2].set_has_NAME(true);
   sdm_piv::put(attrs[2].VALUE, "2026-10-13/2026-10-14"); attrs[2].set_has_VALUE(true);
+  sdm_piv::put(attrs[3].NAME, "method"); attrs[3].set_has_NAME(true);
+  sdm_piv::put(attrs[3].VALUE, "repeat"); attrs[3].set_has_VALUE(true);
   auto r = sdm_piv::call("storage.ingest_with_source", "StorageIngestParams", p,
                          {sdm_piv::raw("records", reinterpret_cast<const uint8_t*>((intptr_t)ptr), (size_t)len),
+                          sdm_piv::raw("archive", raw, sizeof raw),
                           sdm_piv::list("provenance", "Provenance", &prov, 1),
-                          sdm_piv::list("provenance_attributes", "ProvenanceAttribute", attrs, 3)});
+                          sdm_piv::list("provenance_attributes", "ProvenanceAttribute", attrs, 4)});
   const auto* res = r.result<A::StorageIngestResult>("StorageIngestResult");
   return report("%d %llu %s %s|%s", r.ok(), res ? (unsigned long long)res->INSERTED : 0ull, res ? res->SCHEMA.str().c_str() : "-",
                 res ? res->PROVENANCE_FILE.str().c_str() : "-", r.error_message().c_str());
+}
+
+int t_duplicate_provenance(void) {
+  A::StorageIngestParams p{};
+  A::Provenance records[2]{};
+  auto r = sdm_piv::call("storage.ingest_with_source", "StorageIngestParams", p,
+                         {sdm_piv::list("provenance", "Provenance", records, 2)});
+  return report("%d %s %s", r.ok(), r.error_code().c_str(), r.error_message().c_str());
 }
 
 // storage.flatsql_query_stream with raw "params": an i64, a null, a 300-byte string, bytes and an i64 beyond 2^53;

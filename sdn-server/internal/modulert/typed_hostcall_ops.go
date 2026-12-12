@@ -507,47 +507,7 @@ var typedAdapters = map[string]typedAdapter{
 		answer.raw["records"] = sizePrefixed(chunks)
 		return answer, nil
 	}},
-	"storage.delete": {out: noAnswer},
-	"storage.ingest_with_source": {in: func(call *typedCall) (map[string]any, error) {
-		request, _ := defaultTypedRequest(call)
-		delete(request, "archive_source")
-		delete(request, "archive_name")
-		delete(request, "archive")
-		request["reconcile"] = strings.ToLower(enumName("reconcileKind", call.params["RECONCILE"]))
-		if raw, ok := call.raw["archive"]; ok {
-			request["archive"] = map[string]any{"source": str(call.params["ARCHIVE_SOURCE"]), "name": str(call.params["ARCHIVE_NAME"]), "raw": b64(raw)}
-		}
-		// the "provenance" record (keys lower-cased) and the "provenance_attributes" as "attributes": [{name, value}]
-		provenance, attributes := call.lists["provenance"], call.lists["provenance_attributes"]
-		if len(provenance) > 0 || len(attributes) > 0 {
-			document := map[string]any{}
-			if len(attributes) > 0 {
-				list := make([]map[string]string, 0, len(attributes))
-				for _, a := range attributes {
-					list = append(list, map[string]string{"name": str(a["NAME"]), "value": str(a["VALUE"])})
-				}
-				document["attributes"] = list
-			}
-			if len(provenance) > 0 {
-				for k, v := range provenance[0] {
-					document[strings.ToLower(k)] = v
-				}
-			}
-			body, err := json.Marshal(document)
-			if err != nil {
-				return nil, typedErr("invalid-params", "provenance: %v", err)
-			}
-			request["provenance"] = map[string]any{"source": str(call.params["SOURCE_NAME"]), "json": b64(body)}
-		}
-		return request, nil
-	}, out: func(call *typedCall, result any, _ [][]byte) (*typedAnswer, error) {
-		object, _ := result.(map[string]any)
-		record := recordFromObject("StorageIngestResult", object)
-		if p := str(object["provenance"]); p != "" {
-			record["PROVENANCE_FILE"] = p
-		}
-		return &typedAnswer{result: record}, nil
-	}},
+	"storage.delete":               {out: noAnswer},
 	"storage.flatsql_query_stream": {in: sqlRequest, out: streamAnswer},
 	"storage.flatsql_epoch_stream": {in: func(call *typedCall) (map[string]any, error) {
 		request, _ := defaultTypedRequest(call)

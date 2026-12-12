@@ -120,6 +120,14 @@ func TestIngestWithSourceStoresTaggedBatch(t *testing.T) {
 		},
 	}
 	body, _ := json.Marshal(payload)
+	// Provenance needs the typed SDK call exercised by TestTypedHostcallsFromAnSDKModule.
+	// Reject a document before this batch can enter the store or archive.
+	denied, err := handler("storage.ingest_with_source", body)
+	if err != nil || decodeCapMeta(t, denied)["ok"] != false {
+		t.Fatalf("accepted untyped provenance: %v", err)
+	}
+	delete(payload, "provenance")
+	body, _ = json.Marshal(payload)
 	resp, err := handler("storage.ingest_with_source", body)
 	if err != nil {
 		t.Fatalf("handler: %v", err)
@@ -157,11 +165,10 @@ func TestIngestWithSourceStoresTaggedBatch(t *testing.T) {
 		t.Fatal("raw archive bytes differ from the submitted payload")
 	}
 
-	// Provenance JSON landed under <raw>/provenance/provider-gp/.
+	// Record-only requests cannot author a provenance sidecar.
 	provDir := filepath.Join(rawRoot, "provenance", "provider-gp")
-	entries, err := os.ReadDir(provDir)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("provenance dir entries=%v err=%v, want exactly 1 file", entries, err)
+	if _, err := os.Stat(provDir); !os.IsNotExist(err) {
+		t.Fatalf("unexpected provenance directory: %v", err)
 	}
 
 	// REPLAYING the same batch (same batch_id, same attribution — exactly

@@ -7,8 +7,9 @@ package caps
 // view, the operator capability policy.
 
 import (
+	"bytes"
 	"crypto/ed25519"
-	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	ingq "github.com/spacedatanetwork/sdn-server/internal/typedfb/ingestrequest"
 )
 
 // typedP2POptions is the stubbed network view the p2p ops read: this node, the provider (connected, with an $EPM) and
@@ -227,11 +229,18 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 			service := storageFactory(m, bridge)
 			return func(op string, payload []byte) ([]byte, error) {
 				routes = append(routes, capability+"/"+op)
-				return service(op, payload)
+				response, err := service(op, payload)
+				if op == "storage.ingest_with_source" && (!modulert.IsTypedHostcall(payload) || !modulert.IsTypedHostcall(response)) {
+					return nil, fmt.Errorf("storage service expected typed ingest frames")
+				}
+				return response, err
 			}
 		})
 	}
 	split := load("guest.wasm")
+	if got := run("t_duplicate_provenance"); !strings.HasPrefix(got, "0 invalid-params storage.ingest_with_source: expected at most one provenance record") {
+		t.Fatalf("duplicate provenance: %q", got)
+	}
 
 	// Ingest through the split service. The original guest reads the same
 	// rows through its shared service before the split writer expires them.
@@ -245,28 +254,56 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 	if !strings.HasPrefix(ingest, "1 2 OMM.fbs ") || !strings.HasSuffix(ingest, "|") {
 		t.Fatalf("storage.ingest_with_source: %q", ingest)
 	}
-	// list "provenance_attributes" lands in the stored provenance document as "attributes", in order, beside the
-	// "provenance" record's fields (a 200-byte ETAG and a 100-byte PARSER: the widened bounds)
+	// The emitted sidecar is an SDK INGQ. Check every submitted field and the
+	// independent original archive after the host has closed both files.
 	provenanceFile := strings.TrimSuffix(strings.Fields(ingest)[3], "|")
+	provenanceDir := filepath.Join(rawRoot, "provenance", "typed-src")
+	if filepath.Dir(provenanceFile) != provenanceDir || filepath.Ext(provenanceFile) != ".ingq" {
+		t.Fatalf("unexpected provenance path %q", provenanceFile)
+	}
+	files, err := os.ReadDir(provenanceDir)
+	if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(provenanceFile) {
+		t.Fatalf("expected one typed receipt, got %v (%v)", files, err)
+	}
 	body, err := os.ReadFile(provenanceFile)
-	if err != nil || !strings.HasPrefix(provenanceFile, rawRoot) {
-		t.Fatalf("provenance file %q: %v", provenanceFile, err)
+	if err != nil || !ingq.IngestRequestBufferHasIdentifier(body) {
+		t.Fatalf("read INGQ %q: %v", provenanceFile, err)
 	}
-	var provenance struct {
-		Attributes []struct{ Name, Value string } `json:"attributes"`
-		SourceURL  string                         `json:"source_url"`
-		HTTPStatus int                            `json:"http_status"`
-		ETag       string                         `json:"etag"`
-		Parser     string                         `json:"parser"`
-		Count      int                            `json:"normalized_count"`
+	receipt := ingq.GetRootAsIngestRequest(body, 0)
+	tags := receipt.Tags(nil)
+	if string(receipt.Schema()) != "OMM.fbs" || receipt.Reconcile().String() != "None" || tags == nil ||
+		string(tags.ProviderId()) != "typed-test" || string(tags.SourceName()) != "typed-src" ||
+		string(tags.BatchId()) != "typed-batch-1" || string(tags.License()) != "LicenseRef-"+strings.Repeat("L", 117) {
+		t.Fatalf("receipt lost the original source tags or reconciliation mode")
 	}
-	if err := json.Unmarshal(body, &provenance); err != nil {
-		t.Fatalf("provenance document %s: %v", body, err)
+	archive := receipt.Archive(nil)
+	if archive == nil || string(archive.Source()) != "typed-provider" || string(archive.Name()) != "raw.bin" {
+		t.Fatal("receipt lost the archive target")
 	}
-	attributes, _ := json.Marshal(provenance.Attributes)
-	if string(attributes) != `[{"Name":"method","Value":"SGP4 mean elements"},{"Name":"units","Value":"rev/day"},{"Name":"date_range","Value":"2026-10-13/2026-10-14"}]` ||
-		provenance.SourceURL != "https://example.test/omm.csv" || provenance.HTTPStatus != 200 || len(provenance.ETag) != 200 || len(provenance.Parser) != 100 || provenance.Count != 2 {
-		t.Fatalf("provenance document: %s", body)
+	paths, err := filepath.Glob(filepath.Join(rawRoot, "typed-provider", "*", "raw.bin"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("expected one raw document, got %v (%v)", paths, err)
+	}
+	raw, err := os.ReadFile(paths[0])
+	if err != nil || !bytes.Equal(raw, []byte{0, 255, 1, 0, 2}) {
+		t.Fatalf("raw archive changed (%v)", err)
+	}
+	proof := receipt.Provenance(nil)
+	if proof == nil || string(proof.SourceUrl()) != "https://example.test/omm.csv" || proof.HttpStatus() != 200 ||
+		string(proof.Etag()) != strings.Repeat("e", 200) || string(proof.Parser()) != strings.Repeat("p", 100) ||
+		proof.NormalizedCount() != 2 || proof.RetrievedMs() != 9007199254740993 || !proof.FromCache() ||
+		proof.LastModified() != nil || proof.ContentType() == nil || len(proof.ContentType()) != 0 {
+		t.Fatal("receipt lost provenance fields or string presence")
+	}
+	wantAttrs := [][2]string{{"method", "SGP4 mean elements"}, {"units", "rev/day"}, {"date_range", "2026-10-13/2026-10-14"}, {"method", "repeat"}}
+	if proof.AttributesLength() != len(wantAttrs) {
+		t.Fatalf("attributes = %d, want %d", proof.AttributesLength(), len(wantAttrs))
+	}
+	for i, want := range wantAttrs {
+		var attr ingq.Header
+		if !proof.Attributes(&attr, i) || string(attr.Name()) != want[0] || string(attr.Value()) != want[1] {
+			t.Fatalf("attribute %d, want %q", i, want)
+		}
 	}
 	if license := storedLicense(t, store); len(license) != 128 {
 		t.Fatalf("stored LICENSE is %d bytes (%q), want the 128 the module sent", len(license), license)
