@@ -4877,7 +4877,7 @@
     },
     {
       "key": "storage/mission-index",
-      "reason": "The archive lookup module selects a historical mission snapshot for a provisioned node. It has no separate public offering."
+      "reason": "Provisioned nodes can recover a mission snapshot by execution receipt, including the original records and signed publication evidence when present. The module has no separate public offering."
     },
     {
       "key": "data-source/launch-hardware",
