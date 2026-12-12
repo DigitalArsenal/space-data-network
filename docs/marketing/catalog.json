@@ -4869,7 +4869,11 @@
     },
     {
       "key": "storage/record-archive",
-      "reason": "Node infrastructure for storing and recovering verified SDS batches through the R2 connector. It is available only to a provisioned node."
+      "reason": "A provisioned host stores and recovers verified SDS batches through its chosen storage adapter. The module has no separate public offering."
+    },
+    {
+      "key": "data-source/places",
+      "reason": "The producer archives original survey files separately from terrain, imagery and point products. This capability is under review with recorded flight."
     },
     {
       "key": "storage/mission-index",
