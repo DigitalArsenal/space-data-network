@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/second-state/WasmEdge-go/wasmedge"
+	"github.com/spacedatanetwork/sdn-server/internal/modulert/hostops"
 	"github.com/spacedatanetwork/sdn-server/internal/wasmrt"
 )
 
@@ -125,9 +127,6 @@ var builtinOperations = []string{
 }
 
 var capabilityOperations = map[string][]string{
-	"storage": {"storage.index_page", "storage.query", "storage.write", "storage.delete", "storage.expire", "storage.ingest_with_source",
-		"storage.flatsql_query_stream", "storage.flatsql_epoch_stream", "storage.query_sandboxed", "storage.query_surface",
-		"storage.flatsql_cache_key"},
 	"crypto": {"crypto.hash", "crypto.sign", "crypto.verify", "crypto.encrypt", "crypto.decrypt", "crypto.key_agreement",
 		"crypto.kdf", "crypto.generate_key", "crypto.random", "crypto.ed25519.publicKeyFromSeed", "crypto.ed25519.sign",
 		"crypto.ed25519.verify", "crypto.secp256k1.publicKeyFromPrivate", "crypto.secp256k1.sign", "crypto.secp256k1.verify"},
@@ -146,6 +145,15 @@ var capabilityOperations = map[string][]string{
 func (hb *HostBridge) servedOperations() []string {
 	operations := append([]string(nil), builtinOperations...)
 	for prefix := range hb.capHandlers {
+		if prefix == "storage" {
+			for op, spec := range hostops.Operations {
+				if strings.HasPrefix(op, "storage.") && hb.HasCapability(spec.Capability) &&
+					(hb.storageHandlers == nil || hb.storageHandlers[spec.Capability] != nil) {
+					operations = append(operations, op)
+				}
+			}
+			continue
+		}
 		operations = append(operations, capabilityOperations[prefix]...)
 	}
 	sort.Strings(operations)
@@ -161,11 +169,12 @@ const HostcallImportModule = "space_data_module_host"
 // HostBridge is a per-module hostcall dispatcher. It holds the module's
 // granted capabilities and routes hostcall operations to the appropriate handler.
 type HostBridge struct {
-	granted       map[string]bool
-	capHandlers   map[string]CapHandler // capability prefix → handler
-	nodeCtx       *NodeContext
-	contextMu     sync.RWMutex
-	invocationCtx context.Context
+	granted         map[string]bool
+	capHandlers     map[string]CapHandler // capability prefix → handler
+	storageHandlers map[string]CapHandler // granted storage capability → service
+	nodeCtx         *NodeContext
+	contextMu       sync.RWMutex
+	invocationCtx   context.Context
 
 	// moduleHash is the content hash of the module this bridge serves (set at load), the identity
 	// host-held secret lanes are approved for.
@@ -295,6 +304,34 @@ func (hb *HostBridge) InvocationContext() context.Context {
 // RegisterCapHandler registers a handler for operations with the given prefix.
 func (hb *HostBridge) RegisterCapHandler(prefix string, handler CapHandler) {
 	hb.capHandlers[prefix] = handler
+}
+
+// Standalone modules and flow bundles share this binding step. Storage
+// capabilities use one wire prefix but may have independent services.
+func (hb *HostBridge) bindCapability(capability string, handler CapHandler) {
+	prefix := capPrefixFromName(capability)
+	if prefix != "storage" {
+		hb.RegisterCapHandler(prefix, handler)
+		return
+	}
+	if hb.storageHandlers == nil {
+		hb.storageHandlers = make(map[string]CapHandler)
+		hb.RegisterCapHandler(prefix, hb.dispatchStorage)
+	}
+	hb.storageHandlers[capability] = handler
+}
+
+func (hb *HostBridge) dispatchStorage(operation string, payload []byte) ([]byte, error) {
+	spec, ok := hostops.Operations[operation]
+	if ok && !hb.HasCapability(spec.Capability) {
+		err := fmt.Errorf("requires the %s capability grant", spec.Capability)
+		log.Warnf("capability refused: %s: %s", operation, err)
+		return nil, err
+	}
+	if handler := hb.storageHandlers[spec.Capability]; ok && handler != nil {
+		return handler(operation, payload)
+	}
+	return nil, fmt.Errorf("operation %q not supported", operation)
 }
 
 // HasCapability returns true if the module was granted the given capability.

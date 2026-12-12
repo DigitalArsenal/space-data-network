@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -127,7 +128,8 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 
 	registry := modulert.NewCapabilityRegistry()
 	storageFactory := NewStorageCapFactoryWithOptions(store, StorageCapOptions{FallbackProducer: "typed-test", MinFreeDiskBytes: 1, RawRoot: rawRoot})
-	for _, c := range []string{"storage_query", "storage_write", "storage_adapter", "storage_ingest"} {
+	storageCapabilities := []string{"storage_query", "storage_write", "storage_adapter", "storage_ingest"}
+	for _, c := range storageCapabilities {
 		registry.RegisterBridgeAware(c, storageFactory)
 	}
 	for _, c := range []string{"crypto_hash", "crypto_sign", "crypto_verify", "crypto_encrypt", "crypto_decrypt", "crypto_key_agreement", "crypto_kdf"} {
@@ -171,7 +173,7 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		return typedGuest{t: t, mod: module.Mod()}
 	}
 	guest := load("guest.wasm", "storage_ingest", "storage_write", "storage_query", "http")
-	run, mod := guest.run, guest.mod
+	run := guest.run
 
 	clock := strings.Fields(run("t_clock"))
 	ms, _ := strconv.ParseInt(clock[1], 10, 64)
@@ -217,14 +219,29 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		t.Fatalf("host.listOperations lists storage.expire and storage.query: %q", got)
 	}
 
-	// storage: ingest a record stream (raw "records"), expire it by arrival, and be refused a query
+	// The first instance keeps its shared service. Run the same SDK guest
+	// with distinct adapters on the same store and observe actual calls.
+	var routes []string
+	for _, capability := range storageCapabilities {
+		registry.RegisterBridgeAware(capability, func(m *modulert.Module, bridge *modulert.HostBridge) modulert.CapHandler {
+			service := storageFactory(m, bridge)
+			return func(op string, payload []byte) ([]byte, error) {
+				routes = append(routes, capability+"/"+op)
+				return service(op, payload)
+			}
+		})
+	}
+	split := load("guest.wasm")
+
+	// Ingest through the split service. The original guest reads the same
+	// rows through its shared service before the split writer expires them.
 	records := [][]byte{buildIngestTestOMM(t, 25544, 1791900000), buildIngestTestOMM(t, 43013, 1791900060)}
 	stream := sizePrefixedStream(records)
-	ptr, err := mod.Allocate(stream)
+	ptr, err := split.mod.Allocate(stream)
 	if err != nil {
 		t.Fatalf("allocate: %v", err)
 	}
-	ingest := run("t_ingest", int32(ptr), int32(len(stream)))
+	ingest := split.run("t_ingest", int32(ptr), int32(len(stream)))
 	if !strings.HasPrefix(ingest, "1 2 OMM.fbs ") || !strings.HasSuffix(ingest, "|") {
 		t.Fatalf("storage.ingest_with_source: %q", ingest)
 	}
@@ -261,19 +278,27 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		t.Fatalf("storage.flatsql_query_stream with raw params: %q", got)
 	}
 	// rows answer: list "columns", raw "cells" row-major (integer -> i64, other number -> f64, string, null)
-	if got := run("t_rows"); got != "1 1 2 5 NORAD_CAT_ID,OBJECT_NAME,empty,half,word|"+
+	if got := split.run("t_rows"); got != "1 1 2 5 NORAD_CAT_ID,OBJECT_NAME,empty,half,word|"+
 		"i25544 sING-SAT-25544 null f0.5 styped i43013 sING-SAT-43013 null f0.5 styped|" {
 		t.Fatalf("storage.query_sandboxed rows: %q", got)
 	}
-	if got := run("t_expire"); !strings.HasPrefix(got, "1 2 0") {
+	if got := split.run("t_expire"); !strings.HasPrefix(got, "1 2 0") {
 		t.Fatalf("storage.expire (MAX_DELETES 1000000): %q", got)
 	}
 	if left, err := store.QueryByIndexedFields("OMM.fbs", "", nil, "", 10); err != nil || len(left) != 0 {
 		t.Fatalf("records left after expire: %d (%v)", len(left), err)
 	}
 	// a module that did not declare storage_query is refused, typed
-	if got := load("guest-no-query.wasm", "storage_ingest", "storage_write", "http").run("t_denied"); got != "0 not-authorized" {
+	noQuery := load("guest-no-query.wasm", "storage_ingest", "storage_write", "http")
+	if got := noQuery.run("t_ops"); got != "1 1 0" {
+		t.Fatalf("host.listOperations without storage_query: %q", got)
+	}
+	if got := noQuery.run("t_denied"); got != "0 not-authorized" {
 		t.Fatalf("storage.query without storage_query: %q", got)
+	}
+	wantRoutes := []string{"storage_ingest/storage.ingest_with_source", "storage_query/storage.query_sandboxed", "storage_write/storage.expire"}
+	if !slices.Equal(routes, wantRoutes) {
+		t.Fatalf("storage service calls %v, want %v", routes, wantRoutes)
 	}
 
 	// crypto: sha256, ed25519 sign / verify, AES-GCM round trip and a refused short nonce

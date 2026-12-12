@@ -65,13 +65,10 @@ import (
 //
 //   - storage_query, storage_adapter: gated as sensitive alongside
 //     storage_write/storage_ingest, NOT merely "read-only benign".
-//     caps/storage.go registers ONE handler shared by all four storage_*
-//     capabilities (capPrefixFromName maps storage_query/storage_write/
-//     storage_adapter/storage_ingest to the same "storage" hostcall
-//     prefix). The handler now enforces per-operation HasCapability gates
-//     (storage.write/storage.delete require storage_write; the query and
-//     flatsql stream ops require storage_query; grants do not imply each
-//     other), so approving one storage_* name grants exactly that tier.
+//     HostBridge binds services by the capability named on each typed
+//     storage operation. The node supplies a shared FlatSQL factory that
+//     rechecks grants for each operation. Approving one storage_* name
+//     grants exactly that tier, even when services share a backend.
 //     storage_query stays in the sensitive default-deny set regardless:
 //     queries read the node's whole persisted SDS store, and the two-layer
 //     posture (policy approval + per-op gate) is deliberate defense in

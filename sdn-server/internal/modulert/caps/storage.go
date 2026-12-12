@@ -54,14 +54,8 @@ func canonicalStoredSchemaName(schema string) string {
 	return schema
 }
 
-// NewStorageCapFactory returns a BridgeCapFactory for "storage_query" and
-// "storage_write" capabilities. Both capabilities share the same handler —
-// the operation prefix distinguishes them ("storage.query" vs
-// "storage.write") — but every operation independently re-checks its own
-// capability grant against the calling bridge (least privilege / defense in
-// depth): storage_query does NOT imply storage_write and vice versa, even
-// though both land in this one handler. See the per-case "POLICY" comments
-// in handle() below.
+// NewStorageCapFactory can serve multiple storage capabilities on one
+// FlatSQL store. Each operation rechecks its own grant on the calling bridge.
 //
 // Supported operations:
 //
@@ -214,14 +208,8 @@ func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, er
 
 	switch operation {
 	case "storage.query":
-		// POLICY (least privilege, defense-in-depth): all four storage_*
-		// manifest capabilities (query/write/adapter/ingest) share this one
-		// hostcall handler under the "storage" prefix (capPrefixFromName in
-		// module.go) — the handler itself is the ONLY place that can tell
-		// them apart. storage_write/storage_ingest do NOT imply read access:
-		// a module approved only for writing must not silently gain query
-		// access, so this checks storage_query specifically rather than
-		// "any storage_* grant".
+		// Recheck the grant even when this factory serves all storage tiers.
+		// Write and ingest permissions do not imply query access.
 		if s.bridge == nil || !s.bridge.HasCapability("storage_query") {
 			return refuseCapJSON("storage.query", "requires the storage_query capability grant"), nil
 		}
