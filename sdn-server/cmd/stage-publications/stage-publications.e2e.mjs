@@ -1,11 +1,15 @@
 // Use the public sdn-js reader over the loopback transport to replay a staged
 // publication. Inputs are the same --feed and -asset pairs given to stage.mjs.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { open, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const [stage, ...opts] = process.argv.slice(2);
 if (!stage || !opts.length) throw Error("Supply the stage directory and its --feed / -asset arguments");
@@ -156,11 +160,74 @@ async function verifyFeed(stream, request) {
     "bytes",
   );
 }
+const append = (file, receipt) => promisify(execFile)(process.execPath, [
+  fileURLToPath(new URL("./stage.mjs", import.meta.url)), "--append", stage, "--feed", file, receipt,
+]);
+
+// These two optional append probes are for a dedicated reload fixture with
+// an initially absent batch and first record. Exercise the actual SDN reader.
+async function assertHidden(file, receipt) {
+  const { schema, tags } = decodeIngestRequest(readFileSync(receipt));
+  const { providerId, sourceName, batchId } = tags;
+  const page = await sdn.requestFlatSqlPublishedList(transport, { targetPeerId, schema, providerId, sourceName, batchId });
+  assert.equal(page.totalCount, 0);
+  assert.equal(page.publications.length, 0);
+  const bytes = readFileSync(file);
+  const first = await rawCid(bytes.subarray(4, 4 + bytes.readUInt32LE(0)));
+  const { records } = await sdn.requestFlatSqlRecordsByCid(transport, { targetPeerId, schema, cids: [first] });
+  assert.equal(records.length, 0);
+}
+
+async function checkReload(previous, file, receipt) {
+  assert.ok(previous, "Supply an initial --feed before --append-feed");
+  await assertHidden(file, receipt);
+  const inbox = resolve(stage, "inbox");
+  const active = () => readdirSync(inbox).some(name => name.endsWith(".args.active"));
+  assert.ok(!active(), "Use an idle test stage");
+  const pipe = resolve(inbox, randomUUID() + ".pipe");
+  execFileSync("mkfifo", ["-m", "600", pipe]);
+  const bytes = readFileSync(file);
+  try {
+    // The wrapper reads the complete feed first. Its active marker means
+    // the Go process has claimed the request and will reopen the same path.
+    const done = append(pipe, receipt);
+    await writeFile(pipe, bytes);
+    while (!active()) {
+      assert.equal(await Promise.race([done, delay(10)]), undefined, "Append ended before the stage read its feed");
+    }
+    const writer = await open(pipe, "w");
+    try {
+      // Hold EOF until the old signed read and the new batch's negative
+      // probes complete. This tests progress independent of machine speed.
+      await writer.writeFile(bytes);
+      await verifyFeed(...previous);
+      await assertHidden(file, receipt);
+      assert.ok(active());
+    } finally {
+      await writer.close();
+      await done;
+    }
+    await verifyFeed(file, receipt);
+  } finally {
+    unlinkSync(pipe);
+  }
+}
+
+let previous;
 let feeds = 0,
   assets = 0;
 for (let i = 0; i < opts.length; i++) {
   if (opts[i] === "--feed") {
-    await verifyFeed(opts[++i], opts[++i]);
+    previous = [opts[++i], opts[++i]];
+    await verifyFeed(...previous);
+    feeds++;
+  } else if (opts[i] === "--refuse-feed") {
+    const file = opts[++i], receipt = opts[++i];
+    await assertHidden(file, receipt);
+    await assert.rejects(append(file, receipt), /record \d+: \d+ bare bytes exceed the safe FlatSQL payload.*partition at the producer/);
+    await assertHidden(file, receipt);
+  } else if (opts[i] === "--append-feed") {
+    await checkReload(previous, opts[++i], opts[++i]);
     feeds++;
   } else if (opts[i] === "-asset") {
     const data = readFileSync(opts[++i]);

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/pinpolicy"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/storage/format4"
 	"github.com/spacedatanetwork/sdn-server/internal/syncwire"
 )
 
@@ -17,7 +19,7 @@ func (s *server) fetch(ctx context.Context, cid string, maxBytes int64) ([]byte,
 	return storage.FetchIPFSBlockByCIDUpTo(ctx, s.kubo, cid, maxBytes)
 }
 
-func (s *server) expose(ctx context.Context, pins pinpolicy.Scope, cid string, n int64) error {
+func checkPin(ctx context.Context, pins pinpolicy.Scope, cid string) error {
 	held, err := pins.Held(ctx, cid)
 	if err != nil {
 		return err
@@ -25,7 +27,6 @@ func (s *server) expose(ctx context.Context, pins pinpolicy.Scope, cid string, n
 	if !held {
 		return fmt.Errorf("missing pin %s", cid)
 	}
-	s.available[cid] = n
 	return nil
 }
 
@@ -43,7 +44,7 @@ func (s *server) asset(ctx context.Context, path string) error {
 		return err
 	}
 	n := int64(len(data))
-	if err = s.expose(ctx, pins, cid, n); err != nil {
+	if err = checkPin(ctx, pins, cid); err != nil {
 		return err
 	}
 	raw, err := s.fetch(ctx, cid, n)
@@ -64,12 +65,23 @@ func (s *server) asset(ctx context.Context, path string) error {
 	if err = os.WriteFile(filepath.Join(s.root, "receipts", cid+".pnm"), pnm, 0600); err != nil {
 		return err
 	}
+	s.gate.Lock()
+	s.available[cid] = n
+	s.gate.Unlock()
 	fmt.Printf("asset %s %s %d\n", filepath.Base(path), cid, n)
 	return nil
 }
 
 // No stream record is fragmented. The window includes its four-byte length.
 const maxShardBytes = 16 << 20
+
+// A completed window alone cannot authorize a read. Keep all of a feed's
+// grants private until its entire window set verifies and registers.
+type pendingFeed struct {
+	windows   []storage.DatasetShardPublication
+	available map[string]int64
+	readable  map[recordKey]int
+}
 
 func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 	raw, err := os.ReadFile(f.path)
@@ -102,12 +114,21 @@ func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 		return fmt.Errorf("empty input")
 	}
 	schema := f.code + ".fbs"
+	payloadLimit, entryLimit, err := format4.DefaultPlainRecordLimit()
+	if err != nil {
+		return fmt.Errorf("FlatSQL write budget: %w", err)
+	}
+	// Put can accept the smaller records in a mixed-size input. Preflight
+	// every bare record before asking the store to write the first one.
+	for i, frame := range framed {
+		if size := len(frame) - syncwire.FramePrefixLength; size > payloadLimit {
+			return fmt.Errorf("%s record %d: %d bare bytes exceed the safe FlatSQL payload of %d bytes (%d encoded bytes); partition at the producer and regenerate the ingest receipt", schema, i, size, payloadLimit, entryLimit)
+		}
+	}
 	records := make([][]byte, len(framed))
 	expected := map[string]bool{}
+	pending := pendingFeed{available: make(map[string]int64), readable: make(map[recordKey]int, len(framed))}
 	for i, frame := range framed {
-		if len(frame) > maxShardBytes {
-			return fmt.Errorf("record %d exceeds 16 MiB including the size prefix", i)
-		}
 		rec := frame[syncwire.FramePrefixLength:]
 		if err = s.validator.Validate(ctx, schema, rec); err != nil {
 			return fmt.Errorf("validate record %d: %w", i, err)
@@ -117,6 +138,7 @@ func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 			return fmt.Errorf("duplicate record %s", cid)
 		}
 		expected[cid] = true
+		pending.readable[recordKey{schema, cid}] = len(rec)
 		records[i] = rec
 	}
 	src := f.source
@@ -126,7 +148,6 @@ func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 		return fmt.Errorf("ingest: %w", err)
 	}
 	query := storage.IndexedRecordQuery{SchemaName: schema, ProviderID: tags.ProviderID, SourceName: tags.SourceName, BatchID: tags.BatchID}
-	var pending []storage.DatasetShardPublication
 	for query.Offset < len(records) {
 		remaining := len(records) - query.Offset
 		query.Limit = remaining + 1
@@ -150,21 +171,53 @@ func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 	if len(expected) > 0 {
 		return fmt.Errorf("%d records omitted from shard set", len(expected))
 	}
-	// Expose no incomplete batch if a later shard fails its signature or replay.
-	for _, pub := range pending {
-		if err = s.store.UpsertDatasetShardPublication(pub); err != nil {
-			return fmt.Errorf("register: %w", err)
-		}
+	if err = s.commitFeed(schema, pending); err != nil {
+		return err
 	}
 	s.published[id] = snapshot
-	for _, rec := range records {
-		s.readable[recordKey{schema, storage.ComputeCID(rec)}] = len(rec)
-	}
-	fmt.Printf("%s %s/%s %d records in %d verified windows\n", schema, tags.ProviderID, tags.SourceName, len(records), len(pending))
+	fmt.Printf("%s %s/%s %d records in %d verified windows\n", schema, tags.ProviderID, tags.SourceName, len(records), len(pending.windows))
 	return nil
 }
 
-func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecordQuery, count int, dir string, expected map[string]bool, pending *[]storage.DatasetShardPublication) error {
+func (s *server) commitFeed(schema string, pending pendingFeed) error {
+	// Read the canonical order and feed metadata from storage. A failed
+	// registration can leave rows in the local store. Only the previous
+	// snapshot and this complete set of signed notifications can be served.
+	wanted := make(map[string]bool)
+	for _, pub := range s.catalog[schema] {
+		wanted[pub.PNMCID] = true
+	}
+	for _, pub := range pending.windows {
+		if err := s.store.UpsertDatasetShardPublication(pub); err != nil {
+			return fmt.Errorf("register: %w", err)
+		}
+		wanted[pub.PNMCID] = true
+	}
+	rows, err := s.store.ListDatasetShardPublications(storage.DatasetShardPublicationQuery{
+		SchemaName: schema, QueryProfile: storage.DatasetPublicationQueryProfile,
+	})
+	if err != nil {
+		return fmt.Errorf("reload verified publications: %w", err)
+	}
+	visible := rows[:0]
+	for _, pub := range rows {
+		if wanted[pub.PNMCID] {
+			visible = append(visible, pub)
+			delete(wanted, pub.PNMCID)
+		}
+	}
+	if len(wanted) != 0 {
+		return fmt.Errorf("missing %d verified publication windows", len(wanted))
+	}
+	s.gate.Lock()
+	maps.Copy(s.available, pending.available)
+	maps.Copy(s.readable, pending.readable)
+	s.catalog[schema] = visible
+	s.gate.Unlock()
+	return nil
+}
+
+func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecordQuery, count int, dir string, expected map[string]bool, pending *pendingFeed) error {
 	schema, src, tags := query.SchemaName, f.source, query
 	exp, err := s.store.ExportDatasetWindow(filepath.Join(s.store.DatasetPublicationOutputDir(), f.code), query)
 	if err != nil {
@@ -239,9 +292,10 @@ func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecor
 		return fmt.Errorf("inconsistent notification CID")
 	}
 	for id, size := range map[string]int64{cid: manifest.ByteLength, pnmCID: int64(len(bare)), exp.ShardCID: exp.ShardBytes, exp.IndexCID: exp.IndexBytes} {
-		if err = s.expose(ctx, scope, id, size); err != nil {
+		if err = checkPin(ctx, scope, id); err != nil {
 			return err
 		}
+		pending.available[id] = size
 	}
 	pub := storage.DatasetShardPublication{SchemaName: schema, ProviderID: tags.ProviderID, SourceName: tags.SourceName, BatchID: tags.BatchID,
 		QueryProfile: storage.DatasetPublicationQueryProfile, Offset: query.Offset, Limit: query.Limit, RecordCount: count, ByteCount: exp.ShardBytes,
@@ -253,8 +307,8 @@ func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecor
 	if err = os.WriteFile(filepath.Join(dir, "announcement.pnm"), pnm, 0600); err != nil {
 		return err
 	}
-	s.readable[recordKey{"PNM.fbs", pnmCID}] = len(bare)
-	*pending = append(*pending, pub)
+	pending.readable[recordKey{"PNM.fbs", pnmCID}] = len(bare)
+	pending.windows = append(pending.windows, pub)
 	fmt.Printf("%s %s/%s offset %d count %d bytes %d %s %s\n", schema, tags.ProviderID, tags.SourceName, query.Offset, count, exp.ShardBytes, pnmCID, cid)
 	return nil
 }

@@ -18,7 +18,9 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ipfs/{cid}", func(w http.ResponseWriter, r *http.Request) {
 		cid := r.PathValue("cid")
+		s.gate.RLock()
 		n, ok := s.available[cid]
+		s.gate.RUnlock()
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -42,11 +44,49 @@ func (s *server) routes() http.Handler {
 			w.Write(data)
 		})
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.gate.RLock()
-		defer s.gate.RUnlock()
-		mux.ServeHTTP(w, r)
-	})
+	return mux
+}
+
+// Each published slice is immutable. Select a bounded page from a single
+// verified snapshot even if another batch commits as the response is sent.
+func (s *server) publicationPage(q storage.DatasetShardPublicationQuery, offset, limit int) ([]storage.DatasetShardPublication, int) {
+	s.gate.RLock()
+	rows := s.catalog[q.SchemaName]
+	s.gate.RUnlock()
+	provider := strings.TrimSpace(q.ProviderID)
+	source := strings.TrimSpace(q.SourceName)
+	batch := strings.TrimSpace(q.BatchID)
+	profile := strings.TrimSpace(q.QueryProfile)
+	page := make([]storage.DatasetShardPublication, 0, min(limit, len(rows)))
+	total := 0
+	for _, p := range rows {
+		if p.QueryProfile != profile || (provider != "" && p.ProviderID != provider) ||
+			(source != "" && p.SourceName != source) || (batch != "" && p.BatchID != batch) {
+			continue
+		}
+		if total >= offset && len(page) < limit {
+			page = append(page, p)
+		}
+		total++
+	}
+	return page, total
+}
+
+func (s *server) selectRecords(schema string, ids []string) ([]string, error) {
+	s.gate.RLock()
+	defer s.gate.RUnlock()
+	selected := make([]string, 0, len(ids))
+	budget := 64 << 20
+	for _, cid := range ids {
+		if n := s.readable[recordKey{schema, cid}]; n > 0 {
+			budget -= n
+			if budget < 0 {
+				return nil, fmt.Errorf("record selection exceeds 64 MiB")
+			}
+			selected = append(selected, cid)
+		}
+	}
+	return selected, nil
 }
 
 func (s *server) reply(r *http.Request, op string) ([]byte, error) {
@@ -66,16 +106,9 @@ func (s *server) reply(r *http.Request, op string) ([]byte, error) {
 		}
 		// Authorize by the exact schema and bare CID pair. This excludes records
 		// ingested for an export that did not subsequently verify.
-		selected := make([]string, 0, len(ids))
-		budget := 64 << 20
-		for _, cid := range ids {
-			if n := s.readable[recordKey{schema, cid}]; n > 0 {
-				budget -= n
-				if budget < 0 {
-					return nil, fmt.Errorf("record selection exceeds 64 MiB")
-				}
-				selected = append(selected, cid)
-			}
+		selected, err := s.selectRecords(schema, ids)
+		if err != nil {
+			return nil, err
 		}
 		var rows []*storage.Record
 		if len(selected) > 0 {
@@ -103,10 +136,10 @@ func (s *server) reply(r *http.Request, op string) ([]byte, error) {
 	if limit < 1 || limit > 128 {
 		limit = 128
 	}
-	pubs, total, err := s.store.ListDatasetShardPublicationsPage(query, offset, limit)
-	if err != nil {
-		return nil, err
+	if strings.TrimSpace(query.QueryProfile) == "" {
+		return nil, fmt.Errorf("query profile is required")
 	}
+	pubs, total := s.publicationPage(query, offset, limit)
 	completion, err := s.store.DatasetPublicationCompletions(pubs)
 	if err != nil {
 		return nil, err

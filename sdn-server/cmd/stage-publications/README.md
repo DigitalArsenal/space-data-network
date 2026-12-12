@@ -18,7 +18,9 @@ node "$cli/stage.mjs" "$BINARY" -schemas "$SDS_SCHEMA" -dir "$SESSION" -reload "
 
 Omit the model loop for records alone. Supply additional `--feed` pairs for other sources and schemas. Each pair consists of an exact size-prefixed SDS stream followed by its bare SDK IngestRequest. The wrapper checks the normalized digest, count, presence of source identity and retrieval time, and refuses encrypted inputs. The stage checks the digest again, validates the record envelopes through SDN, and indexes the original bare records by CID.
 
-SDN chooses each query window using `IndexedRecordWindowLimitForBytes`. A shard may occupy at most 16 MiB, including the size prefixes. Oversized individual records are rejected. A final short window denotes the end of the batch. The host pins each shard and index, signs its DPM and PNM, then fetches and replays the canonical query with `VerifyDatasetPublicationReplay` before listing the publication. Every exported CID must belong to the input stream, and every input record must occur exactly once. GLBs use the node's asset pin policy with independent byte readback. The receipts directory holds signed size-prefixed PNMs whose FILE_ID is each GLB's SHA-256.
+The stage checks every record before writing the feed. A default FlatSQL format 4 slot allows 8,323,072 encoded bytes. Its plain record budget is 8,322,982 bytes after reserving the header and optional ingest identity. The four-byte stream prefix is excluded. An oversized record rejects the whole feed with its zero-based index and byte count. Partition the source into smaller complete SDS records at the producer and regenerate the IngestRequest. The stage preserves every submitted byte.
+
+SDN chooses each query window using `IndexedRecordWindowLimitForBytes`. A shard may occupy at most 16 MiB, including the size prefixes. A final short window denotes the end of the batch. The host pins each shard and index, signs its DPM and PNM, then fetches and replays the canonical query with `VerifyDatasetPublicationReplay` before listing the publication. Every exported CID must belong to the input stream, and every input record must occur exactly once. GLBs use the node's asset pin policy with independent byte readback. The receipts directory holds signed size-prefixed PNMs whose FILE_ID is each GLB's SHA-256.
 
 The output directory must be new. Read `origin` and `peer-id` once the host reports readiness. Publish these values only to the local dev connector. A new process creates a fresh publisher, so after an exact cold replay repin the public identity. Fresh signatures and publication clocks can change the publication CIDs. SDS records, model files and their CIDs remain unchanged.
 
@@ -51,5 +53,15 @@ node "$cli/stage.mjs" --append "$SESSION" --feed "$NEW_RECORDS" "$NEW_METADATA"
 ```
 
 The wrapper queues local NUL-delimited command arguments in the private session inbox. The host accepts only input options and never invokes a shell. A publication with the same schema, provider, source, batch, provenance and bytes is a no-op. A conflicting receipt for that batch is refused. A new batch is listed alongside the prior one under the same peer. Refresh the listing to observe it. This exercises signed publication and retrieval, without opening a live subscription or sending PubSub traffic.
+
+Readers retain access to the verified catalog throughout an append. Once every window of a feed has verified and registered, the stage makes the whole batch visible together with its records, notices and pinned bytes. A failed feed grants no new reads. A request with multiple feeds commits them independently.
+
+To exercise live appends, use a dedicated idle `-reload` session on a POSIX host with `mkfifo`. Supply an oversized feed and a valid replacement whose batches and first records are absent from the initial stage. The E2E checks rejection, holds the next append open while replaying the previous signed feed, then verifies the newly visible batch.
+
+```bash
+node "$cli/stage-publications.e2e.mjs" "$SESSION" --feed "$RECORDS" "$METADATA" \
+  --refuse-feed "$OVERSIZED_RECORDS" "$OVERSIZED_METADATA" \
+  --append-feed "$NEW_RECORDS" "$NEW_METADATA"
+```
 
 Interrupt the command to stop the server and remove its isolated Kubo repository. The output directory remains available for inspection. Use `-stage-only` for a verification run that exits immediately. Do not point any UI at a stage containing sensitive or restricted inputs.

@@ -52,6 +52,7 @@ type server struct {
 	schemaHashes       map[string]string
 	available          map[string]int64
 	readable           map[recordKey]int
+	catalog            map[string][]storage.DatasetShardPublication
 }
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -124,9 +125,9 @@ func (s *server) register(ctx context.Context, feeds []*feed) error {
 	return nil
 }
 
+// Startup hands off to a single reload worker. Only its final visibility
+// changes share a lock with readers, never input, storage or verification.
 func (s *server) stage(ctx context.Context, input streams) error {
-	s.gate.Lock()
-	defer s.gate.Unlock()
 	if err := s.register(ctx, input.feeds); err != nil {
 		return err
 	}
@@ -159,6 +160,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	s := &server{root: *root, schemas: *schemas, published: map[publicationID]feed{}, schemaHashes: map[string]string{}, available: map[string]int64{}, readable: map[recordKey]int{}}
+	s.catalog = make(map[string][]storage.DatasetShardPublication)
 	var err error
 	s.validator, err = sds.NewValidator(nil)
 	if err != nil {

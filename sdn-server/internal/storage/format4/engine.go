@@ -762,6 +762,19 @@ func readClass(bulk bool) Class {
 // maxRecordSlack is C-6: a record may use the write request area less 64 KiB.
 const maxRecordSlack = 64 << 10
 
+// DefaultPlainRecordLimit returns the plain payload budget and the encoded
+// entry limit for the default 8 MiB write slot. Account for the optional
+// ingest identity using the same encoder as Put. This budget is for
+// unsigned, unsealed records with peer and source tags on the batch.
+func DefaultPlainRecordLimit() (payload, entry int, err error) {
+	const capacity = 8<<20 - maxRecordSlack
+	header, err := encodeRecord(nil, In{CID: cidv1.Of(nil), Ident: new([32]byte)}, "")
+	if err != nil {
+		return 0, 0, err
+	}
+	return capacity - len(header), capacity, nil
+}
+
 // Put stores a batch. Records go in chunks that fit a write slot, in input
 // order; a record larger than C-6's bound is rejected here with
 // RejectTooLarge, the rest are sent.
