@@ -69,18 +69,11 @@ func (s *FlatSQLStore) DatasetPublicationCompletions(rows []DatasetShardPublicat
 	return out, nil
 }
 
-// A follower (a node that imported another node's publication) holds the
-// publication's rows and none of its completion: the series tables above are
-// written by the producer's publish path alone. What a producer signs is one
-// window at a time. The $PNM binds a manifest CID to a FILE_ID, and the DPM
-// binds that window's query, assets and record count; neither names the
-// series the window belongs to, the series' total, or its last window. So a
-// follower cannot read a completion out of signed material.
-//
-// It takes the completion the producer STATES, in the producer's own
-// list-published reply (BATCH_COMPLETION, BATCH_REVISION, BATCH_TOTAL_RECORDS),
-// and it accepts that statement only as far as it can check it against what
-// the producer signed:
+// A producer signs each window separately. For a named batch the DPM
+// commits to the page and the entire batch's TOTAL_COUNT. The producer
+// still has to declare which windows form a completed revision through
+// BATCH_COMPLETION, BATCH_REVISION and BATCH_TOTAL_RECORDS in list-published.
+// A follower checks that declaration against its materialized publications.
 //
 //   - the revision id is DatasetPublicationSeriesID over the series' windows
 //     (position, record count, shard, index and manifest CID of each): a
@@ -92,7 +85,9 @@ func (s *FlatSQLStore) DatasetPublicationCompletions(rows []DatasetShardPublicat
 //     only after the window's signed $PNM and DPM verified and its shard was
 //     imported;
 //   - the windows must run from offset 0 without a gap, and their records
-//     must add up to the stated total.
+//     must add up to the stated total. Each named batch page must bind that
+//     same total in its signed DPM. Whole-lane snapshots have no batch ID
+//     and make no such claim.
 //
 // A revision of several windows is therefore recorded only once this store
 // holds every one of them. Nothing is recorded from a guess: a window chain
@@ -109,15 +104,15 @@ type DatasetPublicationStatedWindow struct {
 	ManifestCID string
 }
 
-// ErrDatasetPublicationWindowsNotHeld reports a stated revision this store
-// does not hold every window of yet. It is the ordinary state of a revision
-// still arriving, not a fault of the producer.
+// ErrDatasetPublicationWindowsNotHeld reports that a publication row or a
+// named batch's local manifest is still missing while a revision arrives.
 var ErrDatasetPublicationWindowsNotHeld = errors.New("not every window of the stated publication revision is held")
 
 // ErrDatasetPublicationCompletionMisstated reports a completion statement
 // that does not agree with itself: the revision id is not the hash of the
 // windows listed under it, the windows leave a gap, or their records do not
-// add up to the stated total. Nothing is recorded.
+// add up to the stated total, or a named batch's signed page contradicts
+// the statement. Nothing is recorded.
 var ErrDatasetPublicationCompletionMisstated = errors.New("the producer's completion statement does not match the windows it lists")
 
 // RecordFollowedDatasetPublicationCompletion records the completion a
@@ -141,13 +136,12 @@ func (s *FlatSQLStore) RecordFollowedDatasetPublicationCompletion(lane DatasetPu
 	ordered := append([]DatasetPublicationStatedWindow(nil), windows...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Offset < ordered[j].Offset })
 	parts := make([]DatasetShardPublication, len(ordered))
-	next, sum := 0, int64(0)
+	var sum int64
 	for i, window := range ordered {
-		if window.Offset != next || window.RecordCount <= 0 {
+		if int64(window.Offset) != sum || window.RecordCount <= 0 || int64(window.RecordCount) > totalRecords-sum {
 			return false, fmt.Errorf("%w: window %d of revision %s starts at record %d with %d record(s), after %d record(s)",
-				ErrDatasetPublicationCompletionMisstated, i+1, revision, window.Offset, window.RecordCount, next)
+				ErrDatasetPublicationCompletionMisstated, i+1, revision, window.Offset, window.RecordCount, sum)
 		}
-		next += window.RecordCount
 		sum += int64(window.RecordCount)
 		parts[i] = DatasetShardPublication{
 			Offset: i, Limit: window.RecordCount,
@@ -173,46 +167,58 @@ func (s *FlatSQLStore) RecordFollowedDatasetPublicationCompletion(lane DatasetPu
 		return false, err
 	}
 	type windowKey struct {
-		offset, records      int
-		shard, index, manife string
+		offset, records        int
+		shard, index, manifest string
 	}
-	heldWindows := map[windowKey]time.Time{}
+	heldWindows := map[windowKey]*DatasetShardPublication{}
 	heldShards := map[string]bool{}
-	for _, row := range held {
+	heldBatches := map[string]bool{"": true}
+	for i := range held {
+		row := &held[i]
 		// The filter matches the lane exactly: an empty provider or source in
 		// the query is "any", and the lane may be the one with none.
 		if row.ProviderID != lane.ProviderID || row.SourceName != lane.SourceName {
 			continue
 		}
 		heldShards[row.ShardCID] = true
+		heldBatches[row.BatchID] = true
 		if row.BatchID != batchID {
 			continue
 		}
-		heldWindows[windowKey{row.Offset, row.RecordCount, row.ShardCID, row.IndexCID, row.ManifestCID}] = row.PublishedAt
+		heldWindows[windowKey{row.Offset, row.RecordCount, row.ShardCID, row.IndexCID, row.ManifestCID}] = row
+	}
+	// Wait until the entire revision is present before reopening any DPM.
+	// The series hash above uses ordinals and counts. Only the stored rows
+	// carry the actual query offsets, limits and asset digests.
+	matched := make([]*DatasetShardPublication, 0, len(ordered))
+	for i, window := range ordered {
+		key := windowKey{window.Offset, window.RecordCount, parts[i].ShardCID, parts[i].IndexCID, parts[i].ManifestCID}
+		if row := heldWindows[key]; row != nil {
+			matched = append(matched, row)
+		}
+	}
+	if missing := len(ordered) - len(matched); missing > 0 {
+		return false, fmt.Errorf("%w: %d of the %d window(s) of revision %s", ErrDatasetPublicationWindowsNotHeld, missing, len(ordered), revision)
 	}
 	series := DatasetPublicationSeries{
 		SchemaName: lane.SchemaName, ProviderID: lane.ProviderID, SourceName: lane.SourceName,
 		SeriesID: revision, BatchID: batchID, RecordCount: int(totalRecords), ManifestCID: parts[0].ManifestCID,
 	}
-	missing := 0
-	for i, window := range ordered {
-		publishedAt, ok := heldWindows[windowKey{window.Offset, window.RecordCount, parts[i].ShardCID, parts[i].IndexCID, parts[i].ManifestCID}]
-		if !ok {
-			missing++
-			continue
+	for _, row := range matched {
+		if batchID != "" {
+			if err := s.verifyFollowedBatchPage(*row, totalRecords); err != nil {
+				return false, fmt.Errorf("revision %s: %w", revision, err)
+			}
 		}
 		// The newest window's signed publish time orders this lane's
 		// revisions, as the producer's start time orders them on its side.
-		if publishedAt.After(series.PublishedAt) {
-			series.PublishedAt = publishedAt
+		if row.PublishedAt.After(series.PublishedAt) {
+			series.PublishedAt = row.PublishedAt
 		}
 		series.Members = append(series.Members,
-			DatasetPublicationSeriesMember{CID: parts[i].ShardCID, Role: PinLedgerRoleShard},
-			DatasetPublicationSeriesMember{CID: parts[i].IndexCID, Role: PinLedgerRoleIndex},
-			DatasetPublicationSeriesMember{CID: parts[i].ManifestCID, Role: PinLedgerRoleManifest})
-	}
-	if missing > 0 {
-		return false, fmt.Errorf("%w: %d of the %d window(s) of revision %s", ErrDatasetPublicationWindowsNotHeld, missing, len(ordered), revision)
+			DatasetPublicationSeriesMember{CID: row.ShardCID, Role: PinLedgerRoleShard},
+			DatasetPublicationSeriesMember{CID: row.IndexCID, Role: PinLedgerRoleIndex},
+			DatasetPublicationSeriesMember{CID: row.ManifestCID, Role: PinLedgerRoleManifest})
 	}
 	if series.PublishedAt.IsZero() {
 		series.PublishedAt = time.Now().UTC()
@@ -222,19 +228,14 @@ func (s *FlatSQLStore) RecordFollowedDatasetPublicationCompletion(lane DatasetPu
 	if err != nil {
 		return false, err
 	}
-	// The lane's newest complete snapshot (a revision of the whole lane) stays
-	// recorded until a newer one is, whatever the rows say: a newer snapshot
-	// that is still landing may have replaced every one of its rows, and the
-	// node's IPFS repository keeps the newest complete snapshot by this
-	// record (PublicationContentInUse, stack #1539). Recording a batch's
-	// completion, or an older snapshot's, must not remove it.
-	var newestWhole time.Time
-	if batchID == "" {
-		newestWhole = series.PublishedAt
-	}
+	// A replacement can overwrite every window before its completion
+	// arrives. Keep the last complete membership of the whole lane and
+	// each batch still listed. PublicationContentInUse needs those CIDs
+	// even while a different batch on the same lane completes.
+	newest := map[string]time.Time{batchID: series.PublishedAt}
 	for _, each := range existing {
-		if each.BatchID == "" && !strings.HasPrefix(each.SeriesID, "legacy:") && each.PublishedAt.After(newestWhole) {
-			newestWhole = each.PublishedAt
+		if heldBatches[each.BatchID] && !strings.HasPrefix(each.SeriesID, "legacy:") && each.PublishedAt.After(newest[each.BatchID]) {
+			newest[each.BatchID] = each.PublishedAt
 		}
 	}
 	var orphaned []string
@@ -243,7 +244,7 @@ func (s *FlatSQLStore) RecordFollowedDatasetPublicationCompletion(lane DatasetPu
 			alreadyRecorded = true
 			continue
 		}
-		if each.BatchID == "" && !each.PublishedAt.Before(newestWhole) {
+		if latest, ok := newest[each.BatchID]; ok && !each.PublishedAt.Before(latest) {
 			continue
 		}
 		// Only what this function recorded: a series the node's own publish

@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -23,7 +24,7 @@ const { decodeIngestRequest } = await import(
 const sdn = await load("./dist/index.mjs");
 assert.ok(await sdn.initHDWallet());
 const { DPM } = await load("spacedatastandards.org/lib/js/DPM/main.js");
-const { ByteBuffer } = require("flatbuffers");
+const { Builder, ByteBuffer } = require("flatbuffers");
 const { peerIdFromPublicKey } = await load("@libp2p/peer-id");
 const { publicKeyFromRaw } = await load("@libp2p/crypto/keys");
 const { CID } = await load("multiformats/cid");
@@ -46,16 +47,46 @@ const transport = {
     return get(protocol, { method: "POST", body });
   },
 };
-function hashes(bytes) {
+async function recordCids(bytes) {
   const ids = [];
   for (let i = 0; i < bytes.length;) {
     const size = bytes.readUInt32LE(i);
     assert.ok(size >= 8 && i + 4 + size <= bytes.length);
-    ids.push(hex(bytes.subarray(i + 4, i + 4 + size)));
+    ids.push(await rawCid(bytes.subarray(i + 4, i + 4 + size)));
     i += 4 + size;
   }
-  return ids.sort();
+  return ids;
 }
+// Exercise both a full final window and a byte-limited multi-page batch.
+const followed = new Set();
+async function verifyFollower(schema, revision, total, notices) {
+  const input = await mkdtemp(resolve(tmpdir(), "sdn-follower-"));
+  try {
+    for (const [i, notice] of notices.entries()) {
+      const name = String(i).padStart(8, "0") + ".pnm";
+      await writeFile(resolve(input, name), notice, { flag: "wx", mode: 0o600 });
+    }
+    execFileSync(fileURLToPath(new URL("../../../scripts/go-with-wasmedge.sh", import.meta.url)), [
+      "test", "-count=1", "-v", "-run", "^TestFollowStagedPublication$", "./cmd/stage-publications",
+    ], {
+      cwd: fileURLToPath(new URL("../../", import.meta.url)),
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        SDN_FOLLOWER_INPUT: input,
+        SDN_FOLLOWER_ORIGIN: origin,
+        SDN_FOLLOWER_PEER: targetPeerId,
+        SDN_FOLLOWER_SCHEMA: schema,
+        SDN_FOLLOWER_REVISION: revision,
+        SDN_FOLLOWER_TOTAL: String(total),
+      },
+    });
+    followed.add(notices.length > 1);
+  } finally {
+    await rm(input, { recursive: true });
+  }
+}
+
 async function verifyFeed(stream, request) {
   const { schema, tags, provenance } = decodeIngestRequest(readFileSync(request));
   const { providerId, sourceName, batchId } = tags;
@@ -71,12 +102,19 @@ async function verifyFeed(stream, request) {
   assert.ok(rows.length);
   const expected = readFileSync(stream);
   assert.equal(hex(expected), provenance.normalizedSha256);
-  const before = hashes(expected),
+  assert.equal(rows[0].batchCompletion, "complete");
+  assert.ok(rows[0].batchRevision);
+  const before = (await recordCids(expected)).sort(),
     after = [];
+  const notices = [];
   for (const row of rows.sort((a, b) => a.offset - b.offset)) {
     assert.equal(row.offset, after.length);
-    if (row === rows.at(-1)) assert.ok(row.recordCount < row.limit);
-    else assert.equal(row.recordCount, row.limit);
+    assert.equal(row.batchCompletion, "complete");
+    assert.equal(row.batchRevision, rows[0].batchRevision);
+    assert.equal(row.batchTotalRecords, before.length);
+    assert.ok(row.limit > 0 && row.limit <= 50_000);
+    assert.equal(row.recordCount, Math.min(row.limit, before.length - row.offset));
+    if (rows.length === 1) assert.equal(row.recordCount, row.limit);
     assert.equal(row.availability, "available");
     assert.equal(row.schemaName, schema);
     assert.equal(row.providerId, providerId);
@@ -85,16 +123,19 @@ async function verifyFeed(stream, request) {
     const key = row.signingPublicKey;
     assert.equal(key.length, 32);
     assert.equal(peerIdFromPublicKey(publicKeyFromRaw(key)).toString(), targetPeerId);
-    const { records } = await sdn.requestFlatSqlRecordsByCid(transport, {
+    const { records, header } = await sdn.requestFlatSqlRecordsByCid(transport, {
       targetPeerId,
       schema: "PNM.fbs",
       cids: [row.pnmCid],
     });
     assert.equal(records.length, 1);
     assert.equal(await rawCid(records[0]), row.pnmCid);
-    const pnm = Buffer.alloc(records[0].length + 4);
-    pnm.writeUInt32LE(records[0].length);
-    pnm.set(records[0], 4);
+    assert.equal(header.fileIdentifier, "$PNM");
+    assert.equal(header.results[0].cid, row.pnmCid);
+    const pnm = Buffer.from(records[0]);
+    assert.equal(pnm.readUInt32LE(0), pnm.length - 4);
+    assert.equal(pnm.toString("ascii", 8, 12), "$PNM");
+    assert.deepEqual(await get("/ipfs/" + row.pnmCid), pnm);
     const notice = await sdn.verifySignedPnm(pnm, key);
     assert.equal(notice.cid, row.manifestCid);
     const manifest = await get("/ipfs/" + notice.cid);
@@ -108,10 +149,39 @@ async function verifyFeed(stream, request) {
     await assert.rejects(sdn.verifySignedPnm(pnm, wrong));
     await assert.rejects(sdn.verifySignedDatasetManifest(manifest, wrong));
     const bb = new ByteBuffer(manifest);
-    const m = (
-      manifest.toString("ascii", 8, 12) === "$DPM" ? DPM.getSizePrefixedRootAsDPM(bb) : DPM.getRootAsDPM(bb)
-    ).unpack();
-    assert.equal(m.UPDATE_ID, batchId);
+    assert.ok(DPM.bufferHasIdentifier(bb));
+    const m = DPM.getRootAsDPM(bb).unpack();
+    assert.equal(m.UPDATE_ID, `${batchId}:part-${String(rows.indexOf(row) + 1).padStart(6, "0")}`);
+    assert.deepEqual(proof.rowWindow, {
+      schemaName: schema, providerId, sourceName, batchId, offset: BigInt(row.offset),
+      limit: BigInt(row.limit), totalCount: BigInt(before.length),
+      querySha256: row.querySha256, resultSha256: row.resultSha256,
+    });
+    // Repack the real publication, preserving the issued signature. The
+    // control must still verify. Relabeling its batch or changing only the
+    // selected page or total must lose authorization.
+    if (row === rows[0] || row === rows.at(-1)) {
+      const repack = (fields) => {
+        const copy = DPM.getRootAsDPM(new ByteBuffer(manifest)).unpack();
+        Object.assign(copy.QUERY, fields);
+        const builder = new Builder(manifest.length);
+        DPM.finishDPMBuffer(builder, copy.pack(builder));
+        return builder.asUint8Array();
+      };
+      assert.deepEqual(await sdn.verifySignedDatasetManifest(repack({}), key), proof);
+      for (const fields of [
+        { BATCH_IDS: [batchId + "-other"] },
+        { ROW_OFFSET: BigInt(row.offset) + 1n },
+        { ROW_LIMIT: BigInt(row.limit) + 1n },
+        { TOTAL_COUNT: BigInt(before.length) + 1n },
+      ]) await assert.rejects(sdn.verifySignedDatasetManifest(repack(fields), key), /signature|row window|page count/i);
+    }
+    assert.deepEqual(m.QUERY.BATCH_IDS, [batchId]);
+    assert.equal(m.QUERY.ROW_OFFSET, BigInt(row.offset));
+    assert.equal(m.QUERY.ROW_LIMIT, BigInt(row.limit));
+    assert.equal(m.QUERY.TOTAL_COUNT, BigInt(before.length));
+    assert.equal(m.QUERY.QUERY_SHA256, row.querySha256);
+    assert.equal(m.QUERY.RESULT_SHA256, row.resultSha256);
     assert.ok(m.QUERY.PROVIDER_IDS.includes(providerId));
     const source = m.SOURCES.find((x) => x.SOURCE_NAME === sourceName);
     assert.equal(source.CITATION, tags.citation);
@@ -124,7 +194,7 @@ async function verifyFeed(stream, request) {
       if (cid === row.shardCid) {
         assert.equal(hex(bytes), row.shardSha256);
         assert.ok(bytes.length <= 16 * 1024 * 1024);
-        const slice = hashes(bytes);
+        const slice = await recordCids(bytes);
         assert.equal(row.recordCount, slice.length);
         assert.equal(Number(source.RECORD_COUNT), slice.length);
         after.push(...slice);
@@ -146,8 +216,10 @@ async function verifyFeed(stream, request) {
         assert.equal(other.records.length, 0);
       }
     }
+    if (!followed.has(rows.length > 1)) notices.push(pnm);
   }
-  assert.deepEqual(after.sort(), before);
+  assert.deepEqual(after, before, "the signed windows contain the source records in canonical CID order");
+  if (notices.length) await verifyFollower(schema, rows[0].batchRevision, before.length, notices);
   console.log(
     schema,
     providerId,

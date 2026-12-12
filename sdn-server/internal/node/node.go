@@ -4092,7 +4092,8 @@ func (n *Node) scheduleDatasetSupersede(schema string) {
 // supersedePinnedDatasetBatches keeps exactly ONE materialized publication
 // batch per pinned (peer, schema): the newest batch (by signed-PNM publish
 // order — the same selection rule the /latest serving path uses) that is
-// fully materialized locally. Every other batch of the same
+// fully materialized locally. If the newest candidate is still arriving,
+// leave the lane untouched until its completion lands. Every other batch of the same
 // (provider, source, schema) group is evicted (storage.SupersedeSourceBatches:
 // chunked control-row eviction + cached shard/index file removal;
 // publication metadata rows are kept as the catch-up dedup record). The
@@ -4108,39 +4109,55 @@ func (n *Node) supersedePinnedDatasetBatches(schema string, peers []string) {
 		if peerID == "" || peerID == self {
 			continue
 		}
-		candidates := caps.LatestBatchCandidates(opts, peerID, schema, 0)
-		for _, candidate := range candidates {
-			content, ok, err := n.store.MaterializedDatasetBatch(schema, candidate.BatchID, storage.DatasetBatchOptions{})
-			if err != nil {
-				log.Warnf("gateway.pin supersede %s %s: probe batch %s: %v", peerID, schema, candidate.BatchID, err)
-				break
-			}
-			if !ok {
-				continue // newest not fully materialized yet — keep waiting
-			}
-			// Only replace-current evicts. Keep-all keeps the records and drops
-			// the older pulls' files and pins; archive-all keeps everything.
-			rule := n.laneRetentionRule(schema, content.ProviderID, content.SourceName)
-			switch rule {
-			case channels.RetentionArchiveAll:
-				log.Debugf("gateway.pin supersede %s %s: %s/%s keeps every version, batch %s left in place", peerID, schema, content.ProviderID, content.SourceName, content.BatchID)
-			case channels.RetentionKeepAll:
-				n.keepLaneHistory(schema, content.ProviderID, content.SourceName)
-			}
-			if rule != channels.RetentionReplaceCurrent {
-				break
-			}
-			result, err := n.store.SupersedeSourceBatches(schema, content.ProviderID, content.SourceName, content.BatchID)
-			if err != nil {
-				log.Warnf("gateway.pin supersede %s %s: evict batches superseded by %s: %v", peerID, schema, content.BatchID, err)
-				break
-			}
-			if result.TagsDeleted > 0 || result.RecordsDeleted > 0 || result.FilesDeleted > 0 {
-				log.Infof("gateway.pin supersede %s %s: keeping batch %s (%s/%s, %d records) — evicted %d source-tag rows, %d records, %d cached publication files",
-					peerID, schema, content.BatchID, content.ProviderID, content.SourceName, content.RecordCount,
-					result.TagsDeleted, result.RecordsDeleted, result.FilesDeleted)
-			}
-			break // newest servable batch found and kept; older candidates are the evictees
+		candidates := caps.LatestBatchCandidates(opts, peerID, schema, 1)
+		if len(candidates) == 0 {
+			continue
+		}
+		candidate := candidates[0]
+		content, ok, err := n.store.MaterializedDatasetBatch(schema, candidate.BatchID, storage.DatasetBatchOptions{})
+		if err != nil {
+			log.Warnf("gateway.pin supersede %s %s: probe batch %s: %v", peerID, schema, candidate.BatchID, err)
+			continue
+		}
+		if !ok {
+			// Eviction removes every other batch, including a newer
+			// publication whose signed windows are still arriving.
+			continue
+		}
+		// Only replace-current evicts. Keep-all keeps the records and drops
+		// the older pulls' files and pins; archive-all keeps everything.
+		rule := n.laneRetentionRule(schema, content.ProviderID, content.SourceName)
+		switch rule {
+		case channels.RetentionArchiveAll:
+			log.Debugf("gateway.pin supersede %s %s: %s/%s keeps every version, batch %s left in place", peerID, schema, content.ProviderID, content.SourceName, content.BatchID)
+		case channels.RetentionKeepAll:
+			n.keepLaneHistory(schema, content.ProviderID, content.SourceName)
+		}
+		if rule != channels.RetentionReplaceCurrent {
+			continue
+		}
+		if _, streamed := n.laneSubscription(schema, content.ProviderID, content.SourceName); streamed {
+			continue // The stream reconciles the producer's current batch.
+		}
+		// The pinned peer's PNM order and the local lane must agree.
+		// In particular a newer local import may not be in the peer list yet.
+		newest, _, ready, pending, err := n.store.NewestServableSourceBatch(schema, content.ProviderID, content.SourceName)
+		if err != nil {
+			log.Warnf("gateway.pin supersede %s %s: check newest publication: %v", peerID, schema, err)
+			continue
+		}
+		if !ready || pending || newest != content.BatchID {
+			continue
+		}
+		result, err := n.store.SupersedeSourceBatches(schema, content.ProviderID, content.SourceName, content.BatchID)
+		if err != nil {
+			log.Warnf("gateway.pin supersede %s %s: evict batches superseded by %s: %v", peerID, schema, content.BatchID, err)
+			continue
+		}
+		if result.TagsDeleted > 0 || result.RecordsDeleted > 0 || result.FilesDeleted > 0 {
+			log.Infof("gateway.pin supersede %s %s: keeping batch %s (%s/%s, %d records) — evicted %d source-tag rows, %d records, %d cached publication files",
+				peerID, schema, content.BatchID, content.ProviderID, content.SourceName, content.RecordCount,
+				result.TagsDeleted, result.RecordsDeleted, result.FilesDeleted)
 		}
 	}
 }

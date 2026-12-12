@@ -29,7 +29,7 @@ import (
 
 const (
 	defaultDatasetPublicationLimit         = 250
-	maxDatasetPublicationChunkSize         = 50000
+	maxDatasetPublicationChunkSize         = storage.MaxDatasetPublicationChunkSize
 	defaultFullCatalogPublicationChunkSize = maxDatasetPublicationChunkSize
 )
 
@@ -336,6 +336,9 @@ type ConcreteDatasetPublicationService struct {
 	// plan is the request lane's records in CID order on a format-4 store,
 	// taken with the fingerprint: a series reads its windows from it.
 	plan *storage.PublicationPlan
+	// Captured once with the fingerprint on this publication's private copy.
+	// Zero means there is no pinned single-batch selection.
+	batchTotal int
 
 	store           *storage.FlatSQLStore
 	publisher       DatasetUpdatePublisher
@@ -570,8 +573,11 @@ func (s *ConcreteDatasetPublicationService) publishSelectedDatasetUpdate(ctx con
 		}
 	}
 	startedAt := activeService.now()
-	fingerprint := activeService.planAndFingerprintPublication(ctx, activeReq, schema)
+	fingerprint, err := activeService.planAndFingerprintPublication(ctx, activeReq, schema)
 	defer activeService.plan.Close()
+	if err != nil {
+		return nil, atPublicationStep("plan window", err)
+	}
 
 	result, carCIDs, err := publish(&activeService, ctx, activeReq, schema)
 	if err != nil {
@@ -607,12 +613,22 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateScope(ctx contex
 		limit = defaultDatasetPublicationLimit
 	}
 
-	filter, _, err := s.byteBoundedExportFilter(req, schema, limit, 0)
+	filterForHead := s.byteBoundedExportFilter
+	if s.batchTotal > 0 {
+		filterForHead = s.seriesExportFilter
+	}
+	filter, _, err := filterForHead(req, schema, limit, 0)
 	if err != nil {
 		return nil, nil, atPublicationStep("plan window", err)
 	}
 	sourceIdentity := datasetPublicationSourceIdentityFromRequest(req)
-	result, err := s.publishDatasetUpdatePart(ctx, req, schema, filter, sourceIdentity, datasetUpdateID(req, s.now(), 0))
+	var window storage.DatasetRowWindow
+	// Even a partial head names the true total. A head identical to the
+	// first page of a full series must not replace it with an unpaged DPM.
+	if s.batchTotal > 0 {
+		window = storage.DatasetRowWindow{Limit: uint64(filter.Limit), TotalCount: uint64(s.batchTotal)}
+	}
+	result, err := s.publishDatasetUpdatePart(ctx, req, schema, filter, sourceIdentity, datasetUpdateID(req, s.now(), 0), window)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -730,6 +746,30 @@ func (s *ConcreteDatasetPublicationService) ensureDatasetPublicationAssets(ctx c
 			export.QuerySHA256 == publication.QuerySHA256 {
 			return publication, nil
 		}
+		// A single new manifest would no longer be a member of the signed
+		// page's completed series. Restore the exact pinned index instead.
+		if publication.BatchID != "" && publication.ManifestCID != "" {
+			pnm, err := s.store.GetRecord("PNM.fbs", publication.PNMCID)
+			if err != nil {
+				return publication, err
+			}
+			manifest, err := storage.FetchIPFSBlockByCID(ctx, s.ipfsAPIURL, publication.ManifestCID)
+			if err != nil {
+				return publication, err
+			}
+			proof, err := s.verifyPublicationArtifacts(publication, pnm.Data, manifest)
+			if err != nil {
+				return publication, err
+			}
+			if proof.RowWindow.Limit != 0 {
+				if export.IndexSHA256 == publication.IndexSHA256 && export.QuerySHA256 == publication.QuerySHA256 {
+					return publication, nil
+				}
+				done := s.runs.writingFiles()
+				defer done()
+				return publication, proof.RestorePageIndex(ctx, s.store, publication, s.ipfsAPIURL)
+			}
+		}
 		repaired, err := s.republishRepairedDatasetPublication(ctx, req, publication, export)
 		if err != nil {
 			return publication, err
@@ -765,7 +805,7 @@ func (s *ConcreteDatasetPublicationService) republishRepairedDatasetPublication(
 	}
 	part := publication.Offset/publication.Limit + 1
 	updateID := datasetUpdateID(repairReq, s.now(), part)
-	_, repaired, err := s.publishDatasetExport(ctx, repairReq, publication.SchemaName, filter, sourceIdentity, updateID, export, false)
+	_, repaired, err := s.publishDatasetExport(ctx, repairReq, publication.SchemaName, filter, sourceIdentity, updateID, export, storage.DatasetRowWindow{}, false)
 	if err != nil {
 		return publication, fmt.Errorf("republish repaired dataset publication %s: %w", publication.ShardCID, err)
 	}
@@ -812,6 +852,7 @@ func datasetPublicationExportFilter(req DatasetPublicationRequest, schema string
 		Limit:               limit,
 		Offset:              offset,
 		AllowLargeResultSet: true,
+		OrderByCID:          true,
 	}
 	if strings.TrimSpace(req.DatastoreKey) == "" {
 		filter.ProviderID = strings.TrimSpace(req.ProviderID)
@@ -919,6 +960,13 @@ func datasetPublicationScopedToWholeBatch(req DatasetPublicationRequest) bool {
 	return strings.TrimSpace(req.BatchID) != "" && req.Limit <= 0
 }
 
+// A datastore-wide query names its current head for reporting, but does
+// not actually filter by that batch.
+func datasetPublicationNamedBatch(req DatasetPublicationRequest) bool {
+	scope := datasetPublicationSourceIdentityFromRequest(req)
+	return strings.TrimSpace(req.DatastoreKey) == "" && scope.ProviderID != "" && scope.SourceName != "" && scope.BatchID != ""
+}
+
 func datasetPublicationSourceIdentityFromRequest(req DatasetPublicationRequest) datasetPublicationSourceIdentity {
 	return datasetPublicationSourceIdentity{
 		ProviderID: strings.TrimSpace(req.ProviderID),
@@ -950,6 +998,9 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateSeries(ctx conte
 	if datasetID == "" {
 		datasetID = "sdn-" + safeDatasetPathComponent(strings.TrimSuffix(schema, ".fbs")) + "-full"
 	}
+	// The signed total is independent of a requested head limit.
+	signedTotal := s.batchTotal
+	scope := datasetPublicationSourceIdentityFromRequest(req)
 	series := &DatasetPublicationResult{Schema: schema}
 	pruneStale := req.FullCatalog && req.Limit <= 0
 	pruneOffset := 0
@@ -960,7 +1011,6 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateSeries(ctx conte
 	var windows []storage.DatasetShardPublication
 	var before []storage.DatasetShardPublication
 	if req.Limit <= 0 {
-		scope := datasetPublicationSourceIdentityFromRequest(req)
 		listed, err := s.store.ListDatasetShardPublications(storage.DatasetShardPublicationQuery{
 			SchemaName:   schema,
 			ProviderID:   scope.ProviderID,
@@ -976,7 +1026,7 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateSeries(ctx conte
 	// The cursor advances by the EFFECTIVE window, not by the requested chunk:
 	// a byte-budget cut makes a part smaller than chunkSize, and advancing by
 	// chunkSize would skip the records the cut deferred.
-	for offset, part := 0, 1; offset < totalLimit; part++ {
+	for offset, part := 0, 1; offset < totalLimit && (signedTotal == 0 || offset < signedTotal); part++ {
 		limit := chunkSize
 		if remaining := totalLimit - offset; remaining < limit {
 			limit = remaining
@@ -988,8 +1038,12 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateSeries(ctx conte
 		if err != nil {
 			return nil, nil, atPublicationStep("plan window", err)
 		}
-		publication, err := s.publishDatasetUpdatePart(partCtx, partReq, schema, filter, datasetPublicationSourceIdentityFromRequest(partReq), datasetUpdateID(partReq, s.now(), part))
-		if errors.Is(err, storage.ErrPublicationPlanStale) {
+		var window storage.DatasetRowWindow
+		if signedTotal > 0 {
+			window = storage.DatasetRowWindow{Offset: uint64(filter.Offset), Limit: uint64(filter.Limit), TotalCount: uint64(signedTotal)}
+		}
+		publication, err := s.publishDatasetUpdatePart(partCtx, partReq, schema, filter, scope, datasetUpdateID(partReq, s.now(), part), window)
+		if errors.Is(err, storage.ErrPublicationPlanStale) && signedTotal == 0 {
 			// The lane changed under the plan: this window and the rest of
 			// the series read the CID window by offset.
 			log.Warnf("Dataset publication %s %s/%s offset=%d: %v; reading the rest of the series by offset", schema, partReq.ProviderID, partReq.SourceName, offset, err)
@@ -998,11 +1052,11 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateSeries(ctx conte
 			if filter, effectiveLimit, err = s.seriesExportFilter(partReq, schema, limit, offset); err != nil {
 				return nil, nil, atPublicationStep("plan window", err)
 			}
-			publication, err = s.publishDatasetUpdatePart(partCtx, partReq, schema, filter, datasetPublicationSourceIdentityFromRequest(partReq), datasetUpdateID(partReq, s.now(), part))
+			publication, err = s.publishDatasetUpdatePart(partCtx, partReq, schema, filter, scope, datasetUpdateID(partReq, s.now(), part), window)
 		}
 		limit = effectiveLimit
 		if err != nil {
-			if offset > 0 && strings.Contains(err.Error(), "no records match export query") {
+			if signedTotal == 0 && offset > 0 && strings.Contains(err.Error(), "no records match export query") {
 				if pruneStale {
 					pruneOffset = offset
 				}
@@ -1020,6 +1074,9 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateSeries(ctx conte
 			break
 		}
 		offset += limit
+	}
+	if expected := min(totalLimit, signedTotal); expected > 0 && series.RecordCount != expected {
+		return nil, nil, atPublicationStep("export", fmt.Errorf("published %d of %d requested records in the pinned batch", series.RecordCount, expected))
 	}
 	if len(series.Publications) == 0 {
 		return nil, nil, atPublicationStep("export", fmt.Errorf("export dataset window: no records match export query"))
@@ -1077,7 +1134,7 @@ func unlimitedDatasetPublicationLimit() int {
 	return int(^uint(0) >> 1)
 }
 
-func (s *ConcreteDatasetPublicationService) publishDatasetUpdatePart(ctx context.Context, req DatasetPublicationRequest, schema string, filter storage.IndexedRecordQuery, sourceIdentity datasetPublicationSourceIdentity, updateID string) (*DatasetPublicationResult, error) {
+func (s *ConcreteDatasetPublicationService) publishDatasetUpdatePart(ctx context.Context, req DatasetPublicationRequest, schema string, filter storage.IndexedRecordQuery, sourceIdentity datasetPublicationSourceIdentity, updateID string, window storage.DatasetRowWindow) (*DatasetPublicationResult, error) {
 	done := s.runs.writingFiles()
 	export, err := s.store.ExportDatasetWindow(filepath.Join(s.outputDir, safeDatasetPathComponent(schema)), storage.IndexedRecordQuery{
 		Selection:           filter.Selection,
@@ -1098,12 +1155,12 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdatePart(ctx context
 	if err != nil {
 		return nil, atPublicationStep("export", fmt.Errorf("export dataset window: %w", err))
 	}
-	if reusable, ok, err := s.reusableDatasetPublicationResult(ctx, req, schema, filter, sourceIdentity, export); err != nil {
+	if reusable, ok, err := s.reusableDatasetPublicationResult(ctx, req, schema, filter, sourceIdentity, export, window); err != nil {
 		return nil, atPublicationStep("reuse earlier publication", err)
 	} else if ok {
 		return reusable, nil
 	}
-	result, _, err := s.publishDatasetExport(ctx, req, schema, filter, sourceIdentity, updateID, export, true)
+	result, _, err := s.publishDatasetExport(ctx, req, schema, filter, sourceIdentity, updateID, export, window, true)
 	return result, err
 }
 
@@ -1115,6 +1172,7 @@ func (s *ConcreteDatasetPublicationService) publishDatasetExport(
 	sourceIdentity datasetPublicationSourceIdentity,
 	updateID string,
 	export *storage.DatasetExport,
+	window storage.DatasetRowWindow,
 	announce bool,
 ) (*DatasetPublicationResult, storage.DatasetShardPublication, error) {
 	if export == nil {
@@ -1143,6 +1201,7 @@ func (s *ConcreteDatasetPublicationService) publishDatasetExport(
 		datasetID = "sdn-" + safeDatasetPathComponent(strings.TrimSuffix(schema, ".fbs"))
 	}
 	manifest, err := storage.BuildSignedDatasetPublicationManifest(s.outputDir, storage.DatasetPublicationManifestOptions{
+		RowWindow:      window,
 		Export:         export,
 		DatasetID:      datasetID,
 		UpdateID:       updateID,
@@ -1320,6 +1379,30 @@ func (s *ConcreteDatasetPublicationService) publishedShardFromResult(
 	return published, nil
 }
 
+// verifyPublicationArtifacts ties the signed announcement and the DPM to
+// this exact listing. Hashes of a single unchanged shard and index do not
+// identify a page's complete batch size.
+func (s *ConcreteDatasetPublicationService) verifyPublicationArtifacts(pub storage.DatasetShardPublication, pnmBytes, manifestBytes []byte) (storage.DatasetPublicationManifestTrustEvidence, error) {
+	var empty storage.DatasetPublicationManifestTrustEvidence
+	providerKey, err := crypto.UnmarshalEd25519PublicKey(s.signingKey.Public().(ed25519.PublicKey))
+	if err != nil {
+		return empty, err
+	}
+	announcement, err := channelmodel.VerifySignedPNMEnvelopeWithProviderKey(pnmBytes, providerKey)
+	if err != nil {
+		return empty, err
+	}
+	proof, err := storage.VerifySignedDatasetPublicationManifest(manifestBytes, providerKey)
+	if err != nil {
+		return empty, err
+	}
+	if announcement.CID != pub.ManifestCID || proof.ManifestCID != pub.ManifestCID || announcement.FileID != proof.FileID ||
+		proof.ProviderPeer != s.providerPeerID || proof.RowWindow.Limit != 0 && !proof.MatchesPage(pub) {
+		return empty, fmt.Errorf("signed announcement and manifest do not match publication %s", pub.ManifestCID)
+	}
+	return proof, nil
+}
+
 func (s *ConcreteDatasetPublicationService) reusableDatasetPublicationResult(
 	ctx context.Context,
 	req DatasetPublicationRequest,
@@ -1327,6 +1410,7 @@ func (s *ConcreteDatasetPublicationService) reusableDatasetPublicationResult(
 	filter storage.IndexedRecordQuery,
 	sourceIdentity datasetPublicationSourceIdentity,
 	export *storage.DatasetExport,
+	window storage.DatasetRowWindow,
 ) (*DatasetPublicationResult, bool, error) {
 	if s == nil || s.store == nil || export == nil {
 		return nil, false, nil
@@ -1379,23 +1463,16 @@ func (s *ConcreteDatasetPublicationService) reusableDatasetPublicationResult(
 	if s.providerPeerID != "" && strings.TrimSpace(pnmRecord.PeerID) != "" && strings.TrimSpace(pnmRecord.PeerID) != s.providerPeerID {
 		return nil, false, nil
 	}
-	if s.signingKey != nil {
-		if providerPublicKey, ok := s.signingKey.Public().(ed25519.PublicKey); ok && len(providerPublicKey) == ed25519.PublicKeySize {
-			wrappedProviderKey, err := crypto.UnmarshalEd25519PublicKey(providerPublicKey)
-			if err != nil {
-				return nil, false, err
-			}
-			if _, err := channelmodel.VerifySignedPNMEnvelopeWithProviderKey(pnmRecord.Data, wrappedProviderKey); err != nil {
-				return nil, false, nil
-			}
-		}
-	}
 	manifestBytes, err := storage.FetchIPFSBlockByCID(ctx, s.ipfsAPIURL, existing.ManifestCID)
 	if err != nil {
 		return nil, false, fmt.Errorf("load reusable dataset publication DPM: %w", err)
 	}
 	if len(manifestBytes) == 0 {
 		return nil, false, fmt.Errorf("load reusable dataset publication DPM: empty CID %s", existing.ManifestCID)
+	}
+	proof, err := s.verifyPublicationArtifacts(existing, pnmRecord.Data, manifestBytes)
+	if err != nil || proof.RowWindow != window {
+		return nil, false, nil
 	}
 	if err := s.recordDatasetPublicationChannel(req, sourceIdentity, existing, manifestBytes, pnmRecord.Data); err != nil {
 		return nil, false, err

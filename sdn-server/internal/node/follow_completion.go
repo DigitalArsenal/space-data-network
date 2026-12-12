@@ -351,19 +351,24 @@ func (n *Node) takeProducerCompletion(ctx context.Context, from peer.ID, key Fol
 	}
 	lane := storage.DatasetPublicationLane{SchemaName: key.Schema, ProviderID: key.ProviderID, SourceName: key.SourceName}
 	state := n.followCompletionState(key)
+	completedBatch := false
 	for _, id := range order {
 		stated := revisions[id]
 		if !stated.wanted {
 			continue
 		}
+		var alreadyRecorded bool
 		var recordErr error
 		if stated.split {
 			recordErr = fmt.Errorf("%w: its rows state different totals", storage.ErrDatasetPublicationCompletionMisstated)
 		} else {
-			_, recordErr = n.store.RecordFollowedDatasetPublicationCompletion(lane, id.batchID, id.revision, stated.total, stated.windows)
+			alreadyRecorded, recordErr = n.store.RecordFollowedDatasetPublicationCompletion(lane, id.batchID, id.revision, stated.total, stated.windows)
 		}
 		switch {
 		case recordErr == nil:
+			if !alreadyRecorded && id.batchID != "" {
+				completedBatch = true
+			}
 			for _, window := range stated.windows {
 				delete(open, followCompletionWindowKey(id.batchID, window.Offset, window.RecordCount, window.ShardCID, window.IndexCID, window.ManifestCID))
 			}
@@ -386,6 +391,13 @@ func (n *Node) takeProducerCompletion(ctx context.Context, from peer.ID, key Fol
 			}
 			log.Warnf("Recording the completion %s states for %s %s/%s batch %q: %v", from.ShortString(), key.Schema, key.ProviderID, key.SourceName, id.batchID, recordErr)
 		}
+	}
+	// Imports and the producer's completion arrive independently. An
+	// import-time probe can legitimately find no complete batch. Recheck
+	// once after recording every revision in this listing.
+	if completedBatch {
+		n.applyLaneRetention(key.Schema, key.ProviderID, key.SourceName, storage.RetainCandidate{}, nil)
+		n.scheduleDatasetSupersede(key.Schema)
 	}
 	return len(open) > 0, err
 }

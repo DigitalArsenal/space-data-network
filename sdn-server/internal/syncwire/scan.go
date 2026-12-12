@@ -2,6 +2,7 @@ package syncwire
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"io"
 	"strings"
@@ -95,7 +96,13 @@ func WriteScanPage(w io.Writer, store *storage.FlatSQLStore, page *datasync.Page
 func writeScanPage(w io.Writer, store *storage.FlatSQLStore, page *datasync.Page, records []*storage.Record, stmt *FollowStatement) error {
 	fileIdentifier := ""
 	if len(records) > 0 && len(records[0].Data) >= FrameIdentifierOffset {
-		fileIdentifier = string(records[0].Data[FramePrefixLength:FrameIdentifierOffset])
+		data := records[0].Data
+		fileIdentifier = string(data[FramePrefixLength:FrameIdentifierOffset])
+		// Some records, including the publisher's signed PNM envelope,
+		// already carry a size prefix inside the read-chunk transport frame.
+		if int(binary.LittleEndian.Uint32(data)) == len(data)-FramePrefixLength && FrameIdentifier(data) == "$"+strings.TrimSuffix(page.Schema, ".fbs") {
+			fileIdentifier = FrameIdentifier(data)
+		}
 	}
 	retracted := stmt != nil && stmt.Retracted
 	header := func(lane scanLane, count int, total int64) []byte {

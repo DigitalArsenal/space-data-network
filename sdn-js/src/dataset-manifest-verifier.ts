@@ -21,6 +21,7 @@
 
 import * as flatbuffers from 'flatbuffers';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { DPM } from 'spacedatastandards.org/lib/js/DPM/DPM.js';
 import { DPMAsset } from 'spacedatastandards.org/lib/js/DPM/DPMAsset.js';
 import { DPMEncryptionBinding } from 'spacedatastandards.org/lib/js/DPM/DPMEncryptionBinding.js';
@@ -38,6 +39,19 @@ export interface DatasetManifestEvidence {
   encrypted: boolean;
   contentKeyId: string;
   policyId: string;
+  /** Present only for a signed, complete-result page. A per-part update ID
+   * is distinct from the producer's batch and the raw source digest. */
+  rowWindow?: {
+    schemaName: string;
+    providerId: string;
+    sourceName: string;
+    batchId: string;
+    offset: bigint;
+    limit: bigint;
+    totalCount: bigint;
+    querySha256: string;
+    resultSha256: string;
+  };
 }
 
 /** Go publicationstate.SchemaName: the schema of a `.index.fb` query index. */
@@ -50,6 +64,7 @@ interface ManifestAsset {
   sha256: string;
   bytes: bigint;
   schema: string;
+  dataRoot: string;
 }
 
 interface SourceBatch {
@@ -213,6 +228,9 @@ export function rebuildUnsignedDatasetManifest(manifest: DPM): Uint8Array {
     const kind = kindName(asset.ASSET_KIND());
     const cid = str(asset.CID()).trim();
     if (cid === '') throw new Error(`DPM ${kind} asset missing CID`);
+    if (query.ROW_LIMIT() && (kind === 'DATA_SHARD' || kind === 'QUERY_INDEX') && assets.has(kind)) {
+      throw new Error('DPM page contains duplicate data or query assets');
+    }
     assets.set(kind, {
       kind,
       cid,
@@ -220,6 +238,7 @@ export function rebuildUnsignedDatasetManifest(manifest: DPM): Uint8Array {
       sha256: str(asset.BYTE_SHA256()).trim(),
       bytes: asset.BYTE_LENGTH(),
       schema: str(asset.SCHEMA_NAME()).trim(),
+      dataRoot: str(asset.DATA_ROOT()),
     });
   }
   const shard = assets.get('DATA_SHARD');
@@ -282,7 +301,8 @@ export function rebuildUnsignedDatasetManifest(manifest: DPM): Uint8Array {
   };
   const schemaHash = schemaHashOf(shard.kind);
   const indexSchemaHashValue = schemaHashOf(index.kind);
-  const canonicalQuery = str(query.CANONICAL_QUERY());
+  const canonicalQuery = query.CANONICAL_QUERY(flatbuffers.Encoding.UTF8_BYTES);
+  if (!(canonicalQuery instanceof Uint8Array)) throw new Error('DPM missing canonical query bytes');
   const querySha256 = str(query.QUERY_SHA256());
   const resultSha256 = str(query.RESULT_SHA256());
 
@@ -339,7 +359,35 @@ export function rebuildUnsignedDatasetManifest(manifest: DPM): Uint8Array {
   const schemaNames = stringVector(builder, [shard.schema], DPMQueryBinding.startSchemaNamesVector);
   const providerIdVector = stringVector(builder, uniqueNonEmpty(sources, (s) => s.providerId), DPMQueryBinding.startProviderIdsVector);
   const sourceNames = stringVector(builder, uniqueNonEmpty(sources, (s) => s.sourceName), DPMQueryBinding.startSourceNamesVector);
-  const batchIds = stringVector(builder, uniqueNonEmpty(sources, (s) => s.sourceSha256), DPMQueryBinding.startBatchIdsVector);
+  const offset = query.ROW_OFFSET();
+  const limit = query.ROW_LIMIT();
+  const total = query.TOTAL_COUNT();
+  const batch = str(query.BATCH_IDS(0));
+  if (limit === 0n) {
+    if (offset !== 0n || total !== 0n) throw new Error('DPM row window has no limit');
+  } else {
+    // The publisher checks the typed projection against its actual export
+    // filter. A reader hashes the opaque canonical bytes and uses only the
+    // signed SDS columns to identify the requested page.
+    const sourceName = str(query.SOURCE_NAMES(0));
+    if (offset > total || !batch || query.batchIdsLength() !== 1 ||
+        !shard.schema || query.schemaNamesLength() !== 1 || query.SCHEMA_NAMES(0) !== shard.schema ||
+        query.providerIdsLength() !== 1 || !providerId || query.PROVIDER_IDS(0) !== providerId ||
+        query.sourceNamesLength() !== 1 || !sourceName || sources.some((s) => s.sourceName !== sourceName) ||
+        query.QUERY_ENGINE() !== 'FlatSQL' || query.CANONICAL_ORDER() !== 'FlatSQL export order v1' || query.QUERY_PROTOCOL() ||
+        query.WINDOW_START() || query.WINDOW_END()) {
+      throw new Error('DPM row window has an invalid scope or order');
+    }
+    if (!canonicalQuery.length || bytesToHex(sha256(canonicalQuery)) !== querySha256 ||
+        shard.dataRoot !== resultSha256 || shard.sha256 !== resultSha256 ||
+        [shard, index].some((a) => a.bytes <= 0n || !/^[a-f0-9]{64}$/.test(a.sha256))) {
+      throw new Error('DPM row window has inconsistent query or asset digests');
+    }
+    const count = sources.reduce((n, source) => n + source.recordCount, 0n);
+    if (count !== (limit < total - offset ? limit : total - offset)) throw new Error('DPM page count differs');
+  }
+  const batches = limit === 0n ? uniqueNonEmpty(sources, (s) => s.sourceSha256) : [batch];
+  const batchIds = stringVector(builder, batches, DPMQueryBinding.startBatchIdsVector);
   DPMQueryBinding.startDPMQueryBinding(builder);
   DPMQueryBinding.addCanonicalQuery(builder, canonicalQueryOffset);
   DPMQueryBinding.addQuerySha256(builder, querySha);
@@ -354,6 +402,9 @@ export function rebuildUnsignedDatasetManifest(manifest: DPM): Uint8Array {
   DPMQueryBinding.addBatchIds(builder, batchIds);
   DPMQueryBinding.addWindowStart(builder, windowStart);
   DPMQueryBinding.addWindowEnd(builder, windowEnd);
+  DPMQueryBinding.addRowOffset(builder, offset);
+  DPMQueryBinding.addRowLimit(builder, limit);
+  DPMQueryBinding.addTotalCount(builder, total);
   const queryOffset = DPMQueryBinding.endDPMQueryBinding(builder);
 
   // Go buildDPMEncryptionBinding.
@@ -407,7 +458,16 @@ export async function verifySignedDatasetManifest(
   if (!(await initHDWallet())) throw new Error('HD Wallet WASM crypto module failed to initialize');
   if (!(await verify(providerPublicKey, payloadHash, signature))) throw new Error('invalid Ed25519 signature');
   const encryption = manifest.ENCRYPTION();
+  const query = manifest.QUERY()!;
   return {
+    ...(query.ROW_LIMIT() === 0n ? {} : {
+      rowWindow: {
+        schemaName: str(query.SCHEMA_NAMES(0)), providerId: str(query.PROVIDER_IDS(0)),
+        sourceName: str(query.SOURCE_NAMES(0)), batchId: str(query.BATCH_IDS(0)),
+        offset: query.ROW_OFFSET(), limit: query.ROW_LIMIT(), totalCount: query.TOTAL_COUNT(),
+        querySha256: str(query.QUERY_SHA256()), resultSha256: str(query.RESULT_SHA256()),
+      },
+    }),
     fileId: str(manifest.FILE_ID()).trim(),
     signatureType,
     providerPeerId: str(manifest.PROVIDER_PEER_ID()).trim(),

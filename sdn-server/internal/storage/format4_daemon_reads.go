@@ -404,7 +404,8 @@ func (b format4Backend) sourceTagsForCIDs(schemaName string, cids []string) (map
 // export takes it (sourceTagsForCIDs), whatever lane the export selects:
 // the newest of the record's own feed (the window row's provider and
 // source), since a record held by N feeds is exported once per feed with
-// that feed's provenance (C-38 (5)).
+// that feed's provenance (C-38 (5)). A batch-scoped export takes the
+// newest tag within that batch, as indexedRecordsByCID does.
 func (b format4Backend) exportSourceTags(filter IndexedRecordQuery, records []*Record) ([]SourceTags, error) {
 	cids := make([]string, len(records))
 	for i, r := range records {
@@ -415,9 +416,10 @@ func (b format4Backend) exportSourceTags(filter IndexedRecordQuery, records []*R
 		return nil, fmt.Errorf("query source tags: %w", err)
 	}
 	out := make([]SourceTags, len(records))
+	batch := strings.TrimSpace(filter.BatchID)
 	for i, r := range records {
 		for _, t := range rows[r.CID] { // newest first
-			if t.Provider == r.SourceTags.ProviderID && t.Source == r.SourceTags.SourceName {
+			if t.Provider == r.SourceTags.ProviderID && t.Source == r.SourceTags.SourceName && (batch == "" || t.Batch == batch) {
 				out[i] = f4SourceTags(t.Tag)
 				break
 			}

@@ -20,7 +20,7 @@ Omit the model loop for records alone. Supply additional `--feed` pairs for othe
 
 The stage checks every record before writing the feed. A default FlatSQL format 4 slot allows 8,323,072 encoded bytes. Its plain record budget is 8,322,982 bytes after reserving the header and optional ingest identity. The four-byte stream prefix is excluded. An oversized record rejects the whole feed with its zero-based index and byte count. Partition the source into smaller complete SDS records at the producer and regenerate the IngestRequest. The stage preserves every submitted byte.
 
-SDN chooses each query window using `IndexedRecordWindowLimitForBytes`. A shard may occupy at most 16 MiB, including the size prefixes. A final short window denotes the end of the batch. The host pins each shard and index, signs its DPM and PNM, then fetches and replays the canonical query with `VerifyDatasetPublicationReplay` before listing the publication. Every exported CID must belong to the input stream, and every input record must occur exactly once. GLBs use the node's asset pin policy with independent byte readback. The receipts directory holds signed size-prefixed PNMs whose FILE_ID is each GLB's SHA-256.
+SDN chooses each query window using `IndexedRecordWindowLimitForBytes`. A shard may occupy at most 16 MiB, including the size prefixes. The signed DPM query binds each CID-ordered window to its row offset, row limit and total record count for the batch. A short window can be followed by another window when the byte budget binds. Accept a complete batch only when contiguous, non-overlapping windows cover exactly the signed total. The host pins each shard and index, signs its DPM and PNM, then fetches and replays the canonical query with `VerifyDatasetPublicationReplay` before listing the publication. Every exported CID must belong to the input stream, and every input record must occur exactly once. GLBs use the node's asset pin policy with independent byte readback. The receipts directory holds signed size-prefixed PNMs whose FILE_ID is each GLB's SHA-256.
 
 The output directory must be new. Read `origin` and `peer-id` once the host reports readiness. Publish these values only to the local dev connector. A new process creates a fresh publisher, so after an exact cold replay repin the public identity. Fresh signatures and publication clocks can change the publication CIDs. SDS records, model files and their CIDs remain unchanged.
 
@@ -34,15 +34,19 @@ Proxy the following routes through the development server's own origin. HTTP car
 | POST | `/space-data-network/flatsql-sync/2.0.0/read-chunk` | A keyed QRP scan for up to 128 staged CIDs in the named schema, bounded to 64 MiB. |
 | GET | `/ipfs/<cid>` | Exact, staged and verified content from offline Kubo. |
 
-Use `requestFlatSqlPublishedList` to obtain the signing key and the announcement CID. Match its public key to the separately pinned peer ID. Use `requestFlatSqlRecordsByCid` to retrieve the bare PNM, check its CID and restore its four-byte prefix for `verifySignedPnm`. Fetch the announced DPM by CID and check `verifySignedDatasetManifest`, the expected peer, FILE_ID, selected source and UPDATE_ID. A list entry alone cannot authenticate a model or record. A CID obtained from an authenticated record can also address a single staged record through read-chunk.
+Use `requestFlatSqlPublishedList` to discover complete revisions of a named batch. Match the public signing identity to the pinned peer. Retrieve the announcement by `PNM_CID` with `requestFlatSqlRecordsByCid`. The returned record is the complete size-prefixed `$PNM`. Check its length and CID, then pass those same bytes to `verifySignedPnm`. Fetch the announced manifest by CID, verify it with `verifySignedDatasetManifest` and match the peer, file, source, schema, batch, row window and digests to the listing. The announcement's `UPDATE_ID` labels one part. The signed `$DPM` query identifies the batch. Check that its ordered windows cover the signed record count exactly once, including a full last page. An authenticated index can also name a single record for a keyed read.
 
-With a built sdn-js package at `SDN_JS_ROOT`, run the E2E from another terminal with the same file arguments.
+With a built sdn-js package at `SDN_JS_ROOT`, run the E2E from another terminal with the same file arguments. The follower phase uses the same patched WasmEdge prefix as the producer. `SPACE_DATA_STANDARDS_ROOT` points to the checkout containing `schema/`.
 
 ```bash
-node "$cli/stage-publications.e2e.mjs" "$SESSION" "${args[@]}"
+SPACE_DATA_STANDARDS_ROOT="$(dirname "$SDS_SCHEMA")" node "$cli/stage-publications.e2e.mjs" "$SESSION" "${args[@]}"
 ```
 
 The check uses sdn-js, rejects altered verifier keys, compares the signed asset lengths and digests, verifies every record against the submitted bytes, checks that a different schema cannot retrieve the same record, and validates GLB pin receipts and bytes.
+
+For the first single-page and first multi-page feed supplied, a fresh follower imports the exact signed announcements. Include both feed sizes to exercise both page boundaries. The follower checks a missing manifest, a missing final shard and a false completion made from a genuine prefix. While a batch is pending, the collection policy must protect every announcement, manifest, index and shard. Only a complete batch can become current.
+
+The follower reads the full stream byte for byte, changes one byte of its own temporary copy without changing the size and checks that the store refuses to serve it. Restoring the original bytes must restore the exact stream. The follower repeats the import and read using only local content.
 
 ## Update a running stage
 

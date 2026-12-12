@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -104,7 +103,7 @@ func (s *server) reply(r *http.Request, op string) ([]byte, error) {
 		if !ok || csv == "" || len(ids) > 128 {
 			return nil, fmt.Errorf("expected a bounded CID selection")
 		}
-		// Authorize by the exact schema and bare CID pair. This excludes records
+		// Authorize by the exact schema and stored CID pair. This excludes records
 		// ingested for an export that did not subsequently verify.
 		selected, err := s.selectRecords(schema, ids)
 		if err != nil {
@@ -147,15 +146,14 @@ func (s *server) reply(r *http.Request, op string) ([]byte, error) {
 	segments := make([]syncwire.Segment, len(pubs))
 	for i, p := range pubs {
 		seg := syncwire.SegmentFromPublication(p)
-		bare, err := s.store.Get("PNM.fbs", p.PNMCID)
+		pnm, err := s.store.Get("PNM.fbs", p.PNMCID)
 		if err != nil {
 			return nil, err
 		}
-		if storage.ComputeCID(bare) != p.PNMCID {
+		if storage.ComputeCID(pnm) != p.PNMCID {
 			return nil, fmt.Errorf("notification CID mismatch")
 		}
-		frame := binary.LittleEndian.AppendUint32(nil, uint32(len(bare)))
-		if err = seg.CarryAnnouncement(append(frame, bare...)); err != nil {
+		if err = seg.CarryAnnouncement(pnm); err != nil {
 			return nil, err
 		}
 		seg.SigningPublicKey = s.public

@@ -3,21 +3,17 @@ package storage
 // dataset_latest.go — the provider-scoped "latest dataset" read surface
 // (gateway loop G.4, docs/gateway-api.md §10).
 //
-// "The latest published dataset" is defined BATCH-SCOPED and honestly: the
-// shard content of one publication batch, exactly the aligned size-prefixed
-// FlatBuffer stream the provider exported, pinned to IPFS, and signed — NOT
-// whatever rows happen to sit in the store's tables. The store keeps the
-// deterministic shard files for every publication it recorded (its own
-// exports and the CID/SHA-verified replicas cached by the feed-head
-// materialization path), so serving = reading the batch's part files in
-// window order and splicing them. Content is re-verified against the
-// recorded SHA-256 at every materialization: what leaves this function is
-// provably the published bytes.
+// Serve the exact aligned size-prefixed FlatBuffer stream the producer
+// published. Exporters keep deterministic files. Followers can hold the
+// same shards solely in their local content repository.
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -55,10 +51,8 @@ type DatasetBatchContent struct {
 
 // DatasetBatchOptions tunes MaterializedDatasetBatch.
 type DatasetBatchOptions struct {
-	// IncludeBytes reads and concatenates the shard files (serving). When
-	// false only servability is checked (supersede evaluation): part rows
-	// contiguous from offset 0 and every shard file present with the
-	// recorded size.
+	// IncludeBytes reads, hashes and concatenates the shards. A metadata
+	// probe checks revision coverage, local availability and sizes only.
 	IncludeBytes bool
 	// ProviderID and SourceName scope the batch to one lane. A batch id is
 	// the digest of the fetched payload, so two lanes fed from one payload
@@ -67,22 +61,9 @@ type DatasetBatchOptions struct {
 	SourceName string
 }
 
-// MaterializedDatasetBatch resolves one publication batch to locally
-// materialized dataset content. Returns ok=false (with a nil error) when the
-// batch is not servable here: no publication rows, a non-contiguous part
-// chain, a possibly-truncated tail (see below), or missing/corrupt shard
-// files.
-//
-// Servability rules (honesty over availability):
-//   - all rows of (schema, batch) must belong to ONE (provider, source);
-//   - the window chain must be contiguous from offset 0
-//     (offset[i+1] == offset[i] + limit[i]);
-//   - the final part must carry record_count < window_limit. A batch whose
-//     last known part exactly fills its window is indistinguishable from a
-//     mid-import batch (the publisher only stops the series on a short
-//     window), so it is NOT served rather than risking a silently truncated
-//     dataset. Production full-catalog publications (~32K records vs 50K
-//     windows) always end short.
+// MaterializedDatasetBatch serves one lane's batch in record order. Signed
+// windows must reconstruct the latest completed revision exactly. Returns
+// ok=false when the listing or its local content cannot prove readiness.
 func (s *FlatSQLStore) MaterializedDatasetBatch(schemaName, batchID string, opts DatasetBatchOptions) (*DatasetBatchContent, bool, error) {
 	if s == nil {
 		return nil, false, errors.New("store is required")
@@ -119,21 +100,8 @@ func (s *FlatSQLStore) MaterializedDatasetBatch(schemaName, batchID string, opts
 		}
 	}
 
-	// Contiguous window chain from offset 0, short final window.
-	expectedOffset := 0
-	for i, pub := range publications {
-		if pub.Offset != expectedOffset {
-			log.Debugf("dataset batch %s %s not servable: window %d offset=%d, want %d", schemaName, batchID, i, pub.Offset, expectedOffset)
-			return nil, false, nil
-		}
-		if pub.Limit <= 0 || pub.RecordCount <= 0 || pub.RecordCount > pub.Limit {
-			return nil, false, nil
-		}
-		expectedOffset += pub.Limit
-	}
-	if last := publications[len(publications)-1]; last.RecordCount >= last.Limit {
-		log.Debugf("dataset batch %s %s not servable: final window is full (%d/%d) — possibly mid-import", schemaName, batchID, last.RecordCount, last.Limit)
-		return nil, false, nil
+	if _, ready, err := s.completedBatchWindows(publications); err != nil || !ready {
+		return nil, false, err
 	}
 
 	content := &DatasetBatchContent{
@@ -142,41 +110,25 @@ func (s *FlatSQLStore) MaterializedDatasetBatch(schemaName, batchID string, opts
 		SourceName: sourceName,
 		BatchID:    batchID,
 	}
-	var stream []byte
-	if opts.IncludeBytes {
+	if opts.IncludeBytes && len(publications) > 1 {
 		var total int64
 		for _, pub := range publications {
-			total += pub.ByteCount
-		}
-		if total > 0 {
-			stream = make([]byte, 0, total)
-		}
-	}
-	for _, pub := range publications {
-		shardPath, err := s.DatasetPublicationShardPath(pub)
-		if err != nil {
-			log.Debugf("dataset batch %s %s not servable: shard path for offset %d: %v", schemaName, batchID, pub.Offset, err)
-			return nil, false, nil
-		}
-		info, err := os.Stat(shardPath)
-		if err != nil || info.IsDir() {
-			log.Debugf("dataset batch %s %s not servable: shard file missing (offset %d)", schemaName, batchID, pub.Offset)
-			return nil, false, nil
-		}
-		if pub.ByteCount > 0 && info.Size() != pub.ByteCount {
-			log.Warnf("dataset batch %s %s: shard file size %d != recorded %d (offset %d) — refusing to serve", schemaName, batchID, info.Size(), pub.ByteCount, pub.Offset)
-			return nil, false, nil
-		}
-		if opts.IncludeBytes {
-			data, err := os.ReadFile(shardPath)
-			if err != nil {
-				return nil, false, fmt.Errorf("read dataset shard %s: %w", shardPath, err)
-			}
-			if pub.ShardSHA256 != "" && sha256Hex(data) != pub.ShardSHA256 {
-				log.Warnf("dataset batch %s %s: shard SHA-256 mismatch (offset %d) — refusing to serve", schemaName, batchID, pub.Offset)
+			if pub.ByteCount > math.MaxInt-total {
 				return nil, false, nil
 			}
-			stream = append(stream, data...)
+			total += pub.ByteCount
+		}
+		content.Bytes = make([]byte, 0, total)
+	}
+	for _, pub := range publications {
+		data, ok, err := s.localBatchShard(pub, opts.IncludeBytes)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		if len(publications) == 1 {
+			content.Bytes = data
+		} else {
+			content.Bytes = append(content.Bytes, data...)
 		}
 		content.RecordCount += pub.RecordCount
 		content.Parts = append(content.Parts, DatasetBatchPart{
@@ -192,8 +144,102 @@ func (s *FlatSQLStore) MaterializedDatasetBatch(schemaName, batchID string, opts
 		}
 	}
 	if opts.IncludeBytes {
-		content.Bytes = stream
-		content.FNV1a64 = flatsqlrt.FNV1a64WordFolded(stream)
+		content.FNV1a64 = flatsqlrt.FNV1a64WordFolded(content.Bytes)
 	}
 	return content, true, nil
+}
+
+// completedBatchWindows orders a single batch's rows in place. Return the
+// latest completion even when a replacement has already overwritten some
+// rows: GC must still keep the previous revision's members in that case.
+func (s *FlatSQLStore) completedBatchWindows(pubs []DatasetShardPublication) (DatasetPublicationSeries, bool, error) {
+	if len(pubs) == 0 {
+		return DatasetPublicationSeries{}, false, nil
+	}
+	first := pubs[0]
+	lane := DatasetPublicationLane{SchemaName: first.SchemaName, ProviderID: first.ProviderID, SourceName: first.SourceName}
+	series, completed, err := s.latestDatasetPublicationSeries(context.Background(), lane, first.BatchID, true)
+	if err != nil {
+		return series, false, err
+	}
+	sort.Slice(pubs, func(i, j int) bool { return pubs[i].Offset < pubs[j].Offset })
+	next := 0
+	for i, pub := range pubs {
+		if pub.Offset != next || pub.Limit <= 0 || pub.RecordCount <= 0 || pub.RecordCount > pub.Limit ||
+			pub.RecordCount > math.MaxInt-next || pub.ByteCount <= 0 {
+			return series, false, nil
+		}
+		if completed {
+			if pub.ManifestCID == "" || pub.RecordCount != min(pub.Limit, series.RecordCount-next) {
+				return series, false, nil
+			}
+		} else {
+			// Unsigned local file imports have no publication statement. Only
+			// that path uses a short final window as its end marker.
+			if pub.ManifestCID != "" || pub.PNMCID != "" || (pub.RecordCount < pub.Limit) != (i == len(pubs)-1) {
+				return series, false, nil
+			}
+		}
+		next += pub.RecordCount
+	}
+	if !completed {
+		return series, true, nil
+	}
+	if next != series.RecordCount {
+		return series, false, nil
+	}
+	// The producer and follower recorded this completion against signed
+	// pages. BindWindows uses ordinals and actual counts in its digest.
+	bound := series
+	bound.BindWindows(pubs)
+	if bound.SeriesID != series.SeriesID {
+		return series, false, nil
+	}
+	members := make(map[DatasetPublicationSeriesMember]bool, len(series.Members))
+	for _, member := range series.Members {
+		members[member] = true
+	}
+	for _, member := range bound.Members {
+		if !members[member] {
+			return series, false, nil
+		}
+	}
+	return series, true, nil
+}
+
+// Only an absent file permits a signed shard to come from the local
+// repository. A malformed, unreadable or corrupt file fails closed.
+func (s *FlatSQLStore) localBatchShard(pub DatasetShardPublication, read bool) ([]byte, bool, error) {
+	path, err := s.DatasetPublicationShardPath(pub)
+	if err != nil {
+		return nil, false, nil
+	}
+	var data []byte
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) && pub.ManifestCID != "" {
+		if !read {
+			size, held := s.PublicationContentHeld(pub.ShardCID)
+			return nil, held && size == pub.ByteCount, nil
+		}
+		var held bool
+		data, held, err = readLocalPublicationContent(s, pub.ShardCID, pub.ByteCount)
+		if err != nil || !held {
+			return nil, false, err
+		}
+	} else {
+		if err != nil || !info.Mode().IsRegular() || info.Size() != pub.ByteCount {
+			return nil, false, nil
+		}
+		if !read {
+			return nil, true, nil
+		}
+		data, err = os.ReadFile(path)
+		if err != nil {
+			return nil, false, fmt.Errorf("read dataset shard %s: %w", path, err)
+		}
+	}
+	if int64(len(data)) != pub.ByteCount || sha256Hex(data) != pub.ShardSHA256 {
+		return nil, false, nil
+	}
+	return data, true, nil
 }

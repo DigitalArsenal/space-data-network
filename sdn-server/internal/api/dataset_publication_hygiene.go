@@ -291,28 +291,50 @@ func (s *ConcreteDatasetPublicationService) publicationFingerprint(req DatasetPu
 	return fingerprint
 }
 
-// planAndFingerprintPublication is publicationFingerprint that, on a
-// format-4 store, also keeps the lane's publication plan (s.plan) for the
-// series to read its windows from; one read of the lane gives both.
-func (s *ConcreteDatasetPublicationService) planAndFingerprintPublication(ctx context.Context, req DatasetPublicationRequest, schema string) string {
-	if s == nil || s.store == nil || s.selection != nil || strings.TrimSpace(req.DatastoreKey) != "" || req.Limit > 0 ||
+// A record-set hash alone cannot distinguish a completed signed window
+// series from an earlier publication of the same records without windows.
+func signedBatchFingerprint(set string) string {
+	return sha256Hex([]byte("sdn-dpm-row-window-v1\x00" + set))
+}
+
+// planAndFingerprintPublication keeps the ordered plan and count from the
+// same read. A failed named-batch plan must never fall through to a live scan.
+func (s *ConcreteDatasetPublicationService) planAndFingerprintPublication(ctx context.Context, req DatasetPublicationRequest, schema string) (string, error) {
+	named := datasetPublicationNamedBatch(req)
+	if s == nil || s.store == nil || strings.TrimSpace(req.DatastoreKey) != "" || req.Limit > 0 && !named ||
 		strings.TrimSpace(req.ProviderID) == "" || strings.TrimSpace(req.SourceName) == "" {
-		return s.publicationFingerprint(req, schema)
+		return s.publicationFingerprint(req, schema), nil
 	}
 	started := time.Now()
-	plan, err := s.store.PlanDatasetPublication(ctx, schema, req.ProviderID, req.SourceName, req.BatchID)
-	if err != nil {
-		log.Warnf("publication fingerprint %s %s/%s: %v", schema, req.ProviderID, req.SourceName, err)
-		return ""
+	var fingerprint string
+	var count int
+	if s.selection != nil {
+		fingerprint, count = s.selection.Fingerprint()
+	} else {
+		plan, err := s.store.PlanDatasetPublication(ctx, schema, req.ProviderID, req.SourceName, req.BatchID)
+		if err != nil {
+			if named {
+				return "", fmt.Errorf("plan batch %s: %w", req.BatchID, err)
+			}
+			log.Warnf("publication fingerprint %s %s/%s: %v", schema, req.ProviderID, req.SourceName, err)
+			return "", nil
+		}
+		if plan == nil {
+			if named && s.store.Format4() {
+				return "", fmt.Errorf("batch %s changed during selection; retry the publication", req.BatchID)
+			}
+			return s.publicationFingerprint(req, schema), nil
+		}
+		s.plan = plan
+		fingerprint, count = plan.Fingerprint()
 	}
-	if plan == nil {
-		return s.publicationFingerprint(req, schema)
-	}
-	s.plan = plan
-	fingerprint, count := plan.Fingerprint()
 	log.Infof("publication fingerprint %s %s/%s/%s: %s over %d records in %s", schema, req.ProviderID, req.SourceName, req.BatchID,
 		fingerprint, count, time.Since(started).Round(time.Millisecond))
-	return fingerprint
+	if named {
+		s.batchTotal = count
+		fingerprint = signedBatchFingerprint(fingerprint)
+	}
+	return fingerprint, nil
 }
 
 // DatasetPublicationUnchanged reports whether the set a request would export
@@ -324,7 +346,13 @@ func (s *ConcreteDatasetPublicationService) DatasetPublicationUnchanged(ctx cont
 		return false, nil
 	}
 	schema := normalizeDatasetPublicationSchema(req.Schema)
-	if s.store.PublicationBatchComplete(schema, req.ProviderID, req.SourceName, req.BatchID) {
+	named := datasetPublicationNamedBatch(req)
+	if named && req.Limit > 0 {
+		// A head is an explicit request, independent of the last whole batch.
+		return false, nil
+	}
+	complete := s.store.PublicationBatchComplete(schema, req.ProviderID, req.SourceName, req.BatchID)
+	if complete && !named {
 		return true, nil
 	}
 	selection, selectErr := s.store.SelectPublication(schema, req.ProviderID, req.SourceName, req.BatchID)
@@ -332,11 +360,29 @@ func (s *ConcreteDatasetPublicationService) DatasetPublicationUnchanged(ctx cont
 	if selectErr != nil {
 		return false, selectErr
 	}
-	current := ""
-	if selection != nil {
-		current, _ = selection.Fingerprint()
-	} else {
+	signed := named && (selection != nil || s.store.Format4())
+	var current string
+	var count int
+	switch {
+	case selection != nil:
+		current, count = selection.Fingerprint()
+	case signed:
+		var err error
+		current, count, err = s.store.PagedDatasetPublicationSetFingerprintContext(ctx, schema, req.ProviderID, req.SourceName, req.BatchID)
+		if err != nil {
+			return false, err
+		}
+	default:
 		current = s.publicationFingerprint(req, schema)
+	}
+	if signed {
+		// Once reclamation leaves only a journal receipt, there is no
+		// retained selection to republish. A nonempty batch, however, needs
+		// the matching signed series even if the journal says "published".
+		if count == 0 {
+			return complete, nil
+		}
+		current = signedBatchFingerprint(current)
 	}
 	if current == "" {
 		return false, nil
@@ -349,7 +395,15 @@ func (s *ConcreteDatasetPublicationService) DatasetPublicationUnchanged(ctx cont
 	if err != nil || !ok {
 		return false, err
 	}
-	unchanged := latest.Fingerprint != "" && latest.Fingerprint == current
+	unchanged := latest.Fingerprint != "" && latest.Fingerprint == current && (!signed || latest.RecordCount == count)
+	if unchanged && signed {
+		// A later head can replace the same (offset, limit) row. The old
+		// series fingerprint alone does not mean its head is still listed.
+		unchanged, err = s.store.HasDatasetShardPublicationByManifestCID(schema, latest.ManifestCID)
+		if err != nil {
+			return false, err
+		}
+	}
 	if unchanged && selection != nil {
 		if err := s.store.CompletePublication(selection); err != nil {
 			return false, err
@@ -363,6 +417,16 @@ func (s *ConcreteDatasetPublicationService) DatasetPublicationUnchanged(ctx cont
 func (s *ConcreteDatasetPublicationService) afterPublication(ctx context.Context, req DatasetPublicationRequest, schema string, result *DatasetPublicationResult, carCIDs []string, fingerprint string, startedAt time.Time) error {
 	if s == nil || s.store == nil || result == nil {
 		return fmt.Errorf("cannot record publication completion without a store and result")
+	}
+	// Compare the actual export, since the byte cap can shorten a head
+	// whose requested limit would otherwise cover the whole selection.
+	if s.batchTotal > 0 && result.RecordCount != s.batchTotal {
+		if req.Limit <= 0 {
+			return fmt.Errorf("published %d of %d records in the pinned batch", result.RecordCount, s.batchTotal)
+		}
+		// Keep the published head available without completing its batch,
+		// retiring the last full revision or moving the lane's pointer.
+		return nil
 	}
 	retention, pointers := s.hygiene.policy()
 	lane := storage.DatasetPublicationLane{SchemaName: schema, ProviderID: req.ProviderID, SourceName: req.SourceName}
@@ -381,18 +445,14 @@ func (s *ConcreteDatasetPublicationService) afterPublication(ctx context.Context
 		Fingerprint: fingerprint,
 		PublishedAt: startedAt,
 	}
-	windows := make([]storage.DatasetShardPublication, 0, len(parts))
+	windows := make([]storage.DatasetShardPublication, len(parts))
 	for i, part := range parts {
-		windows = append(windows, storage.DatasetShardPublication{Offset: i, Limit: part.RecordCount, ShardCID: part.ShardCID, IndexCID: part.IndexCID, ManifestCID: part.ManifestCID})
-		series.Members = append(series.Members,
-			storage.DatasetPublicationSeriesMember{CID: part.ShardCID, Role: storage.PinLedgerRoleShard},
-			storage.DatasetPublicationSeriesMember{CID: part.IndexCID, Role: storage.PinLedgerRoleIndex},
-			storage.DatasetPublicationSeriesMember{CID: part.ManifestCID, Role: storage.PinLedgerRoleManifest})
+		windows[i] = storage.DatasetShardPublication{RecordCount: part.RecordCount, ShardCID: part.ShardCID, IndexCID: part.IndexCID, ManifestCID: part.ManifestCID}
 	}
+	series.BindWindows(windows)
 	for _, carCID := range carCIDs {
 		series.Members = append(series.Members, storage.DatasetPublicationSeriesMember{CID: carCID, Role: storage.PinLedgerRoleShardGroupCAR})
 	}
-	series.SeriesID = storage.DatasetPublicationSeriesID(lane, req.BatchID, windows)
 
 	if err := s.store.RecordDatasetPublicationSeries(series, s.providerPeerID); err != nil {
 		return fmt.Errorf("record publication completion: %w", err)

@@ -67,6 +67,10 @@ import (
 	"time"
 )
 
+// MaxDatasetPublicationChunkSize is the row cap for one published shard.
+// The byte budget can cut a smaller window within this cap.
+const MaxDatasetPublicationChunkSize = 50_000
+
 // Pin-ledger roles a dataset publication writes.
 const (
 	PinLedgerRoleShard         = "shard"
@@ -231,6 +235,24 @@ func (s *FlatSQLStore) unfinishedDatasetPublicationWindows(lane DatasetPublicati
 	return out, rows.Err()
 }
 
+// BindWindows identifies the completed revision in producer order. The
+// series hash uses the window ordinal and actual count. The signed DPM uses
+// the record offset and requested limit, which can exceed the last count.
+func (s *DatasetPublicationSeries) BindWindows(windows []DatasetShardPublication) {
+	parts := make([]DatasetShardPublication, len(windows))
+	s.Members = make([]DatasetPublicationSeriesMember, 0, 3*len(windows))
+	for i, part := range windows {
+		parts[i] = DatasetShardPublication{
+			Offset: i, Limit: part.RecordCount, ShardCID: part.ShardCID, IndexCID: part.IndexCID, ManifestCID: part.ManifestCID,
+		}
+		s.Members = append(s.Members,
+			DatasetPublicationSeriesMember{CID: part.ShardCID, Role: PinLedgerRoleShard},
+			DatasetPublicationSeriesMember{CID: part.IndexCID, Role: PinLedgerRoleIndex},
+			DatasetPublicationSeriesMember{CID: part.ManifestCID, Role: PinLedgerRoleManifest})
+	}
+	s.SeriesID = DatasetPublicationSeriesID(s.lane(), s.BatchID, parts)
+}
+
 // DatasetPublicationSeriesID is a deterministic id over a series' windows and
 // their CIDs: republishing an unchanged set yields the same id.
 func DatasetPublicationSeriesID(lane DatasetPublicationLane, batchID string, parts []DatasetShardPublication) string {
@@ -311,17 +333,26 @@ func (s *FlatSQLStore) LatestDatasetPublicationSeries(lane DatasetPublicationLan
 }
 
 func (s *FlatSQLStore) LatestDatasetPublicationSeriesContext(ctx context.Context, lane DatasetPublicationLane, batchID string) (DatasetPublicationSeries, bool, error) {
+	return s.latestDatasetPublicationSeries(ctx, lane, batchID, false)
+}
+
+// For a completion proof, exclude adopted rows and load the members of
+// that one revision under the same lock. A lane may have a long history.
+func (s *FlatSQLStore) latestDatasetPublicationSeries(ctx context.Context, lane DatasetPublicationLane, batchID string, completion bool) (DatasetPublicationSeries, bool, error) {
 	lane = lane.normalized()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var series DatasetPublicationSeries
 	var publishedAt int64
-	err := s.db.QueryRowContext(ctx, `
+	query := `
 		SELECT schema_name, provider_id, source_name, series_id, batch_id, record_count, manifest_cid, fingerprint, published_at
 		FROM sdn_dataset_publication_series
-		WHERE schema_name = ? AND provider_id = ? AND source_name = ? AND batch_id = ?
-		ORDER BY published_at DESC, rowid DESC
-		LIMIT 1`, lane.SchemaName, lane.ProviderID, lane.SourceName, strings.TrimSpace(batchID)).Scan(
+		WHERE schema_name = ? AND provider_id = ? AND source_name = ? AND batch_id = ?`
+	if completion {
+		query += ` AND series_id != '' AND series_id NOT LIKE 'legacy:%'`
+	}
+	query += ` ORDER BY published_at DESC, rowid DESC LIMIT 1`
+	err := s.db.QueryRowContext(ctx, query, lane.SchemaName, lane.ProviderID, lane.SourceName, strings.TrimSpace(batchID)).Scan(
 		&series.SchemaName, &series.ProviderID, &series.SourceName, &series.SeriesID, &series.BatchID,
 		&series.RecordCount, &series.ManifestCID, &series.Fingerprint, &publishedAt)
 	if err != nil {
@@ -331,6 +362,11 @@ func (s *FlatSQLStore) LatestDatasetPublicationSeriesContext(ctx context.Context
 		return DatasetPublicationSeries{}, false, fmt.Errorf("latest %s publication series: %w", lane.SchemaName, err)
 	}
 	series.PublishedAt = time.Unix(0, publishedAt).UTC()
+	if completion {
+		if err := s.loadDatasetPublicationMembersLocked(ctx, &series); err != nil {
+			return DatasetPublicationSeries{}, false, err
+		}
+	}
 	return series, true, nil
 }
 
@@ -392,28 +428,30 @@ func (s *FlatSQLStore) listDatasetPublicationSeriesLocked(lane DatasetPublicatio
 		return nil, err
 	}
 	for i := range out {
-		members, err := s.db.Query(`
-			SELECT cid, role FROM sdn_dataset_publication_series_cids
-			WHERE schema_name = ? AND provider_id = ? AND source_name = ? AND series_id = ?
-			ORDER BY role, cid`, lane.SchemaName, lane.ProviderID, lane.SourceName, out[i].SeriesID)
-		if err != nil {
-			return nil, fmt.Errorf("list %s publication series members: %w", lane.SchemaName, err)
-		}
-		for members.Next() {
-			var member DatasetPublicationSeriesMember
-			if err := members.Scan(&member.CID, &member.Role); err != nil {
-				members.Close()
-				return nil, err
-			}
-			out[i].Members = append(out[i].Members, member)
-		}
-		err = members.Err()
-		members.Close()
-		if err != nil {
+		if err := s.loadDatasetPublicationMembersLocked(context.Background(), &out[i]); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func (s *FlatSQLStore) loadDatasetPublicationMembersLocked(ctx context.Context, series *DatasetPublicationSeries) error {
+	members, err := s.db.QueryContext(ctx, `
+		SELECT cid, role FROM sdn_dataset_publication_series_cids
+		WHERE schema_name = ? AND provider_id = ? AND source_name = ? AND series_id = ?
+		ORDER BY role, cid`, series.SchemaName, series.ProviderID, series.SourceName, series.SeriesID)
+	if err != nil {
+		return fmt.Errorf("list %s publication series members: %w", series.SchemaName, err)
+	}
+	defer members.Close()
+	for members.Next() {
+		var member DatasetPublicationSeriesMember
+		if err := members.Scan(&member.CID, &member.Role); err != nil {
+			return err
+		}
+		series.Members = append(series.Members, member)
+	}
+	return members.Err()
 }
 
 // RecordDatasetPublicationSeries records one completed series. Publication

@@ -147,23 +147,36 @@ func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 	if _, err = s.store.StoreBatchWithSourceTags(schema, records, s.peerID, nil, tags); err != nil {
 		return fmt.Errorf("ingest: %w", err)
 	}
-	query := storage.IndexedRecordQuery{SchemaName: schema, ProviderID: tags.ProviderID, SourceName: tags.SourceName, BatchID: tags.BatchID}
+	fingerprint, total, err := s.store.PagedDatasetPublicationSetFingerprintContext(ctx, schema, tags.ProviderID, tags.SourceName, tags.BatchID)
+	if err != nil {
+		return fmt.Errorf("fingerprint the complete source: %w", err)
+	}
+	if total != len(records) {
+		return fmt.Errorf("stored batch has %d of %d records", total, len(records))
+	}
+	query := storage.IndexedRecordQuery{
+		SchemaName: schema, ProviderID: tags.ProviderID, SourceName: tags.SourceName, BatchID: tags.BatchID,
+		AllowLargeResultSet: true, OrderByCID: true,
+	}
+	// Probe and export in the same canonical order. A row cap bounds the
+	// query even if all records are tiny. The signed total ends the series,
+	// including when the last page fills its window exactly.
+	chunk := min(len(records), storage.MaxDatasetPublicationChunkSize)
 	for query.Offset < len(records) {
 		remaining := len(records) - query.Offset
-		query.Limit = remaining + 1
+		query.Limit = chunk
 		count, cut, err := s.store.IndexedRecordWindowLimitForBytes(query, maxShardBytes)
 		if err != nil {
 			return err
 		}
-		if count <= 0 || count > remaining || cut != (count < remaining) {
+		if count <= 0 || count > min(chunk, remaining) || cut != (count < min(chunk, remaining)) {
 			return fmt.Errorf("inconsistent byte window at %d: %d of %d, cut=%t", query.Offset, count, remaining, cut)
 		}
-		// The final short window proves the batch has no missing tail.
 		if cut {
 			query.Limit = count
 		}
 		dir := filepath.Join(s.root, fmt.Sprintf("%04d-%s-%06d", seq, f.code, query.Offset))
-		if err = s.window(ctx, f, query, count, dir, expected, &pending); err != nil {
+		if err = s.window(ctx, f, query, count, len(records), dir, expected, &pending); err != nil {
 			return fmt.Errorf("window %d: %w", query.Offset, err)
 		}
 		query.Offset += count
@@ -171,7 +184,7 @@ func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 	if len(expected) > 0 {
 		return fmt.Errorf("%d records omitted from shard set", len(expected))
 	}
-	if err = s.commitFeed(schema, pending); err != nil {
+	if err = s.commitFeed(schema, pending, fingerprint, total); err != nil {
 		return err
 	}
 	s.published[id] = snapshot
@@ -179,7 +192,7 @@ func (s *server) publish(ctx context.Context, f *feed, seq int) error {
 	return nil
 }
 
-func (s *server) commitFeed(schema string, pending pendingFeed) error {
+func (s *server) commitFeed(schema string, pending pendingFeed, fingerprint string, total int) error {
 	// Read the canonical order and feed metadata from storage. A failed
 	// registration can leave rows in the local store. Only the previous
 	// snapshot and this complete set of signed notifications can be served.
@@ -209,6 +222,15 @@ func (s *server) commitFeed(schema string, pending pendingFeed) error {
 	if len(wanted) != 0 {
 		return fmt.Errorf("missing %d verified publication windows", len(wanted))
 	}
+	first := pending.windows[0]
+	series := storage.DatasetPublicationSeries{
+		SchemaName: schema, ProviderID: first.ProviderID, SourceName: first.SourceName, BatchID: first.BatchID,
+		RecordCount: total, ManifestCID: first.ManifestCID, Fingerprint: fingerprint, PublishedAt: first.PublishedAt,
+	}
+	series.BindWindows(pending.windows)
+	if err := s.store.RecordDatasetPublicationSeries(series, s.peerID); err != nil {
+		return fmt.Errorf("record the completed revision: %w", err)
+	}
 	s.gate.Lock()
 	maps.Copy(s.available, pending.available)
 	maps.Copy(s.readable, pending.readable)
@@ -217,7 +239,7 @@ func (s *server) commitFeed(schema string, pending pendingFeed) error {
 	return nil
 }
 
-func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecordQuery, count int, dir string, expected map[string]bool, pending *pendingFeed) error {
+func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecordQuery, count, total int, dir string, expected map[string]bool, pending *pendingFeed) error {
 	schema, src, tags := query.SchemaName, f.source, query
 	exp, err := s.store.ExportDatasetWindow(filepath.Join(s.store.DatasetPublicationOutputDir(), f.code), query)
 	if err != nil {
@@ -255,7 +277,8 @@ func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecor
 	exp.IndexCID = added.IndexCID
 	now := time.Now().UTC()
 	manifest, err := storage.BuildSignedDatasetPublicationManifest(dir, storage.DatasetPublicationManifestOptions{
-		Export: exp, DatasetID: f.code + "-" + digest([]byte(tags.ProviderID+"\x00"+tags.SourceName)), UpdateID: tags.BatchID, ProviderPeerID: s.peerID, PublishedAt: now, SigningKey: s.signingKey, SchemaHash: s.schemaHashes[f.code]})
+		RowWindow: storage.DatasetRowWindow{Offset: uint64(query.Offset), Limit: uint64(query.Limit), TotalCount: uint64(total)},
+		Export:    exp, DatasetID: f.code + "-" + digest([]byte(tags.ProviderID+"\x00"+tags.SourceName)), UpdateID: fmt.Sprintf("%s:part-%06d", tags.BatchID, len(pending.windows)+1), ProviderPeerID: s.peerID, PublishedAt: now, SigningKey: s.signingKey, SchemaHash: s.schemaHashes[f.code]})
 	if err != nil {
 		return fmt.Errorf("sign: %w", err)
 	}
@@ -279,19 +302,20 @@ func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecor
 	if proof.RecordCount != count || proof.ShardCID != exp.ShardCID || proof.ManifestCID != cid {
 		return fmt.Errorf("replay mismatch")
 	}
-	bare := pnm[syncwire.FramePrefixLength:]
-	pnmCID, err := s.store.Store("PNM.fbs", bare, s.peerID, nil)
+	// Store and hash the complete signed PNM envelope, exactly as the SDN
+	// publisher does. The read-chunk transport adds its own frame separately.
+	pnmCID, err := s.store.Store("PNM.fbs", pnm, s.peerID, nil)
 	if err != nil {
 		return fmt.Errorf("store announcement: %w", err)
 	}
-	pinned, err := scope.PutBlock(ctx, bare)
+	pinned, err := scope.PutBlock(ctx, pnm)
 	if err != nil {
 		return err
 	}
-	if pnmCID != storage.ComputeCID(bare) || pnmCID != pinned {
+	if pnmCID != storage.ComputeCID(pnm) || pnmCID != pinned {
 		return fmt.Errorf("inconsistent notification CID")
 	}
-	for id, size := range map[string]int64{cid: manifest.ByteLength, pnmCID: int64(len(bare)), exp.ShardCID: exp.ShardBytes, exp.IndexCID: exp.IndexBytes} {
+	for id, size := range map[string]int64{cid: manifest.ByteLength, pnmCID: int64(len(pnm)), exp.ShardCID: exp.ShardBytes, exp.IndexCID: exp.IndexBytes} {
 		if err = checkPin(ctx, scope, id); err != nil {
 			return err
 		}
@@ -307,7 +331,7 @@ func (s *server) window(ctx context.Context, f *feed, query storage.IndexedRecor
 	if err = os.WriteFile(filepath.Join(dir, "announcement.pnm"), pnm, 0600); err != nil {
 		return err
 	}
-	pending.readable[recordKey{"PNM.fbs", pnmCID}] = len(bare)
+	pending.readable[recordKey{"PNM.fbs", pnmCID}] = len(pnm)
 	pending.windows = append(pending.windows, pub)
 	fmt.Printf("%s %s/%s offset %d count %d bytes %d %s %s\n", schema, tags.ProviderID, tags.SourceName, query.Offset, count, exp.ShardBytes, pnmCID, cid)
 	return nil
