@@ -4864,6 +4864,10 @@
   ],
   "notListed": [
     {
+      "key": "analysis/lattice-flower",
+      "reason": "The 4D Lattice Flower Constellations generator is a development module under review in #2208. No production entitlement or standalone console offering has been published."
+    },
+    {
       "key": "CBT",
       "reason": "Not offered in the public catalog"
     },
