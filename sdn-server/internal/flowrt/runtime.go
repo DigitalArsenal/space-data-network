@@ -184,47 +184,54 @@ func NewFlowRuntime(wasmBytes []byte, maxMemoryPages uint32, extraOpts ...wasmrt
 		}
 	}
 
-	// Probe for the optional in-wasm scheduler loop (0 iterations = no-op).
-	if _, err := rt.mod.Execute(runtimeExportDrainLinked, int32(0)); err == nil {
-		rt.hasDrainLinked = true
-	} else if _, err := rt.mod.Execute(underscoreRuntimeExportName(runtimeExportDrainLinked), int32(0)); err == nil {
-		rt.hasDrainLinked = true
+	// Probe for the optional in-wasm scheduler loop (0 iterations = no-op),
+	// checking export presence BEFORE calling Execute so missing optional
+	// exports never poison the wasmrt.Module.
+	if exportName, ok := rt.resolveExport(runtimeExportDrainLinked); ok {
+		if _, err := rt.mod.Execute(exportName, int32(0)); err == nil {
+			rt.hasDrainLinked = true
+		}
 	}
 
-	rt.hasInvocationGen = rt.mod.HasFunction(runtimeExportCurrentInvocationGeneration) ||
-		rt.mod.HasFunction(underscoreRuntimeExportName(runtimeExportCurrentInvocationGeneration))
+	_, rt.hasInvocationGen = rt.resolveExport(runtimeExportCurrentInvocationGeneration)
 	rt.hasFree = rt.mod.HasFunction("free")
 
 	// Cache generation-2 edge/type descriptors when exported by the artifact.
-	if abiGen, genErr := rt.executeUint32(runtimeExportDescriptorABIGeneration); genErr == nil && abiGen == flowDescriptorABIGeneration2 {
-		if basePtr, edgeErr := rt.executeUint32(runtimeExportEdgeDescriptors); edgeErr == nil && basePtr != 0 && rt.EdgeCount > 0 {
-			rt.routeEdgeCount = rt.EdgeCount
-			if rc, rcErr := rt.executeUint32(runtimeExportRouteEdgeDescriptorCount); rcErr == nil && rc <= rt.EdgeCount {
-				rt.routeEdgeCount = rc
-			}
-			rt.edgeInfo = make([]flowEdgeInfo, rt.EdgeCount)
-			for i := uint32(0); i < rt.EdgeCount; i++ {
-				ed, edErr := readEdgeDescriptor(rt.mod, basePtr+i*flowEdgeDescriptorSize)
-				if edErr != nil {
-					rt.edgeInfo = nil
-					break
-				}
-				var schemaHash []byte
-				if ed.SchemaHashPointer != 0 && ed.SchemaHashSize > 0 && ed.SchemaHashSize <= 64 {
-					schemaHash, _ = rt.mod.ReadMemory(ed.SchemaHashPointer, ed.SchemaHashSize)
-				}
-				rt.edgeInfo[i] = flowEdgeInfo{
-					FromNode:                   ed.FromNode,
-					FromPort:                   rt.readCStringAt(ed.FromPortPointer),
-					ToNode:                     ed.ToNode,
-					ToPort:                     rt.readCStringAt(ed.ToPortPointer),
-					SchemaName:                 rt.readCStringAt(ed.SchemaNamePointer),
-					FileIdentifier:             rt.readCStringAt(ed.FileIdentifierPointer),
-					SchemaVersion:              rt.readCStringAt(ed.SchemaVersionPointer),
-					SchemaHash:                 schemaHash,
-					RootTypeName:               rt.readCStringAt(ed.RootTypeNamePointer),
-					CanonicalFallbackAvailable: ed.CanonicalFallbackAvailable != 0,
-					Opaque:                     ed.Opaque != 0,
+	if _, hasGen := rt.resolveExport(runtimeExportDescriptorABIGeneration); hasGen {
+		if abiGen, genErr := rt.executeUint32(runtimeExportDescriptorABIGeneration); genErr == nil && abiGen == flowDescriptorABIGeneration2 {
+			if _, hasEdges := rt.resolveExport(runtimeExportEdgeDescriptors); hasEdges {
+				if basePtr, edgeErr := rt.executeUint32(runtimeExportEdgeDescriptors); edgeErr == nil && basePtr != 0 && rt.EdgeCount > 0 {
+					rt.routeEdgeCount = rt.EdgeCount
+					if _, hasRouteCount := rt.resolveExport(runtimeExportRouteEdgeDescriptorCount); hasRouteCount {
+						if rc, rcErr := rt.executeUint32(runtimeExportRouteEdgeDescriptorCount); rcErr == nil && rc <= rt.EdgeCount {
+							rt.routeEdgeCount = rc
+						}
+					}
+					rt.edgeInfo = make([]flowEdgeInfo, rt.EdgeCount)
+					for i := uint32(0); i < rt.EdgeCount; i++ {
+						ed, edErr := readEdgeDescriptor(rt.mod, basePtr+i*flowEdgeDescriptorSize)
+						if edErr != nil {
+							rt.edgeInfo = nil
+							break
+						}
+						var schemaHash []byte
+						if ed.SchemaHashPointer != 0 && ed.SchemaHashSize > 0 && ed.SchemaHashSize <= 64 {
+							schemaHash, _ = rt.mod.ReadMemory(ed.SchemaHashPointer, ed.SchemaHashSize)
+						}
+						rt.edgeInfo[i] = flowEdgeInfo{
+							FromNode:                   ed.FromNode,
+							FromPort:                   rt.readCStringAt(ed.FromPortPointer),
+							ToNode:                     ed.ToNode,
+							ToPort:                     rt.readCStringAt(ed.ToPortPointer),
+							SchemaName:                 rt.readCStringAt(ed.SchemaNamePointer),
+							FileIdentifier:             rt.readCStringAt(ed.FileIdentifierPointer),
+							SchemaVersion:              rt.readCStringAt(ed.SchemaVersionPointer),
+							SchemaHash:                 schemaHash,
+							RootTypeName:               rt.readCStringAt(ed.RootTypeNamePointer),
+							CanonicalFallbackAvailable: ed.CanonicalFallbackAvailable != 0,
+							Opaque:                     ed.Opaque != 0,
+						}
+					}
 				}
 			}
 		}
@@ -251,14 +258,28 @@ func (rt *FlowRuntime) Module() *wasmrt.Module { return rt.mod }
 // ABI wrappers — all calls are serialized by the caller's mu.Lock
 // ---------------------------------------------------------------------------
 
+// resolveExport returns the exported symbol name (plain or underscore-prefixed)
+// without executing a missing symbol (which would poison the wasmrt.Module).
+func (rt *FlowRuntime) resolveExport(name string) (string, bool) {
+	if rt.mod.HasFunction(name) {
+		return name, true
+	}
+	alt := underscoreRuntimeExportName(name)
+	if rt.mod.HasFunction(alt) {
+		return alt, true
+	}
+	return "", false
+}
+
 // executeUint32 calls a required no-arg export returning a uint32.
 func (rt *FlowRuntime) executeUint32(name string) (uint32, error) {
-	res, err := rt.mod.Execute(name)
+	exportName, ok := rt.resolveExport(name)
+	if !ok {
+		return 0, fmt.Errorf("export %q not found", name)
+	}
+	res, err := rt.mod.Execute(exportName)
 	if err != nil {
-		res, err = rt.mod.Execute(underscoreRuntimeExportName(name))
-		if err != nil {
-			return 0, err
-		}
+		return 0, err
 	}
 	if len(res) == 0 {
 		return 0, fmt.Errorf("export %q returned no values", name)
@@ -268,8 +289,8 @@ func (rt *FlowRuntime) executeUint32(name string) (uint32, error) {
 
 // callVoid calls a no-arg void export.
 func (rt *FlowRuntime) callVoid(name string) {
-	if _, err := rt.mod.Execute(name); err != nil {
-		rt.mod.Execute(underscoreRuntimeExportName(name))
+	if exportName, ok := rt.resolveExport(name); ok {
+		rt.mod.Execute(exportName)
 	}
 }
 
@@ -296,12 +317,13 @@ func (rt *FlowRuntime) GetReadyNodeIndex() (uint32, error) {
 // BeginInvocation begins invocation for the given node with a frame budget.
 // Returns the number of consumed frames.
 func (rt *FlowRuntime) BeginInvocation(nodeIndex uint32, frameBudget int32) int32 {
-	res, err := rt.mod.Execute(runtimeExportBeginInvocation, int32(nodeIndex), frameBudget)
-	if err != nil {
-		res, err = rt.mod.Execute(underscoreRuntimeExportName(runtimeExportBeginInvocation), int32(nodeIndex), frameBudget)
-		if err != nil {
-			return 0
-		}
+	exportName, ok := rt.resolveExport(runtimeExportBeginInvocation)
+	if !ok {
+		return 0
+	}
+	res, err := rt.mod.Execute(exportName, int32(nodeIndex), frameBudget)
+	if err != nil || len(res) == 0 {
+		return 0
 	}
 	return wasmrt.ToInt32(res[0])
 }
@@ -329,11 +351,15 @@ func (rt *FlowRuntime) ApplyInvocationResult(nodeIndex uint32, result *Invocatio
 }
 
 func (rt *FlowRuntime) applyInvocationResult(nodeIndex uint32, result *InvocationResult, framesPtr uint32, frameCount uint32) (int32, error) {
+	exportName, ok := rt.resolveExport(runtimeExportApplyInvocationResult)
+	if !ok {
+		return -1, fmt.Errorf("export %q not found", runtimeExportApplyInvocationResult)
+	}
 	yielded := int32(0)
 	if result.Yielded {
 		yielded = 1
 	}
-	res, err := rt.mod.Execute(runtimeExportApplyInvocationResult,
+	res, err := rt.mod.Execute(exportName,
 		int32(nodeIndex),
 		result.StatusCode,
 		int32(result.BacklogRemaining),
@@ -342,17 +368,7 @@ func (rt *FlowRuntime) applyInvocationResult(nodeIndex uint32, result *Invocatio
 		int32(frameCount),
 	)
 	if err != nil {
-		res, err = rt.mod.Execute(underscoreRuntimeExportName(runtimeExportApplyInvocationResult),
-			int32(nodeIndex),
-			result.StatusCode,
-			int32(result.BacklogRemaining),
-			yielded,
-			int32(framesPtr),
-			int32(frameCount),
-		)
-		if err != nil {
-			return -1, err
-		}
+		return -1, err
 	}
 	if len(res) == 0 {
 		return 0, nil
