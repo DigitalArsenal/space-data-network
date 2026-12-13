@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.2.2",
+  "version": "4.2.3",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -154,7 +154,7 @@
   "devDependencies": {
     "@ipshipyard/libp2p-auto-tls": "file:stubs/libp2p-auto-tls",
     "@playwright/test": "^1.59.1",
-    "@spacedatanetwork/sdn-ap": "https://codeload.github.com/DigitalArsenal/sdn-ap-pkg/tar.gz/ba0d997815f11a42d68a6e50c7f431b270c8d73c",
+    "@spacedatanetwork/sdn-ap": "https://codeload.github.com/DigitalArsenal/sdn-ap-pkg/tar.gz/76bfa7f287041c0c0fbd7a5e9daa13853792c2a2",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@types/node": "^20.10.0",
     "eslint": "^8.55.0",
