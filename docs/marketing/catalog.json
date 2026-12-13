@@ -3303,14 +3303,19 @@
       "name": "GCAT",
       "provider": "Jonathan McDowell",
       "url": "https://planet4589.org/space/gcat/",
-      "data": "The General Catalog of Artificial Space Objects, read as its own catalog edition.",
-      "arrival": "node-ingest",
+      "data": "The General Catalog of Artificial Space Objects (satcat.tsv + satcat100k.tsv), published as a supplementary CAT.fbs lane that names newly launched placeholder objects and indexes alternate payload names across the catalog.",
+      "arrival": "sdn-lane",
+      "lane": "CAT.fbs",
       "via": [
         "data-source/catalog-source",
         "data-source/enrichment"
       ],
       "modules": [
-        "catalog-composer"
+        "catalog-globe",
+        "catalog-search",
+        "object-intelligence",
+        "catalog-composer",
+        "data-sources"
       ],
       "terms": "CC BY 4.0",
       "licenseClass": "Reproducible",
