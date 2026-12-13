@@ -33,6 +33,20 @@ const (
 	// linked-direct node inside one call. Hosts probe for it and fall back
 	// to per-node driving when the artifact predates it.
 	runtimeExportDrainLinked = "space_data_module_runtime_drain_linked"
+	// OPTIONAL (descriptor ABI generation 2): edge descriptor table and active
+	// invocation generation exports used for canonical frame routing across
+	// host/isomorphic boundaries.
+	runtimeExportDescriptorABIGeneration     = "space_data_module_runtime_get_descriptor_abi_generation"
+	runtimeExportEdgeDescriptors             = "space_data_module_runtime_get_edge_descriptors"
+	runtimeExportRouteEdgeDescriptorCount    = "space_data_module_runtime_get_route_edge_descriptor_count"
+	runtimeExportCurrentInvocationGeneration = "space_data_module_runtime_get_current_invocation_generation"
+)
+
+const (
+	flowWireFormatFlatbuffer    byte = 0
+	flowWireFormatAlignedBinary byte = 1
+
+	flowDescriptorABIGeneration2 uint32 = 2
 )
 
 var compiledRuntimeExportNames = []string{
@@ -75,6 +89,10 @@ type FlowFrameDescriptor struct {
 	TraceToken        uint64
 	EndOfStream       bool
 	Occupied          bool
+	WireFormat        byte
+	Ownership         byte
+	Mutability        byte
+	Lifetime          byte
 }
 
 const flowFrameDescriptorSize = 48
@@ -96,6 +114,10 @@ func readFrameDescriptor(mod *wasmrt.Module, ptr uint32) (*FlowFrameDescriptor, 
 		TraceToken:        binary.LittleEndian.Uint64(buf[32:40]),
 		EndOfStream:       buf[40] != 0,
 		Occupied:          buf[41] != 0,
+		WireFormat:        buf[42],
+		Ownership:         buf[43],
+		Mutability:        buf[44],
+		Lifetime:          buf[45],
 	}, nil
 }
 
@@ -131,13 +153,14 @@ func encodeFrameDescriptor(buf []byte, fd *FlowFrameDescriptor) {
 		buf[41] = 1
 	}
 	// Bytes 42..47 are wire_format / ownership / mutability / lifetime + pad in
-	// the current descriptor. This host only ever writes canonical, host-owned,
-	// immutable frames, but it writes them EXPLICITLY: leaving trailing bytes to
-	// whatever the caller's buffer happened to hold is how a descriptor picks up
-	// a claim nobody made.
-	for index := 42; index < flowFrameDescriptorSize; index++ {
-		buf[index] = 0
-	}
+	// the current descriptor. Write them explicitly so trailing bytes never
+	// carry stale buffer contents.
+	buf[42] = fd.WireFormat
+	buf[43] = fd.Ownership
+	buf[44] = fd.Mutability
+	buf[45] = fd.Lifetime
+	buf[46] = 0
+	buf[47] = 0
 }
 
 func writeFrameDescriptor(mod *wasmrt.Module, ptr uint32, fd *FlowFrameDescriptor) error {
@@ -319,4 +342,49 @@ func readNodeRuntimeState(mod *wasmrt.Module, ptr uint32) (*FlowNodeRuntimeState
 		Ready:            buf[28] != 0,
 		Yielded:          buf[29] != 0,
 	}, nil
+}
+
+// ---------------------------------------------------------------------------
+// FlowEdgeDescriptor — 68 bytes, alignment 4 (descriptor ABI generation 2)
+// ---------------------------------------------------------------------------
+
+type FlowEdgeDescriptor struct {
+	FromNode                   uint32
+	FromPortPointer            uint32
+	ToNode                     uint32
+	ToPortPointer              uint32
+	SchemaNamePointer          uint32
+	FileIdentifierPointer      uint32
+	SchemaVersionPointer       uint32
+	SchemaHashPointer          uint32
+	SchemaHashSize             uint32
+	RootTypeNamePointer        uint32
+	CanonicalFallbackAvailable uint32
+	AlignedEligible            uint32
+	AlignedLayoutFields        uint32
+	AlignedByteLength          uint32
+	AlignedFixedStringLength   uint32
+	AlignedRequiredAlignment   uint32
+	Opaque                     uint32
+}
+
+const flowEdgeDescriptorSize = 68
+
+func readEdgeDescriptor(mod *wasmrt.Module, ptr uint32) (*FlowEdgeDescriptor, error) {
+	buf, err := mod.ReadMemory(ptr, flowEdgeDescriptorSize)
+	if err != nil {
+		return nil, fmt.Errorf("read FlowEdgeDescriptor at %d: %w", ptr, err)
+	}
+	d := &FlowEdgeDescriptor{}
+	for i, field := range []*uint32{
+		&d.FromNode, &d.FromPortPointer, &d.ToNode, &d.ToPortPointer,
+		&d.SchemaNamePointer, &d.FileIdentifierPointer, &d.SchemaVersionPointer,
+		&d.SchemaHashPointer, &d.SchemaHashSize, &d.RootTypeNamePointer,
+		&d.CanonicalFallbackAvailable, &d.AlignedEligible, &d.AlignedLayoutFields,
+		&d.AlignedByteLength, &d.AlignedFixedStringLength, &d.AlignedRequiredAlignment,
+		&d.Opaque,
+	} {
+		*field = binary.LittleEndian.Uint32(buf[i*4 : i*4+4])
+	}
+	return d, nil
 }

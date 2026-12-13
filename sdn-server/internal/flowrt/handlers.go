@@ -6,8 +6,9 @@ import "context"
 type Handler func(ctx context.Context, args *InvocationArgs) (*InvocationResult, error)
 
 // HandlerMap maps handler keys to Handler functions.
-// Keys are tried in order: "dependencyId:methodId", "pluginId:methodId",
-// "nodeId:methodId", "dependencyId", "pluginId", "nodeId", "methodId".
+// Keys are tried from most specific (node-scoped) to broadest:
+// "nodeId:methodId", "nodeId", "dependencyId:methodId", "pluginId:methodId",
+// "dependencyId", "pluginId", "methodId".
 type HandlerMap map[string]Handler
 
 // Merge combines two HandlerMaps, with other's entries taking precedence.
@@ -24,24 +25,24 @@ func (m HandlerMap) Merge(other HandlerMap) HandlerMap {
 
 // Resolve finds the best-matching handler for a given invocation.
 func (m HandlerMap) Resolve(pluginID, methodID, dependencyID, nodeID string) Handler {
-	keys := []string{}
+	keys := make([]string, 0, 7)
+	if nodeID != "" && methodID != "" {
+		keys = append(keys, nodeID+":"+methodID)
+	}
+	if nodeID != "" {
+		keys = append(keys, nodeID)
+	}
 	if dependencyID != "" && methodID != "" {
 		keys = append(keys, dependencyID+":"+methodID)
 	}
 	if pluginID != "" && methodID != "" {
 		keys = append(keys, pluginID+":"+methodID)
 	}
-	if nodeID != "" && methodID != "" {
-		keys = append(keys, nodeID+":"+methodID)
-	}
 	if dependencyID != "" {
 		keys = append(keys, dependencyID)
 	}
 	if pluginID != "" {
 		keys = append(keys, pluginID)
-	}
-	if nodeID != "" {
-		keys = append(keys, nodeID)
 	}
 	if methodID != "" {
 		keys = append(keys, methodID)
@@ -68,11 +69,17 @@ type InvocationArgs struct {
 
 // FrameData represents a single typed frame in an invocation.
 type FrameData struct {
-	PortID      string
-	Bytes       []byte
-	StreamID    uint32
-	Sequence    uint32
-	EndOfStream bool
+	PortID         string
+	Bytes          []byte
+	StreamID       uint32
+	Sequence       uint32
+	EndOfStream    bool
+	WireFormat     byte
+	SchemaName     string
+	FileIdentifier string
+	RootTypeName   string
+	SchemaVersion  string
+	SchemaHash     []byte
 }
 
 // InvocationResult is the output from a handler.
@@ -85,11 +92,15 @@ type InvocationResult struct {
 
 // FrameOutput is a single output frame produced by a handler.
 type FrameOutput struct {
-	PortID      string
-	Bytes       []byte
-	StreamID    uint32
-	Sequence    uint32
-	EndOfStream bool
+	PortID         string
+	Bytes          []byte
+	StreamID       uint32
+	Sequence       uint32
+	EndOfStream    bool
+	WireFormat     byte
+	SchemaName     string
+	FileIdentifier string
+	RootTypeName   string
 }
 
 // DrainOptions controls the drain loop behavior.
