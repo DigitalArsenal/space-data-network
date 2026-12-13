@@ -1,0 +1,42 @@
+{
+  "programId": "test.http.multitrigger",
+  "name": "Multi-Trigger HTTP + Isomorphic Flow",
+  "version": "1.0.0",
+  "triggers": [
+    {
+      "triggerId": "trig-alpha",
+      "kind": "http-request",
+      "method": "GET",
+      "httpPath": "/alpha"
+    },
+    {
+      "triggerId": "trig-beta",
+      "kind": "http-request",
+      "method": "POST",
+      "httpPath": "/beta/{id}"
+    },
+    {
+      "triggerId": "trig-iso",
+      "kind": "http-request",
+      "method": "GET",
+      "httpPath": "/iso"
+    }
+  ],
+  "triggerBindings": [
+    {
+      "triggerId": "trig-alpha",
+      "targetNodeId": "node-alpha",
+      "targetPortId": "alpha_req"
+    },
+    {
+      "triggerId": "trig-beta",
+      "targetNodeId": "node-beta",
+      "targetPortId": "beta_req"
+    },
+    {
+      "triggerId": "trig-iso",
+      "targetNodeId": "node-iso",
+      "targetPortId": "iso_req"
+    }
+  ]
+}

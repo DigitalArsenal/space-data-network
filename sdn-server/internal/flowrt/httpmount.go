@@ -22,6 +22,8 @@ package flowrt
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,6 +119,30 @@ type FlowMountDeps struct {
 	// full store-memory access, so it is an explicit, first-party grant —
 	// never inferred. Bridge-mode artifacts ignore it.
 	EngineLink EngineLinkProvider
+
+	// IsomorphicChildren optionally supplies exact child WASM artifacts for
+	// flows declaring dispatchModel="isomorphic" nodes. When absent for a
+	// dependency, LoadMountedFlow also discovers bundle-local child artifacts
+	// from flow.json node artifact paths and the bundle's children/ directory.
+	IsomorphicChildren []IsomorphicChildArtifact
+}
+
+// httpTriggerRoute maps one http-request trigger in a mounted flow to its
+// runtime trigger index, bound ingress port, and optional HTTP method / path
+// route pattern.
+type httpTriggerRoute struct {
+	TriggerID    string
+	TriggerIndex uint32
+	TargetPortID string
+	Method       string
+	Path         string
+}
+
+type discoveredChildWasm struct {
+	PluginID  string
+	Stem      string
+	SHA256Hex string
+	WASMBytes []byte
 }
 
 // MountedFlow is one flow module bound to one HTTP listener path, served by a
@@ -137,14 +163,19 @@ type MountedFlow struct {
 
 	triggerIndex  uint32
 	triggerPortID string
+	httpTriggers  []httpTriggerRoute
 	egressKeys    []string
 
-	// runBytes/pages/deps/linkShim are retained so linked instances can be
-	// rebuilt against a replacement engine after poisoning (loop C.7).
-	runBytes []byte
-	pages    uint32
-	deps     FlowMountDeps
-	linkShim []byte
+	// runBytes/rawWasmBytes/pages/deps/linkShim/discoveredChildren are retained
+	// so linked instances can be rebuilt against a replacement engine after
+	// poisoning (loop C.7) with identical parent signature verification and
+	// isomorphic children.
+	runBytes           []byte
+	rawWasmBytes       []byte
+	pages              uint32
+	deps               FlowMountDeps
+	linkShim           []byte
+	discoveredChildren []discoveredChildWasm
 
 	// contentHash is the SHA-256 content-hash identity (loop B1-followup) of
 	// the flow bundle's portable, canonical WASM bytes — computed once in
@@ -170,8 +201,9 @@ type MountedFlow struct {
 // capability handlers during the exchange) and, for engine-linked artifacts,
 // the direct-linkage state (loop C.7).
 type flowInstance struct {
-	rt     *FlowRuntime
-	bridge *modulert.HostBridge
+	rt         *FlowRuntime
+	bridge     *modulert.HostBridge
+	isomorphic *MountedIsomorphicChildren
 
 	// Direct linkage (nil/zero for bridge-mode artifacts):
 	linked       bool
@@ -182,6 +214,20 @@ type flowInstance struct {
 	refSlots     uint32              // sdn_flatsql_link_ref_slots
 	engineMu     sync.Mutex          // guards engineBodies (egress runs on the request goroutine)
 	engineBodies map[uint64][]byte   // exchange-scoped harvested bodies by token
+}
+
+func (inst *flowInstance) release() {
+	if inst == nil {
+		return
+	}
+	if inst.isomorphic != nil {
+		_ = inst.isomorphic.Close()
+		inst.isomorphic = nil
+	}
+	if inst.rt != nil {
+		inst.rt.Release()
+		inst.rt = nil
+	}
 }
 
 // takeEngineBody resolves (and removes) a harvested engine body-ref.
@@ -238,16 +284,31 @@ func (inst *flowInstance) harvestEngineRefs(h *flatsqlrt.EngineLinkHarvest) {
 }
 
 // flowBundleTopology is the subset of the compiled bundle's flow.json needed
-// to locate the HTTP ingress trigger and its bound port.
+// to locate HTTP ingress triggers, their bound ports, and optional bundle-local
+// isomorphic child artifact paths.
 type flowBundleTopology struct {
 	Triggers []struct {
-		TriggerID string `json:"triggerId"`
-		Kind      string `json:"kind"`
+		TriggerID  string `json:"triggerId"`
+		Kind       string `json:"kind"`
+		Source     string `json:"source"`
+		Method     string `json:"method"`
+		HTTPMethod string `json:"httpMethod"`
+		Path       string `json:"path"`
+		HTTPPath   string `json:"httpPath"`
 	} `json:"triggers"`
 	TriggerBindings []struct {
 		TriggerID    string `json:"triggerId"`
+		TargetNodeID string `json:"targetNodeId"`
 		TargetPortID string `json:"targetPortId"`
 	} `json:"triggerBindings"`
+	Nodes []struct {
+		NodeID        string `json:"nodeId"`
+		PluginID      string `json:"pluginId"`
+		DispatchModel string `json:"dispatchModel"`
+		Artifact      *struct {
+			Path string `json:"path"`
+		} `json:"artifact"`
+	} `json:"nodes"`
 }
 
 // resolveFlowArtifact maps a config flow reference to the artifact wasm path
@@ -294,6 +355,19 @@ func resolveFlowArtifact(flowRef string, store *FlowStore) (wasmPath, bundleDir 
 // releasing it. Loading a linked artifact WITHOUT deps.EngineLink is a hard
 // error (first-party grant, never inferred).
 func loadFlowInstance(wasmBytes []byte, pages uint32, linked bool, linkShim []byte, deps FlowMountDeps, contentHash string) (*flowInstance, *modulert.Manifest, error) {
+	return loadFlowInstanceWithIsomorphic(wasmBytes, wasmBytes, pages, linked, linkShim, deps, contentHash, nil)
+}
+
+func loadFlowInstanceWithIsomorphic(
+	wasmBytes []byte,
+	rawWasmBytes []byte,
+	pages uint32,
+	linked bool,
+	linkShim []byte,
+	deps FlowMountDeps,
+	contentHash string,
+	discovered []discoveredChildWasm,
+) (*flowInstance, *modulert.Manifest, error) {
 	// The hostcall bridge is created before the manifest is readable
 	// (chicken-and-egg, same as modulert.Module); its capability grants are
 	// applied right after the manifest parse below.
@@ -375,19 +449,38 @@ func loadFlowInstance(wasmBytes []byte, pages uint32, linked bool, linkShim []by
 	}
 
 	inst := &flowInstance{rt: rt, bridge: bridge, engineBodies: map[uint64][]byte{}}
+	if rt.hasIsomorphicNodes() {
+		resolvedChildren := resolveBundleIsomorphicChildren(rt, deps.IsomorphicChildren, discovered)
+		var sigPolicy *modulert.ModuleSignaturePolicy
+		if deps.NodeCtx != nil {
+			sigPolicy = deps.NodeCtx.ModuleSignaturePolicy
+		}
+		mountedChildren, isoErr := MountIsomorphicChildren(rt, rawWasmBytes, resolvedChildren, IsomorphicMountOptions{
+			SignaturePolicy:  sigPolicy,
+			CapRegistry:      deps.CapRegistry,
+			NodeCtx:          deps.NodeCtx,
+			MaxMemoryPages:   pages,
+			ExecutionTimeout: deps.ExecutionTimeout,
+		})
+		if isoErr != nil {
+			rt.Release()
+			return nil, nil, fmt.Errorf("flow %q: mount isomorphic children: %w", manifest.PluginID, isoErr)
+		}
+		inst.isomorphic = mountedChildren
+	}
 	if linked {
 		if _, err := rt.Module().Execute("sdn_flatsql_link_init", int32(engineDB.Handle())); err != nil {
-			rt.Release()
+			inst.release()
 			return nil, nil, fmt.Errorf("flow %q: sdn_flatsql_link_init: %w", manifest.PluginID, err)
 		}
 		tableRes, err := rt.Module().Execute("sdn_flatsql_link_ref_table")
 		if err != nil {
-			rt.Release()
+			inst.release()
 			return nil, nil, fmt.Errorf("flow %q: sdn_flatsql_link_ref_table: %w", manifest.PluginID, err)
 		}
 		slotsRes, err := rt.Module().Execute("sdn_flatsql_link_ref_slots")
 		if err != nil {
-			rt.Release()
+			inst.release()
 			return nil, nil, fmt.Errorf("flow %q: sdn_flatsql_link_ref_slots: %w", manifest.PluginID, err)
 		}
 		inst.linked = true
@@ -446,6 +539,7 @@ func LoadMountedFlow(flowRef string, deps FlowMountDeps) (*MountedFlow, error) {
 	// the bytes before it. Stripping BEFORE the AOT cache keeps the cache
 	// keyed on the executable payload, so a precompiled artifact shipped
 	// into the cache dir matches regardless of publication metadata.
+	rawWasmBytes := append([]byte(nil), wasmBytes...)
 	var sigPolicy *modulert.ModuleSignaturePolicy
 	if deps.NodeCtx != nil {
 		sigPolicy = deps.NodeCtx.ModuleSignaturePolicy
@@ -539,21 +633,82 @@ func LoadMountedFlow(flowRef string, deps FlowMountDeps) (*MountedFlow, error) {
 		}
 	}
 
+	// Ingress trigger table + bound ports + optional bundle-local isomorphic
+	// child paths come from flow.json when present (mechanical lookup). The
+	// same read carries the "api" extension (loop G.1) for OpenAPI generation.
+	var httpTriggers []httpTriggerRoute
+	var apiDoc *FlowAPIDoc
+	var flowVersion string
+	nodeArtifactPaths := map[string]string{}
+	if bundleDir != "" {
+		if data, readErr := os.ReadFile(filepath.Join(bundleDir, "flow.json")); readErr == nil {
+			var topo flowBundleTopology
+			if json.Unmarshal(data, &topo) == nil {
+				for ti, trig := range topo.Triggers {
+					if trig.Kind != "http-request" {
+						continue
+					}
+					portID := "request"
+					for _, binding := range topo.TriggerBindings {
+						if binding.TriggerID == trig.TriggerID && binding.TargetPortID != "" {
+							portID = binding.TargetPortID
+							break
+						}
+					}
+					rawMethod := trig.Method
+					if rawMethod == "" {
+						rawMethod = trig.HTTPMethod
+					}
+					rawPath := trig.HTTPPath
+					if rawPath == "" {
+						rawPath = trig.Path
+					}
+					method, routePath := parseHTTPTriggerRouteSpec(rawMethod, rawPath, trig.Source)
+					httpTriggers = append(httpTriggers, httpTriggerRoute{
+						TriggerID:    trig.TriggerID,
+						TriggerIndex: uint32(ti),
+						TargetPortID: portID,
+						Method:       method,
+						Path:         routePath,
+					})
+				}
+				for _, node := range topo.Nodes {
+					if node.DispatchModel == "isomorphic" && node.PluginID != "" && node.Artifact != nil && strings.TrimSpace(node.Artifact.Path) != "" {
+						if _, exists := nodeArtifactPaths[node.PluginID]; !exists {
+							nodeArtifactPaths[node.PluginID] = strings.TrimSpace(node.Artifact.Path)
+						}
+					}
+				}
+			}
+			apiDoc, flowVersion = parseFlowAPIDoc(data)
+		}
+	}
+
+	discoveredChildren, discErr := discoverBundleChildArtifacts(bundleDir, nodeArtifactPaths)
+	if discErr != nil {
+		return nil, fmt.Errorf("flow %q: %w", flowRef, discErr)
+	}
+
 	mf := &MountedFlow{
-		aot:           aot,
-		linked:        linked,
-		triggerIndex:  0,
-		triggerPortID: "request",
-		runBytes:      runBytes,
-		pages:         pages,
-		deps:          deps,
-		linkShim:      linkShim,
-		contentHash:   contentHash,
-		pool:          make(chan *flowInstance, poolSize),
+		aot:                aot,
+		linked:             linked,
+		apiDoc:             apiDoc,
+		flowVersion:        flowVersion,
+		triggerIndex:       0,
+		triggerPortID:      "request",
+		httpTriggers:       httpTriggers,
+		runBytes:           runBytes,
+		rawWasmBytes:       rawWasmBytes,
+		pages:              pages,
+		deps:               deps,
+		linkShim:           linkShim,
+		discoveredChildren: discoveredChildren,
+		contentHash:        contentHash,
+		pool:               make(chan *flowInstance, poolSize),
 	}
 
 	for i := 0; i < poolSize; i++ {
-		inst, manifest, err := loadFlowInstance(runBytes, pages, linked, linkShim, deps, contentHash)
+		inst, manifest, err := loadFlowInstanceWithIsomorphic(runBytes, rawWasmBytes, pages, linked, linkShim, deps, contentHash, discoveredChildren)
 		if err != nil {
 			mf.Close()
 			return nil, err
@@ -562,30 +717,19 @@ func LoadMountedFlow(flowRef string, deps FlowMountDeps) (*MountedFlow, error) {
 		if mf.manifest == nil {
 			mf.manifest = manifest
 
-			// Ingress trigger index + bound port come from the bundle's
-			// flow.json topology when present (mechanical lookup, no
-			// interpretation). The same read carries the "api" extension
-			// (loop G.1) for the OpenAPI-from-mounted-flows generator.
-			if bundleDir != "" {
-				if data, readErr := os.ReadFile(filepath.Join(bundleDir, "flow.json")); readErr == nil {
-					var topo flowBundleTopology
-					if json.Unmarshal(data, &topo) == nil {
-						for ti, trig := range topo.Triggers {
-							if trig.Kind != "http-request" {
-								continue
-							}
-							mf.triggerIndex = uint32(ti)
-							for _, binding := range topo.TriggerBindings {
-								if binding.TriggerID == trig.TriggerID && binding.TargetPortID != "" {
-									mf.triggerPortID = binding.TargetPortID
-								}
-							}
-							break
-						}
-					}
-					mf.apiDoc, mf.flowVersion = parseFlowAPIDoc(data)
+			if len(mf.httpTriggers) == 0 {
+				if boundBytes, bErr := readBoundManifestBytes(rawWasmBytes, rt.Module()); bErr == nil && len(boundBytes) > 0 {
+					mf.httpTriggers = decodePLGHTTPTriggers(boundBytes)
 				}
 			}
+			if len(mf.httpTriggers) == 0 {
+				mf.httpTriggers = []httpTriggerRoute{{
+					TriggerIndex: 0,
+					TargetPortID: "request",
+				}}
+			}
+			mf.triggerIndex = mf.httpTriggers[0].TriggerIndex
+			mf.triggerPortID = mf.httpTriggers[0].TargetPortID
 
 			// Egress sinks are the artifact's host-dispatch nodes (in the
 			// linked-direct model every other node runs inside the artifact
@@ -607,7 +751,7 @@ func LoadMountedFlow(flowRef string, deps FlowMountDeps) (*MountedFlow, error) {
 				mf.egressKeys = append(mf.egressKeys, pluginID+":"+methodID)
 			}
 			if len(mf.egressKeys) == 0 {
-				rt.Release()
+				inst.release()
 				mf.Close()
 				return nil, fmt.Errorf("flow %q has no host-model egress sink to deliver HTTP responses", manifest.PluginID)
 			}
@@ -682,11 +826,14 @@ func (mf *MountedFlow) ensureLoaded() error {
 	}
 	mf.triggerIndex = loadedFlow.triggerIndex
 	mf.triggerPortID = loadedFlow.triggerPortID
+	mf.httpTriggers = loadedFlow.httpTriggers
 	mf.egressKeys = loadedFlow.egressKeys
 	mf.runBytes = loadedFlow.runBytes
+	mf.rawWasmBytes = loadedFlow.rawWasmBytes
 	mf.pages = loadedFlow.pages
 	mf.deps = loadedFlow.deps
 	mf.linkShim = loadedFlow.linkShim
+	mf.discoveredChildren = loadedFlow.discoveredChildren
 	mf.contentHash = loadedFlow.contentHash
 	mf.pool = loadedFlow.pool
 	programID := ""
@@ -728,7 +875,7 @@ func (mf *MountedFlow) release(inst *flowInstance) {
 	closed := mf.closed
 	mf.closeMu.Unlock()
 	if closed {
-		inst.rt.Release()
+		inst.release()
 		return
 	}
 	mf.pool <- inst
@@ -769,16 +916,16 @@ func (mf *MountedFlow) release(inst *flowInstance) {
 // The reset is CONDITIONAL and LOGGED because residue is itself a defect
 // signal: an exchange that left its own request frame behind is one the flow
 // never answered, and an operator has to be able to see that happening.
-func (mf *MountedFlow) releaseAfterExchange(inst *flowInstance) {
+func (mf *MountedFlow) releaseAfterExchange(inst *flowInstance, triggerIndex uint32) {
 	if inst != nil && inst.rt != nil {
-		if queued, reset := discardIngressResidue(inst.rt, mf.triggerIndex); reset {
+		if queued, reset := discardIngressResidue(inst.rt, triggerIndex); reset {
 			log.Warnf(
 				"Flow mount %q: exchange left %d unconsumed ingress frame(s) on trigger %d — "+
 					"resetting the instance before it returns to the pool. An instance pooled with "+
 					"residue makes the NEXT request arrive as a batched input on a single-stream "+
 					"port, which flows refuse in-guest and the mount can only report as 502 "+
 					"\"flow produced no HTTP response\" (graph sdn-host01-cellular-providers-502).",
-				mf.mountPath, queued, mf.triggerIndex,
+				mf.mountPath, queued, triggerIndex,
 			)
 		}
 	}
@@ -831,7 +978,7 @@ func (mf *MountedFlow) Close() {
 		select {
 		case inst := <-mf.pool:
 			if inst != nil {
-				inst.rt.Release()
+				inst.release()
 			}
 		default:
 			return
@@ -1082,6 +1229,17 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	route, matched, allowedMethods := mf.matchHTTPTrigger(r.Method, r.URL.EscapedPath())
+	if !matched {
+		if len(allowedMethods) > 0 {
+			w.Header().Set("Allow", strings.Join(allowedMethods, ", "))
+			http.Error(w, fmt.Sprintf("method %s not allowed for %s", r.Method, r.URL.Path), http.StatusMethodNotAllowed)
+			return
+		}
+		http.Error(w, fmt.Sprintf("no HTTP trigger matches %s %s", r.Method, r.URL.Path), http.StatusNotFound)
+		return
+	}
+
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("read request body: %v", err), http.StatusBadRequest)
@@ -1118,7 +1276,7 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("acquire flow instance: %v", err), http.StatusServiceUnavailable)
 		return
 	}
-	defer func() { mf.releaseAfterExchange(inst) }()
+	defer func() { mf.releaseAfterExchange(inst, route.TriggerIndex) }()
 
 	// Linked instances borrow the store's live engine: if the engine was
 	// poisoned, recover it (idempotent), and if the engine epoch moved,
@@ -1132,12 +1290,12 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if epoch := mf.deps.EngineLink.EngineEpoch(); inst.engineEpoch != epoch {
-			fresh, _, lerr := loadFlowInstance(mf.runBytes, mf.pages, true, mf.linkShim, mf.deps, mf.contentHash)
+			fresh, _, lerr := loadFlowInstanceWithIsomorphic(mf.runBytes, mf.rawWasmBytes, mf.pages, true, mf.linkShim, mf.deps, mf.contentHash, mf.discoveredChildren)
 			if lerr != nil {
 				http.Error(w, fmt.Sprintf("rebuild flow instance against replacement engine: %v", lerr), http.StatusServiceUnavailable)
 				return
 			}
-			inst.rt.Release()
+			inst.release()
 			inst = fresh
 			log.Infof("Flow %q instance re-instantiated against engine epoch %d", mf.ProgramID(), epoch)
 		}
@@ -1149,14 +1307,14 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer inst.bridge.ResetBodyRefs()
 	defer inst.resetEngineBodies()
 
-	// One $HTQ frame into the flow's linear memory, enqueued at the ingress
-	// trigger. Descriptor + NUL-terminated port id + payload are packed into
-	// ONE allocation/write (one malloc + one memory write instead of three
+	// One $HTQ frame into the flow's linear memory, enqueued at the matched
+	// ingress trigger. Descriptor + NUL-terminated port id + payload are packed
+	// into ONE allocation/write (one malloc + one memory write instead of three
 	// each — loop C.5c host-crossing reduction). Layout:
 	// [48B descriptor][port id\0][payload]. The descriptor itself is built by
 	// newIngressFrameDescriptor, which is where the "no type claim" encoding is
 	// stated and pinned.
-	portBytes := append([]byte(mf.triggerPortID), 0)
+	portBytes := append([]byte(route.TargetPortID), 0)
 	buf := make([]byte, flowFrameDescriptorSize+len(portBytes)+len(htq))
 	copy(buf[flowFrameDescriptorSize:], portBytes)
 	copy(buf[flowFrameDescriptorSize+len(portBytes):], htq)
@@ -1167,7 +1325,7 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			newIngressFrameDescriptor(framePtr, len(portBytes), len(htq)),
 		)
 		if err = rt.Module().WriteMemory(framePtr, buf); err == nil {
-			rt.EnqueueTriggerFrame(mf.triggerIndex, framePtr)
+			rt.EnqueueTriggerFrame(route.TriggerIndex, framePtr)
 		}
 	}
 	if err != nil {
@@ -1176,9 +1334,18 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pipe := &htrPipe{w: w, bridge: inst.bridge, inst: inst, method: r.Method}
-	handlers := make(HandlerMap, len(mf.egressKeys))
+	egressHandlers := make(HandlerMap, len(mf.egressKeys))
 	for _, key := range mf.egressKeys {
-		handlers[key] = pipe.emit
+		egressHandlers[key] = pipe.emit
+	}
+	handlers := egressHandlers
+	if inst.isomorphic != nil {
+		var mergeErr error
+		handlers, mergeErr = inst.isomorphic.MergeHandlers(egressHandlers)
+		if mergeErr != nil {
+			http.Error(w, fmt.Sprintf("flow isomorphic handlers: %v", mergeErr), http.StatusInternalServerError)
+			return
+		}
 	}
 
 	if _, err := rt.Drain(r.Context(), handlers, DrainOptions{MaxIterations: 1000}); err != nil && !pipe.wroteHeader {
@@ -1420,4 +1587,361 @@ func registerMountAlias(mux *http.ServeMux, pattern string, handler http.Handler
 		}
 	}()
 	mux.Handle(pattern, handler)
+}
+
+// HTTPTriggers returns a copy of the mounted flow's http-request trigger table.
+func (mf *MountedFlow) HTTPTriggers() []httpTriggerRoute {
+	mf.lazyMu.RLock()
+	defer mf.lazyMu.RUnlock()
+	out := make([]httpTriggerRoute, len(mf.httpTriggers))
+	copy(out, mf.httpTriggers)
+	return out
+}
+
+// parseHTTPTriggerRouteSpec normalizes HTTP method and path metadata from a
+// flow trigger's method/path/source fields. Empty method or "*"/"ANY" means
+// any HTTP method; empty path or "*"/"/*" means catch-all.
+func parseHTTPTriggerRouteSpec(rawMethod, rawPath, rawSource string) (method string, routePath string) {
+	method = normalizeHTTPTriggerMethod(rawMethod)
+	routePath = strings.TrimSpace(rawPath)
+
+	src := strings.TrimSpace(rawSource)
+	if src != "" {
+		if fields := strings.Fields(src); len(fields) == 2 && strings.HasPrefix(fields[1], "/") {
+			if method == "" {
+				method = normalizeHTTPTriggerMethod(fields[0])
+			}
+			if routePath == "" {
+				routePath = fields[1]
+			}
+		} else if routePath == "" && strings.HasPrefix(src, "/") {
+			routePath = src
+		}
+	}
+
+	if routePath != "" && routePath != "*" && routePath != "/*" && !strings.HasPrefix(routePath, "/") {
+		routePath = "/" + routePath
+	}
+	return method, routePath
+}
+
+func normalizeHTTPTriggerMethod(raw string) string {
+	m := strings.ToUpper(strings.TrimSpace(raw))
+	if m == "" || m == "*" || m == "ANY" {
+		return ""
+	}
+	return m
+}
+
+func normalizeRoutePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+		if p == "" {
+			return "/"
+		}
+	}
+	return p
+}
+
+// matchHTTPTrigger selects the highest-specificity mounted http-request trigger
+// matching (method, reqPath). When no trigger matches, allowedMethods lists any
+// methods allowed for a path-matching trigger so ServeHTTP can answer 405.
+func (mf *MountedFlow) matchHTTPTrigger(method, reqPath string) (httpTriggerRoute, bool, []string) {
+	triggers := mf.httpTriggers
+	if len(triggers) == 0 {
+		return httpTriggerRoute{
+			TriggerIndex: mf.triggerIndex,
+			TargetPortID: mf.triggerPortID,
+		}, true, nil
+	}
+
+	if len(triggers) == 1 && triggers[0].Method == "" && isCatchAllHTTPPath(triggers[0].Path) {
+		return triggers[0], true, nil
+	}
+
+	fullPath := normalizeRoutePath(reqPath)
+	relPath := ""
+	if mf.mountPath != "" {
+		mountBase := normalizeRoutePath(mf.mountPath)
+		switch {
+		case mountBase == "/":
+			relPath = fullPath
+		case fullPath == mountBase:
+			relPath = "/"
+		case strings.HasPrefix(fullPath, mountBase+"/"):
+			relPath = normalizeRoutePath(strings.TrimPrefix(fullPath, mountBase))
+		}
+	}
+
+	var (
+		bestRoute     httpTriggerRoute
+		bestMatched   bool
+		bestSpec      int
+		bestMethodHit bool
+		allowedSet    map[string]struct{}
+		allowedOrder  []string
+	)
+
+	for _, trig := range triggers {
+		spec, pathOK := matchHTTPTriggerPath(trig.Path, fullPath, relPath)
+		if !pathOK {
+			continue
+		}
+		methodHit := trig.Method != ""
+		if methodHit && !strings.EqualFold(trig.Method, method) {
+			if allowedSet == nil {
+				allowedSet = make(map[string]struct{})
+			}
+			if _, seen := allowedSet[trig.Method]; !seen {
+				allowedSet[trig.Method] = struct{}{}
+				allowedOrder = append(allowedOrder, trig.Method)
+			}
+			continue
+		}
+		if !bestMatched || spec > bestSpec || (spec == bestSpec && methodHit && !bestMethodHit) {
+			bestRoute = trig
+			bestMatched = true
+			bestSpec = spec
+			bestMethodHit = methodHit
+		}
+	}
+
+	if bestMatched {
+		return bestRoute, true, nil
+	}
+	return httpTriggerRoute{}, false, allowedOrder
+}
+
+func isCatchAllHTTPPath(pattern string) bool {
+	p := strings.TrimSpace(pattern)
+	return p == "" || p == "*" || p == "/*"
+}
+
+func matchHTTPTriggerPath(pattern, fullPath, relPath string) (int, bool) {
+	if isCatchAllHTTPPath(pattern) {
+		return 0, true
+	}
+	if spec, ok := matchSingleHTTPPath(pattern, fullPath); ok {
+		return spec, true
+	}
+	if relPath != "" && relPath != fullPath {
+		if spec, ok := matchSingleHTTPPath(pattern, relPath); ok {
+			return spec, true
+		}
+	}
+	return 0, false
+}
+
+func matchSingleHTTPPath(pattern, candidate string) (int, bool) {
+	raw := strings.TrimSpace(pattern)
+	if raw == "" || raw == "*" || raw == "/*" {
+		return 0, true
+	}
+	// Prefix wildcard patterns: "/prefix/*" or trailing slash "/prefix/".
+	if strings.HasSuffix(raw, "/*") || (len(raw) > 1 && strings.HasSuffix(raw, "/")) {
+		prefix := strings.TrimSuffix(raw, "*")
+		prefix = normalizeRoutePath(prefix)
+		if prefix == "/" {
+			return 100, true
+		}
+		if candidate == prefix || strings.HasPrefix(candidate, prefix+"/") {
+			return 100 + len(prefix), true
+		}
+		return 0, false
+	}
+
+	normPattern := normalizeRoutePath(raw)
+	if normPattern == candidate {
+		return 1000 + len(normPattern), true
+	}
+
+	patSegs := splitPathSegments(normPattern)
+	candSegs := splitPathSegments(candidate)
+	if len(patSegs) != len(candSegs) {
+		return 0, false
+	}
+	literalCount := 0
+	for i := range patSegs {
+		ps := patSegs[i]
+		if (strings.HasPrefix(ps, "{") && strings.HasSuffix(ps, "}") && len(ps) > 2) ||
+			(strings.HasPrefix(ps, ":") && len(ps) > 1) ||
+			ps == "*" {
+			if candSegs[i] == "" {
+				return 0, false
+			}
+			continue
+		}
+		if ps != candSegs[i] {
+			return 0, false
+		}
+		literalCount++
+	}
+	return 500 + literalCount*10 + len(patSegs), true
+}
+
+func splitPathSegments(p string) []string {
+	trimmed := strings.Trim(p, "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
+// discoverBundleChildArtifacts scans declared flow.json node artifact paths and
+// the bundle's children/ directory once at mount time, keeping every path
+// strictly confined inside bundleDir.
+func discoverBundleChildArtifacts(bundleDir string, nodeArtifactPaths map[string]string) ([]discoveredChildWasm, error) {
+	if bundleDir == "" {
+		return nil, nil
+	}
+	absBundle, err := filepath.Abs(bundleDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve bundle dir: %w", err)
+	}
+	cleanBundle := filepath.Clean(absBundle)
+
+	var out []discoveredChildWasm
+	seenPath := map[string]bool{}
+
+	addFile := func(pluginID, stem, filePath string) error {
+		absPath, absErr := filepath.Abs(filePath)
+		if absErr != nil {
+			return absErr
+		}
+		cleanPath := filepath.Clean(absPath)
+		if cleanPath != cleanBundle && !strings.HasPrefix(cleanPath, cleanBundle+string(filepath.Separator)) {
+			return fmt.Errorf("isomorphic child artifact path %q escapes bundle directory", filePath)
+		}
+		if seenPath[cleanPath] {
+			return nil
+		}
+		data, readErr := os.ReadFile(cleanPath)
+		if readErr != nil {
+			return fmt.Errorf("read isomorphic child artifact %q: %w", filePath, readErr)
+		}
+		seenPath[cleanPath] = true
+		sum := sha256.Sum256(data)
+		out = append(out, discoveredChildWasm{
+			PluginID:  strings.TrimSpace(pluginID),
+			Stem:      strings.TrimSpace(stem),
+			SHA256Hex: hex.EncodeToString(sum[:]),
+			WASMBytes: data,
+		})
+		return nil
+	}
+
+	// Deterministic order for flow.json declared node artifact paths.
+	pluginIDs := make([]string, 0, len(nodeArtifactPaths))
+	for pid := range nodeArtifactPaths {
+		pluginIDs = append(pluginIDs, pid)
+	}
+	sort.Strings(pluginIDs)
+	for _, pid := range pluginIDs {
+		rel := nodeArtifactPaths[pid]
+		target := rel
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(cleanBundle, rel)
+		}
+		if err := addFile(pid, pid, target); err != nil {
+			return nil, err
+		}
+	}
+
+	// Optional bundle children/ directory: children/<pluginId>.wasm or children/<dir>/module.wasm.
+	childrenDir := filepath.Join(cleanBundle, "children")
+	entries, readDirErr := os.ReadDir(childrenDir)
+	if readDirErr != nil {
+		if os.IsNotExist(readDirErr) {
+			return out, nil
+		}
+		return nil, fmt.Errorf("read bundle children directory: %w", readDirErr)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		full := filepath.Join(childrenDir, name)
+		if entry.IsDir() {
+			modPath := filepath.Join(full, "module.wasm")
+			if _, statErr := os.Stat(modPath); statErr == nil {
+				if err := addFile("", name, modPath); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		if strings.HasSuffix(strings.ToLower(name), ".wasm") {
+			stem := strings.TrimSuffix(name, filepath.Ext(name))
+			if err := addFile("", stem, full); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// resolveBundleIsomorphicChildren merges caller-supplied IsomorphicChildren
+// with discovered bundle-local child artifacts, matching anonymous children/
+// files to parent dependency descriptors by pluginId or exact SHA-256.
+func resolveBundleIsomorphicChildren(
+	rt *FlowRuntime,
+	explicit []IsomorphicChildArtifact,
+	discovered []discoveredChildWasm,
+) []IsomorphicChildArtifact {
+	merged := make([]IsomorphicChildArtifact, 0, len(explicit)+len(discovered))
+	present := make(map[string]bool, len(explicit)+len(discovered))
+	for _, child := range explicit {
+		pid := strings.TrimSpace(child.PluginID)
+		if pid != "" {
+			present[pid] = true
+		}
+		merged = append(merged, child)
+	}
+	if len(discovered) == 0 || rt == nil {
+		return merged
+	}
+
+	depByPlugin := make(map[string]string, rt.DepCount)
+	depByHash := make(map[string]string, rt.DepCount)
+	for i := uint32(0); i < rt.DepCount; i++ {
+		dd, err := rt.GetDependencyDescriptor(i)
+		if err != nil {
+			continue
+		}
+		pid := strings.TrimSpace(rt.readCStringAt(dd.PluginIDPointer))
+		hash := strings.ToLower(strings.TrimSpace(rt.readCStringAt(dd.SHA256Pointer)))
+		if pid != "" {
+			depByPlugin[pid] = hash
+			if hash != "" {
+				depByHash[hash] = pid
+			}
+		}
+	}
+
+	for _, item := range discovered {
+		pid := item.PluginID
+		if pid == "" {
+			if _, ok := depByPlugin[item.Stem]; ok {
+				pid = item.Stem
+			} else if matchedPID, ok := depByHash[item.SHA256Hex]; ok {
+				pid = matchedPID
+			} else {
+				pid = item.Stem
+			}
+		}
+		if pid == "" || present[pid] {
+			continue
+		}
+		present[pid] = true
+		merged = append(merged, IsomorphicChildArtifact{
+			PluginID:  pid,
+			WASMBytes: item.WASMBytes,
+		})
+	}
+	return merged
 }

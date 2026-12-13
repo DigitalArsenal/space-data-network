@@ -34,9 +34,24 @@ type FlowRuntime struct {
 	// reads were ~40 cgo round-trips per request on an 8-node flow).
 	nodeInfo []flowNodeInfo
 
+	// edgeInfo caches the static generation-2 edge/type descriptor table when
+	// the artifact exports it, so host and isomorphic boundaries can read exact
+	// input type identity and validate/stamp output TypeDescriptorIdx.
+	edgeInfo       []flowEdgeInfo
+	routeEdgeCount uint32
+
 	// hasDrainLinked reports the artifact exports the C.5c in-wasm scheduler
 	// loop (space_data_module_runtime_drain_linked); probed once at load.
 	hasDrainLinked bool
+
+	// hasInvocationGen reports the artifact exports
+	// space_data_module_runtime_get_current_invocation_generation (required for
+	// active-generation validation of host/isomorphic output frames).
+	hasInvocationGen bool
+
+	// hasFree reports the artifact exports "free" for releasing host-allocated
+	// invocation output frame descriptors and payloads after apply.
+	hasFree bool
 
 	// linkedSection, when set (loop C.7 direct linkage), brackets every
 	// in-wasm drain_linked execution: the mount supplies a wrapper that holds
@@ -67,6 +82,35 @@ type flowNodeInfo struct {
 	DependencyID  string
 	NodeID        string
 	DispatchModel string
+}
+
+// flowEdgeInfo is the cached static identity of one flow edge / type descriptor.
+type flowEdgeInfo struct {
+	FromNode                   uint32
+	FromPort                   string
+	ToNode                     uint32
+	ToPort                     string
+	SchemaName                 string
+	FileIdentifier             string
+	SchemaVersion              string
+	SchemaHash                 []byte
+	RootTypeName               string
+	CanonicalFallbackAvailable bool
+	Opaque                     bool
+}
+
+// hasIsomorphicNodes reports whether any node in the flow uses the
+// "isomorphic" dispatch model.
+func (rt *FlowRuntime) hasIsomorphicNodes() bool {
+	if rt == nil {
+		return false
+	}
+	for _, info := range rt.nodeInfo {
+		if info.DispatchModel == "isomorphic" {
+			return true
+		}
+	}
+	return false
 }
 
 // NewFlowRuntime loads a compiled flow WASM artifact and binds the runtime ABI.
@@ -145,6 +189,45 @@ func NewFlowRuntime(wasmBytes []byte, maxMemoryPages uint32, extraOpts ...wasmrt
 		rt.hasDrainLinked = true
 	} else if _, err := rt.mod.Execute(underscoreRuntimeExportName(runtimeExportDrainLinked), int32(0)); err == nil {
 		rt.hasDrainLinked = true
+	}
+
+	rt.hasInvocationGen = rt.mod.HasFunction(runtimeExportCurrentInvocationGeneration) ||
+		rt.mod.HasFunction(underscoreRuntimeExportName(runtimeExportCurrentInvocationGeneration))
+	rt.hasFree = rt.mod.HasFunction("free")
+
+	// Cache generation-2 edge/type descriptors when exported by the artifact.
+	if abiGen, genErr := rt.executeUint32(runtimeExportDescriptorABIGeneration); genErr == nil && abiGen == flowDescriptorABIGeneration2 {
+		if basePtr, edgeErr := rt.executeUint32(runtimeExportEdgeDescriptors); edgeErr == nil && basePtr != 0 && rt.EdgeCount > 0 {
+			rt.routeEdgeCount = rt.EdgeCount
+			if rc, rcErr := rt.executeUint32(runtimeExportRouteEdgeDescriptorCount); rcErr == nil && rc <= rt.EdgeCount {
+				rt.routeEdgeCount = rc
+			}
+			rt.edgeInfo = make([]flowEdgeInfo, rt.EdgeCount)
+			for i := uint32(0); i < rt.EdgeCount; i++ {
+				ed, edErr := readEdgeDescriptor(rt.mod, basePtr+i*flowEdgeDescriptorSize)
+				if edErr != nil {
+					rt.edgeInfo = nil
+					break
+				}
+				var schemaHash []byte
+				if ed.SchemaHashPointer != 0 && ed.SchemaHashSize > 0 && ed.SchemaHashSize <= 64 {
+					schemaHash, _ = rt.mod.ReadMemory(ed.SchemaHashPointer, ed.SchemaHashSize)
+				}
+				rt.edgeInfo[i] = flowEdgeInfo{
+					FromNode:                   ed.FromNode,
+					FromPort:                   rt.readCStringAt(ed.FromPortPointer),
+					ToNode:                     ed.ToNode,
+					ToPort:                     rt.readCStringAt(ed.ToPortPointer),
+					SchemaName:                 rt.readCStringAt(ed.SchemaNamePointer),
+					FileIdentifier:             rt.readCStringAt(ed.FileIdentifierPointer),
+					SchemaVersion:              rt.readCStringAt(ed.SchemaVersionPointer),
+					SchemaHash:                 schemaHash,
+					RootTypeName:               rt.readCStringAt(ed.RootTypeNamePointer),
+					CanonicalFallbackAvailable: ed.CanonicalFallbackAvailable != 0,
+					Opaque:                     ed.Opaque != 0,
+				}
+			}
+		}
 	}
 
 	log.Infof("Flow runtime loaded: %d nodes, %d edges, %d triggers, %d deps (in-wasm linked drain: %v)",
@@ -238,6 +321,14 @@ func (rt *FlowRuntime) GetCurrentInvocationDescriptor() (*FlowInvocationDescript
 // ApplyInvocationResult applies a handler's result back to the flow runtime.
 // Returns the number of routed output frames.
 func (rt *FlowRuntime) ApplyInvocationResult(nodeIndex uint32, result *InvocationResult, framesPtr uint32, frameCount uint32) uint32 {
+	routed, err := rt.applyInvocationResult(nodeIndex, result, framesPtr, frameCount)
+	if err != nil || routed < 0 {
+		return 0
+	}
+	return uint32(routed)
+}
+
+func (rt *FlowRuntime) applyInvocationResult(nodeIndex uint32, result *InvocationResult, framesPtr uint32, frameCount uint32) (int32, error) {
 	yielded := int32(0)
 	if result.Yielded {
 		yielded = 1
@@ -260,10 +351,35 @@ func (rt *FlowRuntime) ApplyInvocationResult(nodeIndex uint32, result *Invocatio
 			int32(frameCount),
 		)
 		if err != nil {
-			return 0
+			return -1, err
 		}
 	}
-	return uint32(wasmrt.ToInt32(res[0]))
+	if len(res) == 0 {
+		return 0, nil
+	}
+	return wasmrt.ToInt32(res[0]), nil
+}
+
+func (rt *FlowRuntime) currentInvocationGeneration() uint32 {
+	if !rt.hasInvocationGen {
+		return 0
+	}
+	gen, err := rt.executeUint32(runtimeExportCurrentInvocationGeneration)
+	if err != nil {
+		return 0
+	}
+	return gen
+}
+
+func (rt *FlowRuntime) freeAllocations(allocs []uint32) {
+	if !rt.hasFree {
+		return
+	}
+	for i := len(allocs) - 1; i >= 0; i-- {
+		if allocs[i] != 0 {
+			rt.mod.Deallocate(allocs[i])
+		}
+	}
 }
 
 // CompleteInvocation completes the invocation for a node.
@@ -431,8 +547,27 @@ func (rt *FlowRuntime) drain(ctx context.Context, handlers HandlerMap, opts Drai
 		// linked-direct nodes consume their (possibly multi-megabyte) frames
 		// entirely inside the artifact's linear memory — copying them out
 		// here just to discard them was a per-dispatch stream-sized copy.
-		handler := handlers.Resolve(pluginID, methodID, dependencyID, nodeID)
+		//
+		// Isomorphic nodes are strictly node-scoped (keyed by nodeID or
+		// nodeID:methodID) and fail closed when unmounted rather than silently
+		// skipping or allowing a broad plugin/method handler to intercept them.
+		var handler Handler
+		if info.DispatchModel == "isomorphic" {
+			if nodeID != "" && methodID != "" {
+				handler = handlers[nodeID+":"+methodID]
+			}
+			if handler == nil && nodeID != "" {
+				handler = handlers[nodeID]
+			}
+		} else {
+			handler = handlers.Resolve(pluginID, methodID, dependencyID, nodeID)
+		}
 		if handler == nil {
+			if info.DispatchModel == "isomorphic" {
+				_, _ = rt.applyInvocationResult(nodeIndex, &InvocationResult{StatusCode: -1}, 0, 0)
+				rt.CompleteInvocation(nodeIndex)
+				return result, fmt.Errorf("flowrt: isomorphic node %q (%s:%s) has no mounted handler", nodeID, pluginID, methodID)
+			}
 			log.Debugf("No handler for %s:%s (node=%s, dep=%s)", pluginID, methodID, nodeID, dependencyID)
 			result.HandlersSkipped++
 
@@ -448,17 +583,23 @@ func (rt *FlowRuntime) drain(ctx context.Context, handlers HandlerMap, opts Drai
 			continue
 		}
 
-		// Host-model dispatch: read the invocation descriptor + input frames.
+		// Host/isomorphic dispatch: read the invocation descriptor + input frames.
 		invDesc, err := rt.GetCurrentInvocationDescriptor()
 		if err != nil {
 			log.Warnf("GetCurrentInvocationDescriptor: %v", err)
 			rt.CompleteInvocation(nodeIndex)
+			if info.DispatchModel == "isomorphic" {
+				return result, fmt.Errorf("flowrt: isomorphic node %q invocation descriptor: %w", nodeID, err)
+			}
 			continue
 		}
 		frames, err := rt.readInputFrames(invDesc)
 		if err != nil {
 			log.Warnf("readInputFrames: %v", err)
 			rt.CompleteInvocation(nodeIndex)
+			if info.DispatchModel == "isomorphic" {
+				return result, fmt.Errorf("flowrt: isomorphic node %q input frames: %w", nodeID, err)
+			}
 			continue
 		}
 
@@ -475,14 +616,35 @@ func (rt *FlowRuntime) drain(ctx context.Context, handlers HandlerMap, opts Drai
 
 		handlerResult, err := handler(ctx, args)
 		if err != nil {
+			if info.DispatchModel == "isomorphic" {
+				_, _ = rt.applyInvocationResult(nodeIndex, &InvocationResult{StatusCode: -1}, 0, 0)
+				rt.CompleteInvocation(nodeIndex)
+				return result, fmt.Errorf("flowrt: isomorphic node %q (%s:%s): %w", nodeID, pluginID, methodID, err)
+			}
 			log.Warnf("Handler %s:%s error: %v", pluginID, methodID, err)
 			handlerResult = &InvocationResult{StatusCode: -1}
 		}
+		if handlerResult == nil {
+			handlerResult = &InvocationResult{StatusCode: 0}
+		}
 
 		// Write output frames and apply result
-		framesPtr, frameCount := rt.writeOutputFrames(handlerResult.Outputs)
-		rt.ApplyInvocationResult(nodeIndex, handlerResult, framesPtr, frameCount)
+		framesPtr, frameCount, allocs, writeErr := rt.writeOutputFrames(nodeIndex, handlerResult.Outputs)
+		if writeErr != nil {
+			rt.freeAllocations(allocs)
+			_, _ = rt.applyInvocationResult(nodeIndex, &InvocationResult{StatusCode: -1}, 0, 0)
+			rt.CompleteInvocation(nodeIndex)
+			return result, fmt.Errorf("flowrt: node %q output frames: %w", nodeID, writeErr)
+		}
+		applied, applyErr := rt.applyInvocationResult(nodeIndex, handlerResult, framesPtr, frameCount)
+		rt.freeAllocations(allocs)
 		rt.CompleteInvocation(nodeIndex)
+		if applyErr != nil {
+			return result, fmt.Errorf("flowrt: apply result for node %q: %w", nodeID, applyErr)
+		}
+		if applied < 0 {
+			return result, fmt.Errorf("flowrt: runtime rejected output frames for node %q (code %d)", nodeID, applied)
+		}
 		result.NodesInvoked++
 	}
 
@@ -521,41 +683,106 @@ func (rt *FlowRuntime) readInputFrames(inv *FlowInvocationDescriptor) ([]FrameDa
 			}
 		}
 
-		frames = append(frames, FrameData{
+		frame := FrameData{
 			PortID:      portID,
 			Bytes:       payload,
 			StreamID:    fd.StreamID,
 			Sequence:    fd.Sequence,
 			EndOfStream: fd.EndOfStream,
-		})
+			WireFormat:  fd.WireFormat,
+		}
+		if fd.TypeDescriptorIdx < uint32(len(rt.edgeInfo)) {
+			edge := rt.edgeInfo[fd.TypeDescriptorIdx]
+			if !edge.Opaque {
+				frame.SchemaName = edge.SchemaName
+				frame.FileIdentifier = edge.FileIdentifier
+				frame.RootTypeName = edge.RootTypeName
+				frame.SchemaVersion = edge.SchemaVersion
+				if len(edge.SchemaHash) > 0 {
+					frame.SchemaHash = append([]byte(nil), edge.SchemaHash...)
+				}
+			}
+		}
+		frames = append(frames, frame)
 	}
 	return frames, nil
 }
 
+// resolveOutputTypeDescriptor finds the outgoing route edge descriptor index
+// matching (nodeIndex, out.PortID) and out's optional SDS type identity.
+func (rt *FlowRuntime) resolveOutputTypeDescriptor(nodeIndex uint32, out FrameOutput) (uint32, error) {
+	if len(rt.edgeInfo) == 0 || rt.routeEdgeCount == 0 {
+		return InvalidIndex, nil
+	}
+	hasOutgoing := false
+	limit := rt.routeEdgeCount
+	if uint32(len(rt.edgeInfo)) < limit {
+		limit = uint32(len(rt.edgeInfo))
+	}
+	declaresIdentity := out.SchemaName != "" || out.FileIdentifier != "" || out.RootTypeName != ""
+	for edgeIdx := uint32(0); edgeIdx < limit; edgeIdx++ {
+		edge := rt.edgeInfo[edgeIdx]
+		if edge.FromNode != nodeIndex || edge.FromPort != out.PortID {
+			continue
+		}
+		hasOutgoing = true
+		if edge.Opaque {
+			if declaresIdentity {
+				continue
+			}
+			return edgeIdx, nil
+		}
+		if out.SchemaName != "" && out.SchemaName != edge.SchemaName {
+			continue
+		}
+		if out.FileIdentifier != "" && out.FileIdentifier != edge.FileIdentifier {
+			continue
+		}
+		if out.RootTypeName != "" && out.RootTypeName != edge.RootTypeName {
+			continue
+		}
+		return edgeIdx, nil
+	}
+	if hasOutgoing {
+		return InvalidIndex, fmt.Errorf("output frame on port %q (%s/%s/%s) does not match any compiled outgoing edge type",
+			out.PortID, out.SchemaName, out.FileIdentifier, out.RootTypeName)
+	}
+	return InvalidIndex, nil
+}
+
 // writeOutputFrames allocates output frame descriptors in WASM memory.
-// Returns the pointer to the frame array and the count.
-func (rt *FlowRuntime) writeOutputFrames(outputs []FrameOutput) (uint32, uint32) {
+// Returns the pointer to the frame array, the count, and all guest pointers to
+// free after ApplyInvocationResult completes.
+func (rt *FlowRuntime) writeOutputFrames(nodeIndex uint32, outputs []FrameOutput) (uint32, uint32, []uint32, error) {
 	if len(outputs) == 0 {
-		return 0, 0
+		return 0, 0, nil, nil
 	}
 
 	count := uint32(len(outputs))
 	totalSize := count * flowFrameDescriptorSize
 	arrPtr, err := rt.mod.AllocateSize(totalSize)
 	if err != nil {
-		log.Warnf("Failed to allocate output frames: %v", err)
-		return 0, 0
+		return 0, 0, nil, fmt.Errorf("allocate output frame descriptors: %w", err)
 	}
+	allocs := make([]uint32, 0, 1+len(outputs)*2)
+	allocs = append(allocs, arrPtr)
+
+	gen := rt.currentInvocationGeneration()
 
 	for i, out := range outputs {
+		typeDescIdx, typeErr := rt.resolveOutputTypeDescriptor(nodeIndex, out)
+		if typeErr != nil {
+			return 0, 0, allocs, typeErr
+		}
+
 		// Allocate payload in WASM memory
 		var payloadOffset uint32
 		if len(out.Bytes) > 0 {
 			payloadOffset, err = rt.mod.Allocate(out.Bytes)
 			if err != nil {
-				log.Warnf("Failed to allocate output payload: %v", err)
-				continue
+				return 0, 0, allocs, fmt.Errorf("allocate output payload for port %q: %w", out.PortID, err)
 			}
+			allocs = append(allocs, payloadOffset)
 		}
 
 		// Allocate portID string
@@ -563,28 +790,33 @@ func (rt *FlowRuntime) writeOutputFrames(outputs []FrameOutput) (uint32, uint32)
 		if out.PortID != "" {
 			portIDPtr, err = rt.mod.AllocateString(out.PortID)
 			if err != nil {
-				log.Warnf("Failed to allocate portID: %v", err)
-				continue
+				return 0, 0, allocs, fmt.Errorf("allocate output portID %q: %w", out.PortID, err)
 			}
+			allocs = append(allocs, portIDPtr)
 		}
 
 		fd := &FlowFrameDescriptor{
-			PortIDPointer: portIDPtr,
-			Offset:        payloadOffset,
-			Size:          uint32(len(out.Bytes)),
-			StreamID:      out.StreamID,
-			Sequence:      out.Sequence,
-			EndOfStream:   out.EndOfStream,
-			Occupied:      true,
+			IngressIndex:      gen,
+			TypeDescriptorIdx: typeDescIdx,
+			PortIDPointer:     portIDPtr,
+			Alignment:         1,
+			Offset:            payloadOffset,
+			Size:              uint32(len(out.Bytes)),
+			StreamID:          out.StreamID,
+			Sequence:          out.Sequence,
+			EndOfStream:       out.EndOfStream,
+			Occupied:          true,
+			WireFormat:        out.WireFormat,
+			Lifetime:          1,
 		}
 
 		framePtr := arrPtr + uint32(i)*flowFrameDescriptorSize
 		if err := writeFrameDescriptor(rt.mod, framePtr, fd); err != nil {
-			log.Warnf("Failed to write output frame descriptor: %v", err)
+			return 0, 0, allocs, fmt.Errorf("write output frame descriptor %d: %w", i, err)
 		}
 	}
 
-	return arrPtr, count
+	return arrPtr, count, allocs, nil
 }
 
 // dispatchDirect calls the linked-direct dispatch for the current invocation.
