@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-12",
+  "updated": "2026-12-13",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -4998,6 +4998,10 @@
     {
       "key": "module:planetary-astrophysics",
       "reason": "com.digitalarsenal.analysis.planetary-astrophysics evaluates stellar radiative distance, compact-object/galactic dynamics, planetary atmospheres/interiors, and tidal/ring/radar physics into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:rf-passive-yield",
+      "reason": "com.digitalarsenal.analysis.rf-passive-yield evaluates Butterworth/Chebyshev passive RF filter S-parameters, Cohn dissipation loss, correlated tolerance and thermal drift Monte Carlo yield, and thin-film vs. discrete manufacturing break-even economics into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
     }
   ],
   "plannedCapabilities": [
