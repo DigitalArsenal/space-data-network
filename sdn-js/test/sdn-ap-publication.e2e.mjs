@@ -17,7 +17,7 @@ import { QRP, QRPT, QRPColumnT, QRPRowT, QRPValueT } from 'spacedatastandards.or
 import { qrpKind } from 'spacedatastandards.org/lib/js/QRP/qrpKind.js';
 import { qrpValueKind } from 'spacedatastandards.org/lib/js/QRP/qrpValueKind.js';
 import { flatSqlSyncProtocolId, pnmSignaturePayload } from '@spacedatanetwork/sdn-js';
-import { createSdnAp, memoryCache, openModuleHost } from '@spacedatanetwork/sdn-js/sdn-ap';
+import { createSdnAp, createSdnApSnapshotSource, memoryCache, openModuleHost } from '@spacedatanetwork/sdn-js/sdn-ap';
 import { ingestOmm } from '@spacedatanetwork/sdn-js/sdn-ap/core';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -228,8 +228,56 @@ try {
   store = first;
   assert.match((await client.sync()).offline, /older catalog/);
   assert.deepEqual(await fly(client), latest);
+  const exact = memoryCache();
+  const snapshots = createSdnApSnapshotSource({ cache: exact, catalogRelay: address, publisher, now: () => now });
+  const wire = (rows, schema) => Uint8Array.from(Buffer.concat(rows.filter(x => x.row.SCHEMA_NAME === schema).map(x => x.data)));
+  function checkEdition(snapshot, rows, issued, objects) {
+    assert.equal(snapshot.issued, issued);
+    assert.equal(snapshot.peerId, publisher.peerId);
+    assert.equal(snapshot.objects, objects);
+    assert.equal(snapshot.validUntil, issued - 3600_000 + 7 * 86400_000);
+    assert.deepEqual(snapshot.omm, wire(rows, 'OMM.fbs'));
+    assert.deepEqual(snapshot.ocm, wire(rows, 'OCM.fbs'));
+  }
+  try {
+    assert.equal(await snapshots.restore(), null);
+    store = first;
+    const loaded = await snapshots.sync();
+    checkEdition(loaded, first, before, 2);
+    loaded.ocm.fill(0);
+    checkEdition(await snapshots.restore(), first, before, 2);
+    store = [...next.filter(r => r.row.SCHEMA_NAME === 'OMM.fbs'), ...first.filter(r => r.row.SCHEMA_NAME === 'OCM.fbs')];
+    await assert.rejects(snapshots.sync(), /inconsistent/);
+    checkEdition(await snapshots.restore(), first, before, 2);
+    store = [...unrelated, ...next, ...first];
+    checkEdition(await snapshots.sync(), next, now - 1000, 2);
+    store = first;
+    await assert.rejects(snapshots.sync(), /older catalog/);
+    const final = await elements(now);
+    const oneGp = final['OMM.fbs'].slice(0, 1), pair = final['OCM.fbs'].slice(0, 2);
+    const edition = records => [...publish('OMM.fbs', oneGp, now), ...publish('OCM.fbs', records, now)];
+    store = edition([pair[0], pair[0]]);
+    await assert.rejects(snapshots.sync(), /duplicate advanced member/);
+    store = edition([pair[0]]);
+    await assert.rejects(snapshots.sync(), /incomplete GP/);
+    checkEdition(await snapshots.restore(), next, now - 1000, 2);
+    store = edition(pair);
+    checkEdition(await snapshots.sync(), store, now, 1);
+  } finally { await snapshots.close(); }
   assert.deepEqual(errors, []);
   await server.stop();
+  const offline = createSdnApSnapshotSource({ cache: exact, publisher, now: () => now });
+  try {
+    checkEdition(await offline.restore(), store, now, 1);
+    const image = await exact.read();
+    const changedWire = { ...image, ocm: changed(image.ocm) };
+    await exact.write(changedWire);
+    await assert.rejects(offline.restore(), /no matching signed publication/);
+    await exact.write(image);
+    const old = createSdnApSnapshotSource({ cache: exact, publisher, now: () => now + 7 * 86400_000 });
+    try { await assert.rejects(old.restore(), /element outside/); }
+    finally { await old.close(); }
+  } finally { await offline.close(); }
   const empty = await open(memoryCache());
   try {
     const unavailable = await empty.sync();

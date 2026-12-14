@@ -490,6 +490,34 @@ Explicit `gateways` select the signed HTTP gateway transport and an explicit
 `transport` supplies the entire transport. The SDK never switches between
 these transports on failure.
 
+For an engine that already propagates orbits, use one verified publication.
+This preserves exactly one signed edition and retires members missing from
+its replacement. Keep its cache separate from the rolling propagation window.
+
+```js
+import { createSdnApSnapshotSource, indexedDbCache } from '@spacedatanetwork/sdn-js/sdn-ap/browser';
+
+const source = createSdnApSnapshotSource({
+  cache: indexedDbCache({ name: 'current-signed-orbits' }),
+});
+try {
+  const saved = await source.restore(); // null when empty, no network
+  const current = await source.sync();
+  console.log(current.peerId, current.issued, current.validUntil, current.objects);
+} finally {
+  await source.close();
+}
+```
+
+The returned `omm` and `ocm` are original size-prefixed SDS streams. Each
+member has a GP, XP and AP product. `issued` and `validUntil` are Unix
+milliseconds. Stop using the edition when the oldest element expires.
+Restore verifies publisher signatures, stream digests, common issue, member
+identities and ages. A sync failure rejects and leaves the previous cache
+intact. Reuse the source for successive updates and close it on disposal.
+The Node entry accepts a dedicated `fileCache` or `memoryCache` in the same
+interface.
+
 Available subpaths:
 - `@spacedatanetwork/sdn-js/sdn-ap` (`browser` / `node` / `default`)
 - `@spacedatanetwork/sdn-js/sdn-ap/node`, `@spacedatanetwork/sdn-js/sdn-ap/browser`, `@spacedatanetwork/sdn-js/sdn-ap/core`

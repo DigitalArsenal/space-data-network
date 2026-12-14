@@ -149,7 +149,7 @@ function publishedLane(client, target, publisher, standard) {
   } };
 }
 
-function publishedCatalogTransport({ catalogRelay = RELAY, catalogClient, publisher = CATALOG_PUBLISHER }, loadClient) {
+export function publishedCatalogTransport({ catalogRelay = RELAY, catalogClient, publisher = CATALOG_PUBLISHER }, loadClient) {
   const peer = /\/p2p\/([1-9A-HJ-NP-Za-km-z]+)$/.exec(catalogRelay)?.[1];
   requireMatch(peer, 'the catalog relay must identify a libp2p peer');
   const target = { targetPeerId: peer, candidateAddrs: [catalogRelay] };
