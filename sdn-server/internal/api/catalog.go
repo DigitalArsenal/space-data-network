@@ -138,8 +138,7 @@ func (h *CatalogHandler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	if h.sources != nil {
 		held, err := h.sources.List()
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to list sources: "+err.Error())
-			return
+			log.Warnf("Catalog: source metadata unreadable, sources listed empty: %v", err)
 		}
 		for _, source := range held {
 			sourceIDs = append(sourceIDs, source.ID)
