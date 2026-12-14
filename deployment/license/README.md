@@ -67,7 +67,8 @@ restriction wins.
 ## Pinned rules
 
 A rule with `"pinned": true` (allowlist rules only) is a floor the publisher
-cannot lower. For a module it matches:
+cannot lower. For a module it matches (for example
+`com.digitalarsenal.closed.rpo-engagement-guidance`):
 
 - a `plugins publish-orbpro` that declares another policy (`--grant-policy open`),
   lists `"*"` (any account) or lists nobody is refused, and so is a
@@ -75,8 +76,16 @@ cannot lower. For a module it matches:
 - a `catalog.json` row that declares `open`, lists `"*"` or lists nobody is not
   provisioned at boot, so no grant can be issued for it.
 
+## Console AI assistant (`com.spaceaware.ai-assistant*`)
+
 `com.spaceaware.ai-assistant*` (the console assistant's harness and calling
-code) is pinned. Its E2E is `scripts/ai-assistant-entitlement.e2e.mjs`.
+code; stack `#1663`/`#1665`/`#2283`, owner 2026-12-14) uses
+`policy: "allowlist"` with `open_grant_artifact: false` (static
+`/artifacts/open-grant/` disabled) and catalog `allowed_xpubs: ["*"]`: it is
+encrypted and delivered only through the interactive `$LCH`/`$LPF`/`$LGR`
+grants system. For now any authenticated account proving its account key can
+request; anonymous/unauthenticated requests are refused. Its E2E is
+`scripts/ai-assistant-entitlement.e2e.mjs`.
 
 ## Lockdown
 
