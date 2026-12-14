@@ -180,7 +180,14 @@ for (const op of ['list-published', 'read-chunk', 'read-shard']) {
 const cache = memoryCache();
 const address = server.getMultiaddrs()[0].toString();
 const open = (store = cache) => createSdnAp({ cache: store, catalogRelay: address, publisher, now: () => now });
-const fly = h => h.propagate({ startMs: now, horizonHours: 1, stepSeconds: 600 });
+async function fly(h) {
+  const request = { startMs: now, horizonHours: 1, stepSeconds: 600 };
+  const full = await h.propagate(request);
+  const catalog = await h.propagateCatalog(request);
+  assert.deepEqual(catalog.refusals, []);
+  assert.deepEqual(catalog.ephemerides, full);
+  return full;
+}
 const client = await open();
 try {
   await client.restore();

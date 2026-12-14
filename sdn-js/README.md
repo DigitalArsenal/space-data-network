@@ -456,11 +456,18 @@ const sdnAp = await createSdnAp({ cache: 'memory' });
 try {
   const result = await sdnAp.sync();
   if (result.source !== 'peer' || result.partial) throw new Error(result.offline ?? 'Incomplete catalog');
-  const ephemerides = await sdnAp.propagate(); // one $OEM FlatBuffer per series
+  const { ephemerides, refusals } = await sdnAp.propagateCatalog();
+  for (const { norad, comment } of refusals) console.warn(norad, comment);
+  console.log(ephemerides.length, 'series with output');
 } finally {
   await sdnAp.close();
 }
 ```
+
+Use `propagateCatalog()` for a catalog. A failed orbit can then be reported
+without discarding successful ones. Check each returned $OEM for the requested
+epochs, since a series can end early. Shared resource and frame failures
+still reject the call. Use `propagate()` when every requested series must succeed.
 
 The SDK requests the publisher's `sdn-ap` provider and source on the assigned
 Host-01 relay over authenticated libp2p WebSockets. Browser clients need
