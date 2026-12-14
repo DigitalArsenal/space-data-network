@@ -4869,6 +4869,14 @@
   ],
   "notListed": [
     {
+      "key": "module:catalog-release",
+      "reason": "Catalog release prepares an index of attributed orbit products for a publisher. It runs privately and has no console interface."
+    },
+    {
+      "key": "sdk:sdn-ap",
+      "reason": "The signed catalog reader is a developer API in sdn-js. A successful connection or a cached response alone cannot establish live GP, XP and AP coverage."
+    },
+    {
       "key": "CBT",
       "reason": "Not offered in the public catalog"
     },
