@@ -16,7 +16,9 @@
 //   6. the first $DSR after boot is announced; a changed upstream revision supersedes it (one left) and is announced
 //      by one more $PNM; ticks with an unchanged revision announce nothing;
 //   7. the storage_ingest variant is refused at load because it is a data_proxy, not for a missing approval;
-//   8. after a restart the first $DSR write supersedes the one held from the last run (one left) and is announced.
+//   8. the node injects no conditional header into a data_proxy's upstream GETs (its URL ledger is for ingest), though
+//      the fake upstream sends ETags and answers a matching If-None-Match with a bodiless 304;
+//   9. after a restart the first $DSR write supersedes the one held from the last run (one left) and is announced.
 //
 // Standalone (builds the node from this checkout when SDN_NODE_BINARY is unset):
 //   node scripts/source-proxy-node.e2e.mjs
@@ -171,17 +173,33 @@ check(
 // ---- the fake upstream --------------------------------------------------------------------------------------------
 let revision = "r1";
 const upstreamLog = [];
+// Conditional headers the upstream received. The guest sets none, so any here were injected by the node; a real
+// upstream honours them with a bodiless 304 a proxy (no record cache) cannot translate. This one does too.
+const upstreamValidators = [];
 const upstream = http.createServer((request, response) => {
   const url = new URL(request.url, "http://upstream");
   upstreamLog.push(`${request.method} ${url.pathname}${url.search}`);
+  for (const name of ["if-none-match", "if-modified-since"]) {
+    if (request.headers[name]) upstreamValidators.push(`${url.pathname} ${name}: ${request.headers[name]}`);
+  }
   if (request.method === "GET" && url.pathname === "/records") {
     const limit = Number(url.searchParams.get("limit") || "100");
     const body = url.searchParams.get("schema") === "OMM" ? Buffer.concat(ommRecords.slice(0, limit).map((r) => Buffer.from(r))) : Buffer.alloc(0);
-    // Validators the node presents (If-None-Match) are ignored: every answer is the whole stream.
+    if (request.headers["if-none-match"] === '"up-1"') {
+      response.writeHead(304, { ETag: '"up-1"' });
+      response.end();
+      return;
+    }
     response.writeHead(200, { "Content-Type": STREAM, ETag: '"up-1"', "Content-Length": body.length });
     response.end(body);
   } else if (request.method === "GET" && url.pathname === "/revision") {
-    response.writeHead(200, { "Content-Type": "text/plain" });
+    const etag = `"rev-${revision}"`;
+    if (request.headers["if-none-match"] === etag) {
+      response.writeHead(304, { ETag: etag });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "text/plain", ETag: etag });
     response.end(revision);
   } else {
     response.writeHead(404, { "Content-Type": "text/plain" });
@@ -501,7 +519,13 @@ try {
   check(grew.every((schema) => /^(DSR|PNM|DPM)\.fbs$/.test(schema)) && !after["OMM.fbs"],
     `stored records by schema (/api/v1/catalog) grew only in [${grew.join(", ")}]: before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
 
-  // 8. A restart: the source store seeds its current $DSR from the store before any flow writes, so the first
+  // 8. A data_proxy's upstream requests carry exactly the guest's headers: the node presents none of the validators
+  // its URL ledger booked from earlier 2xx answers (ETag "up-1", "rev-r1", ...).
+  check(upstreamValidators.length === 0 && upstreamCount("GET /records") >= 2 && upstreamCount("GET /revision") >= 3,
+    `no conditional header injected into ${upstreamCount("GET /records")} /records and ${upstreamCount("GET /revision")} /revision upstream GETs` +
+      (upstreamValidators.length ? ` (saw ${JSON.stringify(upstreamValidators.slice(0, 3))})` : ""));
+
+  // 9. A restart: the source store seeds its current $DSR from the store before any flow writes, so the first
   // write after a boot supersedes the $DSR held from the last run and is announced (upstream now at r3).
   const pnmBeforeRestart = await count("PNM");
   await stopNode();

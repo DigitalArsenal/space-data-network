@@ -89,7 +89,10 @@ func NewHTTPCapFactory() modulert.CapFactory {
 func NewHTTPBridgeCapFactory() modulert.BridgeCapFactory {
 	return func(_ *modulert.Module, bridge *modulert.HostBridge) modulert.CapHandler {
 		return func(operation string, payload []byte) ([]byte, error) {
-			return httpCapHandleContext(bridge.InvocationContext(), operation, payload)
+			// A data_proxy (stack #2365) keeps no record cache: a 304 it did
+			// not ask for leaves it nothing to translate, so its requests go
+			// out with exactly the headers the module set.
+			return httpCapHandleContext(bridge.InvocationContext(), operation, payload, bridge.DataProxy())
 		}
 	}
 }
@@ -184,10 +187,13 @@ func isOwnDatasetPublicationRequest(method, rawURL string) bool {
 }
 
 func httpCapHandle(operation string, payload []byte) ([]byte, error) {
-	return httpCapHandleContext(context.Background(), operation, payload)
+	return httpCapHandleContext(context.Background(), operation, payload, false)
 }
 
-func httpCapHandleContext(parent context.Context, operation string, payload []byte) ([]byte, error) {
+// httpCapHandleContext performs one http.request. exactHeaders sends the
+// module's headers and nothing else: no ledger validators are presented and
+// none are booked (a data_proxy's fetches).
+func httpCapHandleContext(parent context.Context, operation string, payload []byte, exactHeaders bool) ([]byte, error) {
 	if operation != "http.request" {
 		return errCapJSON(fmt.Sprintf("unknown http operation: %s", operation)), nil
 	}
@@ -282,8 +288,10 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 	}
 	// Publisher politeness (fbcs): for an unauthenticated GET, present the
 	// validators the last 2xx for this URL carried, unless the module set its
-	// own. See http_validators.go.
-	applyFetchValidators(httpReq)
+	// own. See http_validators.go. Never for a data_proxy (exactHeaders).
+	if !exactHeaders {
+		applyFetchValidators(httpReq)
+	}
 
 	client := &http.Client{}
 	// The node's own publish route answers itself: a redirect is not followed
@@ -344,7 +352,7 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		fault(fmt.Sprintf("answered HTTP %d: %.512s", resp.StatusCode, respBody))
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && !exactHeaders {
 		observeFetchValidators(req.URL, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"))
 	}
 
