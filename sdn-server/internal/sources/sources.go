@@ -93,7 +93,13 @@ type Store struct {
 // New returns the source store over records. Call Observe from a
 // caps.AddWriteObserver tap.
 func New(records *storage.FlatSQLStore) *Store {
-	return &Store{records: records, current: map[string]string{}, wake: make(chan struct{}, 1)}
+	s := &Store{records: records, current: map[string]string{}, wake: make(chan struct{}, 1)}
+	if records != nil {
+		if err := s.loadLocked(""); err != nil {
+			log.Warnf("Source metadata store unreadable at start; seeding on the first $DSR write: %v", err)
+		}
+	}
+	return s
 }
 
 // Start runs the announcement worker until ctx ends. announce publishes the
@@ -132,7 +138,7 @@ func (s *Store) Observe(obs caps.WriteObservation) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.loadLocked(); err != nil {
+	if err := s.loadLocked(obs.CID); err != nil {
 		log.Warnf("Source metadata store unreadable: %v", err)
 		return
 	}
@@ -165,17 +171,26 @@ func (s *Store) Observe(obs caps.WriteObservation) {
 }
 
 // loadLocked seeds current from the store once, so a restart does not
-// announce a $DSR the node already held.
-func (s *Store) loadLocked() error {
+// announce a $DSR the node already held. New seeds it before any flow can
+// write; seeded late, from inside Observe, the record just written (written)
+// is not yet current, or the first $DSR after a boot would never be
+// superseded or announced.
+func (s *Store) loadLocked(written string) error {
 	if s.loaded {
 		return nil
 	}
-	held, err := s.list()
+	held, err := s.records.QueryRecentRecords(Schema, maxSources)
 	if err != nil {
 		return err
 	}
-	for _, source := range held {
-		s.current[source.ID] = source.CID
+	for i := len(held) - 1; i >= 0; i-- { // oldest first: the newest per source wins
+		record := held[i]
+		if record == nil || record.CID == written {
+			continue
+		}
+		if id, _, ok := parse(record.Data); ok && id != "" {
+			s.current[id] = record.CID
+		}
 	}
 	s.loaded = true
 	return nil

@@ -1,0 +1,540 @@
+#!/usr/bin/env node
+// Source route class node E2E (stack #2365): a scratch native SDN node built from this checkout serves an external
+// source through a data_proxy flow and stores only that source's one $DSR, never its records.
+//
+// The test guest (sdn-server/internal/sources/testdata/source-proxy-guest, built artifacts committed) is mounted at
+// /api/v1/source/test-proxy/records and run as a flows.services timer with the same flow reference; a variant that
+// also declares storage_ingest is mounted at /api/v1/source/bad/records. A local fake upstream serves three $OMM
+// records built with the SDS 1.339.0 JS bindings, and a revision string. The records route is opened to anonymous
+// callers by the flow bundle's own api.routes[].anonymous declarations (no admin.public_paths entry). The run proves:
+//   1. GET records: the $QRP page header plus the upstream records byte for byte, the module's Cache-Control and the
+//      upstream ETag, and the source route class headers (ACAO *, no Set-Cookie, no Vary: Origin);
+//   2. POST of the equivalent $QRP request (sdn-js encodeSourceRecordsRequest): a byte-identical answer;
+//   3. a malformed GET: 400 with one $QRP Error frame "bad-query";
+//   4. no record landed: the OMM table is empty, and no table but DSR / PNM / DPM gained rows;
+//   5. the $DSR at /api/v1/source/test-proxy (cacheable, strong ETag, 304), in /api/v1/source and the catalog;
+//   6. the first $DSR after boot is announced; a changed upstream revision supersedes it (one left) and is announced
+//      by one more $PNM; ticks with an unchanged revision announce nothing;
+//   7. the storage_ingest variant is refused at load because it is a data_proxy, not for a missing approval;
+//   8. after a restart the first $DSR write supersedes the one held from the last run (one left) and is announced.
+//
+// Standalone (builds the node from this checkout when SDN_NODE_BINARY is unset):
+//   node scripts/source-proxy-node.e2e.mjs
+// Explicit binary and work dir:
+//   SDN_NODE_BINARY=<spacedatanetwork> node scripts/source-proxy-node.e2e.mjs /tmp/source-proxy-e2e/work
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const explicitWork = process.argv[2];
+const ownWork = !explicitWork;
+const work = explicitWork || mkdtempSync(path.join(os.tmpdir(), "sdn-source-proxy-e2e-"));
+const SDS_PIN = process.env.SDS_PIN || path.join(root, "sdn-js/node_modules/spacedatastandards.org");
+const GUEST = path.join(root, "sdn-server/internal/sources/testdata/source-proxy-guest");
+const PROGRAM = "com.digitalarsenal.tests.flows.source-proxy";
+const PROGRAM_INGEST = "com.digitalarsenal.tests.flows.source-proxy-ingest";
+const RECORDS = "/api/v1/source/test-proxy/records";
+const BAD_RECORDS = "/api/v1/source/bad/records";
+const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-error=86400";
+const DSR_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-error=86400";
+const STREAM = "application/vnd.sdn.flatbuffers.stream";
+const TICK = "2s";
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, what) => {
+  if (!ok) failures += 1;
+  console.log(`${ok ? "PASS" : "FAIL"} ${what}`);
+  return ok;
+};
+
+function resolvePatchedWasmedgeDir() {
+  if (process.env.WASMEDGE_DIR && existsSync(path.join(process.env.WASMEDGE_DIR, "include/wasmedge/wasmedge.h"))) {
+    return process.env.WASMEDGE_DIR;
+  }
+  const base = path.join(os.homedir(), ".sdn-wasmedge-static-macos-patched");
+  if (!existsSync(base)) throw new Error(`WASMEDGE_DIR not set and ${base} does not exist`);
+  const patchFile = readFileSync(path.join(root, "sdn-server/internal/wasmrt/patch_series.go"), "utf8");
+  const series = /WasmEdge_SDNPatchSeries[0-9]+/.exec(patchFile)?.[0];
+  const candidates = readdirSync(base, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith("work-"))
+    .map((entry) => path.join(base, entry.name, "prefix"))
+    .sort()
+    .reverse();
+  candidates.push(path.join(base, "prefix"));
+  for (const candidate of candidates) {
+    const lib = path.join(candidate, "lib/libwasmedge.a");
+    if (!existsSync(path.join(candidate, "link.flags")) || !existsSync(lib)) continue;
+    if (!series) return candidate;
+    try {
+      const symbols = execFileSync("nm", ["-g", lib], { encoding: "utf8", maxBuffer: 64 << 20 });
+      if (new RegExp(`_*${series}\\b`).test(symbols)) return candidate;
+    } catch {
+      /* try next candidate */
+    }
+  }
+  throw new Error(`No static WasmEdge prefix under ${base} carries ${series || "required symbols"}`);
+}
+
+function resolveOrBuildNodeBinary(workDir) {
+  if (process.env.SDN_NODE_BINARY) {
+    assert(existsSync(process.env.SDN_NODE_BINARY), `SDN_NODE_BINARY missing: ${process.env.SDN_NODE_BINARY}`);
+    return process.env.SDN_NODE_BINARY;
+  }
+  const out = path.join(workDir, "spacedatanetwork");
+  const env = { ...process.env, WASMEDGE_DIR: resolvePatchedWasmedgeDir() };
+  for (const k of ["LIBRARY_PATH", "CPATH", "CGO_CFLAGS", "CGO_LDFLAGS", "WASMEDGE_LIB_DIR"]) delete env[k];
+  execFileSync(path.join(root, "scripts/go-with-wasmedge.sh"), ["build", "-o", out, "./cmd/spacedatanetwork"], {
+    cwd: path.join(root, "sdn-server"),
+    env,
+    stdio: "inherit",
+  });
+  return out;
+}
+
+// ---- SDS 1.339.0 bindings and the sdn-js client (bundled from its TypeScript source) -------------------------------
+const req = createRequire(path.join(SDS_PIN, "package.json"));
+const fb = await import(pathToFileURL(req.resolve("flatbuffers")).href);
+const lib = async (p) => import(pathToFileURL(path.join(SDS_PIN, "lib/js", p)).href);
+const sdsVersion = JSON.parse(readFileSync(path.join(SDS_PIN, "package.json"), "utf8")).version.split("+")[0];
+const { OMM, OMMT } = await lib("OMM/OMM.js");
+const { QRP, QRPT } = await lib("QRP/QRP.js");
+const { qrpKind } = await lib("QRP/qrpKind.js");
+const { qrpValueKind } = await lib("QRP/qrpValueKind.js");
+const { DSR } = await lib("DSR/DSR.js");
+
+if (!ownWork) rmSync(work, { recursive: true, force: true });
+mkdirSync(path.join(work, "kubo"), { recursive: true });
+
+const esbuild = await import(pathToFileURL(createRequire(path.join(root, "sdn-js/package.json")).resolve("esbuild")).href);
+const clientBundle = path.join(work, "sdn-js-sources.mjs");
+await esbuild.build({
+  entryPoints: [path.join(root, "sdn-js/src/transport/sources.ts")],
+  absWorkingDir: path.join(root, "sdn-js"),
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  outfile: clientBundle,
+  logLevel: "error",
+});
+const client = await import(pathToFileURL(clientBundle).href);
+
+function frame(records) {
+  const out = new Uint8Array(records.reduce((n, bytes) => n + 4 + bytes.length, 0));
+  const view = new DataView(out.buffer);
+  let at = 0;
+  for (const bytes of records) {
+    view.setUint32(at, bytes.length, true);
+    out.set(bytes, at + 4);
+    at += 4 + bytes.length;
+  }
+  return out;
+}
+const u32 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at, true);
+function frames(body) {
+  const out = [];
+  for (let at = 0; at < body.length; ) {
+    const n = u32(body, at);
+    out.push(body.subarray(at + 4, at + 4 + n));
+    at += 4 + n;
+  }
+  return out;
+}
+const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+
+// Three $OMM records, each one size-prefixed frame as the upstream serves them.
+const ommRecords = [
+  { OBJECT_NAME: "ISS (ZARYA)", OBJECT_ID: "1998-067A", NORAD_CAT_ID: 25544, EPOCH: "2026-12-14T12:00:00.000Z", MEAN_MOTION: 15.5, ECCENTRICITY: 0.0003, INCLINATION: 51.64 },
+  { OBJECT_NAME: "HST", OBJECT_ID: "1990-037B", NORAD_CAT_ID: 20580, EPOCH: "2026-12-14T11:00:00.000Z", MEAN_MOTION: 15.1, ECCENTRICITY: 0.0002, INCLINATION: 28.47 },
+  { OBJECT_NAME: "NOAA 19", OBJECT_ID: "2009-005A", NORAD_CAT_ID: 33591, EPOCH: "2026-12-14T10:00:00.000Z", MEAN_MOTION: 14.12, ECCENTRICITY: 0.0014, INCLINATION: 99.19 },
+].map((fields) => {
+  const b = new fb.Builder(512);
+  b.finishSizePrefixed(Object.assign(new OMMT(), fields).pack(b), "$OMM");
+  return b.asUint8Array();
+});
+const upstreamStream = Buffer.concat(ommRecords.map((r) => Buffer.from(r)));
+const upstreamRoots = ommRecords.map((r) => r.subarray(4));
+check(
+  upstreamRoots.every((r) => OMM.bufferHasIdentifier(new fb.ByteBuffer(r))),
+  `built 3 size-prefixed $OMM records with the SDS ${sdsVersion} bindings (${upstreamStream.length} B, sha256 ${sha256(upstreamStream).slice(0, 16)})`,
+);
+
+// ---- the fake upstream --------------------------------------------------------------------------------------------
+let revision = "r1";
+const upstreamLog = [];
+const upstream = http.createServer((request, response) => {
+  const url = new URL(request.url, "http://upstream");
+  upstreamLog.push(`${request.method} ${url.pathname}${url.search}`);
+  if (request.method === "GET" && url.pathname === "/records") {
+    const limit = Number(url.searchParams.get("limit") || "100");
+    const body = url.searchParams.get("schema") === "OMM" ? Buffer.concat(ommRecords.slice(0, limit).map((r) => Buffer.from(r))) : Buffer.alloc(0);
+    // Validators the node presents (If-None-Match) are ignored: every answer is the whole stream.
+    response.writeHead(200, { "Content-Type": STREAM, ETag: '"up-1"', "Content-Length": body.length });
+    response.end(body);
+  } else if (request.method === "GET" && url.pathname === "/revision") {
+    response.writeHead(200, { "Content-Type": "text/plain" });
+    response.end(revision);
+  } else {
+    response.writeHead(404, { "Content-Type": "text/plain" });
+    response.end("not found");
+  }
+});
+await new Promise((ok) => upstream.listen(0, "127.0.0.1", ok));
+const upstreamUrl = `http://127.0.0.1:${upstream.address().port}`;
+const upstreamCount = (prefix) => upstreamLog.filter((line) => line.startsWith(prefix)).length;
+
+// ---- node config, installed flows, capability approvals -----------------------------------------------------------
+const nodeBinary = resolveOrBuildNodeBinary(work);
+const freePort = () =>
+  new Promise((ok, fail) => {
+    const s = net.createServer();
+    s.once("error", fail);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => ok(port));
+    });
+  });
+const port = {
+  tcp: await freePort(),
+  ws: await freePort(),
+  admin: await freePort(),
+  lane: await freePort(),
+  kubo: await freePort(),
+  gateway: await freePort(),
+};
+
+// The flows are installed in the node's flow store under their program ids, so the mount and the timer service name
+// the same flow reference (the service is then a data_proxy too, and its retrieval_interval applies to it).
+const approvals = [];
+for (const [program, bundle, capabilities] of [
+  [PROGRAM, "source-proxy", ["http", "storage_write"]],
+  // storage_ingest approved too: the variant's refusal must come from data_proxy, not from a missing approval.
+  [PROGRAM_INGEST, "source-proxy-ingest", ["http", "storage_ingest", "storage_write"]],
+]) {
+  const dir = path.join(work, "flows", program);
+  mkdirSync(dir, { recursive: true });
+  for (const file of ["runtime.wasm", "flow.json"]) copyFileSync(path.join(GUEST, bundle, file), path.join(dir, file));
+  const moduleHash = sha256(readFileSync(path.join(dir, "runtime.wasm")));
+  for (const capability of capabilities) {
+    approvals.push({
+      module_hash: moduleHash,
+      capability,
+      plugin_id: program,
+      approved_at: new Date().toISOString(),
+      approved_by: "source-proxy-node.e2e",
+      note: "stack #2365 E2E test guest",
+    });
+  }
+}
+const policyPath = path.join(work, "capability-policy.json");
+writeFileSync(policyPath, JSON.stringify({ version: 1, approvals }, null, 1));
+
+const proxyConfig = { upstream_url: upstreamUrl, source_id: "test-proxy" };
+const PARKED_BOOTSTRAP = "/ip4/127.0.0.1/tcp/9/p2p/16Uiu2HAmJLiU4PMyyJSRb1N2vrEP6TesdzVLZjGC9X56qLHb2khn";
+const config = {
+  mode: "full",
+  network: {
+    listen: [`/ip4/127.0.0.1/tcp/${port.tcp}`, `/ip4/127.0.0.1/tcp/${port.ws}/ws`],
+    bootstrap: [PARKED_BOOTSTRAP],
+    max_connections: 128,
+    enable_relay: false,
+    dht_server: false,
+  },
+  storage: { path: path.join(work, "data"), max_size: "1GiB" },
+  setup: { data_path: work },
+  admin: {
+    enabled: true,
+    listen_addr: `127.0.0.1:${port.admin}`,
+    require_auth: true,
+    local_console: true,
+    tls_enabled: false,
+    ipfs_api_url: `http://127.0.0.1:${port.kubo}`,
+    ipfs_gateway_url: `http://127.0.0.1:${port.gateway}`,
+  },
+  asset_pins: { enabled: false, kubo_repo_path: path.join(work, "kubo") },
+  peers: { enable_dht: false, enable_mdns: false, trusted_peers: [] },
+  schemas: { validate: true, strict: false },
+  publishing: { enabled: true, allowed_schemas: [], local_publish_addr: `127.0.0.1:${port.lane}`, max_record_bytes: 10 << 20 },
+  ingest: { enabled: false, spacetrack_enabled: false, udl_enabled: false },
+  flows: {
+    enabled: true,
+    storage_path: path.join(work, "flows"),
+    first_fire_when_due: true,
+    mounts: [
+      { path: RECORDS, flow: PROGRAM, pool: 1, config: proxyConfig },
+      { path: BAD_RECORDS, flow: PROGRAM_INGEST, pool: 1, config: { upstream_url: upstreamUrl, source_id: "bad" } },
+    ],
+    services: [{ flow: PROGRAM, intervals: { refresh: TICK }, retrieval_interval: "1s", config: proxyConfig }],
+  },
+  update: { enabled: false },
+};
+writeFileSync(path.join(work, "config.json"), JSON.stringify(config, null, 1));
+const logPath = path.join(work, "sdn.log");
+const log = openSync(logPath, "a");
+const env = { ...process.env, SDN_MODULE_CAPABILITY_POLICY_PATH: policyPath };
+// The committed artifacts are unsigned: keep the node's module signature policy in its default report-only state.
+delete env.SDN_MODULE_SIGNATURE_ENFORCE;
+const bootNode = () =>
+  spawn(nodeBinary, ["daemon", "--allow-multi-daemon", "--config", path.join(work, "config.json")], {
+    cwd: work,
+    env,
+    stdio: ["ignore", log, log],
+  });
+async function stopNode() {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  for (let i = 0; i < 40 && child.exitCode === null; i += 1) await sleep(250);
+  if (child.exitCode === null) child.kill("SIGKILL");
+  for (let i = 0; i < 40 && child.exitCode === null; i += 1) await sleep(250);
+}
+let child = bootNode();
+const admin = `http://127.0.0.1:${port.admin}`;
+const nodeLog = () => readFileSync(logPath, "utf8");
+
+async function fetchBytes(pathname, init = {}) {
+  const response = await fetch(`${admin}${pathname}`, init);
+  return { status: response.status, headers: response.headers, body: new Uint8Array(await response.arrayBuffer()) };
+}
+
+function qrpBytes(request) {
+  const b = new fb.Builder(256);
+  b.finishSizePrefixed(Object.assign(new QRPT(), request).pack(b), "$QRP");
+  return b.asUint8Array();
+}
+
+// The node's sandboxed SQL route: one $QRP Request in, one $QRP Page of typed rows out.
+async function sql(text) {
+  const answer = await fetchBytes("/api/v1/query", {
+    method: "POST",
+    headers: { "Content-Type": STREAM },
+    body: qrpBytes({ KIND: qrpKind.Request, SQL: text, MAX_ROWS: 1000n, MAX_BYTES: 16777216n }),
+  });
+  const raw = answer.body;
+  const page = QRP.getRootAsQRP(new fb.ByteBuffer(raw.subarray(4, 4 + u32(raw, 0)))).unpack();
+  if (answer.status !== 200 || page.ERROR_CODE) throw new Error(`${text}: HTTP ${answer.status} ${page.ERROR_CODE} ${page.MESSAGE}`);
+  const cell = (v) => (v.KIND === qrpValueKind.Int ? Number(v.INT_VALUE)
+    : v.KIND === qrpValueKind.Float ? v.FLOAT_VALUE
+    : v.KIND === qrpValueKind.Text ? v.TEXT_VALUE
+    : v.KIND === qrpValueKind.Bytes ? Uint8Array.from(v.BYTES_VALUE || [])
+    : null);
+  return (page.ROWS || []).map((row) => row.CELLS.map(cell));
+}
+const count = async (table, where = "") => (await sql(`SELECT COUNT(*) FROM ${table}${where ? ` WHERE ${where}` : ""}`))[0][0];
+// Stored records per schema, from the catalog (the store's record index is outside the SQL route's public surface).
+// The catalog caches its counts for 30 s: wait for a fresh answer.
+async function schemaCounts() {
+  const catalog = await poll("a fresh /api/v1/catalog", async () => {
+    const answer = await fetch(`${admin}/api/v1/catalog`).then((r) => r.json());
+    return answer.catalog_cached ? null : answer;
+  }, 40_000, 2000);
+  return Object.fromEntries(catalog.schemas.map((s) => [s.name, s.record_count]));
+}
+
+async function poll(what, fn, timeoutMs, everyMs = 500) {
+  const t0 = Date.now();
+  for (;;) {
+    const value = await fn();
+    if (value) return value;
+    if (child.exitCode !== null) throw new Error(`node exited (${child.exitCode}) while waiting for ${what}; see ${logPath}`);
+    if (Date.now() - t0 > timeoutMs) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
+    await sleep(everyMs);
+  }
+}
+
+async function currentDsr() {
+  const answer = await fetchBytes("/api/v1/source/test-proxy");
+  if (answer.status !== 200) return null;
+  return { ...answer, dsr: DSR.getRootAsDSR(new fb.ByteBuffer(frames(answer.body)[0])).unpack() };
+}
+
+let failed = null;
+try {
+  await poll("/api/node/info", async () => (await fetch(`${admin}/api/node/info`).catch(() => null))?.ok, 240_000);
+  // The records route answers once the store's engine is warm (503 before). Probed with a malformed request, which
+  // the flow refuses without asking the upstream.
+  await poll("the records route", async () => (await fetchBytes(`${RECORDS}?probe=1`)).status !== 503, 120_000);
+  // Stored records per schema before any record is proxied, once the node's own boot-time connector row ($ICN) is in.
+  await poll("the boot-time $ICN connector row", async () => /Connector lane: persisted/.test(nodeLog()), 30_000).catch(() => {});
+  const before = await schemaCounts();
+
+  // 1. GET records.
+  const getPath = `${RECORDS}?schema_name=OMM&limit=3`;
+  const origin = "https://client.example";
+  const got = await fetchBytes(getPath, { headers: { Origin: origin } });
+  const gotFrames = got.status === 200 ? frames(got.body) : [];
+  const page = gotFrames.length ? QRP.getRootAsQRP(new fb.ByteBuffer(gotFrames[0])).unpack() : null;
+  check(got.status === 200 && page?.KIND === qrpKind.Page && page.RECORD_COUNT === 3 && page.SCHEMA_NAME === "OMM",
+    `GET ${getPath}: 200, first frame $QRP Page SCHEMA_NAME ${page?.SCHEMA_NAME} RECORD_COUNT ${page?.RECORD_COUNT} (HTTP ${got.status}, ${got.body.length} B)`);
+  const passed = got.body.subarray(4 + u32(got.body, 0));
+  check(gotFrames.length === 4 && same(passed, upstreamStream) && gotFrames.slice(1).every((f, i) => same(f, upstreamRoots[i])),
+    `the 3 records are the upstream's frames byte for byte (${passed.length} B, sha256 ${sha256(passed).slice(0, 16)})`);
+  check(got.headers.get("cache-control") === PAGE_CACHE && got.headers.get("etag") === '"up-1"' && got.headers.get("content-type") === STREAM,
+    `module headers: Cache-Control "${got.headers.get("cache-control")}", ETag ${got.headers.get("etag")}, Content-Type ${got.headers.get("content-type")}`);
+  const vary = got.headers.get("vary") || "";
+  check(got.headers.get("access-control-allow-origin") === "*" && got.headers.getSetCookie().length === 0 && !/\borigin\b/i.test(vary) &&
+      got.headers.get("cross-origin-resource-policy") === "cross-origin",
+    `source route class (Origin: ${origin} sent): ACAO ${got.headers.get("access-control-allow-origin")}, CORP ${got.headers.get("cross-origin-resource-policy")}, Set-Cookie ${got.headers.getSetCookie().length}, Vary "${vary}"`);
+  check(upstreamLog.includes("GET /records?schema=OMM&limit=3"), `one upstream GET /records?schema=OMM&limit=3 per request (${upstreamCount("GET /records")} so far)`);
+  let decoded = null;
+  try {
+    decoded = client.decodeSourceRecordsPage(got.status, got.body);
+  } catch (error) {
+    decoded = { error };
+  }
+  check(decoded?.page?.RECORD_COUNT === 3 && decoded.records.every((r, i) => same(r, upstreamRoots[i])) &&
+      decoded.records.every((r) => OMM.getRootAsOMM(new fb.ByteBuffer(r)).NORAD_CAT_ID() > 0),
+    `sdn-js decodeSourceRecordsPage: page of ${decoded?.page?.RECORD_COUNT} $OMM, NORAD ${decoded?.records?.map((r) => OMM.getRootAsOMM(new fb.ByteBuffer(r)).NORAD_CAT_ID()).join(",")}${decoded?.error ? ` (${decoded.error.message})` : ""}`);
+
+  // 2. POST of the equivalent $QRP request, encoded by the sdn-js client.
+  const postBody = client.encodeSourceRecordsRequest({ SCHEMA_NAME: "OMM", LIMIT: 3 });
+  const posted = await fetchBytes(RECORDS, { method: "POST", headers: { "Content-Type": STREAM, Origin: origin }, body: postBody });
+  check(posted.status === 200 && same(posted.body, got.body) && posted.headers.get("access-control-allow-origin") === "*",
+    `POST ${RECORDS} (sdn-js encodeSourceRecordsRequest, ${postBody.length} B): HTTP ${posted.status}, body byte-identical to the GET (${posted.body.length} B)`);
+
+  // 3. A malformed GET.
+  const bad = await fetchBytes(`${RECORDS}?bogus=1`);
+  const badFrames = bad.body.length >= 8 ? frames(bad.body) : [];
+  const badQrp = badFrames.length === 1 && QRP.bufferHasIdentifier(new fb.ByteBuffer(badFrames[0])) ? QRP.getRootAsQRP(new fb.ByteBuffer(badFrames[0])).unpack() : null;
+  let clientError = null;
+  try {
+    client.decodeSourceRecordsPage(bad.status, bad.body);
+  } catch (error) {
+    clientError = error;
+  }
+  check(bad.status === 400 && badQrp?.KIND === qrpKind.Error && badQrp.ERROR_CODE === "bad-query" && clientError?.code === "bad-query",
+    `GET ${RECORDS}?bogus=1: HTTP ${bad.status}, one $QRP Error frame ${badQrp?.ERROR_CODE} ("${badQrp?.MESSAGE}"); sdn-js throws ${clientError?.name} ${clientError?.code}`);
+
+  // 4. Nothing the proxy served landed in record storage.
+  const ommRows = await count("OMM");
+  check(ommRows === 0, `OMM table holds ${ommRows} rows after ${upstreamCount("GET /records")} pass-through answers`);
+  // (the per-schema growth across the whole run is compared at the end, 4b)
+
+  // 5. The $DSR the refresh service wrote.
+  const r1 = await poll("the $DSR at /api/v1/source/test-proxy", currentDsr, 60_000);
+  const d = r1.dsr;
+  check(d.SOURCE_ID === "test-proxy" && d.REVISION === "r1" && d.NAME === "Test proxy" && d.PROVIDER === "e2e" &&
+      d.REFRESH_CADENCE_S === 60 && d.SERVED_TYPES?.[0]?.SCHEMA_CODE === "OMM" && Number(d.LAST_CHECKED_AT_MS) === 0,
+    `GET /api/v1/source/test-proxy: $DSR SOURCE_ID ${d.SOURCE_ID} REVISION ${d.REVISION} NAME "${d.NAME}" PROVIDER ${d.PROVIDER} REFRESH_CADENCE_S ${d.REFRESH_CADENCE_S} SERVED_TYPES [${d.SERVED_TYPES?.map((t) => t.SCHEMA_CODE)}]`);
+  const dsrEtag = r1.headers.get("etag") || "";
+  check(r1.headers.get("cache-control") === DSR_CACHE && /^"[0-9a-f]{64}"$/.test(dsrEtag) && r1.headers.get("x-sdn-schema") === "DSR" &&
+      r1.headers.get("access-control-allow-origin") === "*",
+    `$DSR headers: Cache-Control "${r1.headers.get("cache-control")}", ETag ${dsrEtag.slice(0, 18)}…", X-SDN-Schema ${r1.headers.get("x-sdn-schema")}, ACAO ${r1.headers.get("access-control-allow-origin")}`);
+  const cached = await fetchBytes("/api/v1/source/test-proxy", { headers: { "If-None-Match": dsrEtag } });
+  check(cached.status === 304 && cached.body.length === 0, `If-None-Match ${dsrEtag.slice(0, 18)}…": HTTP ${cached.status}`);
+  let metadata = null;
+  try {
+    metadata = client.decodeSourceMetadata(r1.status, r1.body);
+  } catch (error) {
+    metadata = { error };
+  }
+  check(metadata?.[0]?.dsr?.SOURCE_ID === "test-proxy" && metadata[0].dsr.REVISION === "r1",
+    `sdn-js decodeSourceMetadata: ${metadata?.length} $DSR, ${metadata?.[0]?.dsr?.SOURCE_ID} ${metadata?.[0]?.dsr?.REVISION}${metadata?.error ? ` (${metadata.error.message})` : ""}`);
+  const all = await fetchBytes("/api/v1/source");
+  const allIds = all.status === 200 ? frames(all.body).map((f) => DSR.getRootAsDSR(new fb.ByteBuffer(f)).SOURCE_ID()) : [];
+  check(all.status === 200 && allIds.includes("test-proxy") && all.headers.get("access-control-allow-origin") === "*",
+    `GET /api/v1/source: HTTP ${all.status}, sources [${allIds.join(", ")}]`);
+  const catalog = await fetch(`${admin}/api/v1/catalog`).then((r) => r.json());
+  check(Array.isArray(catalog.sources) && catalog.sources.includes("test-proxy"), `GET /api/v1/catalog: sources ${JSON.stringify(catalog.sources)}`);
+  const nope = await fetchBytes("/api/v1/source/nope");
+  const nopeQrp = nope.body.length >= 8 ? QRP.getRootAsQRP(new fb.ByteBuffer(frames(nope.body)[0])).unpack() : null;
+  check(nope.status === 404 && nopeQrp?.KIND === qrpKind.Error, `GET /api/v1/source/nope: HTTP ${nope.status}, $QRP Error ${nopeQrp?.ERROR_CODE}`);
+
+  // 6. A changed revision supersedes the $DSR and is announced by one more $PNM; an unchanged one announces nothing.
+  // Baseline: the PNM row count, stable across two polls a tick apart (r1 is stored and refreshed every 2 s).
+  let pnmSettled = -1;
+  const pnmR1 = await poll("the r1 $PNM count to settle", async () => {
+    const n = await count("PNM");
+    if (n === pnmSettled) return { n };
+    pnmSettled = n;
+    return null;
+  }, 60_000, 2500).then((v) => v.n);
+  check(pnmR1 >= 1, `r1, the first $DSR after boot, announced: ${pnmR1} $PNM row(s) in PNM`);
+  revision = "r2";
+  const r2 = await poll("REVISION r2", async () => {
+    const current = await currentDsr();
+    return current?.dsr.REVISION === "r2" ? current : null;
+  }, 60_000);
+  const dsrRows = await poll("one $DSR for test-proxy", async () => {
+    const n = await count("DSR", "SOURCE_ID = 'test-proxy'");
+    return n === 1 ? n : null;
+  }, 20_000).catch(async () => count("DSR", "SOURCE_ID = 'test-proxy'"));
+  check(r2.dsr.REVISION === "r2" && r2.headers.get("etag") !== dsrEtag && dsrRows === 1,
+    `upstream r2: /api/v1/source/test-proxy REVISION ${r2.dsr.REVISION} (new ETag ${(r2.headers.get("etag") || "").slice(0, 18)}…"), ${dsrRows} $DSR row for test-proxy in DSR`);
+  const pnmR2 = await poll("the r2 $PNM", async () => {
+    const n = await count("PNM");
+    return n > pnmR1 ? n : null;
+  }, 60_000).catch(async () => count("PNM"));
+  check(pnmR2 > pnmR1, `r2 announced: PNM rows ${pnmR1} -> ${pnmR2}`);
+  // Three more refresh ticks against the unchanged r2. Waited for, not timed: a scheduled tick that lands inside the
+  // retrieval debounce window (e.g. beside the boot-time first fire) rechecks only after cronmount's 15 s windowRecheck.
+  const probesBefore = upstreamCount("GET /revision");
+  const probesAfter = await poll("3 more /revision probes", async () => {
+    const n = upstreamCount("GET /revision");
+    return n - probesBefore >= 3 ? n : null;
+  }, 45_000).catch(() => upstreamCount("GET /revision"));
+  const pnmQuiet = await count("PNM");
+  const dsrQuiet = await count("DSR", "SOURCE_ID = 'test-proxy'");
+  check(probesAfter - probesBefore >= 3 && pnmQuiet === pnmR2 && dsrQuiet === 1,
+    `${probesAfter - probesBefore} more refresh ticks with revision r2 unchanged: PNM rows stay ${pnmQuiet}, DSR rows for test-proxy ${dsrQuiet}`);
+
+  // 7. The storage_ingest variant is refused at load, as a data_proxy.
+  const refused = await fetchBytes(`${BAD_RECORDS}?schema_name=OMM`);
+  const refusedText = new TextDecoder().decode(refused.body).trim();
+  const logged = nodeLog();
+  const refusal = `data_proxy "${PROGRAM_INGEST}" declares storage_ingest`;
+  check(refused.status >= 400 && logged.includes(refusal) && !/unapproved sensitive capabilit/.test(logged),
+    `GET ${BAD_RECORDS}?schema_name=OMM: HTTP ${refused.status} ("${refusedText.slice(0, 160)}"); node log has '${refusal}' and no capability-policy denial`);
+  check(upstreamCount("GET /records") === 2, `the refused flow never reached the upstream (${upstreamCount("GET /records")} records requests, all from test-proxy)`);
+
+  // 4b. Across the whole run, stored records grew only in the source-metadata and publication schemas.
+  const after = await schemaCounts();
+  const grew = Object.keys(after).filter((schema) => (after[schema] || 0) > (before[schema] || 0));
+  check(grew.every((schema) => /^(DSR|PNM|DPM)\.fbs$/.test(schema)) && !after["OMM.fbs"],
+    `stored records by schema (/api/v1/catalog) grew only in [${grew.join(", ")}]: before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`);
+
+  // 8. A restart: the source store seeds its current $DSR from the store before any flow writes, so the first
+  // write after a boot supersedes the $DSR held from the last run and is announced (upstream now at r3).
+  const pnmBeforeRestart = await count("PNM");
+  await stopNode();
+  revision = "r3";
+  child = bootNode();
+  await poll("/api/node/info after restart", async () => (await fetch(`${admin}/api/node/info`).catch(() => null))?.ok, 240_000);
+  const r3 = await poll("REVISION r3 after restart", async () => {
+    const current = await currentDsr();
+    return current?.dsr.REVISION === "r3" ? current : null;
+  }, 90_000);
+  const dsrR3 = await poll("one $DSR for test-proxy after restart", async () => {
+    const n = await count("DSR", "SOURCE_ID = 'test-proxy'");
+    return n === 1 ? n : null;
+  }, 20_000).catch(async () => count("DSR", "SOURCE_ID = 'test-proxy'"));
+  const pnmR3 = await poll("the r3 $PNM", async () => {
+    const n = await count("PNM");
+    return n > pnmBeforeRestart ? n : null;
+  }, 60_000).catch(async () => count("PNM"));
+  check(r3.dsr.REVISION === "r3" && dsrR3 === 1 && pnmR3 > pnmBeforeRestart,
+    `restart with upstream r3: REVISION ${r3.dsr.REVISION}, ${dsrR3} $DSR row for test-proxy, PNM rows ${pnmBeforeRestart} -> ${pnmR3}`);
+
+  if (failures) throw new Error(`${failures} check(s) failed`);
+  console.log(
+    "SOURCE-PROXY-NODE-E2E PASS: data_proxy records route passes the upstream through byte for byte (GET and POST), " +
+      "stores no record, keeps one $DSR per source across a restart, announces only a changed $DSR as a $PNM, and refuses " +
+      "storage_ingest at load",
+  );
+} catch (error) {
+  failed = error;
+  console.error(`SOURCE-PROXY-NODE-E2E FAIL: ${error.message} (node log: ${logPath})`);
+} finally {
+  await stopNode();
+  await new Promise((ok) => upstream.close(ok));
+  if (ownWork && !failed) rmSync(work, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);
