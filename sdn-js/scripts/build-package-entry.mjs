@@ -514,7 +514,7 @@ await build({
   platform: 'node',
   mainFields: ['module', 'main'],
   conditions: ['node', 'import', 'module'],
-  external: ['node:*'],
+  external: ['node:*', 'libp2p', '@libp2p/*', '@multiformats/multiaddr'],
   plugins: [...sharedBuildOptions.plugins, ...walletBuildMode.plugins],
   entryPoints: [path.join(packageRoot, 'src/node/index.ts')],
   outdir: path.join(packageRoot, 'dist/node'),
@@ -606,6 +606,9 @@ async function stageSdnApBundle() {
     await fs.cp(srcPath, destPath, { recursive: true });
   }
 
+  // The SDK owns network composition. Keep the upstream package independent
+  // of this SDK and scan the configured entry points with the same gate.
+  await fs.cp(path.join(packageRoot, 'src/sdn-ap'), sdnApDestRoot, { recursive: true });
   const verifiedCount = await verifySha256Sums(path.join(sdnApDestRoot, 'wasm'));
 
   const forbiddenWebCrypto = [/\bcrypto\.subtle\b/, /\bsubtle\.[A-Za-z_$][\w$]*\s*\(/, /\bSubtleCrypto\b/];

@@ -42,12 +42,12 @@
       "import": "./dist/external-wallet/status/index.mjs"
     },
     "./sdn-ap": {
-      "browser": "./dist/sdn-ap/src/browser.mjs",
-      "node": "./dist/sdn-ap/src/node.mjs",
-      "default": "./dist/sdn-ap/src/node.mjs"
+      "browser": "./dist/sdn-ap/browser.mjs",
+      "node": "./dist/sdn-ap/node.mjs",
+      "default": "./dist/sdn-ap/node.mjs"
     },
-    "./sdn-ap/node": "./dist/sdn-ap/src/node.mjs",
-    "./sdn-ap/browser": "./dist/sdn-ap/src/browser.mjs",
+    "./sdn-ap/node": "./dist/sdn-ap/node.mjs",
+    "./sdn-ap/browser": "./dist/sdn-ap/browser.mjs",
     "./sdn-ap/core": "./dist/sdn-ap/src/core.mjs",
     "./sdn-ap/ffm": "./dist/sdn-ap/src/ffm.mjs",
     "./sdn-ap/history": "./dist/sdn-ap/src/history.mjs",

@@ -453,10 +453,42 @@ A fuller documented example lives at
 import { createSdnAp } from '@spacedatanetwork/sdn-js/sdn-ap';
 
 const sdnAp = await createSdnAp({ cache: 'memory' });
-await sdnAp.sync();
-const ephemerides = await sdnAp.propagate(); // one $OEM FlatBuffer per series
-await sdnAp.close();
+try {
+  const result = await sdnAp.sync();
+  if (result.source !== 'peer' || result.partial) throw new Error(result.offline ?? 'Incomplete catalog');
+  const ephemerides = await sdnAp.propagate(); // one $OEM FlatBuffer per series
+} finally {
+  await sdnAp.close();
+}
 ```
+
+The SDK requests the publisher's `sdn-ap` provider and source on the assigned
+Host-01 relay over authenticated libp2p WebSockets. Browser clients need
+permission to connect to `wss://sdn.spaceaware.io`. When bundling browser
+code, serve the SDK's `dist/ui/hd-wallet.wasm` beside the network entry
+alongside the reader's existing WASM assets. The relay must follow both
+signed lanes and hold complete publication revisions, their original notices
+and the referenced shards. A notice by itself cannot supply an orbit.
+Public delivery of the combined catalog remains unverified. Until those two
+lanes are available, a cold cache can report `source: 'none'`, `partial: true`
+and an error in `offline`. The transport opens only on sync and closes with
+the reader. An offline restore does not open a network session.
+
+The reader requests GP as `OMM.fbs` and combined XP and AP as `OCM.fbs`.
+It checks the exact publisher and signature on each original notice, verifies
+window coverage and the signed digest of each ordered stream, and requires one
+issue time across the two lanes. Another dataset from the same publisher
+cannot replace these streams. A rejected update keeps the verified cache
+under the reader's usual expiry rules. `restore()` reads that cache offline.
+
+Set `catalogRelay` to an authorized relay's libp2p multiaddr ending in its
+`/p2p/<peer-id>`. Set `catalogClient` to reuse a FlatSQL client and stop
+that client yourself. The issuer remains pinned independently. An explicit
+`publisher` for another source needs `peerId`, the raw 32-byte public Ed25519
+key in lowercase hex as `signingKeyHex` and its `signingKeySHA256` fingerprint.
+Explicit `gateways` select the signed HTTP gateway transport and an explicit
+`transport` supplies the entire transport. The SDK never switches between
+these transports on failure.
 
 Available subpaths:
 - `@spacedatanetwork/sdn-js/sdn-ap` (`browser` / `node` / `default`)
