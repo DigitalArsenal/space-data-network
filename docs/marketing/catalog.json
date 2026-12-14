@@ -1448,7 +1448,7 @@
       "tagline": "Ingest, vet, and package open astronomical discoveries on Skydex over SDN",
       "summary": "Three isomorphic WASM modules and composed SDN flows that synchronize the open Skydex discovery index into canonical SDS $ADF records (typed ADFViewerData, zero embedded JSON) and domain catalogs ($SBD small bodies, $CSO celestial sources, $EXO exoplanet candidates), run Skydex's offline hygiene, deduplication, and multi-catalog external cross-checks natively in browser and WasmEdge, and package vetted findings with optional MPC ADES PSV astrometry into policy-verified FlatBuffer ($FIL/$ADF/$RPT) submission bundles with zero JSON emission.",
       "capabilities": [
-        "Reads the entire Skydex open index (macrogrants/skydex) into canonical SDS $ADF records with typed ADFViewerData and SHA-256 receipts plus typed $SBD, $CSO, $EXO, and $EGP live catalog projections",
+        "Reads the entire Skydex open index (macrogrants/skydex), past 1,000 findings from one git trees listing, into canonical SDS $ADF records with typed ADFViewerData, SHA-256 receipts and CC BY 4.0 attribution plus typed $SBD, $CSO, $EXO, and $EGP live catalog projections, refetching only findings whose git blob changed",
         "Runs Skydex's offline schema, viewer, secret/local-path hygiene, internal ID and sky-cone deduplication, and PR ownership/rate-limit checks identically in browser and WasmEdge",
         "Plans and evaluates parallel known-object lookups across SIMBAD, Gaia DR3/DR4 (black holes, NSS orbits, exoplanets), NASA Exoplanet Archive, AAVSO VSX, ALeRCE/ZTF, NED, OpenAlex/arXiv, and IMCCE SkyBoT, emitting a verifiable $RPT receipt",
         "Packages vetted findings and optional $EOO electro-optical astrometry (MPC ADES PSV) into deterministic findings/<id>.md bundles and policy-verified FlatBuffer ($FIL/$ADF/$RPT) submission bundles (create, update, or withdraw without deletion) with zero JSON emission"
@@ -1467,7 +1467,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://skydex.org",
-      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/skydex-source 0.2.0, analysis/skydex-vetter 0.2.0, exporter/skydex-publisher 0.2.0, hostcap/storage-ingest 0.6.5; stack #1915/#1916/#1918) publishing canonical $ADF v1.326.0 findings and typed domain projections on SDN with zero JSON emission",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/skydex-source 0.3.0, analysis/skydex-vetter 0.2.0, exporter/skydex-publisher 0.2.0, hostcap/storage-ingest 0.6.5, hostcap/flatsql-query; stack #1915/#1916/#1918/#2299) publishing canonical $ADF v1.331.0 findings and typed domain projections on SDN with zero JSON emission",
       "plan": "free"
     },
     {
@@ -4266,7 +4266,7 @@
       "modules": [
         "skydex-discovery"
       ],
-      "terms": "Public open astronomical discovery index with per-finding discoverer attribution and survey provenance",
+      "terms": "Findings, follow-ups, data and figures CC BY 4.0 (code MIT), with per-finding discoverer attribution and survey provenance; records carry the CC-BY-4.0 licence and a Skydex citation",
       "licenseClass": "Reproducible",
       "termsUrl": "https://github.com/macrogrants/skydex"
     },
