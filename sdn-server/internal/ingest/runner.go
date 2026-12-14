@@ -687,6 +687,9 @@ func (r *Runner) ingestSatcatData(content []byte, sourcePeer string, tags ...sto
 		if launchDate := strings.TrimSpace(getValue(row, "LAUNCH_DATE", "LAUNCH")); launchDate != "" {
 			builder = builder.WithLaunchDate(launchDate)
 		}
+		if decayDate := strings.TrimSpace(getValue(row, "DECAY_DATE", "DECAY")); decayDate != "" {
+			builder = builder.WithDecayDate(decayDate)
+		}
 
 		period := parseFloatOrZero(getValue(row, "PERIOD"))
 		inclination := parseFloatOrZero(getValue(row, "INCLINATION", "INCL"))

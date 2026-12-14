@@ -214,6 +214,56 @@ func TestIngestSatcatDataPreservesCanonicalCSVOwners(t *testing.T) {
 	}
 }
 
+func TestIngestSatcatDataPreservesDecayDate(t *testing.T) {
+	csvFixture := []byte(strings.Join([]string{
+		"OBJECT_NAME,OBJECT_ID,NORAD_CAT_ID,OBJECT_TYPE,OPS_STATUS_CODE,OWNER,LAUNCH_DATE,LAUNCH_SITE,DECAY_DATE,PERIOD,INCLINATION,APOGEE,PERIGEE,RCS,DATA_STATUS_CODE,ORBIT_CENTER,ORBIT_TYPE",
+		"SPUTNIK 1,1957-001B,2,PAY,D,CIS,1957-10-04,TYMSC,1958-01-04,96.10,65.10,939,215,0.0,,EA,ORB",
+		"ISS (ZARYA),1998-067A,25544,PAY,+,ISS,1998-11-20,TYMSC,,92.68,51.60,423,417,399.0,,EA,ORB",
+	}, "\n"))
+	txtFixture := []byte(strings.Join([]string{
+		"1957-001B    00002   D SPUTNIK 1                        1957-10-04  TYMSC  1958-01-04   96.1  65.1    939    215    0.0000",
+		"1998-067A    25544   + ISS (ZARYA)                      1998-11-20  TYMSC               92.7  51.6    423    417  399.0000",
+	}, "\n"))
+	for _, tc := range []struct {
+		name    string
+		source  string
+		url     string
+		payload []byte
+	}{
+		{"csv", "celestrak-satcat-csv", "https://celestrak.org/pub/satcat.csv", csvFixture},
+		{"txt", "celestrak-satcat", "https://celestrak.org/pub/satcat.txt", txtFixture},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := newTestRunner(t)
+			tags := sourceTags("space-data-network-02", tc.source, tc.url, tc.payload)
+			if _, _, err := runner.ingestSatcatData(tc.payload, "source:fixture", tags); err != nil {
+				t.Fatalf("ingestSatcatData(%s) failed: %v", tc.name, err)
+			}
+			records, err := runner.store.QuerySourceTaggedRecords(storage.SourceTagQuery{
+				SchemaName: "CAT.fbs",
+				ProviderID: tags.ProviderID,
+				SourceName: tags.SourceName,
+				BatchID:    tags.BatchID,
+				Limit:      10,
+			})
+			if err != nil {
+				t.Fatalf("QuerySourceTaggedRecords: %v", err)
+			}
+			decayByNorad := make(map[uint32]string, len(records))
+			for _, record := range records {
+				cat := CATFB.GetSizePrefixedRootAsCAT(record.Data, 0)
+				decayByNorad[cat.NORAD_CAT_ID()] = string(cat.DECAY_DATE())
+			}
+			if got, want := decayByNorad[2], "1958-01-04"; got != want {
+				t.Errorf("%s NORAD 2 DECAY_DATE = %q, want %q", tc.name, got, want)
+			}
+			if got, want := decayByNorad[25544], ""; got != want {
+				t.Errorf("%s NORAD 25544 DECAY_DATE = %q, want %q", tc.name, got, want)
+			}
+		})
+	}
+}
+
 func TestFixedWidthSatcatOwnersAreExplicitUnknown(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "catalog-sample.txt"))
 	if err != nil {
