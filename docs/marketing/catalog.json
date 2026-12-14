@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13",
+  "updated": "2026-12-14",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -5007,6 +5007,10 @@
     {
       "key": "module:rf-passive-yield",
       "reason": "com.digitalarsenal.analysis.rf-passive-yield evaluates Butterworth/Chebyshev passive RF filter S-parameters, Cohn dissipation loss, correlated tolerance and thermal drift Monte Carlo yield, and thin-film vs. discrete manufacturing break-even economics into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
+    },
+    {
+      "key": "node:source-proxy-routes",
+      "reason": "Node connector for proxied sources (#2365): GET /api/v1/source[/<id>] serves each source's $DSR and /api/v1/source/<id>/records passes a $QRP request through that source's data_proxy flow, storing none of its records. No data_proxy module ships yet (the SDK family is #2364, the first sources #2360), so there is no source to list until one does"
     }
   ],
   "plannedCapabilities": [

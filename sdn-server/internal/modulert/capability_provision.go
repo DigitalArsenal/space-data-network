@@ -38,7 +38,23 @@ type ProvisionIdentity struct {
 	// Policy is the operator's persisted capability allowlist. A nil Policy
 	// is equivalent to an empty one (checkCapabilityPolicy): default deny.
 	Policy *CapabilityPolicyStore
+	// PluginFamily is the artifact manifest's family (Manifest.PluginFamily).
+	// A data_proxy artifact is provisioned under dataProxyRefusedCapabilities.
+	PluginFamily string
+	// DataProxy provisions the artifact as a data_proxy whatever its family:
+	// the host serves it in the source route class (flowrt.FlowMountDeps).
+	DataProxy bool
 }
+
+// DataProxyFamily is the manifest family of a data_proxy artifact (stack
+// #2360, owner 2026-12-14): it serves an external source by pass-through and
+// keeps only the source's one $DSR.
+const DataProxyFamily = "DATA_PROXY"
+
+// dataProxyRefusedCapabilities are the grants a data_proxy artifact may never
+// hold. A data_proxy manifest that declares one does not load (fail closed).
+// It persists no records, so it has no use for record ingest.
+var dataProxyRefusedCapabilities = []string{"storage_ingest"}
 
 // Lookup returns the registered factory for a capability: the exact
 // registration if there is one, otherwise the longest matching family prefix
@@ -78,20 +94,34 @@ func ProvisionBridge(bridge *HostBridge, reg *CapabilityRegistry, capabilities [
 	contentHash := identity.ContentHash
 	pluginID := identity.PluginID
 	policy := identity.Policy
+	family := identity.PluginFamily
 	if mod != nil {
 		contentHash = mod.ContentHash()
 		pluginID = ""
+		family = ""
 		if manifest := mod.Manifest(); manifest != nil {
 			pluginID = manifest.PluginID
+			family = manifest.PluginFamily
 		}
 		policy = nil
 		if nodeCtx := mod.NodeContext(); nodeCtx != nil {
 			policy = nodeCtx.CapabilityPolicy
 		}
 	}
+	dataProxy := strings.EqualFold(strings.TrimSpace(family), DataProxyFamily) || identity.DataProxy
+	if dataProxy {
+		for _, refused := range dataProxyRefusedCapabilities {
+			for _, capability := range capabilities {
+				if capability == refused {
+					return fmt.Errorf("data_proxy %q declares %s: a data_proxy serves its source by pass-through and persists no records", pluginID, refused)
+				}
+			}
+		}
+	}
 	if err := checkCapabilityPolicy(policy, contentHash, pluginID, capabilities); err != nil {
 		return err
 	}
+	bridge.dataProxy = dataProxy
 
 	// Producer identity for provenance. Capability handlers that stamp who
 	// produced a record (caps/storage.go) read this off the bridge, so a FLOW

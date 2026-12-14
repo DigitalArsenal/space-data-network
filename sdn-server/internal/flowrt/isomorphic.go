@@ -51,6 +51,10 @@ type IsomorphicChildArtifact struct {
 // IsomorphicMountOptions configures integrity verification, ML-DSA signature
 // trust, and child WasmEdge runtime settings for MountIsomorphicChildren.
 type IsomorphicMountOptions struct {
+	// DataProxy provisions every child as a data_proxy, as its parent flow
+	// is (FlowMountDeps.DataProxy).
+	DataProxy bool
+
 	// TrustedPublicKeys are ML-DSA-65 / ML-DSA-87 publisher public keys.
 	// Supplying any key or setting RequireSignature=true enables fail-closed
 	// publication-trailer signature verification on parent and child artifacts.
@@ -493,9 +497,11 @@ func instantiateIsomorphicChild(
 			capPolicy = nodeCtx.CapabilityPolicy
 		}
 		identity := modulert.ProvisionIdentity{
-			ContentHash: modulert.ContentHashHex(verified.portableBytes),
-			PluginID:    verified.pluginID,
-			Policy:      capPolicy,
+			ContentHash:  modulert.ContentHashHex(verified.portableBytes),
+			PluginID:     verified.pluginID,
+			Policy:       capPolicy,
+			PluginFamily: modulert.PLGPluginFamily(childManifestBytes),
+			DataProxy:    opts.DataProxy,
 		}
 		if provErr := modulert.ProvisionBridge(bridge, capReg, caps, nil, identity); provErr != nil {
 			childMod.Release()

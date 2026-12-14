@@ -3,6 +3,17 @@
  */
 
 import type { AuthProvider } from './auth';
+import {
+  decodeSourceMetadata,
+  decodeSourceRecordsPage,
+  encodeSourceRecordsRequest,
+  sourcePath,
+  sourceRecordsPath,
+  sourceRecordsQuery,
+  type SourceMetadataResult,
+  type SourceRecordsPage,
+  type SourceRecordsRequest,
+} from './sources';
 
 /** A single schema entry in the catalog. */
 export interface SchemaCatalogEntry {
@@ -516,6 +527,71 @@ export class HttpTransport {
   async getCatalog(): Promise<NodeCatalog> {
     const resp = await this.fetch('/api/v1/catalog');
     return resp.json();
+  }
+
+  /**
+   * The `$DSR` of every source this node proxies (`GET /api/v1/source`). Pass
+   * `ifNoneMatch` with a previous `etag` to revalidate; a 304 comes back as
+   * `notModified: true` with no sources.
+   */
+  async getSources(opts: { ifNoneMatch?: string } = {}): Promise<SourceMetadataResult> {
+    return (await this.readSourceMetadata(sourcePath(), opts.ifNoneMatch)) as SourceMetadataResult;
+  }
+
+  /**
+   * One source's `$DSR` (`GET /api/v1/source/<id>`): identity, terms and
+   * attribution, served types, upstream revision and freshness, health and
+   * limits. Null when the node serves no such source.
+   */
+  async getSource(sourceId: string, opts: { ifNoneMatch?: string } = {}): Promise<SourceMetadataResult | null> {
+    return this.readSourceMetadata(sourcePath(sourceId), opts.ifNoneMatch, true);
+  }
+
+  /**
+   * One page of a proxied source's records. The node passes the `$QRP`
+   * request through the source's data_proxy flow to the upstream and stores
+   * nothing. `method: 'GET'` (the default) sends the request in the query
+   * string, which a shared cache can answer; `'POST'` sends it as a
+   * size-prefixed `$QRP` body. A `$QRP{KIND=Error}` answer throws
+   * SourceQueryError.
+   */
+  async querySource(
+    sourceId: string,
+    request: SourceRecordsRequest,
+    opts: { method?: 'GET' | 'POST'; ifNoneMatch?: string } = {},
+  ): Promise<SourceRecordsPage> {
+    const headers: Record<string, string> = { Accept: FLATBUFFER_STREAM_CONTENT_TYPE };
+    if (opts.ifNoneMatch) headers['If-None-Match'] = opts.ifNoneMatch;
+    const post = opts.method === 'POST';
+    let path = sourceRecordsPath(sourceId);
+    const init: RequestInit = { headers };
+    if (post) {
+      headers['Content-Type'] = FLATBUFFER_STREAM_CONTENT_TYPE;
+      init.method = 'POST';
+      init.body = encodeSourceRecordsRequest(request) as BodyInit;
+    } else {
+      path += `?${sourceRecordsQuery(request)}`;
+    }
+    const resp = await this.fetch(path, init, { allowStatuses: [304, 400, 404, 429, 502, 503, 504] });
+    const etag = resp.headers?.get?.('etag') ?? null;
+    const cacheControl = resp.headers?.get?.('cache-control') ?? null;
+    if (resp.status === 304) {
+      return { status: 304, notModified: true, etag, cacheControl, page: null, records: [] };
+    }
+    const { page, records } = decodeSourceRecordsPage(resp.status, new Uint8Array(await resp.arrayBuffer()));
+    return { status: resp.status, notModified: false, etag, cacheControl, page, records };
+  }
+
+  private async readSourceMetadata(path: string, ifNoneMatch?: string, allowMissing = false): Promise<SourceMetadataResult | null> {
+    const headers: Record<string, string> = { Accept: FLATBUFFER_STREAM_CONTENT_TYPE };
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch;
+    const resp = await this.fetch(path, { headers }, { allowStatuses: allowMissing ? [304, 404] : [304] });
+    const etag = resp.headers?.get?.('etag') ?? null;
+    const cacheControl = resp.headers?.get?.('cache-control') ?? null;
+    if (resp.status === 404) return null;
+    if (resp.status === 304) return { status: 304, notModified: true, etag, cacheControl, sources: [] };
+    const sources = decodeSourceMetadata(resp.status, new Uint8Array(await resp.arrayBuffer()));
+    return { status: resp.status, notModified: false, etag, cacheControl, sources };
   }
 
   /**

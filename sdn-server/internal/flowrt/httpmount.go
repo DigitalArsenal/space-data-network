@@ -41,6 +41,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/httpabi"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/sources"
 	"github.com/spacedatanetwork/sdn-server/internal/wasmrt"
 )
 
@@ -87,6 +88,18 @@ type FlowMountDeps struct {
 	// MaxMemoryPages caps each flow instance's linear memory (64KB pages,
 	// 0 = 1024). Per-mount config.FlowMount.MemoryPages overrides it.
 	MaxMemoryPages uint32
+
+	// DataProxy provisions the flow as a data_proxy (stack #2365): set for a
+	// mount in the source route class (sources.IsRoute), whatever its
+	// manifest says. Such a flow serves its source by pass-through; its
+	// bridge refuses storage_ingest and every write but its $DSR.
+	DataProxy bool
+
+	// SourceFlows are the flow references mounted in the source route class
+	// (SourceRouteFlows): LoadFlowServices provisions a timer service of one
+	// of them as a data_proxy too, so a proxy's $DSR refresh runs under the
+	// same refusals as its records route.
+	SourceFlows map[string]bool
 
 	// PoolSize is the number of flow instances to load for the mount
 	// (<= 0: DefaultMountPool via RegisterFlowMounts, 1 when LoadMountedFlow
@@ -439,9 +452,11 @@ func loadFlowInstanceWithIsomorphic(
 		policy = deps.NodeCtx.CapabilityPolicy
 	}
 	identity := modulert.ProvisionIdentity{
-		ContentHash: contentHash,
-		PluginID:    manifest.PluginID,
-		Policy:      policy,
+		ContentHash:  contentHash,
+		PluginID:     manifest.PluginID,
+		Policy:       policy,
+		PluginFamily: manifest.PluginFamily,
+		DataProxy:    deps.DataProxy,
 	}
 	if err := modulert.ProvisionBridge(bridge, deps.CapRegistry, capabilities, nil, identity); err != nil {
 		rt.Release()
@@ -461,6 +476,7 @@ func loadFlowInstanceWithIsomorphic(
 			NodeCtx:          deps.NodeCtx,
 			MaxMemoryPages:   pages,
 			ExecutionTimeout: deps.ExecutionTimeout,
+			DataProxy:        deps.DataProxy,
 		})
 		if isoErr != nil {
 			rt.Release()
@@ -1471,6 +1487,7 @@ func RegisterFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps Flow
 			mountDeps.MaxMemoryPages = mount.MemoryPages
 		}
 		mountDeps.NodeCtx = mountNodeContext(deps.NodeCtx, mount.Config)
+		mountDeps.DataProxy = sources.IsRoute(mount.Path)
 		mf, err := LoadMountedFlow(mount.Flow, mountDeps)
 		if err != nil {
 			if errors.Is(err, ErrFlowNotInstalled) {
@@ -1541,6 +1558,7 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 			mountDeps.MaxMemoryPages = mount.MemoryPages
 		}
 		mountDeps.NodeCtx = mountNodeContext(deps.NodeCtx, mount.Config)
+		mountDeps.DataProxy = sources.IsRoute(mount.Path)
 		mf := newLazyMountedFlow(mount.Flow, mountDeps)
 		mf.mountPath = mount.Path
 		mf.private = mount.Private
@@ -1553,6 +1571,18 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 			mount.Flow, mount.Path, mf.PoolSize())
 	}
 	return mounted, nil
+}
+
+// SourceRouteFlows returns the flow references mounted in the source route
+// class (sources.IsRoute): the node's data_proxy flows.
+func SourceRouteFlows(mounts []config.FlowMount) map[string]bool {
+	out := map[string]bool{}
+	for _, mount := range mounts {
+		if sources.IsRoute(mount.Path) && strings.TrimSpace(mount.Flow) != "" {
+			out[strings.TrimSpace(mount.Flow)] = true
+		}
+	}
+	return out
 }
 
 // mountNodeContext returns the node context one mount's flow nodes see,

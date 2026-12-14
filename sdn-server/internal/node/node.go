@@ -2687,6 +2687,7 @@ func (n *Node) startFlowServices() error {
 		// Startup loads precompiled AOT artifacts when present but never
 		// compiles wasm modules; cache population is a release/prewarm step.
 		AOTCacheDir: flatsqldrv.DefaultAOTCacheDir(),
+		SourceFlows: flowrt.SourceRouteFlows(n.config.Flows.Mounts),
 	}
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()
