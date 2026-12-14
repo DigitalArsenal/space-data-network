@@ -160,6 +160,7 @@ import (
 	bMEM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MEM"
 	bMET "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MET"
 	bMFE "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MFE"
+	bMLS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MLS"
 	bMNF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MNF"
 	bMNV "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MNV"
 	bMOR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MOR"
@@ -333,6 +334,7 @@ import (
 	bWXA "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WXA"
 	bWXF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WXF"
 	bXMT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XMT"
+	bXRC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XRC"
 	bXTC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XTC"
 )
 
@@ -497,6 +499,7 @@ var driftGuardedSchemas = []struct {
 	{"MEM.fbs", &bMEM.MEM{}},
 	{"MET.fbs", &bMET.MET{}},
 	{"MFE.fbs", &bMFE.MFE{}},
+	{"MLS.fbs", &bMLS.MLS{}},
 	{"MNF.fbs", &bMNF.MNF{}},
 	{"MNV.fbs", &bMNV.MNV{}},
 	{"MOR.fbs", &bMOR.MOR{}},
@@ -670,6 +673,7 @@ var driftGuardedSchemas = []struct {
 	{"WXA.fbs", &bWXA.WXA{}},
 	{"WXF.fbs", &bWXF.WXF{}},
 	{"XMT.fbs", &bXMT.XMT{}},
+	{"XRC.fbs", &bXRC.XRC{}},
 	{"XTC.fbs", &bXTC.XTC{}},
 }
 

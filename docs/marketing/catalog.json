@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13",
+  "updated": "2026-12-14",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -1468,6 +1468,33 @@
       "covers": [],
       "learnMore": "https://skydex.org",
       "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/skydex-source 0.3.0, analysis/skydex-vetter 0.2.0, exporter/skydex-publisher 0.2.0, hostcap/storage-ingest 0.6.5, hostcap/flatsql-query; stack #1915/#1916/#1918/#2299) publishing canonical $ADF v1.331.0 findings and typed domain projections on SDN with zero JSON emission",
+      "plan": "free"
+    },
+    {
+      "id": "dsn-now",
+      "name": "NASA Deep Space Network live status",
+      "category": "comms-rf",
+      "tagline": "NASA's Deep Space Network antennas, links and ranges as signed SDS records",
+      "summary": "An isomorphic WASM data-source module and SDN flow that read DSN Now (NASA/JPL-Caltech) every 5 minutes and parse its XML in WASM into canonical SDS records: live antenna status ($SEN), antenna-spacecraft links ($LKS) and range and round-trip light time ($TDM), with the three complexes ($SIT), every antenna's ITRF93 position from the DSN Telecommunications Link Design Handbook ($GST) and the spacecraft DSN tracks by DSN id ($CAT), with zero JSON emission.",
+      "capabilities": [
+        "Reads DSN Now's live dsn.xml through the node's HTTP validators and parses it in WASM: one $SEN per antenna (activity, maintenance or calibration status, pointing in degrees, wind in km/h, MSPA, arraying and delta-DOR flags) and one $LKS per uplink or downlink (band, data rate in Mbps, uplink power in kW, downlink power in dBm)",
+        "Publishes up- and downleg range (km) and full round-trip light time (s) per antenna and spacecraft as CCSDS-style $TDM segments, checked against JPL Horizons at a captured snapshot",
+        "Carries the three DSN complexes ($SIT) and every antenna ($GST: 70 m, 34 m BWG and HEF, AZ-EL, ITRF93 position and site velocity from DSN 810-005 module 301 Rev. P), published only when they change",
+        "Keys each tracked spacecraft by its DSN id ($CAT CATALOG_OBJECT_ID, e.g. -74 for MRO) with DSN Now's name, never a guessed NORAD number"
+      ],
+      "standards": [
+        "SDS SEN",
+        "SDS LKS",
+        "SDS TDM",
+        "SDS SIT",
+        "SDS GST",
+        "SDS CAT"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://eyes.nasa.gov/dsn/",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/dsn-now-source 0.1.0, hostcap/storage-ingest 0.6.7, hostcap/http-request; flows/dsn-now-ingest 0.1.0; stack #2301) publishing canonical SDS 1.338.0 $SEN/$LKS/$TDM/$SIT/$GST/$CAT records on SDN with zero JSON emission",
       "plan": "free"
     },
     {
@@ -4271,6 +4298,24 @@
       "termsUrl": "https://github.com/macrogrants/skydex"
     },
     {
+      "id": "nasa-dsn-now",
+      "name": "NASA DSN Now",
+      "provider": "NASA / JPL-Caltech",
+      "url": "https://eyes.nasa.gov/dsn/",
+      "data": "Live Deep Space Network status about every 5 seconds: each antenna's activity, pointing and wind, its up- and downlinks with band, data rate and power, and the spacecraft it tracks with range and round-trip light time; plus the complexes, antennas and spacecraft names.",
+      "arrival": "sdn-lane",
+      "lane": "SEN.fbs · dsn-now / dish-status; LKS.fbs · dsn-now / links; TDM.fbs · dsn-now / ranges; SIT.fbs, GST.fbs, CAT.fbs · dsn-now",
+      "via": [
+        "data-source/dsn-now-source"
+      ],
+      "modules": [
+        "dsn-now"
+      ],
+      "terms": "A NASA website (eyes.nasa.gov); the feed states no terms of its own. NASA material is not copyrighted unless noted, with credit NASA/JPL-Caltech; records carry LicenseRef-NASA-JPL-DSN-Now and that citation. Antenna coordinates: DSN 810-005 module 301 Rev. P (JPL)",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+    },
+    {
       "id": "nasa-donki-cdaw-cme",
       "name": "Coronal Mass Ejection Catalog & WSA-ENLIL Arrivals (DONKI & SOHO/LASCO CDAW)",
       "provider": "NASA CCMC DONKI and NASA/GSFC CDAW Data Center",
@@ -4510,7 +4555,8 @@
         "ground-contact",
         "camera-cinematics",
         "mission-timeline",
-        "spaceaware-account"
+        "spaceaware-account",
+        "dsn-now"
       ],
       "pricing": "request",
       "price": null
@@ -4545,7 +4591,8 @@
         "scene-builder",
         "entity-sensors",
         "globe-environment",
-        "spaceaware-account"
+        "spaceaware-account",
+        "dsn-now"
       ],
       "pricing": "request",
       "price": null
@@ -4752,7 +4799,8 @@
         "spacecraft-pointing-cov",
         "aeronautical-catalog",
         "sda-operations-scoring",
-        "dual-mode-propulsion"
+        "dual-mode-propulsion",
+        "dsn-now"
       ],
       "pricing": "request",
       "price": null
