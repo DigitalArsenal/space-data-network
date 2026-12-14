@@ -1173,6 +1173,17 @@ const engineStandardCatalogGraph = `
     POSITION_ONLY:bool;
     WIDE_RECORDS:bool;
   }
+  table DSR {
+    SOURCE_ID:string;
+    NAME:string;
+    PROVIDER:string;
+    BASE_URL:string;
+    DESCRIPTION:string;
+    LICENSE:string;
+    LICENSE_URL:string;
+    ATTRIBUTION:string;
+    TERMS_URL:string;
+  }
   table DSS {
     STATUS:byte;
     SYNCED_ROWS:uint64;
@@ -2200,6 +2211,13 @@ const engineStandardCatalogGraph = `
     DATA_RATE2_TO1:double;
     SYS_CAP:string;
     OPS_CAP:string;
+    SIGNAL_TYPE1_TO2:byte;
+    SIGNAL_TYPE2_TO1:byte;
+    FREQUENCY1_TO2_HZ:double;
+    FREQUENCY2_TO1_HZ:double;
+    TRANSMIT_POWER1_TO2_KW:double;
+    RECEIVED_POWER2_TO1_DBM:double;
+    STATUS_TIME:string;
   }
   table LMO {
     REQUEST_ID:string;
@@ -2357,6 +2375,14 @@ const engineStandardCatalogGraph = `
     PERIGEE:double;
     LINE1:string;
     LINE2:string;
+  }
+  table MLS {
+    ID:string;
+    NAME:string;
+    MISSION_ID:string;
+    T0_EPOCH:string;
+    REFERENCE_ID:string;
+    PPE_CID:string;
   }
   table MNF {
     ID:string;
@@ -4795,6 +4821,11 @@ const engineStandardCatalogGraph = `
   table XMT {
     MATCH_REQUEST:ubyte;
   }
+  table XRC {
+    SCENARIO_ID:string;
+    TASK_ID:string;
+    RUN_ID:string;
+  }
   table XTC {
     NAME:string;
     SHORT_DESCRIPTION:string;
@@ -4883,6 +4914,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"DOA.fbs":  {Table: "DOA", FileID: "$DOA"},
 	"DPM.fbs":  {Table: "DPM", FileID: "$DPM"},
 	"DRB.fbs":  {Table: "DRB", FileID: "$DRB"},
+	"DSR.fbs":  {Table: "DSR", FileID: "$DSR"},
 	"DSS.fbs":  {Table: "DSS", FileID: "$DSS"},
 	"DTT.fbs":  {Table: "DTT", FileID: "$DTT"},
 	"EGP.fbs":  {Table: "EGP", FileID: "$EGP"},
@@ -4964,6 +4996,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"MEM.fbs":  {Table: "MEM", FileID: "$MEM"},
 	"MET.fbs":  {Table: "MET", FileID: "$MET"},
 	"MFE.fbs":  {Table: "MFE", FileID: "$MFE"},
+	"MLS.fbs":  {Table: "MLS", FileID: "$MLS"},
 	"MNF.fbs":  {Table: "MNF", FileID: "$MNF"},
 	"MNV.fbs":  {Table: "MNV", FileID: "$MNV"},
 	"MOR.fbs":  {Table: "MOR", FileID: "$MOR"},
@@ -5139,6 +5172,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"WXA.fbs":  {Table: "WXA", FileID: "$WXA"},
 	"WXF.fbs":  {Table: "WXF", FileID: "$WXF"},
 	"XMT.fbs":  {Table: "XMT", FileID: "$XMT"},
+	"XRC.fbs":  {Table: "XRC", FileID: "$XRC"},
 	"XTC.fbs":  {Table: "XTC", FileID: "$XTC"},
 }
 
