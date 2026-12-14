@@ -3,6 +3,7 @@ package license
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -156,5 +157,95 @@ func TestFleetPolicyLockdownSwitchClosesEverything(t *testing.T) {
 		if EvaluatePublication(&PluginAsset{ID: id}, cfg).Publish {
 			t.Fatalf("%s survived enforce_allowlist_only", id)
 		}
+	}
+}
+
+// Owner 2026-12-14 (#2283): com.spaceaware.ai-assistant* is encrypted and
+// delivered only through the interactive $LCH/$LPF/$LGR grants system
+// (static /artifacts/open-grant/ disabled). For now any authenticated account
+// proving its account key (allowed_xpubs: ["*"]) may request; empty allowlists
+// remain fail-closed and anonymous requests are refused.
+func TestFleetPolicyAIAssistantRequiresAuthenticatedGrantOnly(t *testing.T) {
+	cfg := loadFleetPolicy(t)
+	const moduleID = "com.spaceaware.ai-assistant"
+
+	resolved := cfg.Resolve(moduleID, "")
+	if resolved.Policy != GrantPolicyAllowlist || resolved.Pinned {
+		t.Fatalf("%s resolved = %+v, want {Policy:%q Pinned:false}", moduleID, resolved, GrantPolicyAllowlist)
+	}
+	if cfg.AllowsOpenGrantArtifact(moduleID) {
+		t.Fatalf("%s AllowsOpenGrantArtifact = true, want false", moduleID)
+	}
+	if cfg.AllowsOpenGrantArtifact(moduleID + ".harness") {
+		t.Fatalf("%s.harness AllowsOpenGrantArtifact = true, want false", moduleID)
+	}
+
+	if dec := EvaluatePublication(&PluginAsset{ID: moduleID, Version: "0.1.0"}, cfg); dec.Publish || dec.Policy != GrantPolicyAllowlist {
+		t.Fatalf("%s empty allowlist = {Publish:%v Policy:%q}, want fail-closed allowlist refusal", moduleID, dec.Publish, dec.Policy)
+	}
+	if err := cfg.CheckPublish(moduleID, GrantPolicyAllowlist, []string{AnyAccountXpub}); err != nil {
+		t.Fatalf("%s CheckPublish(allowlist, [\"*\"]) failed: %v", moduleID, err)
+	}
+	anyAccountAsset := &PluginAsset{
+		ID:           moduleID,
+		Version:      "0.1.0",
+		GrantPolicy:  GrantPolicyAllowlist,
+		AllowedXpubs: []string{AnyAccountXpub},
+	}
+	if dec := EvaluatePublication(anyAccountAsset, cfg); !dec.Publish || dec.Policy != GrantPolicyAllowlist {
+		t.Fatalf("%s allowlist + [\"*\"] = {Publish:%v Policy:%q Reason:%q}, want published allowlist", moduleID, dec.Publish, dec.Policy, dec.Reason)
+	}
+	const signInKey64Hex = "44c4df446b575f440c19bdc2fb9c78235a2fab1c32cbc1f4070debad0664abb4"
+	if err := cfg.CheckPublish(moduleID, GrantPolicyAllowlist, []string{signInKey64Hex}); err == nil || !strings.Contains(err.Error(), "64 hex characters") {
+		t.Fatalf("%s CheckPublish(64-hex sign-in key) = %v, want 64-hex sign-in key rejection", moduleID, err)
+	}
+}
+
+// Keep pinned-allowlist policy enforcement covered against the real fleet
+// policy using com.digitalarsenal.closed.rpo-engagement-guidance.
+func TestFleetPolicyPinnedAllowlistEnforcementOnRPOGuidance(t *testing.T) {
+	cfg := loadFleetPolicy(t)
+	const (
+		pinnedID  = "com.digitalarsenal.closed.rpo-engagement-guidance"
+		validXpub = "xpub6BemYiVNp19ZzJTueGRntXKMmGmFBpX9PjdWVM6kV7tYZJjbvANcw1QrNgQLW9o1q8rocABk9B6PedenYvvNsH6f6PznKgfDrjKjM2JX7WG"
+	)
+
+	resolved := cfg.Resolve(pinnedID, GrantPolicyOpen)
+	if resolved.Policy != GrantPolicyAllowlist || !resolved.Pinned {
+		t.Fatalf("%s resolved with catalog=open = %+v, want {Policy:%q Pinned:true}", pinnedID, resolved, GrantPolicyAllowlist)
+	}
+
+	if err := cfg.CheckPublish(pinnedID, GrantPolicyOpen, []string{validXpub}); err == nil || !strings.Contains(err.Error(), `pinned to "allowlist"`) {
+		t.Fatalf("%s CheckPublish(open) = %v, want pinned refusal", pinnedID, err)
+	}
+	if err := cfg.CheckPublish(pinnedID, GrantPolicyAllowlist, []string{AnyAccountXpub}); err == nil || !strings.Contains(err.Error(), "any account") {
+		t.Fatalf("%s CheckPublish([\"*\"]) = %v, want pinned any-account refusal", pinnedID, err)
+	}
+	if err := cfg.CheckPublish(pinnedID, GrantPolicyAllowlist, nil); err == nil || !strings.Contains(err.Error(), "empty allowed_xpubs") {
+		t.Fatalf("%s CheckPublish(empty) = %v, want pinned empty-list refusal", pinnedID, err)
+	}
+	if err := cfg.CheckPublish(pinnedID, GrantPolicyAllowlist, []string{validXpub}); err != nil {
+		t.Fatalf("%s CheckPublish(named xpub) failed: %v", pinnedID, err)
+	}
+
+	for name, asset := range map[string]*PluginAsset{
+		"open-empty":    {ID: pinnedID, Version: "0.1.0", GrantPolicy: GrantPolicyOpen},
+		"empty":         {ID: pinnedID, Version: "0.1.0", GrantPolicy: GrantPolicyAllowlist},
+		"any-account":   {ID: pinnedID, Version: "0.1.0", GrantPolicy: GrantPolicyAllowlist, AllowedXpubs: []string{AnyAccountXpub}},
+		"open-wildcard": {ID: pinnedID, Version: "0.1.0", GrantPolicy: GrantPolicyOpen, AllowedXpubs: []string{AnyAccountXpub}},
+	} {
+		if dec := EvaluatePublication(asset, cfg); dec.Publish {
+			t.Fatalf("%s (%s) EvaluatePublication published under pinned rule: %+v", pinnedID, name, dec)
+		}
+	}
+
+	entitled := &PluginAsset{
+		ID:           pinnedID,
+		Version:      "0.1.0",
+		GrantPolicy:  GrantPolicyAllowlist,
+		AllowedXpubs: []string{validXpub},
+	}
+	if dec := EvaluatePublication(entitled, cfg); !dec.Publish || dec.Policy != GrantPolicyAllowlist || !dec.Pinned {
+		t.Fatalf("%s (named xpub) EvaluatePublication = %+v, want {Publish:true Policy:%q Pinned:true}", pinnedID, dec, GrantPolicyAllowlist)
 	}
 }

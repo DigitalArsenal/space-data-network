@@ -34,7 +34,7 @@
     { "match": "com.orbpro.sensor-shaders*", "policy": "allowlist", "note": "Paid, with its GLSL bundle. Key-protected." },
     { "match": "com.orbpro.fastest-path", "policy": "allowlist", "note": "Paid. Key-protected." },
     { "match": "com.orbpro.sensor-coverage", "policy": "allowlist", "note": "Paid. Key-protected. Its catalog entry must declare allowlist too: a catalog grant_policy outranks this rule." },
-    { "match": "com.spaceaware.ai-assistant*", "policy": "allowlist", "pinned": true, "note": "The console assistant's harness and calling code (stack #1663/#1665). Pinned: never open, never \"*\", never empty; only the account xpubs listed in its catalog allowed_xpubs, each proving its key." },
+    { "match": "com.spaceaware.ai-assistant*", "policy": "allowlist", "open_grant_artifact": false, "note": "The console assistant's harness and calling code (stack #1663/#1665/#2283; owner 2026-12-14): encrypted and delivered only through the interactive $LCH/$LPF/$LGR grants system (static /artifacts/open-grant/ disabled). For now any signed-in account proving its account key (catalog allowed_xpubs: [\"*\"]) may request; anonymous/unauthenticated requests are refused." },
     { "match": "com.digitalarsenal.closed.rpo-engagement-guidance", "policy": "allowlist", "pinned": true, "note": "Restricted closed module (#763, CAP-218/CAP-298 PN & LQDG pursuit-evasion guidance). Paid/key-gated: never open on SDN." },
 
     { "match": "com.orbpro.ffm", "policy": "open", "note": "Free (owner 2026-10-24: \"It's free, our SDN-AP is going to be open source and free\")." },

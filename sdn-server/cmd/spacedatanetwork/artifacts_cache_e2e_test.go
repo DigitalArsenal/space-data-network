@@ -352,17 +352,21 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 	openKey := bytes.Repeat([]byte{0xaa}, pqcrypto.HybridSeedSize)
 	weatherKey := bytes.Repeat([]byte{0xcc}, pqcrypto.HybridSeedSize)
 	orionKey := bytes.Repeat([]byte{0xdd}, pqcrypto.HybridSeedSize)
+	aiAssistantKey := bytes.Repeat([]byte{0xee}, pqcrypto.HybridSeedSize)
 	const openVer = "1.147.0"
 	const weatherVer = "1.0.0"
 	const orionVer = "0.1.0"
+	const aiAssistantVer = "0.1.16"
 
 	for name, content := range map[string][]byte{
-		"core.enc":    []byte("encrypted-core-payload"),
-		"core.key":    []byte(base64.RawStdEncoding.EncodeToString(openKey)),
-		"weather.enc": []byte("encrypted-weather-core-payload"),
-		"weather.key": []byte(base64.RawStdEncoding.EncodeToString(weatherKey)),
-		"orion.enc":   []byte("encrypted-orion-wx-payload"),
-		"orion.key":   []byte(base64.RawStdEncoding.EncodeToString(orionKey)),
+		"core.enc":         []byte("encrypted-core-payload"),
+		"core.key":         []byte(base64.RawStdEncoding.EncodeToString(openKey)),
+		"weather.enc":      []byte("encrypted-weather-core-payload"),
+		"weather.key":      []byte(base64.RawStdEncoding.EncodeToString(weatherKey)),
+		"orion.enc":        []byte("encrypted-orion-wx-payload"),
+		"orion.key":        []byte(base64.RawStdEncoding.EncodeToString(orionKey)),
+		"ai-assistant.enc": []byte("encrypted-ai-assistant-payload"),
+		"ai-assistant.key": []byte(base64.RawStdEncoding.EncodeToString(aiAssistantKey)),
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), content, 0o600); err != nil {
 			t.Fatal(err)
@@ -388,6 +392,14 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 				Version:       orionVer,
 				EncryptedPath: "orion.enc",
 				KeyPath:       "orion.key",
+			},
+			{
+				ID:            "com.spaceaware.ai-assistant",
+				Version:       aiAssistantVer,
+				EncryptedPath: "ai-assistant.enc",
+				KeyPath:       "ai-assistant.key",
+				GrantPolicy:   license.GrantPolicyAllowlist,
+				AllowedXpubs:  []string{license.AnyAccountXpub},
 			},
 		},
 	})
@@ -421,6 +433,21 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 	// 1. Validate real deployment/license/grant-policy.json rules.
 	if repoPolicyCfg.AllowsOpenGrantArtifact("com.orbpro.weather-core") {
 		t.Fatal("deployment/license/grant-policy.json must disable open_grant_artifact for com.orbpro.weather-core")
+	}
+	if repoPolicyCfg.AllowsOpenGrantArtifact("com.spaceaware.ai-assistant") {
+		t.Fatal("deployment/license/grant-policy.json must disable open_grant_artifact for com.spaceaware.ai-assistant")
+	}
+	if aiResolved := repoPolicyCfg.Resolve("com.spaceaware.ai-assistant", ""); aiResolved.Policy != license.GrantPolicyAllowlist || aiResolved.Pinned {
+		t.Fatalf("com.spaceaware.ai-assistant Resolve = %+v, want {Policy:%q Pinned:false}", aiResolved, license.GrantPolicyAllowlist)
+	}
+	aiAsset, ok := reg.Get("com.spaceaware.ai-assistant")
+	if !ok {
+		t.Fatal("com.spaceaware.ai-assistant missing from registry")
+	}
+	aiDecision := license.EvaluatePublication(aiAsset, reg.GrantPolicyConfig())
+	if !aiDecision.Publish || aiDecision.Policy != license.GrantPolicyAllowlist {
+		t.Fatalf("com.spaceaware.ai-assistant EvaluatePublication = {Publish:%v Policy:%q}, want {Publish:true Policy:%q}",
+			aiDecision.Publish, aiDecision.Policy, license.GrantPolicyAllowlist)
 	}
 	if !repoPolicyCfg.AllowsOpenGrantArtifact("com.orbpro.wasm-engine") {
 		t.Fatal("deployment/license/grant-policy.json must keep open_grant_artifact enabled for com.orbpro.wasm-engine")
@@ -558,6 +585,20 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 	}
 	if strings.Contains(orionRec.Body.String(), hex.EncodeToString(orionKey)) {
 		t.Fatal("orion-wx-source refusal leaked bundle key material")
+	}
+
+	// Allowlist + open_grant_artifact: false ai-assistant module returns 403 no-store with zero key leakage (#2283).
+	aiReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/open-grant/com.spaceaware.ai-assistant/"+aiAssistantVer+".bin", nil)
+	aiReq.Host = peerHost
+	aiReq.RemoteAddr = "127.0.0.1:40103"
+	aiReq.Header.Set("CF-Connecting-IP", "203.0.113.4")
+	aiRec := httptest.NewRecorder()
+	handler.ServeHTTP(aiRec, aiReq)
+	if aiRec.Code != http.StatusForbidden || aiRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("ai-assistant open-grant status=%d cc=%q, want 403 no-store", aiRec.Code, aiRec.Header().Get("Cache-Control"))
+	}
+	if strings.Contains(aiRec.Body.String(), hex.EncodeToString(aiAssistantKey)) {
+		t.Fatal("ai-assistant refusal leaked bundle key material")
 	}
 
 	// 3. Per-IP rate limiting on /artifacts/<cid>.bin: burst 3 succeeds with 200 immutable
