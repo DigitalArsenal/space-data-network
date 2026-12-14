@@ -1494,7 +1494,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://eyes.nasa.gov/dsn/",
-      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/dsn-now-source 0.1.0, hostcap/storage-ingest 0.6.7, hostcap/http-request; flows/dsn-now-ingest 0.1.0; stack #2301) publishing canonical SDS 1.338.0 $SEN/$LKS/$TDM/$SIT/$GST/$CAT records on SDN with zero JSON emission",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-source/dsn-now-source 0.1.1, hostcap/storage-ingest 0.6.7, hostcap/http-request; flows/dsn-now-ingest 0.1.0; stack #2301) publishing canonical SDS 1.338.0 $SEN/$LKS/$TDM/$SIT/$GST/$CAT records on SDN with zero JSON emission",
       "plan": "free"
     },
     {
