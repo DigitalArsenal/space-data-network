@@ -27,11 +27,29 @@ export WASMEDGE_DIR
 export GOFLAGS="${GOFLAGS:--p=6}"
 result="$(mktemp "${TMPDIR:-/tmp}/flatsql-wasmedge.XXXXXX")"
 trap 'rm -f "$result"' EXIT
+
+require_clean_run() {
+  # A negated command alone does not trigger Bash's errexit.
+  if grep -Eq '^[[:space:]]*--- SKIP:' "$result"; then
+    echo 'flatsql-unified-e2e: a storage check was skipped' >&2
+    exit 1
+  fi
+  # A shutdown timeout can leave a poisoned store even if Go printed PASS.
+  # The startup self-test deliberately interrupts guests without poisoning them.
+  if grep -Fq 'module poisoned' "$result"; then
+    echo 'flatsql-unified-e2e: runtime reported a poisoned module' >&2
+    exit 1
+  fi
+}
+
 scripts/go-with-wasmedge.sh test ./internal/storage/format4 -run '^TestUnifiedFlatBufferQueryReopen$' -count=1 -v -timeout=5m 2>&1 | tee "$result"
 grep -q '^--- PASS: TestUnifiedFlatBufferQueryReopen' "$result"
-! grep -q '^--- SKIP:' "$result"
+require_clean_run
 
-scripts/go-with-wasmedge.sh test ./internal/storage -run '^(TestUnifiedStorageCanonicalFieldsReopen|TestFormat4WritesMatchFormat1)$' -count=1 -v -timeout=3m 2>&1 | tee "$result"
+# Both tests open fresh stores, durably registering every embedded schema.
+# On a busy RAID even the first open can take several minutes. Bound the
+# whole process separately from the per-query and engine timeouts.
+scripts/go-with-wasmedge.sh test ./internal/storage -run '^(TestUnifiedStorageCanonicalFieldsReopen|TestFormat4WritesMatchFormat1)$' -count=1 -v -timeout=45m 2>&1 | tee "$result"
 grep -q '^--- PASS: TestUnifiedStorageCanonicalFieldsReopen' "$result"
 grep -q '^--- PASS: TestFormat4WritesMatchFormat1' "$result"
-! grep -q '^--- SKIP:' "$result"
+require_clean_run
