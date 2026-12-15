@@ -385,7 +385,8 @@ func (p *P4Instance) ControlOut(export string, capacity int) ([]byte, int32, err
 
 // StopWithin stops the instance with deadline as its cooperative bound and
 // returns flatsql_stop's status (P4_OK, or P4_E_BUSY when it did not drain
-// in time). A second stop returns the first one's answer.
+// in time). The status is valid only on a nil error. A failed or skipped
+// call survives cleanup. A second stop returns the first one's answer.
 func (p *P4Instance) StopWithin(deadline time.Duration) (int32, error) {
 	err := p.ps.StopWithin(deadline)
 	return p.ps.stopStatus.Load(), err

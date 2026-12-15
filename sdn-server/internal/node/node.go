@@ -1549,6 +1549,9 @@ func (n *Node) buildCapRegistry() *modulert.CapabilityRegistry {
 		}
 		caps.SetEgressMinIntervals(intervals)
 	}
+	// One http.request_batch keeps at most this many requests in flight
+	// (modules.http_batch_concurrency, default 8; stack #2391).
+	caps.SetHTTPBatchConcurrency(n.config.Modules.HTTPBatchConcurrency)
 	reg.RegisterBridgeAware("http", caps.NewHTTPBridgeCapFactory())
 
 	// Crypto capabilities — always available (pure Go stdlib)

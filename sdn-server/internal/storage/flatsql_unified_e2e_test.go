@@ -48,7 +48,11 @@ func TestUnifiedStorageCanonicalFieldsReopen(t *testing.T) {
 		}
 		checkIdle()
 		t.Cleanup(checkIdle)
-		defer func() { _ = store.Close() }()
+		defer func() {
+			if store != nil {
+				checkStoreShutdown(t, "canonical fields", store)
+			}
+		}()
 		b := flatbuffers.NewBuilder(256)
 		name, id := b.CreateString("München field proof"), b.CreateString("2026-999A")
 		CAT.CATStart(b)
@@ -132,7 +136,9 @@ func TestUnifiedStorageCanonicalFieldsReopen(t *testing.T) {
 				t.Logf("%s reopen=%d: %d scalar/string fields match generated SDS accessors; complete binary and provenance identical", f.name, pass, len(columns))
 			}
 			if pass == 0 {
-				if err := store.Close(); err != nil {
+				err := store.Close()
+				store = nil
+				if err != nil {
 					t.Fatal(err)
 				}
 				checkIdle()
