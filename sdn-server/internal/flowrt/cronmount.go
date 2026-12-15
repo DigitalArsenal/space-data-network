@@ -90,6 +90,7 @@ type ServiceFlow struct {
 
 	statsMu         sync.Mutex
 	retrievalGate   RetrievalGate
+	retrievalWindow RetrievalWindow
 	manualRunGate   ManualRunGate
 	startedAt       time.Time
 	timerRunCount   uint64
@@ -458,6 +459,37 @@ func (sf *ServiceFlow) ScheduledInterval(triggerID string) time.Duration {
 	return 0
 }
 
+// RetrievalWindow reports the base window of the service's retrieval gate
+// (its debounce, failure backoff excluded): no automatic run comes sooner
+// after the last. 0 when the gate holds the service to no window.
+type RetrievalWindow func() time.Duration
+
+// SetRetrievalWindow installs the retrieval gate's base window. Injected by
+// the node with the gate.
+func (sf *ServiceFlow) SetRetrievalWindow(window RetrievalWindow) {
+	sf.statsMu.Lock()
+	sf.retrievalWindow = window
+	sf.statsMu.Unlock()
+}
+
+// RunInterval is the cadence the node runs a trigger at: the interval the
+// scheduler resolved, or the retrieval gate's base window when that is
+// longer (failure backoff excluded). Every TimerTick carries it as
+// INTERVAL_MS (SDK 0.20.0), so a data_proxy states the node's cadence as its
+// $DSR REFRESH_CADENCE_S (stack #2426).
+func (sf *ServiceFlow) RunInterval(triggerID string) time.Duration {
+	interval := sf.ScheduledInterval(triggerID)
+	sf.statsMu.Lock()
+	window := sf.retrievalWindow
+	sf.statsMu.Unlock()
+	if window != nil {
+		if w := window(); w > interval {
+			interval = w
+		}
+	}
+	return interval
+}
+
 // SetRetrievalGate installs the debounce gate. Injected by the node so this
 // package never learns what a "source" is.
 func (sf *ServiceFlow) SetRetrievalGate(gate RetrievalGate) {
@@ -709,7 +741,7 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 	defer sf.inst.bridge.SetInvocationContext(nil)
 	defer sf.inst.bridge.ResetBodyRefs()
 
-	tick := timerTickFrame(trigger.TriggerID, time.Now(), trigger.Fired)
+	tick := timerTickFrame(trigger.TriggerID, time.Now(), trigger.Fired, sf.RunInterval(trigger.TriggerID))
 	trigger.Fired++
 
 	// One tick frame into the flow's linear memory at the trigger's bound
@@ -814,8 +846,9 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 
 // timerTickFrame is the frame a timer trigger hands its bound port: an SDK
 // TimerTick (TICK). The host fires a trigger when it is due, so SCHEDULED_MS
-// and FIRED_MS are the same instant.
-func timerTickFrame(triggerID string, firedAt time.Time, sequence uint64) []byte {
+// and FIRED_MS are the same instant. INTERVAL_MS is the cadence the node runs
+// the trigger at (ServiceFlow.RunInterval).
+func timerTickFrame(triggerID string, firedAt time.Time, sequence uint64, interval time.Duration) []byte {
 	builder := flatbuffers.NewBuilder(64)
 	id := builder.CreateString(triggerID)
 	ms := uint64(firedAt.UnixMilli())
@@ -824,6 +857,7 @@ func timerTickFrame(triggerID string, firedAt time.Time, sequence uint64) []byte
 	timertick.TimerTickAddScheduledMs(builder, ms)
 	timertick.TimerTickAddFiredMs(builder, ms)
 	timertick.TimerTickAddSequence(builder, sequence)
+	timertick.TimerTickAddIntervalMs(builder, uint64(max(interval, 0)/time.Millisecond))
 	timertick.FinishTimerTickBuffer(builder, timertick.TimerTickEnd(builder))
 	return builder.FinishedBytes()
 }

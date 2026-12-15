@@ -149,6 +149,8 @@ type Node struct {
 	flatsqlSync    *protocol.FlatSQLSyncHandler
 	follows        *followManager
 	store          *storage.FlatSQLStore
+	sourcesOnce    sync.Once
+	sources        *sources.Store
 	protocol       *protocol.SDSExchangeHandler
 	plugins        *plugins.Manager
 	epmService     *epm.Service
@@ -2690,10 +2692,8 @@ func (n *Node) startFlowServices() error {
 		AOTCacheDir: flatsqldrv.DefaultAOTCacheDir(),
 		SourceFlows: flowrt.SourceRouteFlows(n.config.Flows.Mounts),
 	}
-	if store := n.Store(); store != nil {
-		deps.SourceRecordSink = func(sourceID, producerID string, frame []byte) (bool, error) {
-			return sources.StoreProbeRecord(store, sourceID, producerID, frame)
-		}
+	if sourceStore := n.Sources(); sourceStore != nil {
+		deps.SourceRecordSink = sourceStore.KeepProbeRecord
 	}
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()
@@ -2753,6 +2753,12 @@ func (n *Node) startFlowServices() error {
 					n.sourceMetrics.RecordAttemptOutcome(serviceID, runErr)
 				}
 			}
+		})
+		// The gate's base window, failure backoff excluded: with the
+		// scheduler's interval it is the cadence each TimerTick states
+		// (INTERVAL_MS, stack #2426).
+		sf.SetRetrievalWindow(func() time.Duration {
+			return n.flowServiceRetrievalWindow(serviceID)
 		})
 		// An operator's manual run is held only to the provider's minimum
 		// interval, not the failure backoff, and books its own outcome.
@@ -2985,6 +2991,18 @@ func (n *Node) reconcileRetrievalLedger(refire bool) {
 		}
 		n.firstFireFlowServiceIfDue(sf)
 	}
+}
+
+// flowServiceRetrievalWindow is the base window of a flow's retrieval gate,
+// failure backoff excluded: flows.services[].retrieval_interval, else the
+// node default. A flow that fetches from no publisher is held to no window
+// (sourcemetrics.LocalRunDue), so its window is 0.
+func (n *Node) flowServiceRetrievalWindow(appID string) time.Duration {
+	if n.sourceMetrics == nil || n.flowServiceFetchesNothing(appID) {
+		return 0
+	}
+	baseHours, _ := n.flowServiceRetrievalBaseHours(appID) // 0: node default
+	return time.Duration(sourcemetrics.EffectiveDebounceHoursFrom(baseHours, 0) * float64(time.Hour))
 }
 
 // flowServiceRetrievalDue reports whether a flow's sources are past their
@@ -5760,6 +5778,17 @@ func (n *Node) Config() *config.Config {
 // Store returns the local storage backend (nil for edge mode).
 func (n *Node) Store() *storage.FlatSQLStore {
 	return n.store
+}
+
+// Sources returns the node's source metadata store (stack #2365, #2426): the
+// $DSR of each source a data_proxy flow serves. Nil without a record store.
+func (n *Node) Sources() *sources.Store {
+	n.sourcesOnce.Do(func() {
+		if n.store != nil {
+			n.sources = sources.New(n.store)
+		}
+	})
+	return n.sources
 }
 
 // LogService returns the publication log service.
