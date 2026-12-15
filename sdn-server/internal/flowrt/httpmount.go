@@ -43,6 +43,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/httpabi"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/sources"
+	"github.com/spacedatanetwork/sdn-server/internal/streamseal"
 	"github.com/spacedatanetwork/sdn-server/internal/wasmrt"
 )
 
@@ -95,6 +96,12 @@ type FlowMountDeps struct {
 	// manifest says. Such a flow serves its source by pass-through; its
 	// bridge refuses storage_ingest and every write but its $DSR.
 	DataProxy bool
+
+	// AnswerSigner signs a data_proxy mount's answers (stack #2414): every
+	// frame-stream answer gains a final $SSG Stream Signature frame
+	// (httpmount_seal.go). It is built once per node from the publication key.
+	// Nil signs nothing.
+	AnswerSigner *streamseal.Signer
 
 	// SourceFlows are the flow references mounted in the source route class
 	// (SourceRouteFlows): LoadFlowServices provisions a timer service of one
@@ -1076,6 +1083,8 @@ type htrPipe struct {
 	json   jsonWireGuard
 	frames int
 	err    error
+	// seal is the node's signature on a data_proxy answer (httpmount_seal.go).
+	seal *answerSeal
 }
 
 // ensureHeader emits the staged status line, once, at the last moment.
@@ -1102,6 +1111,7 @@ func (p *htrPipe) writeBody(b []byte) {
 	if _, err := p.w.Write(b); err != nil && p.err == nil {
 		p.err = err
 	}
+	p.seal.wrote(b)
 }
 
 // stageHeaders writes the flow's header fields onto the writer, remembering
@@ -1208,6 +1218,22 @@ func (p *htrPipe) finish() {
 			}
 		}
 	}
+	if p.seal != nil && p.err == nil {
+		trailer, err := p.seal.trailer()
+		switch {
+		case err != nil:
+			// Unsigned, so the client refuses the answer: the failure is visible.
+			log.Warnf("data_proxy answer for %s left unsigned: %v", p.seal.target, err)
+		case trailer != nil:
+			p.ensureHeader()
+			if _, err := p.w.Write(trailer); err != nil {
+				p.err = err
+			}
+			if flusher, ok := p.w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+		}
+	}
 	if p.wroteHeader || !p.headerPending {
 		return
 	}
@@ -1251,7 +1277,7 @@ func (p *htrPipe) emit(_ context.Context, args *InvocationArgs) (*InvocationResu
 		if !p.wroteHeader && !p.headerPending {
 			p.status = int(resp.Status)
 			p.json.active = statusCarriesBody(p.status, p.method) && declaresJSONBody(resp.Headers)
-			p.stageHeaders(resp.Headers)
+			p.stageHeaders(p.seal.begin(p.status, p.method, resp.Headers))
 			if p.json.active && len(resp.Body) == 0 && len(refBody) == 0 {
 				// Nothing to write yet under a JSON label: stage the header
 				// and decide at finish() whether this becomes a real response
@@ -1397,6 +1423,9 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pipe := &htrPipe{w: w, bridge: inst.bridge, inst: inst, method: r.Method}
+	if mf.deps.DataProxy {
+		pipe.seal = newAnswerSeal(mf.deps.AnswerSigner, r)
+	}
 	egressHandlers := make(HandlerMap, len(mf.egressKeys))
 	for _, key := range mf.egressKeys {
 		egressHandlers[key] = pipe.emit
@@ -1411,10 +1440,15 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if _, err := rt.Drain(r.Context(), handlers, DrainOptions{MaxIterations: 1000}); err != nil && !pipe.wroteHeader {
+	_, drainErr := rt.Drain(r.Context(), handlers, DrainOptions{MaxIterations: 1000})
+	if drainErr != nil && !pipe.wroteHeader {
 		pipe.dropStagedHeaders()
-		http.Error(w, fmt.Sprintf("flow drain: %v", err), http.StatusBadGateway)
+		http.Error(w, fmt.Sprintf("flow drain: %v", drainErr), http.StatusBadGateway)
 		return
+	}
+	if drainErr != nil {
+		// A broken exchange is not signed: the client refuses what it got.
+		pipe.seal = nil
 	}
 	// Close the exchange under the wire contract the flow declared (carried
 	// bytes flushed; a JSON label with no bytes refused honestly).

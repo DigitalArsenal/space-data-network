@@ -10,9 +10,13 @@
  *   GET  /api/v1/source/<id>/records  a `$QRP` request in the query string
  *   POST /api/v1/source/<id>/records  a size-prefixed `$QRP` request body
  *
- * A records answer is the `$QRP` Page header followed by its RECORD_COUNT
- * size-prefixed SDS records. Everything here is FlatBuffers: no JSON, no
- * base64.
+ * A records answer is the `$QRP` Page header, then its RECORD_COUNT
+ * size-prefixed SDS records, then the node's `$SSG` Stream Signature over all
+ * of them, the request-target and the signing time (stack #2414,
+ * stream-signature.ts). A SourceClient verifies that signature before it
+ * decodes anything, under the node publisher key it was given, and refuses an
+ * answer that is unsigned, tampered or signed for another request.
+ * Everything here is FlatBuffers: no JSON, no base64.
  */
 
 import * as flatbuffers from 'flatbuffers';
@@ -21,6 +25,16 @@ import { QRP, QRPT } from 'spacedatastandards.org/lib/js/QRP/QRP.js';
 import { QRPFilterT } from 'spacedatastandards.org/lib/js/QRP/QRPFilter.js';
 import { qrpFilterOp } from 'spacedatastandards.org/lib/js/QRP/qrpFilterOp.js';
 import { qrpKind } from 'spacedatastandards.org/lib/js/QRP/qrpKind.js';
+import { publisherKeyBytes, StreamSignatureError, verifyStreamSignature, type VerifiedStream } from './stream-signature.js';
+
+export {
+  DEFAULT_MAX_SIGNATURE_AGE_MS,
+  STREAM_SIGNATURE_DOMAIN,
+  StreamSignatureError,
+  streamSignatureStatement,
+  verifyStreamSignature,
+} from './stream-signature.js';
+export type { VerifiedStream } from './stream-signature.js';
 
 /** The transport surface a SourceClient needs (HttpTransport.request). */
 export interface SourceTransport {
@@ -65,6 +79,23 @@ export interface SourceRecordsPage {
   page: QRPT | null;
   /** The records, each its unprefixed SDS root buffer (views into the body). */
   records: Uint8Array[];
+  /** When the node signed this answer (Unix ms); null on a 304. A cached replay keeps its original time. */
+  signedAtMs: number | null;
+}
+
+/** How a SourceClient checks the node's signature on a records answer. */
+export interface SourceClientOptions {
+  /**
+   * The node's ML-DSA-65 publisher key, hex or 1952 bytes: the
+   * `publisher_key` that `GET /api/v1/id` reports, or a key pinned out of
+   * band. Every records answer must carry the node's `$SSG` signature under
+   * it. Without one, querySource refuses to read.
+   */
+  publisherKey?: string | Uint8Array;
+  /** The oldest signing time accepted, ms (default DEFAULT_MAX_SIGNATURE_AGE_MS). */
+  maxSignatureAgeMs?: number;
+  /** The clock, Unix ms (default Date.now). */
+  now?: () => number;
 }
 
 /** One source's `$DSR`. */
@@ -225,6 +256,16 @@ function errorOf(status: number, frame: Uint8Array): SourceQueryError | null {
   return new SourceQueryError(status, header.ERROR_CODE() ?? '', header.MESSAGE() ?? '', header.RETRY_AFTER_MS());
 }
 
+/** The SourceQueryError of a body that is exactly one `$QRP{KIND=Error}` frame, else null. */
+function unsignedErrorOf(status: number, body: Uint8Array): SourceQueryError | null {
+  try {
+    const all = frames(body);
+    return all.length === 1 ? errorOf(status, all[0]) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Decodes a records answer: the `$QRP` Page header, then exactly RECORD_COUNT
  * records. A `$QRP{KIND=Error}` answer throws SourceQueryError.
@@ -258,12 +299,19 @@ export function decodeSourceMetadata(status: number, body: Uint8Array): SourceMe
 }
 
 /**
- * Reads a node's proxied sources over a transport: `new SourceClient(http)`.
- * Kept out of HttpTransport so the HTTP reader bundle carries no SDS
- * bindings.
+ * Reads a node's proxied sources over a transport:
+ * `new SourceClient(http, { publisherKey })`. Kept out of HttpTransport so the
+ * HTTP reader bundle carries no SDS bindings.
  */
 export class SourceClient {
-  constructor(private readonly transport: SourceTransport) {}
+  private readonly publicKey: Uint8Array | null;
+
+  constructor(
+    private readonly transport: SourceTransport,
+    private readonly options: SourceClientOptions = {},
+  ) {
+    this.publicKey = options.publisherKey === undefined ? null : publisherKeyBytes(options.publisherKey);
+  }
 
   /**
    * The `$DSR` of every source the node proxies (`GET /api/v1/source`). Pass
@@ -288,7 +336,9 @@ export class SourceClient {
    * request through the source's data_proxy flow to the upstream and stores
    * nothing. `method: 'GET'` (the default) sends it in the query string,
    * which a shared cache can answer; `'POST'` sends a size-prefixed `$QRP`
-   * body. A `$QRP{KIND=Error}` answer throws SourceQueryError.
+   * body. The answer's `$SSG` signature is verified first: an unsigned,
+   * tampered or misdirected answer throws StreamSignatureError. A
+   * `$QRP{KIND=Error}` answer throws SourceQueryError.
    */
   async querySource(
     sourceId: string,
@@ -309,9 +359,35 @@ export class SourceClient {
     const resp = await this.transport.request(path, init, { allowStatuses: [304, 400, 404, 429, 502, 503, 504] });
     const etag = resp.headers?.get?.('etag') ?? null;
     const cacheControl = resp.headers?.get?.('cache-control') ?? null;
-    if (resp.status === 304) return { status: 304, notModified: true, etag, cacheControl, page: null, records: [] };
-    const { page, records } = decodeSourceRecordsPage(resp.status, new Uint8Array(await resp.arrayBuffer()));
-    return { status: resp.status, notModified: false, etag, cacheControl, page, records };
+    if (resp.status === 304) return { status: 304, notModified: true, etag, cacheControl, page: null, records: [], signedAtMs: null };
+    const contentType = resp.headers?.get?.('content-type') ?? '';
+    if (contentType.split(';')[0].trim().toLowerCase() !== STREAM) {
+      throw new SourceQueryError(resp.status, 'not-a-stream', `the node answered HTTP ${resp.status} ${contentType || 'without a Content-Type'}, not a records stream`, 0);
+    }
+    if (!this.publicKey) {
+      throw new StreamSignatureError('key', 'SourceClient needs the node publisher key ({ publisherKey }: GET /api/v1/id publisher_key) to read records');
+    }
+    const body = new Uint8Array(await resp.arrayBuffer());
+    let verified: VerifiedStream;
+    try {
+      verified = verifyStreamSignature(body, {
+        target: path,
+        publicKey: this.publicKey,
+        nowMs: this.options.now?.(),
+        maxAgeMs: this.options.maxSignatureAgeMs,
+      });
+    } catch (error) {
+      // An error the node answered itself, with no data_proxy behind it (a source it does not serve, a store still
+      // warming), carries no trailer. It is thrown as the SourceQueryError it is: an error carries no records, and a
+      // records answer is never accepted unsigned.
+      if (error instanceof StreamSignatureError && error.reason === 'unsigned' && resp.status >= 400) {
+        const failure = unsignedErrorOf(resp.status, body);
+        if (failure) throw failure;
+      }
+      throw error;
+    }
+    const { page, records } = decodeSourceRecordsPage(resp.status, verified.covered);
+    return { status: resp.status, notModified: false, etag, cacheControl, page, records, signedAtMs: verified.signedAtMs };
   }
 
   private async readMetadata(path: string, ifNoneMatch: string | undefined, allowMissing: boolean): Promise<SourceMetadataResult | null> {
