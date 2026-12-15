@@ -1118,6 +1118,17 @@ func (p *htrPipe) stageHeaders(headers []httpabi.Header) {
 			if strings.EqualFold(h.Name, "Set-Cookie") {
 				continue
 			}
+			// The flow's own cache policy replaces the host's default for
+			// the source (api.SourceRecordsCacheDefaults).
+			if strings.EqualFold(h.Name, "Cache-Control") {
+				if _, seen := p.staged["Cache-Control"]; !seen {
+					if p.staged == nil {
+						p.staged = make(map[string]int, len(headers))
+					}
+					p.staged["Cache-Control"] = 0
+					dst.Del("Cache-Control")
+				}
+			}
 			if strings.EqualFold(h.Name, "Vary") {
 				if h.Value = varyWithoutOrigin(h.Value); h.Value == "" {
 					continue

@@ -6,11 +6,18 @@
 // /api/v1/source/test-proxy/records and run as a flows.services timer with the same flow reference; a variant that
 // also declares storage_ingest is mounted at /api/v1/source/bad/records. A local fake upstream serves three $OMM
 // records built with the SDS 1.339.0 JS bindings, and a revision string. The records route is opened to anonymous
-// callers by the flow bundle's own api.routes[].anonymous declarations (no admin.public_paths entry). The run proves:
-//   1. GET records: the $QRP page header plus the upstream records byte for byte, the module's Cache-Control and the
-//      upstream ETag, and the source route class headers (ACAO *, no Set-Cookie, no Vary: Origin);
+// callers by the flow bundle's own api.routes[].anonymous declarations (no admin.public_paths entry). The guest decodes
+// every request with the SDK's own sdm::proxy::queryFromHttp (the data_proxy request grammar of space-data-module-sdk
+// docs/data-proxy.md: $QRP IDL names SCHEMA_NAME, FROM_EPOCH_MS, TO_EPOCH_MS, LIMIT, CURSOR, FILTERS). The run proves:
+//   0. sdn-js sourceRecordsQuery is byte for byte the SDK 0.18.1 encodeProxyQuery (space-data-module-sdk/proxy, from
+//      SDM_PROXY_JS or `npm pack space-data-module-sdk@0.18.1` into the work dir) over requests with epochs, a
+//      cursor, UTF-8 and FILTERS (In included);
+//   1. GET records (sdn-js sourceRecordsQuery, SCHEMA_NAME=OMM&LIMIT=3): the $QRP page header plus the upstream records
+//      byte for byte, the module's Cache-Control and the upstream ETag, and the source route class headers (ACAO *, no
+//      Set-Cookie, no Vary: Origin);
 //   2. POST of the equivalent $QRP request (sdn-js encodeSourceRecordsRequest): a byte-identical answer;
-//   3. a malformed GET: 400 with one $QRP Error frame "bad-query";
+//   3. a malformed GET (?bogus=1): 400 with one $QRP Error frame "invalid-query"; the retired lowercase grammar is
+//      invalid-query too, a FILTERS request this source cannot select on is unsupported-filter, another schema not-found;
 //   4. no record landed: the OMM table is empty, and no table but DSR / PNM / DPM gained rows;
 //   5. the $DSR at /api/v1/source/test-proxy (cacheable, strong ETag, 304), in /api/v1/source and the catalog;
 //   6. the first $DSR after boot is announced; a changed upstream revision supersedes it (one left) and is announced
@@ -22,8 +29,9 @@
 //
 // Standalone (builds the node from this checkout when SDN_NODE_BINARY is unset):
 //   node scripts/source-proxy-node.e2e.mjs
-// Explicit binary and work dir:
-//   SDN_NODE_BINARY=<spacedatanetwork> node scripts/source-proxy-node.e2e.mjs /tmp/source-proxy-e2e/work
+// Explicit binary, SDK proxy encoder and work dir:
+//   SDN_NODE_BINARY=<spacedatanetwork> SDM_PROXY_JS=<space-data-module-sdk 0.18.1>/src/proxy/index.js \
+//     node scripts/source-proxy-node.e2e.mjs /tmp/source-proxy-e2e/work
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -49,6 +57,7 @@ const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-erro
 const DSR_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-error=86400";
 const STREAM = "application/vnd.sdn.flatbuffers.stream";
 const TICK = "2s";
+const SDK_VERSION = "0.18.1";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -133,6 +142,27 @@ await esbuild.build({
   logLevel: "error",
 });
 const client = await import(pathToFileURL(clientBundle).href);
+
+// The SDK's canonical encoder of the data_proxy request grammar (space-data-module-sdk/proxy, src/proxy/index.js; it
+// imports nothing): SDM_PROXY_JS, or the published SDK_VERSION package packed into the work dir.
+function sdkProxyModulePath() {
+  if (process.env.SDM_PROXY_JS) {
+    assert(existsSync(process.env.SDM_PROXY_JS), `SDM_PROXY_JS missing: ${process.env.SDM_PROXY_JS}`);
+    return { file: path.resolve(process.env.SDM_PROXY_JS), from: "SDM_PROXY_JS" };
+  }
+  const packDir = path.join(work, "sdk-pack");
+  mkdirSync(packDir, { recursive: true });
+  const tarball = execFileSync("npm", ["pack", `space-data-module-sdk@${SDK_VERSION}`, "--pack-destination", packDir, "--silent"], {
+    cwd: packDir,
+    encoding: "utf8",
+  }).trim().split("\n").pop();
+  execFileSync("tar", ["-xzf", path.join(packDir, tarball), "-C", packDir, "package/package.json", "package/src/proxy/index.js"]);
+  const version = JSON.parse(readFileSync(path.join(packDir, "package/package.json"), "utf8")).version;
+  assert.equal(version, SDK_VERSION, `npm pack gave space-data-module-sdk ${version}`);
+  return { file: path.join(packDir, "package/src/proxy/index.js"), from: `npm pack space-data-module-sdk@${version}` };
+}
+const sdkProxy = sdkProxyModulePath();
+const { encodeProxyQuery } = await import(pathToFileURL(sdkProxy.file).href);
 
 const u32 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at, true);
 function frames(body) {
@@ -377,8 +407,52 @@ try {
   await poll("the boot-time $ICN connector row", async () => /Connector lane: persisted/.test(nodeLog()), 30_000).catch(() => {});
   const before = await schemaCounts();
 
+  // 0. The sdn-js GET form is the SDK's canonical encoding, byte for byte (FILTERS OP as a qrpFilterOp ordinal, which
+  // both take; 7 = In, 4 = Gt, 6 = Contains).
+  const grammarCases = [
+    { SCHEMA_NAME: "OMM", LIMIT: 3 },
+    { SCHEMA_NAME: "SEN" },
+    { SCHEMA_NAME: "SPW", FROM_EPOCH_MS: 1797033600000, TO_EPOCH_MS: 1797120000000n, LIMIT: 2 },
+    { SCHEMA_NAME: "SPW", FROM_EPOCH_MS: -86400000n, TO_EPOCH_MS: 0, LIMIT: 0 },
+    { SCHEMA_NAME: "LKS", LIMIT: 4294967295, CURSOR: "opaque/+=&?#cursor~:x 1" },
+    { SCHEMA_NAME: "SPW", FILTERS: [{ FIELD: "DATE", OP: 7, VALUE: "2026-12-12,2026-12-14" }] },
+    {
+      SCHEMA_NAME: "LKS",
+      FROM_EPOCH_MS: 1,
+      CURSOR: "c1",
+      FILTERS: [
+        { FIELD: "END_POINT1_NAME", VALUE: "Voyager 1" },
+        { FIELD: "ID_ON_ORBIT2", OP: 7, VALUE: "DSS-14,DSS-43,DSS-63" },
+        { FIELD: "MESSAGE", OP: 6, VALUE: "Ångström — 東京 🚀 100%" },
+        { FIELD: "RANGE_KM", OP: 4, VALUE: "1e9:2" },
+      ],
+    },
+  ];
+  const grammar = grammarCases.map((request) => {
+    let ours;
+    let theirs;
+    try {
+      ours = client.sourceRecordsQuery(request);
+    } catch (error) {
+      ours = `throws ${error.message}`;
+    }
+    try {
+      theirs = encodeProxyQuery(request);
+    } catch (error) {
+      theirs = `throws ${error.message}`;
+    }
+    return { ours, theirs, same: same(Buffer.from(ours), Buffer.from(theirs)) && !ours.startsWith("throws") };
+  });
+  check(grammar.every((g) => g.same),
+    `sdn-js sourceRecordsQuery === SDK ${SDK_VERSION} encodeProxyQuery byte for byte over ${grammar.length} requests ` +
+      `(epochs, CURSOR, UTF-8, FILTERS with In; ${sdkProxy.from}, sha256 ${sha256(readFileSync(sdkProxy.file)).slice(0, 16)}): ` +
+      `e.g. ${grammar[grammar.length - 1].ours}` +
+      grammar.filter((g) => !g.same).map((g) => ` MISMATCH ${g.ours} != ${g.theirs}`).join(""));
+
   // 1. GET records.
-  const getPath = `${RECORDS}?schema_name=OMM&limit=3`;
+  const getQuery = client.sourceRecordsQuery({ SCHEMA_NAME: "OMM", LIMIT: 3 });
+  check(getQuery === "SCHEMA_NAME=OMM&LIMIT=3", `sdn-js sourceRecordsQuery({SCHEMA_NAME:"OMM", LIMIT:3}) = "${getQuery}"`);
+  const getPath = `${RECORDS}?${getQuery}`;
   const origin = "https://client.example";
   const got = await fetchBytes(getPath, { headers: { Origin: origin } });
   const gotFrames = got.status === 200 ? frames(got.body) : [];
@@ -421,8 +495,26 @@ try {
   } catch (error) {
     clientError = error;
   }
-  check(bad.status === 400 && badQrp?.KIND === qrpKind.Error && badQrp.ERROR_CODE === "bad-query" && clientError?.code === "bad-query",
-    `GET ${RECORDS}?bogus=1: HTTP ${bad.status}, one $QRP Error frame ${badQrp?.ERROR_CODE} ("${badQrp?.MESSAGE}"); sdn-js throws ${clientError?.name} ${clientError?.code}`);
+  check(bad.status === 400 && badQrp?.KIND === qrpKind.Error && badQrp.ERROR_CODE === "invalid-query" && badQrp.HTTP_STATUS === 400 &&
+      clientError?.code === "invalid-query",
+    `GET ${RECORDS}?bogus=1: HTTP ${bad.status}, one $QRP Error frame ${badQrp?.ERROR_CODE} HTTP_STATUS ${badQrp?.HTTP_STATUS} ("${badQrp?.MESSAGE}"); sdn-js throws ${clientError?.name} ${clientError?.code}`);
+  // More refusals in the SDK's codes, none of which reaches the upstream.
+  const recordsBeforeRefusals = upstreamCount("GET /records");
+  const refusalCases = [
+    ["?schema_name=OMM&limit=3", 400, "invalid-query"],
+    [`?${client.sourceRecordsQuery({ SCHEMA_NAME: "OMM", FILTERS: [{ FIELD: "NORAD_CAT_ID", OP: 7, VALUE: "25544,20580" }] })}`, 400, "unsupported-filter"],
+    ["?SCHEMA_NAME=SPW", 404, "not-found"],
+    ["?SCHEMA_NAME=OMM&LIMIT=03", 400, "invalid-query"],
+  ];
+  const refusals = [];
+  for (const [query, status, code] of refusalCases) {
+    const answer = await fetchBytes(`${RECORDS}${query}`);
+    const frame = answer.body.length >= 8 ? frames(answer.body) : [];
+    const qrp = frame.length === 1 && QRP.bufferHasIdentifier(new fb.ByteBuffer(frame[0])) ? QRP.getRootAsQRP(new fb.ByteBuffer(frame[0])).unpack() : null;
+    refusals.push({ query, ok: answer.status === status && qrp?.KIND === qrpKind.Error && qrp.ERROR_CODE === code, got: `${answer.status} ${qrp?.ERROR_CODE}` });
+  }
+  check(refusals.every((r) => r.ok) && upstreamCount("GET /records") === recordsBeforeRefusals,
+    `SDK codes: ${refusals.map((r) => `${r.query} -> ${r.got}`).join("; ")}; no upstream request`);
 
   // 4. Nothing the proxy served landed in record storage.
   const ommRows = await count("OMM");
@@ -520,12 +612,12 @@ try {
 
   // 7. The storage_ingest variant is refused at load, as a data_proxy.
   const recordsBeforeRefused = upstreamCount("GET /records");
-  const refused = await fetchBytes(`${BAD_RECORDS}?schema_name=OMM`);
+  const refused = await fetchBytes(`${BAD_RECORDS}?SCHEMA_NAME=OMM`);
   const refusedText = new TextDecoder().decode(refused.body).trim();
   const logged = nodeLog();
   const refusal = `data_proxy "${PROGRAM_INGEST}" declares storage_ingest`;
   check(refused.status >= 400 && logged.includes(refusal) && !/unapproved sensitive capabilit/.test(logged),
-    `GET ${BAD_RECORDS}?schema_name=OMM: HTTP ${refused.status} ("${refusedText.slice(0, 160)}"); node log has '${refusal}' and no capability-policy denial`);
+    `GET ${BAD_RECORDS}?SCHEMA_NAME=OMM: HTTP ${refused.status} ("${refusedText.slice(0, 160)}"); node log has '${refusal}' and no capability-policy denial`);
   check(upstreamCount("GET /records") === recordsBeforeRefused, `the refused flow never reached the upstream (${upstreamCount("GET /records")} records requests, all from test-proxy)`);
 
   // 4b. Across the whole run, stored records grew only in the source-metadata and publication schemas.

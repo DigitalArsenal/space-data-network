@@ -1,4 +1,5 @@
-// Builds the source-proxy test flows from guest.cpp with the space-data-module-sdk compiler (see README.md):
+// Builds the source-proxy test flows from guest.cpp with the space-data-module-sdk compiler (0.18.1, which stages the
+// data_proxy request grammar header space_data_module_proxy.hpp in every compile; see README.md):
 //
 //   node build.mjs <space-data-module-sdk checkout> [<spacedatastandards.org package>]
 //
@@ -93,21 +94,15 @@ const manifestWith = (capabilities) => ({
   ],
 });
 
-// guest.cpp with the SDK's $HTQ / $HTR headers and the SDS header (QRP, DSR) inlined at its SDS_HEADERS line.
-const httpCpp = path.join(sdk, "src/generated/http/cpp");
-const [httpRequestHeader, httpResponseHeader, guest] = await Promise.all([
-  fs.readFile(path.join(httpCpp, "HttpRequestAbi_generated.h"), "utf8"),
-  fs.readFile(path.join(httpCpp, "HttpResponseAbi_generated.h"), "utf8"),
-  fs.readFile(path.join(here, "guest.cpp"), "utf8"),
-]);
+// guest.cpp with the SDS header (QRP, DSR) inlined at its SDS_HEADERS line. The SDK stages the $HTQ / $HTR headers and
+// space_data_module_proxy.hpp (the data_proxy request grammar, sdm::proxy::queryFromHttp) in every compile; guest.cpp
+// includes the proxy header right after this line, as the grammar header requires.
+const guest = await fs.readFile(path.join(here, "guest.cpp"), "utf8");
 const sds = await generateSdsCppHeaders(["QRP", "DSR"], { standardsRoot });
-if (!guest.includes("// SDS_HEADERS\n")) throw new Error("guest.cpp lost its // SDS_HEADERS line");
-const sourceCode = guest.replace(
-  "// SDS_HEADERS\n",
-  () =>
-    [httpRequestHeader, httpResponseHeader.replace(/#include "HttpRequestAbi_generated\.h"\s*\n/g, ""), sds.header].join("\n") +
-    "\n",
-);
+if (!guest.includes("// SDS_HEADERS\n#include \"space_data_module_proxy.hpp\"\n")) {
+  throw new Error("guest.cpp lost its // SDS_HEADERS line, or the proxy header no longer follows it");
+}
+const sourceCode = guest.replace("// SDS_HEADERS\n", () => `${sds.header}\n`);
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "source-proxy-guest-"));

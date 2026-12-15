@@ -767,6 +767,14 @@ type FlowService struct {
 	// ExecutionTimeout bounds one timer run. Empty preserves the runtime defaults.
 	ExecutionTimeout string `yaml:"execution_timeout,omitempty"`
 
+	// Source names the proxied source (its SOURCE_ID, served at
+	// /api/v1/source/<source>) whose $DSR this timer flow keeps: the flow is
+	// provisioned as a data_proxy (stack #2365), refused storage_ingest,
+	// allowed storage.write of DSR.fbs only, and its upstream requests carry
+	// exactly the module's headers. A service whose flow is also mounted in
+	// the source route class is one without saying so.
+	Source string `yaml:"source,omitempty"`
+
 	// Flow references the flow module: an installed flow program ID, or a
 	// filesystem path to a compiled flow bundle directory (containing
 	// runtime.wasm + flow.json) or directly to a .wasm artifact.

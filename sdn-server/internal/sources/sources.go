@@ -53,6 +53,20 @@ func IsRoute(path string) bool {
 	return path == RoutePrefix || strings.HasPrefix(path, RoutePrefix+"/")
 }
 
+// RecordsRouteID returns the source id of a records route,
+// RoutePrefix/<id>/records.
+func RecordsRouteID(path string) (string, bool) {
+	rest, ok := strings.CutPrefix(path, RoutePrefix+"/")
+	if !ok {
+		return "", false
+	}
+	id, tail, found := strings.Cut(rest, "/")
+	if !found || id == "" || strings.TrimSuffix(tail, "/") != "records" {
+		return "", false
+	}
+	return id, true
+}
+
 // IsMetadataRoute reports whether path is one of the host-served $DSR reads
 // (the set, or one source), not a flow-served records route.
 func IsMetadataRoute(path string) bool {
@@ -85,6 +99,7 @@ type Store struct {
 	mu      sync.Mutex
 	loaded  bool
 	current map[string]string // SOURCE_ID -> CID of its current $DSR
+	cadence map[string]uint32 // SOURCE_ID -> REFRESH_CADENCE_S of its current $DSR
 
 	announce func(context.Context) error
 	wake     chan struct{}
@@ -93,7 +108,7 @@ type Store struct {
 // New returns the source store over records. Call Observe from a
 // caps.AddWriteObserver tap.
 func New(records *storage.FlatSQLStore) *Store {
-	s := &Store{records: records, current: map[string]string{}, wake: make(chan struct{}, 1)}
+	s := &Store{records: records, current: map[string]string{}, cadence: map[string]uint32{}, wake: make(chan struct{}, 1)}
 	if records != nil {
 		if err := s.loadLocked(""); err != nil {
 			log.Warnf("Source metadata store unreadable at start; seeding on the first $DSR write: %v", err)
@@ -132,7 +147,7 @@ func (s *Store) Observe(obs caps.WriteObservation) {
 	if obs.Schema != Schema || s == nil || s.records == nil {
 		return
 	}
-	id, _, ok := parse(obs.Data)
+	id, cadence, ok := parse(obs.Data)
 	if !ok || id == "" {
 		return
 	}
@@ -162,6 +177,7 @@ func (s *Store) Observe(obs caps.WriteObservation) {
 		}
 	}
 	s.current[id] = obs.CID
+	s.cadence[id] = cadence
 	if s.announce != nil {
 		select {
 		case s.wake <- struct{}{}:
@@ -188,12 +204,24 @@ func (s *Store) loadLocked(written string) error {
 		if record == nil || record.CID == written {
 			continue
 		}
-		if id, _, ok := parse(record.Data); ok && id != "" {
+		if id, cadence, ok := parse(record.Data); ok && id != "" {
 			s.current[id] = record.CID
+			s.cadence[id] = cadence
 		}
 	}
 	s.loaded = true
 	return nil
+}
+
+// CacheSeconds returns the REFRESH_CADENCE_S of a source's current $DSR, 0
+// when the node holds none or it states none.
+func (s *Store) CacheSeconds(id string) uint32 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cadence[id]
 }
 
 // List returns the current $DSR of every source, ordered by SOURCE_ID.

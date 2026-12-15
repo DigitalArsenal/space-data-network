@@ -1208,7 +1208,7 @@ func LoadFlowServices(services []config.FlowService, deps FlowMountDeps) ([]*Ser
 			return fail(fmt.Errorf("flow service requires a flow reference"))
 		}
 		serviceDeps := deps
-		serviceDeps.DataProxy = deps.DataProxy || deps.SourceFlows[strings.TrimSpace(service.Flow)]
+		serviceDeps.DataProxy = deps.DataProxy || deps.SourceFlows[strings.TrimSpace(service.Flow)] || strings.TrimSpace(service.Source) != ""
 		if raw := strings.TrimSpace(service.ExecutionTimeout); raw != "" {
 			d, err := time.ParseDuration(raw)
 			if err != nil || d <= 0 {

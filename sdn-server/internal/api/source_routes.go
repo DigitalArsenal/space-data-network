@@ -114,6 +114,26 @@ func SourceCacheControl(cadenceS uint32) string {
 	return fmt.Sprintf("public, max-age=%d, stale-while-revalidate=%d, stale-if-error=86400", cadenceS, cadenceS)
 }
 
+// SourceRecordsCacheDefaults gives a GET of a source's records route the
+// cache policy of that source's $DSR (REFRESH_CADENCE_S, else 300 s), so a
+// shared cache keeps the answer as long as the source is fresh. A data_proxy
+// flow that sets its own Cache-Control replaces it (flowrt
+// htrPipe.stageHeaders).
+func SourceRecordsCacheDefaults(next http.Handler, store *sources.Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if id, ok := sources.RecordsRouteID(r.URL.Path); ok {
+				cadence := store.CacheSeconds(id)
+				if cadence == 0 {
+					cadence = sourceDefaultCadenceS
+				}
+				w.Header().Set("Cache-Control", SourceCacheControl(cadence))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ApplySourceRouteHeaders marks an answer in the source route class as
 // shared-cacheable across origins: any origin may read it, and nothing varies
 // it by Origin. Applied by the public-API middleware in place of its
