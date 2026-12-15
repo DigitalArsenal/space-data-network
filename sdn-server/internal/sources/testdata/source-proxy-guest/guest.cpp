@@ -13,7 +13,8 @@
 //            upstream-failed.
 //   refresh  TimerTick in, $DSR out (egress.source, the data_proxy probe contract). GETs <upstream_url>/revision,
 //            whose body is "<revision>[ <record count>]", and folds it into the source's $DSR. Like a real probe it
-//            stamps LAST_CHECKED_AT_MS (the tick's FIRED_MS), so every probe's $DSR bytes differ (stack #2426).
+//            stamps LAST_CHECKED_AT_MS (the tick's FIRED_MS), so every probe's $DSR bytes differ, and states the
+//            node's cadence, the tick's INTERVAL_MS, as REFRESH_CADENCE_S (stack #2426).
 //
 // Config (plugin.getConfig, fed from flows.mounts[].config / flows.services[].config): upstream_url, source_id.
 // Host calls go through typedHostcall.hpp (SDS $PIV): http.request.
@@ -234,11 +235,16 @@ int refresh_source() {
   if (base.empty() || source_id.empty()) return fail("unconfigured", "config upstream_url and source_id are required");
 
   uint64_t fired_ms = 0;
+  uint64_t interval_ms = 0;
   const int32_t index = plugin_find_input_index("tick", 0);
   const plugin_input_frame_t* frame = index < 0 ? nullptr : plugin_get_input_frame(static_cast<uint32_t>(index));
   if (frame && frame->payload && frame->payload_length >= 8) {
     flatbuffers::Verifier verifier(frame->payload, frame->payload_length);
-    if (sdn::runtime::VerifyTimerTickBuffer(verifier)) fired_ms = sdn::runtime::GetTimerTick(frame->payload)->FIRED_MS();
+    if (sdn::runtime::VerifyTimerTickBuffer(verifier)) {
+      const auto* tick = sdn::runtime::GetTimerTick(frame->payload);
+      fired_ms = tick->FIRED_MS();
+      interval_ms = tick->INTERVAL_MS();
+    }
   }
 
   const Upstream u = upstream_get(base + "/revision");
@@ -262,7 +268,7 @@ int refresh_source() {
   dsr.SOURCE_ID = source_id;
   dsr.NAME = "Test proxy";
   dsr.PROVIDER = "e2e";
-  dsr.REFRESH_CADENCE_S = 60;
+  dsr.REFRESH_CADENCE_S = sdm::proxy::refreshCadenceS(interval_ms);
   dsr.REVISION = std::string(revision);
   dsr.LAST_CHECKED_AT_MS = static_cast<int64_t>(fired_ms);
   auto served = std::make_unique<DSRServedTypeT>();

@@ -3,7 +3,7 @@
 This directory holds a minimal data_proxy guest and its two flows. The node E2E
 `scripts/source-proxy-node.e2e.mjs` uses them.
 
-- `guest.cpp` is plugin `com.digitalarsenal.tests.source-proxy`. Its method `serve` takes `$HTQ` and returns `$HTR`. It decodes the request with the SDK's own `sdm::proxy::queryFromHttp` (`space_data_module_proxy.hpp`, the data_proxy request grammar of the SDK's `docs/data-proxy.md`), so it takes exactly the SDK grammar: `GET ?SCHEMA_NAME=OMM&LIMIT=3` or a POSTed size-prefixed `$QRP` Request. This source serves `$OMM` and selects on `SCHEMA_NAME` and `LIMIT` only. A request becomes one upstream `GET <upstream_url>/records?schema=&limit=`, passed through byte for byte behind a `$QRP` Page. A refusal is one `$QRP` Error in the SDK's codes with its `HTTP_STATUS`: 400 `invalid-query` (any other parameter name, the old lowercase names included, or an epoch or cursor), 400 `unsupported-filter` (any `FILTERS`), 404 `not-found` (another schema), 404 `no-route`, 405 `method-not-allowed`, 502 `upstream-failed`. Its method `refresh` runs on a timer. It reads `<upstream_url>/revision`, whose body is `<revision>[ <record count>]`, and egresses the source's `$DSR` on `egress.source` (the SDK data_proxy probe contract). Like a real probe it stamps `LAST_CHECKED_AT_MS` with the tick's `FIRED_MS`, so every probe's `$DSR` bytes differ (stack #2426).
+- `guest.cpp` is plugin `com.digitalarsenal.tests.source-proxy`. Its method `serve` takes `$HTQ` and returns `$HTR`. It decodes the request with the SDK's own `sdm::proxy::queryFromHttp` (`space_data_module_proxy.hpp`, the data_proxy request grammar of the SDK's `docs/data-proxy.md`), so it takes exactly the SDK grammar: `GET ?SCHEMA_NAME=OMM&LIMIT=3` or a POSTed size-prefixed `$QRP` Request. This source serves `$OMM` and selects on `SCHEMA_NAME` and `LIMIT` only. A request becomes one upstream `GET <upstream_url>/records?schema=&limit=`, passed through byte for byte behind a `$QRP` Page. A refusal is one `$QRP` Error in the SDK's codes with its `HTTP_STATUS`: 400 `invalid-query` (any other parameter name, the old lowercase names included, or an epoch or cursor), 400 `unsupported-filter` (any `FILTERS`), 404 `not-found` (another schema), 404 `no-route`, 405 `method-not-allowed`, 502 `upstream-failed`. Its method `refresh` runs on a timer. It reads `<upstream_url>/revision`, whose body is `<revision>[ <record count>]`, and egresses the source's `$DSR` on `egress.source` (the SDK data_proxy probe contract). Like a real probe it stamps `LAST_CHECKED_AT_MS` with the tick's `FIRED_MS`, so every probe's `$DSR` bytes differ, and writes the node's cadence, the tick's `INTERVAL_MS`, as `REFRESH_CADENCE_S` (`sdm::proxy::refreshCadenceS`, stack #2426).
 - `source-proxy/` holds `flow.json` and `runtime.wasm`, with capability `http`.
 - `source-proxy-ingest/` is the same guest, but its manifest also declares `storage_ingest`. Mounted at `/api/v1/source/...`, the node must refuse it at load.
 
@@ -12,7 +12,7 @@ Both `flow.json` files mark their GET and POST routes `anonymous: true`. That op
 ## Rebuild
 
 ```sh
-git clone https://github.com/DigitalArsenal/space-data-module-sdk sdk && git -C sdk checkout 74b2a4f   # 0.18.1
+git clone https://github.com/DigitalArsenal/space-data-module-sdk sdk && git -C sdk checkout 5a2b9dc   # 0.20.0 (TimerTick INTERVAL_MS)
 node <stack>/tools/deps-bundle/deps-bundle.mjs attach sdk          # or: (cd sdk && npm ci)
 node build.mjs sdk [<spacedatastandards.org package>]
 ```
@@ -21,12 +21,12 @@ The standards package defaults to `sdn-js/node_modules/spacedatastandards.org`, 
 
 The artifacts are unsigned. The node's module signature policy only reports unless `SDN_MODULE_SIGNATURE_ENFORCE` is set, so the default flow load path admits them.
 
-Built with SDK 74b2a4f (0.18.1) and SDS 1.339.0:
+Built with SDK 5a2b9dc (0.20.0) and SDS 1.339.0:
 
 | artifact | bytes | sha256 |
 | --- | --- | --- |
-| `source-proxy/runtime.wasm` | 173934 | `379854e14499d25b71d047cae8c87a4e128141eab52bfe08e4da7bd9767e2505` |
-| `source-proxy-ingest/runtime.wasm` | 174566 | `1b3208662ad48a68b499481e1f34ba89f3de20e97fd7f8c818be9ea26161c909` |
+| `source-proxy/runtime.wasm` | 174029 | `2aa8d021e1b5a2110b520c8b606d40d569aeb8dd9c5c425cb0250248294b6a7c` |
+| `source-proxy-ingest/runtime.wasm` | 174661 | `67797977f19e8f4cfa59a6339a4ec276f2c7e988e5fbf5110ad95fa3665f5093` |
 
 ## Run the E2E
 

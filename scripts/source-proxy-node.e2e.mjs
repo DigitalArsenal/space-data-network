@@ -19,7 +19,9 @@
 //   3. a malformed GET (?bogus=1): 400 with one $QRP Error frame "invalid-query"; the retired lowercase grammar is
 //      invalid-query too, a FILTERS request this source cannot select on is unsupported-filter, another schema not-found;
 //   4. no record landed: the OMM table is empty, and no table but DSR / PNM / DPM gained rows;
-//   5. the $DSR at /api/v1/source/test-proxy (cacheable, strong ETag, 304), in /api/v1/source and the catalog;
+//   5. the $DSR at /api/v1/source/test-proxy (cacheable, strong ETag, 304), in /api/v1/source and the catalog; its
+//      REFRESH_CADENCE_S is the cadence the node runs the probe at (TimerTick INTERVAL_MS, SDK 0.20.0), not the
+//      guest's own: 1 s, from flows.services[].intervals;
 //   6. the first $DSR after boot is announced; a changed upstream revision supersedes it (one left) and is announced
 //      by one more $PNM. Every probe stamps LAST_CHECKED_AT_MS, like the real proxies (stack #2426): 60 probes of an
 //      unchanged upstream add no $PNM and leave the stored $DSR as it was, while /api/v1/source/test-proxy serves
@@ -56,7 +58,8 @@ const PROGRAM_INGEST = "com.digitalarsenal.tests.flows.source-proxy-ingest";
 const RECORDS = "/api/v1/source/test-proxy/records";
 const BAD_RECORDS = "/api/v1/source/bad/records";
 const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-error=86400";
-const DSR_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-error=86400";
+// The $DSR states the node's cadence (the refresh timer, 1 s; its retrieval window is shorter): REFRESH_CADENCE_S 1.
+const DSR_CACHE = "public, max-age=1, stale-while-revalidate=1, stale-if-error=86400";
 const STREAM = "application/vnd.sdn.flatbuffers.stream";
 const TICK = "1s";
 const SDK_VERSION = "0.18.1";
@@ -562,7 +565,7 @@ try {
   const r1 = await poll("the $DSR at /api/v1/source/test-proxy", currentDsr, 60_000);
   const d = r1.dsr;
   check(d.SOURCE_ID === "test-proxy" && d.REVISION === "r1" && d.NAME === "Test proxy" && d.PROVIDER === "e2e" &&
-      d.REFRESH_CADENCE_S === 60 && d.SERVED_TYPES?.[0]?.SCHEMA_CODE === "OMM" && Number(d.LAST_CHECKED_AT_MS) > 0,
+      d.REFRESH_CADENCE_S === 1 && d.SERVED_TYPES?.[0]?.SCHEMA_CODE === "OMM" && Number(d.LAST_CHECKED_AT_MS) > 0,
     `GET /api/v1/source/test-proxy: $DSR SOURCE_ID ${d.SOURCE_ID} REVISION ${d.REVISION} NAME "${d.NAME}" PROVIDER ${d.PROVIDER} REFRESH_CADENCE_S ${d.REFRESH_CADENCE_S} SERVED_TYPES [${d.SERVED_TYPES?.map((t) => t.SCHEMA_CODE)}] LAST_CHECKED_AT_MS ${d.LAST_CHECKED_AT_MS}`);
   const dsrEtag = r1.headers.get("etag") || "";
   check(r1.headers.get("cache-control") === DSR_CACHE && /^"[0-9a-f]{64}"$/.test(dsrEtag) && r1.headers.get("x-sdn-schema") === "DSR" &&

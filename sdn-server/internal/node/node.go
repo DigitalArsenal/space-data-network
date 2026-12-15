@@ -2754,6 +2754,12 @@ func (n *Node) startFlowServices() error {
 				}
 			}
 		})
+		// The gate's base window, failure backoff excluded: with the
+		// scheduler's interval it is the cadence each TimerTick states
+		// (INTERVAL_MS, stack #2426).
+		sf.SetRetrievalWindow(func() time.Duration {
+			return n.flowServiceRetrievalWindow(serviceID)
+		})
 		// An operator's manual run is held only to the provider's minimum
 		// interval, not the failure backoff, and books its own outcome.
 		sf.SetManualRunGate(func() (func(error), time.Time) {
@@ -2985,6 +2991,18 @@ func (n *Node) reconcileRetrievalLedger(refire bool) {
 		}
 		n.firstFireFlowServiceIfDue(sf)
 	}
+}
+
+// flowServiceRetrievalWindow is the base window of a flow's retrieval gate,
+// failure backoff excluded: flows.services[].retrieval_interval, else the
+// node default. A flow that fetches from no publisher is held to no window
+// (sourcemetrics.LocalRunDue), so its window is 0.
+func (n *Node) flowServiceRetrievalWindow(appID string) time.Duration {
+	if n.sourceMetrics == nil || n.flowServiceFetchesNothing(appID) {
+		return 0
+	}
+	baseHours, _ := n.flowServiceRetrievalBaseHours(appID) // 0: node default
+	return time.Duration(sourcemetrics.EffectiveDebounceHoursFrom(baseHours, 0) * float64(time.Hour))
 }
 
 // flowServiceRetrievalDue reports whether a flow's sources are past their

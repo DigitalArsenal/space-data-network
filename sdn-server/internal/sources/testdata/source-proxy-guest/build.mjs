@@ -1,4 +1,4 @@
-// Builds the source-proxy test flows from guest.cpp with the space-data-module-sdk compiler (0.18.1, which stages the
+// Builds the source-proxy test flows from guest.cpp with the space-data-module-sdk compiler (0.20.0, which stages the
 // data_proxy request grammar header space_data_module_proxy.hpp in every compile; see README.md):
 //
 //   node build.mjs <space-data-module-sdk checkout> [<spacedatastandards.org package>]
