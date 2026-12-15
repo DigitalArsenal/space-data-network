@@ -4906,7 +4906,11 @@
     },
     {
       "key": "scene-builder:satellite-test-flight",
-      "reason": "The satellite builder in stack issue #2403 is still on a development branch. It lets you preview one satellite in orbit or fly a Walker constellation using the same editable design. The preview does not validate power, deployment or radio performance."
+      "reason": "The satellite builder in stack issue #2403 is a private branch preview. It combines 3D assembly, commercial hardware, interface screening, power and thermal studies, design file exchange and simulated flights of a single satellite or a Walker constellation. Engineering screening does not establish flight qualification."
+    },
+    {
+      "key": "module:spacecraft-products",
+      "reason": "Stack issue #2447 supplies spacecraft products and supplier evidence to the private satellite builder preview. Public node publication and product release are pending."
     },
     {
       "key": "search:ai",
