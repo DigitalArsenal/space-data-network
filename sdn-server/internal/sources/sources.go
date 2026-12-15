@@ -15,12 +15,22 @@
 //     existing dataset publication service);
 //   - reads for the /api/v1/source routes and the catalog.
 //
+// A probe stamps its $DSR with when it ran (LAST_CHECKED_AT_MS, and
+// LAST_ERROR_AT_MS for a failed one), so every probe yields new bytes (stack
+// #2426). A $DSR that differs from the stored one only in those two liveness
+// stamps is not a change: it is neither stored nor announced. The node keeps
+// it in memory as the source's latest $DSR, which the /api/v1/source routes
+// serve, so the time of the latest check stays readable without a signed
+// publication per probe.
+//
 // Nothing here knows what any source is or how it is proxied. That lives in
 // the data_proxy module, in WASM.
 package sources
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"sort"
@@ -84,9 +94,13 @@ const maxSources = 10000
 
 // Source is the current $DSR of one source.
 type Source struct {
-	ID       string
-	CID      string
-	Record   []byte // the $DSR as stored (unprefixed root, identifier "$DSR")
+	ID string
+	// CID is the stored $DSR's: the one last announced.
+	CID string
+	// Record is the source's latest $DSR (unprefixed root, identifier
+	// "$DSR"): the stored one, or a later probe's that differs from it only
+	// in its liveness stamps.
+	Record   []byte
 	StoredAt time.Time
 	// RefreshCadenceS is the $DSR REFRESH_CADENCE_S: seconds between the
 	// proxy's probes of the upstream, 0 = not scheduled.
@@ -99,17 +113,24 @@ type Store struct {
 
 	mu      sync.Mutex
 	loaded  bool
-	current map[string]string // SOURCE_ID -> CID of its current $DSR
-	cadence map[string]uint32 // SOURCE_ID -> REFRESH_CADENCE_S of its current $DSR
+	current map[string]held   // SOURCE_ID -> its stored $DSR
+	latest  map[string][]byte // SOURCE_ID -> a later probe's $DSR that changed only its liveness stamps (memory only)
 
 	announce func(context.Context) error
 	wake     chan struct{}
 }
 
+// held is the stored $DSR of one source.
+type held struct {
+	cid     string
+	cadence uint32   // REFRESH_CADENCE_S
+	content [32]byte // contentDigest
+}
+
 // New returns the source store over records. Call Observe from a
 // caps.AddWriteObserver tap.
 func New(records *storage.FlatSQLStore) *Store {
-	s := &Store{records: records, current: map[string]string{}, cadence: map[string]uint32{}, wake: make(chan struct{}, 1)}
+	s := &Store{records: records, current: map[string]held{}, latest: map[string][]byte{}, wake: make(chan struct{}, 1)}
 	if records != nil {
 		if err := s.loadLocked(""); err != nil {
 			log.Warnf("Source metadata store unreadable at start; seeding on the first $DSR write: %v", err)
@@ -143,31 +164,42 @@ func (s *Store) Start(ctx context.Context, announce func(context.Context) error)
 }
 
 // Observe handles one storage.write. A $DSR keeps its source to one record
-// and, when it differs from the source's current one, wakes the announcer.
+// and, when it differs from the source's current one in more than its
+// liveness stamps, wakes the announcer. One that differs only in them is not
+// kept: the write is undone and the $DSR becomes the source's latest.
 func (s *Store) Observe(obs caps.WriteObservation) {
 	if obs.Schema != Schema || s == nil || s.records == nil {
 		return
 	}
-	id, cadence, ok := parse(obs.Data)
+	root := unprefixed(obs.Data)
+	id, cadence, ok := parse(root)
 	if !ok || id == "" {
 		return
 	}
+	content := contentDigest(root)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(obs.CID); err != nil {
 		log.Warnf("Source metadata store unreadable: %v", err)
 		return
 	}
-	previous := s.current[id]
-	if previous == obs.CID {
+	previous, known := s.current[id]
+	if previous.cid == obs.CID {
 		return
 	}
-	held, err := s.records.QueryRecentRecords(Schema, maxSources)
+	if known && previous.content == content {
+		if err := s.records.Delete(Schema, obs.CID); err != nil {
+			log.Warnf("Source %q: $DSR %s changed only its liveness stamps and was not deleted: %v", id, obs.CID, err)
+		}
+		s.latest[id] = append([]byte(nil), root...)
+		return
+	}
+	stored, err := s.records.QueryRecentRecords(Schema, maxSources)
 	if err != nil {
 		log.Warnf("Source %q: cannot read its stored $DSR records: %v", id, err)
 		return
 	}
-	for _, record := range held {
+	for _, record := range stored {
 		if record == nil || record.CID == obs.CID {
 			continue
 		}
@@ -177,8 +209,8 @@ func (s *Store) Observe(obs caps.WriteObservation) {
 			}
 		}
 	}
-	s.current[id] = obs.CID
-	s.cadence[id] = cadence
+	s.current[id] = held{cid: obs.CID, cadence: cadence, content: content}
+	delete(s.latest, id)
 	if s.announce != nil {
 		select {
 		case s.wake <- struct{}{}:
@@ -196,18 +228,17 @@ func (s *Store) loadLocked(written string) error {
 	if s.loaded {
 		return nil
 	}
-	held, err := s.records.QueryRecentRecords(Schema, maxSources)
+	stored, err := s.records.QueryRecentRecords(Schema, maxSources)
 	if err != nil {
 		return err
 	}
-	for i := len(held) - 1; i >= 0; i-- { // oldest first: the newest per source wins
-		record := held[i]
+	for i := len(stored) - 1; i >= 0; i-- { // oldest first: the newest per source wins
+		record := stored[i]
 		if record == nil || record.CID == written {
 			continue
 		}
 		if id, cadence, ok := parse(record.Data); ok && id != "" {
-			s.current[id] = record.CID
-			s.cadence[id] = cadence
+			s.current[id] = held{cid: record.CID, cadence: cadence, content: contentDigest(unprefixed(record.Data))}
 		}
 	}
 	s.loaded = true
@@ -222,7 +253,7 @@ func (s *Store) CacheSeconds(id string) uint32 {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.cadence[id]
+	return s.current[id].cadence
 }
 
 // List returns the current $DSR of every source, ordered by SOURCE_ID.
@@ -269,9 +300,14 @@ func (s *Store) list() ([]Source, error) {
 		byID[id] = Source{ID: id, CID: record.CID, Record: unprefixed(record.Data), StoredAt: record.Timestamp, RefreshCadenceS: cadence}
 	}
 	out := make([]Source, 0, len(byID))
-	for _, source := range byID {
+	s.mu.Lock()
+	for id, source := range byID {
+		if latest, ok := s.latest[id]; ok && s.current[id].cid == source.CID {
+			source.Record = latest
+		}
 		out = append(out, source)
 	}
+	s.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
@@ -288,18 +324,21 @@ func unprefixed(data []byte) []byte {
 	return nil
 }
 
-// StoreProbeRecord keeps the $DSR a data_proxy probe flow egressed (on
+// KeepProbeRecord keeps the $DSR a data_proxy probe flow egressed (on
 // egress.source, the SDK data_proxy contract) for the source the flow is
-// bound to: stored as a storage.write of DSR.fbs would store it and told to
-// the same write observers, so the source store supersedes the older one and
-// announces a change. A frame that is not a $DSR is not a source record
-// (stored false, no error). A $DSR naming any other source is refused.
-func StoreProbeRecord(records *storage.FlatSQLStore, sourceID, producerID string, frame []byte) (bool, error) {
+// bound to, and reports whether it was stored. One that differs from the
+// stored $DSR only in its liveness stamps becomes the source's latest and is
+// neither stored nor announced (stored false, no error). Any other is stored
+// as a storage.write of DSR.fbs would store it and told to the same write
+// observers, so this store supersedes the older one and announces the change.
+// A frame that is not a $DSR is not a source record (stored false, no error).
+// A $DSR naming any other source is refused.
+func (s *Store) KeepProbeRecord(sourceID, producerID string, frame []byte) (bool, error) {
 	root := unprefixed(frame)
 	if root == nil {
 		return false, nil
 	}
-	if records == nil {
+	if s == nil || s.records == nil {
 		return false, fmt.Errorf("no record store")
 	}
 	id, _, ok := parse(root)
@@ -310,12 +349,38 @@ func StoreProbeRecord(records *storage.FlatSQLStore, sourceID, producerID string
 		return false, fmt.Errorf("the egressed $DSR names source %q; this flow keeps %q", id, sourceID)
 	}
 	data := append([]byte(nil), root...)
-	cid, err := records.Store(Schema, data, producerID, nil)
+	s.mu.Lock()
+	if err := s.loadLocked(""); err != nil {
+		s.mu.Unlock()
+		return false, err
+	}
+	if current, known := s.current[id]; known && current.content == contentDigest(data) {
+		s.latest[id] = data
+		s.mu.Unlock()
+		return false, nil
+	}
+	s.mu.Unlock()
+	cid, err := s.records.Store(Schema, data, producerID, nil)
 	if err != nil {
 		return false, err
 	}
 	caps.NotifyWrite(caps.WriteObservation{ProducerID: producerID, Schema: Schema, CID: cid, Data: data})
 	return true, nil
+}
+
+// contentDigest is the SHA-256 of a $DSR root with its liveness stamps,
+// LAST_CHECKED_AT_MS and LAST_ERROR_AT_MS, set to zero: equal for two $DSR
+// whose bytes differ only in when their probes ran. The stamps are fixed-width
+// scalars, so zeroing them in place keeps the layout the module built.
+func contentDigest(root []byte) [32]byte {
+	masked := bytes.Clone(root)
+	func() {
+		defer func() { _ = recover() }()
+		record := DSR.GetRootAsDSR(masked, flatbuffers.UOffsetT(0))
+		record.MutateLAST_CHECKED_AT_MS(0)
+		record.MutateLAST_ERROR_AT_MS(0)
+	}()
+	return sha256.Sum256(masked)
 }
 
 // parse reads SOURCE_ID and REFRESH_CADENCE_S. A buffer that is not a $DSR,

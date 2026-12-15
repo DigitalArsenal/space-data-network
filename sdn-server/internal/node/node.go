@@ -78,6 +78,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
 	"github.com/spacedatanetwork/sdn-server/internal/sources"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/streamseal"
 	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -149,6 +150,8 @@ type Node struct {
 	flatsqlSync    *protocol.FlatSQLSyncHandler
 	follows        *followManager
 	store          *storage.FlatSQLStore
+	sourcesOnce    sync.Once
+	sources        *sources.Store
 	protocol       *protocol.SDSExchangeHandler
 	plugins        *plugins.Manager
 	epmService     *epm.Service
@@ -298,6 +301,11 @@ type Node struct {
 
 	moduleLoadFailureMu sync.Mutex
 	moduleLoadFailures  []ModuleLoadFailure
+
+	// answerSignerOnce builds answerSigners, the signer of data_proxy answers
+	// (answerSigner, stack #2414).
+	answerSignerOnce sync.Once
+	answerSigners    *streamseal.Signer
 }
 
 const licensingModuleID = "licensing"
@@ -1547,6 +1555,9 @@ func (n *Node) buildCapRegistry() *modulert.CapabilityRegistry {
 		}
 		caps.SetEgressMinIntervals(intervals)
 	}
+	// One http.request_batch keeps at most this many requests in flight
+	// (modules.http_batch_concurrency, default 8; stack #2391).
+	caps.SetHTTPBatchConcurrency(n.config.Modules.HTTPBatchConcurrency)
 	reg.RegisterBridgeAware("http", caps.NewHTTPBridgeCapFactory())
 
 	// Crypto capabilities — always available (pure Go stdlib)
@@ -2690,10 +2701,8 @@ func (n *Node) startFlowServices() error {
 		AOTCacheDir: flatsqldrv.DefaultAOTCacheDir(),
 		SourceFlows: flowrt.SourceRouteFlows(n.config.Flows.Mounts),
 	}
-	if store := n.Store(); store != nil {
-		deps.SourceRecordSink = func(sourceID, producerID string, frame []byte) (bool, error) {
-			return sources.StoreProbeRecord(store, sourceID, producerID, frame)
-		}
+	if sourceStore := n.Sources(); sourceStore != nil {
+		deps.SourceRecordSink = sourceStore.KeepProbeRecord
 	}
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()
@@ -2732,16 +2741,16 @@ func (n *Node) startFlowServices() error {
 		// Each admitted attempt gets its own outcome closure stamped with its
 		// start (stack issue 1018), so a sibling timer finishing cleanly does
 		// not erase a newer failure.
-		sf.SetRetrievalGate(func() (bool, string, flowrt.RetrievalOutcome) {
-			allowed, reason := n.flowServiceRetrievalDue(serviceID)
+		sf.SetRetrievalGate(func() (bool, string, time.Time, flowrt.RetrievalOutcome) {
+			allowed, reason, allowedAt := n.flowServiceRetrievalDue(serviceID)
 			if !allowed || n.sourceMetrics == nil {
-				return allowed, reason, nil
+				return allowed, reason, allowedAt, nil
 			}
 			// Stamp the ATTEMPT, not just the success. A flow whose pulls
 			// keep failing writes no source row, so without this it stays
 			// permanently "due" and retries on every restart.
 			stamp := n.sourceMetrics.RecordAttempt(serviceID)
-			return true, reason, func(runErr error) {
+			return true, reason, time.Time{}, func(runErr error) {
 				switch {
 				case errors.Is(runErr, flowrt.ErrRetrievalUnchanged):
 					n.sourceMetrics.RecordAttemptUnchangedAt(serviceID, stamp)
@@ -2753,6 +2762,12 @@ func (n *Node) startFlowServices() error {
 					n.sourceMetrics.RecordAttemptOutcome(serviceID, runErr)
 				}
 			}
+		})
+		// The gate's base window, failure backoff excluded: with the
+		// scheduler's interval it is the cadence each TimerTick states
+		// (INTERVAL_MS, stack #2426).
+		sf.SetRetrievalWindow(func() time.Duration {
+			return n.flowServiceRetrievalWindow(serviceID)
 		})
 		// An operator's manual run is held only to the provider's minimum
 		// interval, not the failure backoff, and books its own outcome.
@@ -2841,7 +2856,7 @@ func (n *Node) firstFireFlowServiceIfDue(sf *flowrt.ServiceFlow) {
 // flow: past the retrieval debounce (flowServiceRetrievalDue) AND past the
 // timer's own interval since the flow's last successful retrieval.
 func (n *Node) flowServiceFirstFireDue(appID string, interval time.Duration) (bool, string) {
-	due, reason := n.flowServiceRetrievalDue(appID)
+	due, reason, _ := n.flowServiceRetrievalDue(appID)
 	if !due {
 		return false, reason
 	}
@@ -2987,20 +3002,31 @@ func (n *Node) reconcileRetrievalLedger(refire bool) {
 	}
 }
 
+// flowServiceRetrievalWindow is the base window of a flow's retrieval gate,
+// failure backoff excluded: flows.services[].retrieval_interval, else the
+// node default. A flow that fetches from no publisher is held to no window
+// (sourcemetrics.LocalRunDue), so its window is 0.
+func (n *Node) flowServiceRetrievalWindow(appID string) time.Duration {
+	if n.sourceMetrics == nil || n.flowServiceFetchesNothing(appID) {
+		return 0
+	}
+	baseHours, _ := n.flowServiceRetrievalBaseHours(appID) // 0: node default
+	return time.Duration(sourcemetrics.EffectiveDebounceHoursFrom(baseHours, 0) * float64(time.Hour))
+}
+
 // flowServiceRetrievalDue reports whether a flow's sources are past their
 // retrieval window, failure backoff included (sourcemetrics.RetrievalDue). A
 // flow with no ledger rows has never retrieved anything and is due by
 // definition. A loaded flow that fetches from no publisher (a catalog builder
 // over this node's store) is held back only by its own failure backoff
-// (sourcemetrics.LocalRunDue).
-func (n *Node) flowServiceRetrievalDue(appID string) (bool, string) {
+// (sourcemetrics.LocalRunDue). When it is not due, allowedAt is when it will
+// be, zero when the ledger cannot say.
+func (n *Node) flowServiceRetrievalDue(appID string) (due bool, reason string, allowedAt time.Time) {
 	baseHours, _ := n.flowServiceRetrievalBaseHours(appID) // 0: node default
 	if n.flowServiceFetchesNothing(appID) {
-		due, reason, _ := n.sourceMetrics.LocalRunDue(appID, baseHours)
-		return due, reason
+		return n.sourceMetrics.LocalRunDue(appID, baseHours)
 	}
-	due, reason, _ := n.sourceMetrics.RetrievalDue(appID, baseHours, true)
-	return due, reason
+	return n.sourceMetrics.RetrievalDue(appID, baseHours, true)
 }
 
 // flowServiceFetchesNothing reports whether appID is a loaded flow service
@@ -4569,7 +4595,6 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 	}
 	latest := map[batchKey]batchChoice{}
 	wholeLane := map[batchKey][]window{}
-	hasFullDataset := map[string]bool{}
 	recordMeta := make(map[*storage.Record]struct {
 		key     batchKey
 		batchID string
@@ -4578,9 +4603,6 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 		dataset, schema, batchID := datasetPublicationRecordParts(record)
 		if dataset == "" || schema == "" || batchID == "" {
 			continue
-		}
-		if strings.Contains(dataset, "-full") {
-			hasFullDataset[schema] = true
 		}
 		providerID, sourceName := "", ""
 		if laneOf != nil {
@@ -4628,7 +4650,15 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 			filtered = append(filtered, record)
 			continue
 		}
-		if hasFullDataset[meta.key.schema] && !strings.Contains(meta.key.dataset, "-full") {
+		// The API names a full export by appending "-full" to the base
+		// dataset. It can supersede only that dataset in the same lane
+		// and publication kind. Other publishers can share the schema.
+		full := meta.key
+		full.dataset += "-full"
+		// When replay uses a manifest lookup, an unresolved identity
+		// is not evidence that two datasets belong to the same source.
+		identified := laneOf == nil || (full.providerID != "" && full.sourceName != "")
+		if _, ok := latest[full]; ok && identified {
 			continue
 		}
 		if meta.key.wholeLane {
@@ -5575,6 +5605,8 @@ func (n *Node) MountFlows(mux *http.ServeMux) error {
 			return nil
 		},
 	}
+	// A data_proxy mount's answers carry the node's signature (stack #2414).
+	deps.AnswerSigner = n.answerSigner()
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()
 	}
@@ -5756,6 +5788,39 @@ func (n *Node) Config() *config.Config {
 // Store returns the local storage backend (nil for edge mode).
 func (n *Node) Store() *storage.FlatSQLStore {
 	return n.store
+}
+
+// Sources returns the node's source metadata store (stack #2365, #2426): the
+// $DSR of each source a data_proxy flow serves. Nil without a record store.
+func (n *Node) Sources() *sources.Store {
+	n.sourcesOnce.Do(func() {
+		if n.store != nil {
+			n.sources = sources.New(n.store)
+		}
+	})
+	return n.sources
+}
+
+// answerSigner is the signer of data_proxy answers (stack #2414): the node's
+// ML-DSA-65 publication key, the publisher_key GET /api/v1/id reports. It is
+// built once per node. Nil when the node has no publication key, and then a
+// data_proxy answers unsigned, which a verifying client refuses.
+func (n *Node) answerSigner() *streamseal.Signer {
+	n.answerSignerOnce.Do(func() {
+		seed := n.PublicationSeed()
+		defer clear(seed)
+		if len(seed) == 0 {
+			log.Warnf("No publication key: data_proxy answers go unsigned (stack #2414)")
+			return
+		}
+		signer, err := streamseal.NewSigner(seed)
+		if err != nil {
+			log.Warnf("data_proxy answer signer: %v", err)
+			return
+		}
+		n.answerSigners = signer
+	})
+	return n.answerSigners
 }
 
 // LogService returns the publication log service.

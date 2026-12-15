@@ -166,7 +166,10 @@ async function browserFlow(schema, frame, root) {
  window.raw=()=>store.queryRawFlatBufferStream('GJN','SELECT _data FROM GJN');
  await show();status.textContent='Ready';`,resolveDir:process.cwd()},outfile:path.join(web,'page.mjs')});
  for(const file of ['flatsql.wasm','integrity.json'])await fs.copyFile(path.join(engineRoot,file),path.join(web,file));
- await fs.cp(path.join(engineRoot,'runtime'),path.join(web,'runtime'),{recursive:true});
+ // A dependency bundle can be read-only. Keep the temporary parent writable for teardown.
+ const runtime=path.join(web,'runtime');
+ await fs.mkdir(runtime);
+ await fs.cp(path.join(engineRoot,'runtime'),runtime,{recursive:true});
  await fs.writeFile(path.join(web,'index.html'),'<!doctype html><meta name="viewport" content="width=device-width"><title>SDN binary storage E2E</title><style>body{font:18px system-ui;margin:24px}button{padding:12px;margin:4px}td{padding:12px;border-bottom:1px solid #ccc}</style><h1>SDN binary storage</h1><p id="status">Opening</p><button id="ingest">Ingest</button><button id="replace">Replace</button><button id="reopen">Reopen</button><button id="clear">Clear</button><button id="clear-selected">Clear selected</button><p id="provenance"></p><table><thead><tr><th>Record</th><th>Contains point</th><th>FlatBuffer</th></tr></thead><tbody id="rows"></tbody></table><script type="module" src="/page.mjs"></script>');
  const server=createServer(async(req,res)=>{const file=path.resolve(web,'.'+(req.url==='/'?'/index.html':req.url));try{if(!file.startsWith(web+'/'))throw Error();const data=await fs.readFile(file);res.writeHead(200,{'content-type':file.endsWith('.mjs')?'text/javascript':file.endsWith('.html')?'text/html':file.endsWith('.json')?'application/json':'application/octet-stream','cross-origin-opener-policy':'same-origin','cross-origin-embedder-policy':'require-corp'});res.end(data);}catch{res.writeHead(req.url==='/favicon.ico'?204:404);res.end();}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

@@ -254,14 +254,22 @@ func f4Rows(recs []*Record) []string {
 	return out
 }
 
+// A matching read does not establish that the store shut down cleanly.
+func checkStoreShutdown(t *testing.T, name string, store *FlatSQLStore) {
+	t.Helper()
+	if err := store.Close(); err != nil {
+		t.Errorf("%s close: %v", name, err)
+	}
+}
+
 // The writes keep format 1's answers: new counts, copies, retags, the
 // ingest identity, the license row, the supersede counts and the refusals.
 func TestFormat4WritesMatchFormat1(t *testing.T) {
 	onFormat4Engine(t, func(t *testing.T) {
 		legacy := reopenDeferred(t, t.TempDir())
-		defer legacy.Close()
+		defer checkStoreShutdown(t, "format 1", legacy)
 		f4 := openFormat4ForTest(t, t.TempDir())
-		defer f4.Close()
+		defer checkStoreShutdown(t, "format 4", f4)
 		sc := newF2Script()
 		tags := SourceTags{ProviderID: "p", SourceName: "s", BatchID: "b1", License: "CC-BY-4.0"}
 		for _, s := range []*FlatSQLStore{legacy, f4} {

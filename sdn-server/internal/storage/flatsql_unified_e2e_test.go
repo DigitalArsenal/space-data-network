@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +18,7 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/OMM"
 	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
+	"github.com/spacedatanetwork/sdn-server/internal/storage/format4/marker"
 )
 
 // The independent oracle is flatc's generated SDS accessors, not the engine's
@@ -24,7 +28,31 @@ func TestUnifiedStorageCanonicalFieldsReopen(t *testing.T) {
 	onFormat4Engine(t, func(t *testing.T) {
 		root := t.TempDir()
 		store := openFormat4ForTest(t, root)
-		defer func() { _ = store.Close() }()
+		// Only CAT and OMM will receive a record. Require a real, unused
+		// registration and check the directory again after each shutdown.
+		checkIdle := func() {
+			t.Helper()
+			if !slices.Contains(catalogNames(t, root), "OCM") {
+				t.Fatal("unused OCM type missing from the on-disk catalog")
+			}
+			files, err := os.ReadDir(filepath.Join(root, marker.Dir, "T"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range files {
+				name, suffix, found := strings.Cut(file.Name(), ".fts")
+				if found && (suffix == "" || strings.HasPrefix(suffix, "-")) && name != "CAT" && name != "OMM" {
+					t.Fatalf("unexpected full-text storage for idle type: %s", file.Name())
+				}
+			}
+		}
+		checkIdle()
+		t.Cleanup(checkIdle)
+		defer func() {
+			if store != nil {
+				checkStoreShutdown(t, "canonical fields", store)
+			}
+		}()
 		b := flatbuffers.NewBuilder(256)
 		name, id := b.CreateString("München field proof"), b.CreateString("2026-999A")
 		CAT.CATStart(b)
@@ -108,9 +136,12 @@ func TestUnifiedStorageCanonicalFieldsReopen(t *testing.T) {
 				t.Logf("%s reopen=%d: %d scalar/string fields match generated SDS accessors; complete binary and provenance identical", f.name, pass, len(columns))
 			}
 			if pass == 0 {
-				if err := store.Close(); err != nil {
+				err := store.Close()
+				store = nil
+				if err != nil {
 					t.Fatal(err)
 				}
+				checkIdle()
 				store = openFormat4ForTest(t, root)
 			}
 		}

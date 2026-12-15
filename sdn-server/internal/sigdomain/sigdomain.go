@@ -35,6 +35,21 @@
 // a config value) must therefore still land inside a domain some human added
 // here, which is what keeps "add a new signed statement kind" a reviewed
 // change rather than a request parameter.
+//
+// TEXT-PREIMAGE LABELS (not registered here, deliberately). One more node
+// signature begins with a label of its own:
+//
+//	SDN-STREAM-SIGNATURE-V1   internal/streamseal, stack #2414
+//
+// It is the node's signature on a data_proxy answer stream, the SDS $SSG
+// Stream Signature. Its preimage is the $SSG canonical statement: LF text
+// whose first line is the label. It is never Statement()'s shape. The label
+// stays OUT of the registry so that Statement() refuses it, and no NUL-shaped
+// preimage can ever be minted under it. The text stays disjoint from every
+// registered statement: it holds no NUL, LF follows the label, and it is
+// longer than a bare 32-byte digest. No domain registered here may equal the
+// label or be a prefix of it.
+// SEAL COUNCIL 2026-12-15: HERMES and HEPHAESTUS, CONCUR.
 package sigdomain
 
 import (

@@ -4,8 +4,8 @@ package versioninfo
 
 const (
 	SuiteVersion              = "1.1.16"
-	SpaceDataStandardsVersion = "1.339.0"
-	FlatSQLVersion            = "3.12.21"
+	SpaceDataStandardsVersion = "1.341.0"
+	FlatSQLVersion            = "3.12.22"
 	HDWalletWasmVersion       = "2.4.0"
 	HDWalletUIVersion         = "2.4.0"
 	IPFSWebUIVersion          = "4.12.0"

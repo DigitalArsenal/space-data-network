@@ -64,9 +64,9 @@ func service(artifact, url string, ledger *sourcemetrics.Store) *flowrt.ServiceF
 	})
 	require(err == nil, "load flow: %v", err)
 	sf.SetReleaseAfterRun(true)
-	sf.SetRetrievalGate(func() (bool, string, flowrt.RetrievalOutcome) {
+	sf.SetRetrievalGate(func() (bool, string, time.Time, flowrt.RetrievalOutcome) {
 		stamp := ledger.RecordAttempt(sf.ID())
-		return true, "", func(err error) {
+		return true, "", time.Time{}, func(err error) {
 			if errors.Is(err, flowrt.ErrRetrievalUnchanged) {
 				ledger.RecordAttemptUnchangedAt(sf.ID(), stamp)
 			} else {

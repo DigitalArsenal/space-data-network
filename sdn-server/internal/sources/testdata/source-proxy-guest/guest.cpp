@@ -8,14 +8,16 @@
 //            and selects on SCHEMA_NAME and LIMIT only. A request becomes ONE upstream GET
 //            <upstream_url>/records?schema=<SCHEMA_NAME>&limit=<LIMIT>. The answer is a size-prefixed
 //            $QRP{KIND=Page, SCHEMA_NAME, RECORD_COUNT=n} followed by the n upstream frames byte for byte, with the
-//            upstream ETag. A refusal is one $QRP{KIND=Error} frame with the SDK's codes and its HTTP_STATUS: 400
+//            upstream ETag; a request whose If-None-Match is that ETag gets a bodiless 304. A refusal is one $QRP{KIND=Error} frame with the SDK's codes and its HTTP_STATUS: 400
 //            invalid-query or unsupported-filter, 404 not-found or no-route, 405 method-not-allowed, 502
 //            upstream-failed.
-//   refresh  TimerTick in, FlowNotice out. GETs <upstream_url>/revision and storage.writes the source's $DSR
-//            (DSR.fbs). LAST_CHECKED_AT_MS is left unset, so the $DSR bytes change only when the revision does.
+//   refresh  TimerTick in, $DSR out (egress.source, the data_proxy probe contract). GETs <upstream_url>/revision,
+//            whose body is "<revision>[ <record count>]", and folds it into the source's $DSR. Like a real probe it
+//            stamps LAST_CHECKED_AT_MS (the tick's FIRED_MS), so every probe's $DSR bytes differ, and states the
+//            node's cadence, the tick's INTERVAL_MS, as REFRESH_CADENCE_S (stack #2426).
 //
 // Config (plugin.getConfig, fed from flows.mounts[].config / flows.services[].config): upstream_url, source_id.
-// Host calls go through typedHostcall.hpp (SDS $PIV): http.request and storage.write.
+// Host calls go through typedHostcall.hpp (SDS $PIV): http.request.
 //
 // The SDK stages HttpRequestAbi_generated.h ($HTQ), HttpResponseAbi_generated.h ($HTR) and
 // space_data_module_proxy.hpp in every compile. build.mjs inlines the SDS header (QRP, DSR at the node's SDS pin) in
@@ -28,9 +30,9 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowNotice_generated.h"
 #include "HttpRequestAbi_generated.h"
 #include "HttpResponseAbi_generated.h"
+#include "TimerTick_generated.h"
 #include "space_data_module_invoke.h"
 #include "typedHostcall.hpp"
 // SDS_HEADERS
@@ -212,6 +214,8 @@ int serve_request() {
   if (!etag.empty()) {
     if (etag.front() != '"' && etag.rfind("W/", 0) != 0) etag = "\"" + etag + "\"";
     headers.push_back({"etag", etag});
+    // A conditional request naming this page's ETag: 304, no body (RFC 9110), as foundation/http-respond answers.
+    if (sdm::proxy::headerValue(request, "if-none-match") == etag) return push_htr(304, headers, std::string());
   }
   return push_htr(200, headers, body);
 }
@@ -232,43 +236,53 @@ int refresh_source() {
   const std::string source_id = config_string(config, "source_id");
   if (base.empty() || source_id.empty()) return fail("unconfigured", "config upstream_url and source_id are required");
 
+  uint64_t fired_ms = 0;
+  uint64_t interval_ms = 0;
+  const int32_t index = plugin_find_input_index("tick", 0);
+  const plugin_input_frame_t* frame = index < 0 ? nullptr : plugin_get_input_frame(static_cast<uint32_t>(index));
+  if (frame && frame->payload && frame->payload_length >= 8) {
+    flatbuffers::Verifier verifier(frame->payload, frame->payload_length);
+    if (sdn::runtime::VerifyTimerTickBuffer(verifier)) {
+      const auto* tick = sdn::runtime::GetTimerTick(frame->payload);
+      fired_ms = tick->FIRED_MS();
+      interval_ms = tick->INTERVAL_MS();
+    }
+  }
+
   const Upstream u = upstream_get(base + "/revision");
   if (!u.ok) return fail("upstream", u.error);
-  std::string_view revision(u.body);
-  while (!revision.empty() && (revision.back() == '\n' || revision.back() == '\r' || revision.back() == ' ')) revision.remove_suffix(1);
-  while (!revision.empty() && (revision.front() == ' ' || revision.front() == '\n')) revision.remove_prefix(1);
+  std::string_view body(u.body);
+  while (!body.empty() && (body.back() == '\n' || body.back() == '\r' || body.back() == ' ')) body.remove_suffix(1);
+  while (!body.empty() && (body.front() == ' ' || body.front() == '\n')) body.remove_prefix(1);
+  const size_t space = body.find(' ');
+  const std::string_view revision = body.substr(0, space);
+  uint64_t count = 0;
+  bool has_count = false;
+  if (space != std::string_view::npos) {
+    for (const char c : body.substr(space + 1)) {
+      if (c < '0' || c > '9') return fail("upstream", "the record count is not a whole number");
+      count = count * 10 + static_cast<uint64_t>(c - '0');
+      has_count = true;
+    }
+  }
 
   DSRT dsr;
   dsr.SOURCE_ID = source_id;
   dsr.NAME = "Test proxy";
   dsr.PROVIDER = "e2e";
-  dsr.REFRESH_CADENCE_S = 60;
+  dsr.REFRESH_CADENCE_S = sdm::proxy::refreshCadenceS(interval_ms);
   dsr.REVISION = std::string(revision);
+  dsr.LAST_CHECKED_AT_MS = static_cast<int64_t>(fired_ms);
   auto served = std::make_unique<DSRServedTypeT>();
   served->SCHEMA_CODE = "OMM";
+  served->HAS_UPSTREAM_RECORD_COUNT = has_count;
+  served->UPSTREAM_RECORD_COUNT = count;
   dsr.SERVED_TYPES.push_back(std::move(served));
   flatbuffers::FlatBufferBuilder b(512);
   FinishDSRBuffer(b, DSR::Pack(b, &dsr, nullptr));
-
-  A::StorageWriteParams w{};
-  if (!sdm_piv::put(w.SCHEMA, "DSR.fbs")) return fail("internal", "schema name");
-  w.set_has_SCHEMA(true);
-  auto written = sdm_piv::call("storage.write", "StorageWriteParams", w,
-                               {sdm_piv::raw("data", b.GetBufferPointer(), b.GetSize())});
-  if (!written.ok()) return fail("storage-write", written.error_code() + ": " + written.error_message());
-
-  R::FlowNoticeT notice;
-  notice.KIND = R::flowNoticeKind_Info;
-  notice.SCHEMA = "DSR.fbs";
-  notice.SOURCE_NAME = source_id;
-  notice.COUNT = 1;
-  notice.REASON = "dsr-written";
-  notice.ITEMS = {"revision=" + std::string(revision)};
-  flatbuffers::FlatBufferBuilder nb(256);
-  R::FinishFlowNoticeBuffer(nb, R::FlowNotice::Pack(nb, &notice, nullptr));
-  if (plugin_push_output_ex("report", "FlowNotice.fbs", "FNTC", PLUGIN_PAYLOAD_WIRE_FORMAT_FLATBUFFER, "FlowNotice", 0, 0,
-                            nb.GetBufferPointer(), nb.GetSize()) < 0) {
-    return fail("output", "could not emit the FlowNotice");
+  if (plugin_push_output_ex("source", "DSR.fbs", "$DSR", PLUGIN_PAYLOAD_WIRE_FORMAT_FLATBUFFER, "DSR", 0, 0,
+                            b.GetBufferPointer(), b.GetSize()) < 0) {
+    return fail("output", "could not emit the $DSR");
   }
   return 0;
 }

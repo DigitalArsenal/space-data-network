@@ -127,19 +127,20 @@ func builderConfig() map[string]interface{} {
 // (flowServiceRetrievalDue and the outcome switch in node.go).
 func bind(sf *flowrt.ServiceFlow, ledger *sourcemetrics.Store, diagnoses *[]error, mu *sync.Mutex) {
 	id, baseHours := sf.ID(), window.Hours()
-	sf.SetRetrievalGate(func() (bool, string, flowrt.RetrievalOutcome) {
+	sf.SetRetrievalGate(func() (bool, string, time.Time, flowrt.RetrievalOutcome) {
 		var due bool
 		var reason string
+		var allowedAt time.Time
 		if !sf.Retrieves() {
-			due, reason, _ = ledger.LocalRunDue(id, baseHours)
+			due, reason, allowedAt = ledger.LocalRunDue(id, baseHours)
 		} else {
-			due, reason, _ = ledger.RetrievalDue(id, baseHours, true)
+			due, reason, allowedAt = ledger.RetrievalDue(id, baseHours, true)
 		}
 		if !due {
-			return false, reason, nil
+			return false, reason, allowedAt, nil
 		}
 		stamp := ledger.RecordAttempt(id)
-		return true, "", func(err error) {
+		return true, "", time.Time{}, func(err error) {
 			mu.Lock()
 			*diagnoses = append(*diagnoses, err)
 			mu.Unlock()

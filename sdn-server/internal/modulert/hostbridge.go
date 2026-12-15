@@ -131,7 +131,7 @@ var capabilityOperations = map[string][]string{
 	"crypto": {"crypto.hash", "crypto.sign", "crypto.verify", "crypto.encrypt", "crypto.decrypt", "crypto.key_agreement",
 		"crypto.kdf", "crypto.generate_key", "crypto.random", "crypto.ed25519.publicKeyFromSeed", "crypto.ed25519.sign",
 		"crypto.ed25519.verify", "crypto.secp256k1.publicKeyFromPrivate", "crypto.secp256k1.sign", "crypto.secp256k1.verify"},
-	"http":               {"http.request"},
+	"http":               {"http.request", "http.request_batch"},
 	"ipfs":               {"ipfs.add", "ipfs.cat", "ipfs.ls", "ipfs.pin_add", "ipfs.pin_rm", "ipfs.pin_ls", "ipfs.dag_get", "ipfs.name_resolve", "ipfs.name_publish", "ipfs.id", "ipfs.swarm_peers", "ipfs.pubsub_publish"},
 	"pubsub":             {"pubsub.publish", "pubsub.subscribe", "pubsub.unsubscribe", "pubsub.list_topics"},
 	"protocol":           {"protocol.request"},
