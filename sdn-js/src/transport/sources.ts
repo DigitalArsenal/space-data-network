@@ -32,7 +32,7 @@ const STREAM = 'application/vnd.sdn.flatbuffers.stream';
 /** Route class of proxied sources. */
 export const SOURCE_ROUTE_PREFIX = '/api/v1/source';
 
-/** One `$QRP` filter, IDL field names. */
+/** One `$QRP` filter, IDL field names. OP is a qrpFilterOp (default Eq). */
 export interface SourceRecordsFilter {
   FIELD: string;
   OP?: qrpFilterOp;
@@ -40,20 +40,18 @@ export interface SourceRecordsFilter {
 }
 
 /**
- * The `$QRP` request fields a proxy honours, with the IDL's own names. SCHEMA_NAME
- * is one SERVED_TYPES SCHEMA_CODE of the source's `$DSR`.
+ * A records request: exactly the `$QRP` fields of the data_proxy request
+ * grammar (space-data-module-sdk docs/data-proxy.md, "Request grammar"),
+ * with their IDL names. SCHEMA_NAME is one SERVED_TYPES SCHEMA_CODE of the
+ * source's `$DSR`; an absent or zero number is the source's default.
  */
 export interface SourceRecordsRequest {
   SCHEMA_NAME: string;
+  FROM_EPOCH_MS?: bigint | number;
+  TO_EPOCH_MS?: bigint | number;
   LIMIT?: number;
-  PAGE?: number;
   CURSOR?: string;
-  SEARCH?: string;
   FILTERS?: SourceRecordsFilter[];
-  SORT_FIELD?: string;
-  SORT_DESC?: boolean;
-  FROM_EPOCH_MS?: bigint;
-  TO_EPOCH_MS?: bigint;
 }
 
 /** One page of a source's records. */
@@ -110,45 +108,91 @@ export function sourceRecordsPath(sourceId: string): string {
   return `${sourcePath(sourceId)}/records`;
 }
 
+const QUERY_PARAMETERS = ['SCHEMA_NAME', 'FROM_EPOCH_MS', 'TO_EPOCH_MS', 'LIMIT', 'CURSOR', 'FILTERS'];
+const FILTER_OPS = ['Eq', 'Ne', 'Lt', 'Lte', 'Gt', 'Gte', 'Contains', 'In'];
+const SCHEMA_CODE = /^[A-Z0-9]{3}$/;
+const FIELD_NAME = /^[A-Z][A-Z0-9_]*$/;
+const KEEP = /[A-Za-z0-9\-._~:]/;
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+const UINT32_MAX = 2n ** 32n - 1n;
+
+function percentEncode(value: string): string {
+  let out = '';
+  for (const byte of new TextEncoder().encode(value)) {
+    const ch = String.fromCharCode(byte);
+    out += byte < 0x80 && KEEP.test(ch) ? ch : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  }
+  return out;
+}
+
+function canonicalInteger(name: string, value: bigint | number | undefined, min: bigint, max: bigint): string | null {
+  if (value === undefined || value === null) return null;
+  let big: bigint;
+  if (typeof value === 'bigint') big = value;
+  else if (typeof value === 'number' && Number.isSafeInteger(value)) big = BigInt(value);
+  else throw new TypeError(`${name} must be an integer (number or bigint), not ${String(value)}.`);
+  if (big < min || big > max) throw new RangeError(`${name} ${big} is out of range.`);
+  return big === 0n ? null : big.toString();
+}
+
+function optionalText(name: string, value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') throw new TypeError(`${name} must be a string.`);
+  return value;
+}
+
 /**
- * The request as the records route's query string (the GET form, stack #2364):
- * each parameter is the lowercase `$QRP` field name; `filters` repeats once
- * per filter, in order, as `FIELD:op:VALUE` with `op` the lowercase
- * qrpFilterOp (`in` values comma-separated); integers decimal, booleans
- * `true|false`; form-urlencoded. The data_proxy flow parses it, never the host.
+ * The request as the records route's query string, no leading `?` (the GET
+ * form): the data_proxy request grammar's one canonical spelling, byte for
+ * byte what space-data-module-sdk/proxy encodeProxyQuery writes, so two
+ * clients asking for the same records send the same URL and a shared cache
+ * keys them once. IDL parameter names in the order SCHEMA_NAME,
+ * FROM_EPOCH_MS, TO_EPOCH_MS, LIMIT, CURSOR, then each FILTERS
+ * `FIELD:Op:VALUE` in order; zero or absent values omitted; canonical
+ * decimal; UTF-8 percent-encoded except A-Z a-z 0-9 - . _ ~ and ':'.
+ * The data_proxy flow parses it, never the host.
  */
 export function sourceRecordsQuery(request: SourceRecordsRequest): string {
-  const query = new URLSearchParams();
-  query.set('schema_name', request.SCHEMA_NAME);
-  if (request.LIMIT !== undefined) query.set('limit', String(request.LIMIT));
-  if (request.PAGE !== undefined) query.set('page', String(request.PAGE));
-  if (request.CURSOR !== undefined) query.set('cursor', request.CURSOR);
-  if (request.FROM_EPOCH_MS !== undefined) query.set('from_epoch_ms', request.FROM_EPOCH_MS.toString());
-  if (request.TO_EPOCH_MS !== undefined) query.set('to_epoch_ms', request.TO_EPOCH_MS.toString());
-  if (request.SEARCH !== undefined) query.set('search', request.SEARCH);
-  if (request.SORT_FIELD !== undefined) query.set('sort_field', request.SORT_FIELD);
-  if (request.SORT_DESC !== undefined) query.set('sort_desc', request.SORT_DESC ? 'true' : 'false');
-  for (const filter of request.FILTERS ?? []) {
-    const op = qrpFilterOp[filter.OP ?? qrpFilterOp.Eq];
-    if (op === undefined) throw new RangeError(`unknown qrpFilterOp ${filter.OP}`);
-    query.append('filters', `${filter.FIELD}:${op.toLowerCase()}:${filter.VALUE}`);
+  for (const key of Object.keys(request)) {
+    if (!QUERY_PARAMETERS.includes(key)) {
+      throw new TypeError(`${key} is not a data_proxy query parameter (${QUERY_PARAMETERS.join(', ')}).`);
+    }
   }
-  return query.toString();
+  const schema = optionalText('SCHEMA_NAME', request.SCHEMA_NAME);
+  if (!schema || !SCHEMA_CODE.test(schema)) throw new TypeError('SCHEMA_NAME is an SDS code without \'$\', e.g. "SPW".');
+  const pairs: Array<[string, string]> = [['SCHEMA_NAME', schema]];
+  const from = canonicalInteger('FROM_EPOCH_MS', request.FROM_EPOCH_MS, INT64_MIN, INT64_MAX);
+  const to = canonicalInteger('TO_EPOCH_MS', request.TO_EPOCH_MS, INT64_MIN, INT64_MAX);
+  if (from !== null && to !== null && BigInt(from) > BigInt(to)) throw new RangeError('FROM_EPOCH_MS is after TO_EPOCH_MS.');
+  if (from !== null) pairs.push(['FROM_EPOCH_MS', from]);
+  if (to !== null) pairs.push(['TO_EPOCH_MS', to]);
+  const limit = canonicalInteger('LIMIT', request.LIMIT, 0n, UINT32_MAX);
+  if (limit !== null) pairs.push(['LIMIT', limit]);
+  const cursor = optionalText('CURSOR', request.CURSOR);
+  if (cursor !== null) pairs.push(['CURSOR', cursor]);
+  for (const filter of request.FILTERS ?? []) {
+    const field = optionalText('FILTERS FIELD', filter?.FIELD);
+    if (!field || !FIELD_NAME.test(field)) throw new TypeError(`FILTERS FIELD ${JSON.stringify(filter?.FIELD)} is not an IDL field name.`);
+    const op = FILTER_OPS[filter.OP ?? qrpFilterOp.Eq];
+    if (op === undefined) throw new TypeError(`FILTERS OP ${JSON.stringify(filter.OP)} is not a qrpFilterOp.`);
+    const value = optionalText('FILTERS VALUE', filter.VALUE);
+    if (value === null) throw new TypeError('FILTERS VALUE is empty.');
+    pairs.push(['FILTERS', `${field}:${op}:${value}`]);
+  }
+  return pairs.map(([name, value]) => `${name}=${percentEncode(value)}`).join('&');
 }
 
 /** The request as a size-prefixed `$QRP{KIND=Request}`, the POST body. */
 export function encodeSourceRecordsRequest(request: SourceRecordsRequest): Uint8Array {
+  sourceRecordsQuery(request); // the same names and values the GET form admits
   const qrp = new QRPT();
   qrp.KIND = qrpKind.Request;
   qrp.SCHEMA_NAME = request.SCHEMA_NAME;
+  if (request.FROM_EPOCH_MS !== undefined) qrp.FROM_EPOCH_MS = BigInt(request.FROM_EPOCH_MS);
+  if (request.TO_EPOCH_MS !== undefined) qrp.TO_EPOCH_MS = BigInt(request.TO_EPOCH_MS);
   if (request.LIMIT !== undefined) qrp.LIMIT = request.LIMIT;
-  if (request.PAGE !== undefined) qrp.PAGE = request.PAGE;
   if (request.CURSOR !== undefined) qrp.CURSOR = request.CURSOR;
-  if (request.SEARCH !== undefined) qrp.SEARCH = request.SEARCH;
-  if (request.SORT_FIELD !== undefined) qrp.SORT_FIELD = request.SORT_FIELD;
-  if (request.SORT_DESC !== undefined) qrp.SORT_DESC = request.SORT_DESC;
-  if (request.FROM_EPOCH_MS !== undefined) qrp.FROM_EPOCH_MS = request.FROM_EPOCH_MS;
-  if (request.TO_EPOCH_MS !== undefined) qrp.TO_EPOCH_MS = request.TO_EPOCH_MS;
   qrp.FILTERS = (request.FILTERS ?? []).map((f) => new QRPFilterT(f.FIELD, f.OP ?? qrpFilterOp.Eq, f.VALUE));
   const builder = new flatbuffers.Builder(256);
   builder.finishSizePrefixed(qrp.pack(builder), '$QRP');
