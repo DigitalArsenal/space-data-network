@@ -76,6 +76,7 @@ import (
 	sdnpubsub "github.com/spacedatanetwork/sdn-server/internal/pubsub"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
+	"github.com/spacedatanetwork/sdn-server/internal/sources"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
@@ -2687,6 +2688,12 @@ func (n *Node) startFlowServices() error {
 		// Startup loads precompiled AOT artifacts when present but never
 		// compiles wasm modules; cache population is a release/prewarm step.
 		AOTCacheDir: flatsqldrv.DefaultAOTCacheDir(),
+		SourceFlows: flowrt.SourceRouteFlows(n.config.Flows.Mounts),
+	}
+	if store := n.Store(); store != nil {
+		deps.SourceRecordSink = func(sourceID, producerID string, frame []byte) (bool, error) {
+			return sources.StoreProbeRecord(store, sourceID, producerID, frame)
+		}
 	}
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()

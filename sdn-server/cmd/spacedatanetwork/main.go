@@ -71,6 +71,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/sealed"
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
+	"github.com/spacedatanetwork/sdn-server/internal/sources"
 	nodestatus "github.com/spacedatanetwork/sdn-server/internal/status"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/storefront"
@@ -1352,6 +1353,18 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				logAPI.RegisterRoutes(adminMux)
 			}
 
+			// Source metadata store (stack #2365): one $DSR per external
+			// source a data_proxy flow serves by pass-through, kept by the
+			// storage.write tap and served at /api/v1/source.
+			var sourceStore *sources.Store
+			if n.Store() != nil {
+				sourceStore = sources.New(n.Store())
+				removeSourceObserver := caps.AddWriteObserver(sourceStore.Observe)
+				defer removeSourceObserver()
+				api.NewSourceHandler(sourceStore).RegisterRoutes(adminMux)
+				log.Infof("Source metadata available at %s://%s%s", adminScheme, adminAddr, sources.RoutePrefix)
+			}
+
 			// Local dataset publication route used by ingest workers after a
 			// successful provider sync.
 			if n.Store() != nil {
@@ -1401,6 +1414,15 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				// The publication_failed alerts the last run stopped with.
 				publicationService.RestorePublicationAlerts()
 				publications = publicationService
+				// A changed $DSR is announced as a dataset publication of the
+				// $DSR set: its DPM and signed $PNM, with this node's
+				// publication key, only on a node whose key is live.
+				if len(publicationSigningKey) == ed25519.PrivateKeySize {
+					sourceStore.Start(ctx, func(ctx context.Context) error {
+						_, err := publicationService.PublishDatasetUpdate(ctx, api.DatasetPublicationRequest{Schema: sources.Schema})
+						return err
+					})
+				}
 				// Publications the last process ended during, or refused
 				// while it stopped: read now, before any flow can start a
 				// publication, and published again once the node is ready
@@ -1493,6 +1515,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// Catalog API route (public)
 			if n.Store() != nil {
 				catalogAPI := api.NewCatalogHandler(n.Store(), n.PeerID(), cfg)
+				catalogAPI.SetSources(sourceStore)
 				catalogAPI.RegisterRoutes(adminMux)
 				log.Infof("Catalog API available at %s://%s/api/v1/catalog", adminScheme, adminAddr)
 			}
@@ -1756,6 +1779,12 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				}
 				if path == api.CatalogCurrentPath {
 					return sds.IsPublicReadSchema("OMM")
+				}
+				// Source metadata ($DSR) is public by design: a source's
+				// identity, terms and attribution. Its records route is the
+				// proxy flow's, anonymous by the flow's own declaration.
+				if sources.IsMetadataRoute(path) {
+					return true
 				}
 				code, ok := dataPlaneBulkSchema(path)
 				return ok && sds.IsPublicReadSchema(code)
@@ -2878,7 +2907,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// same chain, reads of public routes only. A request under
 			// another detected node's name is forwarded there, so one
 			// wildcard name serves every node through this one.
-			secured := adminSecurityMiddleware(http.HandlerFunc(wall), tlsManager.Mode(), publicAPIRequest)
+			secured := adminSecurityMiddleware(api.SourceRecordsCacheDefaults(http.HandlerFunc(wall), sourceStore), tlsManager.Mode(), publicAPIRequest)
 			siteHTTP := serveSiteOverLibp2p(n.Host(), secured, publicAPIRequest, strings.TrimPrefix(nodeSiteURL(n.PeerID()), "https://"))
 			defer siteHTTP.Close()
 			gateway := &siteGateway{
@@ -4159,7 +4188,13 @@ func adminSecurityMiddleware(next http.Handler, tlsMode string, publicAPIRequest
 		}
 
 		if publicAPIRequest(r.Method, r.URL.Path) {
-			applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
+			// The source route class (stack #2365) is shared-cacheable:
+			// any origin and no Vary: Origin, whoever answers.
+			if sources.IsRoute(r.URL.Path) {
+				api.ApplySourceRouteHeaders(w.Header())
+			} else {
+				applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
+			}
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return
