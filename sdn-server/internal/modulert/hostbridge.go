@@ -177,6 +177,13 @@ type HostBridge struct {
 	// for an access decision (the grant set above is the only authority).
 	producerID string
 
+	// dataProxy marks a bridge provisioned for a data_proxy artifact (stack
+	// #2360): it serves an external source by pass-through and keeps only
+	// that source's $DSR. ProvisionBridge sets it from the manifest family.
+	// The storage connector reads it to refuse the record writes such an
+	// artifact may never make. It only narrows what the grant set allows.
+	dataProxy bool
+
 	// Response buffer for the sync hostcall protocol.
 	lastStatus  int32
 	responseBuf []byte
@@ -300,6 +307,12 @@ func (hb *HostBridge) RegisterCapHandler(prefix string, handler CapHandler) {
 // HasCapability returns true if the module was granted the given capability.
 func (hb *HostBridge) HasCapability(cap string) bool {
 	return hb.granted[cap]
+}
+
+// DataProxy reports whether this bridge serves a data_proxy artifact (see the
+// dataProxy field).
+func (hb *HostBridge) DataProxy() bool {
+	return hb != nil && hb.dataProxy
 }
 
 // Dispatch handles a hostcall operation and returns a JSON response.

@@ -18,14 +18,15 @@ import { NETWORKS, RESENT, frame, lanesOf } from "./build-records.mjs";
 // One lane pair per network: provider `sdn-ssa-<network>`, so a network stands alone on the node.
 // Every round of the recipe: round 1 (the publication of 2026-11-18), round 2 appended to the same lanes and to new ones
 // (2026-11-19), then the RESENT rounds, each a lane sent again whole: 3 (the LeoLabs radars with their outlines, 2026-11-20),
-// 4 (the U.S. SSN shapes), 5 (the LeoLabs radars typed radar, banded, Scout's published range; 2026-11-29).
+// 4 (the U.S. SSN shapes), 5 (the LeoLabs radars typed radar, banded, Scout's published range; 2026-11-29),
+// 6 (china-ttc Swakopmund TT&C station confirmed active via 2026-12-10 Vantor WorldView-3 imagery; 2026-12-14).
 // `total` is what the lane holds after the batch: the node signs the whole lane, so the signed count is the total, not the batch.
 const lanesFrom = (builder, rounds) => rounds.flatMap((round) => builder.NETWORKS.flatMap((network) => builder.lanesOf(network, round).map((lane) => {
   const whole = builder.lanesOf(network).find((l) => l.schema === lane.schema);
   const total = round === 1 ? lane.count : whole.count;
   return { ...lane, network: network.slug, round, total };
 })));
-export const LANES = lanesFrom({ NETWORKS, lanesOf }, [1, 2, 3, 4, 5]);
+export const LANES = lanesFrom({ NETWORKS, lanesOf }, [1, 2, 3, 4, 5, 6]);
 
 const work = process.argv[2];
 const keep = process.argv.includes("--keep");

@@ -788,6 +788,18 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 		return nil, fmt.Errorf("flow service %q trigger %q: %w", sf.programID, triggerID, err)
 	}
 
+	// A data_proxy probe egresses its source's folded $DSR (egress.source):
+	// the node keeps it, for that source only.
+	if sf.deps.DataProxy && sf.deps.SourceID != "" && sf.deps.SourceRecordSink != nil {
+		for _, frame := range frames {
+			if stored, err := sf.deps.SourceRecordSink(sf.deps.SourceID, sf.programID, frame); err != nil {
+				log.Warnf("Flow service %q: source %q record not kept: %v", sf.programID, sf.deps.SourceID, err)
+			} else if stored {
+				log.Infof("Flow service %q: kept the $DSR of source %q", sf.programID, sf.deps.SourceID)
+			}
+		}
+	}
+
 	result := map[string]interface{}{
 		"trigger": triggerID,
 		"results": egressSummary(frames),
@@ -1208,6 +1220,12 @@ func LoadFlowServices(services []config.FlowService, deps FlowMountDeps) ([]*Ser
 			return fail(fmt.Errorf("flow service requires a flow reference"))
 		}
 		serviceDeps := deps
+		mountedSource, mounted := deps.SourceFlows[strings.TrimSpace(service.Flow)]
+		serviceDeps.SourceID = strings.TrimSpace(service.Source)
+		if serviceDeps.SourceID == "" {
+			serviceDeps.SourceID = mountedSource
+		}
+		serviceDeps.DataProxy = deps.DataProxy || mounted || serviceDeps.SourceID != ""
 		if raw := strings.TrimSpace(service.ExecutionTimeout); raw != "" {
 			d, err := time.ParseDuration(raw)
 			if err != nil || d <= 0 {
