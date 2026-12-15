@@ -945,6 +945,11 @@ func AddWriteObserver(observer WriteObserver) func() {
 	}
 }
 
+// NotifyWrite tells the write observers about a record the host stored on a
+// flow's behalf outside storage.write: a data_proxy probe's egressed $DSR
+// (sources.StoreProbeRecord).
+func NotifyWrite(obs WriteObservation) { observeWrite(obs) }
+
 func observeWrite(obs WriteObservation) {
 	writeObserverMu.RLock()
 	observers := make([]WriteObserver, 0, len(writeObservers))

@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 // Source route class node E2E with the REAL data_proxy modules (stack #2365): a scratch native SDN node built from
-// this checkout serves NASA DSN Now and Skydex through the data_proxy flows of space-data-network-modules main
-// (data-proxy/dsn-now, data-proxy/skydex and their flows/<id>-proxy and flows/<id>-probe), live against
-// eyes.nasa.gov, api.github.com and raw.githubusercontent.com (public endpoints, no credentials; no GitHub token).
+// this checkout serves NASA DSN Now, Skydex and FAA NOTAM through the data_proxy flows of space-data-network-modules
+// main (data-proxy/dsn-now, data-proxy/skydex, data-proxy/faa-notam and their flows/<id>-proxy and flows/<id>-probe),
+// live against eyes.nasa.gov, api.github.com, raw.githubusercontent.com, tfr.faa.gov and www.fly.faa.gov (public
+// endpoints, no credentials; no GitHub token).
 //
-// The four flows are compiled here as that repository compiles its flows (`space-data-module flow compile
+// The six flows are compiled here as that repository compiles its flows (`space-data-module flow compile
 // <flow.json> --deps <deps.json> --out <dir>`, the SDK CLI), against its committed module dists. Each proxy flow is
 // mounted at /api/v1/source/<id>/records; each probe flow runs as a flows.services timer under its own flow
 // reference (a probe is a separate flow, egressing the folded $DSR on egress.source). The run asserts:
 //   1. each source's $DSR at /api/v1/source/<id> (sdn-js SourceClient.getSource);
 //   2. DSN $SEN: SourceClient.querySource GET answers a $QRP Page of RECORD_COUNT > 0 $SEN records; POST the same;
 //   3. DSN $LKS and $GST, one GET each;
-//   4. nothing stored but $DSR / $PNM / DPM: SQL counts on SEN, LKS, GST, ADF are 0, catalog growth only there;
+//   4. nothing stored but $DSR / $PNM / DPM: SQL counts on SEN, LKS, GST, ADF, AVL are 0, catalog growth only there;
 //   5. no upstream request carried an If-None-Match / If-Modified-Since the module did not set (the node's URL
 //      ledger, source-metrics.db fetch_events, read after the node stops; the TLS wire itself is not observable);
-// and asserts the fan-in shapes (DSN $CAT: one round of 2 requests; Skydex: two rounds). A source's $DSR prints
-// GATED #2412 while the probes egress it instead of writing it through hostcap/storage-write.
+// and asserts the fan-in shapes (DSN $CAT: one round of 2 requests; Skydex and FAA NOTAM: chained plan_fetch rounds),
+// and that each probe's egressed $DSR is kept for its bound source (flows.services[].source) and announced by a $PNM.
 // Live upstream: one retry per query; an unreachable upstream is SKIP, not FAIL.
 //
 //   SDN_MODULES_DIR=<space-data-network-modules checkout> SDM_SDK_DIR=<space-data-module-sdk 0.18.1 checkout with
@@ -56,8 +57,16 @@ const SOURCES = {
     intervals: {},
     retrieval: "",
   },
+  "faa-notam": {
+    proxy: "com.digitalarsenal.flows.faa-notam-proxy",
+    probe: "com.digitalarsenal.flows.faa-notam-probe",
+    module: "data-proxy/faa-notam",
+    // The flow's own 5 min timer; the boot-time first fire is the probe this run needs.
+    intervals: {},
+    retrieval: "",
+  },
 };
-const UPSTREAM_HOSTS = /^https:\/\/(eyes\.nasa\.gov|api\.github\.com|raw\.githubusercontent\.com)\//;
+const UPSTREAM_HOSTS = /^https:\/\/(eyes\.nasa\.gov|api\.github\.com|raw\.githubusercontent\.com|tfr\.faa\.gov|www\.fly\.faa\.gov)\//;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,7 +77,6 @@ const check = (ok, what) => {
   return ok;
 };
 const skip = (what) => console.log(`SKIP ${what}`);
-const gated = (what) => console.log(`GATED #2412 ${what}`);
 
 function resolvePatchedWasmedgeDir() {
   if (process.env.WASMEDGE_DIR && existsSync(path.join(process.env.WASMEDGE_DIR, "include/wasmedge/wasmedge.h"))) {
@@ -163,7 +171,7 @@ const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 const ident = (root) => (root?.length >= 8 ? Buffer.from(root.subarray(4, 8)).toString("latin1") : "");
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
 
-// ---- compile the four flows as space-data-network-modules does ----------------------------------------------------
+// ---- compile the six flows as space-data-network-modules does ----------------------------------------------------
 const modulesHead = (() => {
   try {
     return git(MODULES, "rev-parse", "--short=9", "HEAD");
@@ -179,6 +187,7 @@ writeFileSync(
     {
       "com.digitalarsenal.data-proxy.dsn-now": path.join(MODULES, "data-proxy/dsn-now"),
       "com.digitalarsenal.data-proxy.skydex": path.join(MODULES, "data-proxy/skydex"),
+      "com.digitalarsenal.data-proxy.faa-notam": path.join(MODULES, "data-proxy/faa-notam"),
       "com.digitalarsenal.hostcap.http-request": path.join(MODULES, "hostcap/http-request"),
       "com.digitalarsenal.foundation.http-respond": path.join(MODULES, "foundation/http-respond"),
     },
@@ -204,7 +213,7 @@ for (const [id, source] of Object.entries(SOURCES)) {
 check(
   Object.values(compiled).every((c) => c.wasm.length > 0 && c.capabilities.every((cap) => ["http", "timers", "clock", "storage_write"].includes(cap))),
   `compiled ${Object.keys(compiled).join(", ")} with space-data-module ${sdkVersion} flow compile against space-data-network-modules ${modulesHead} ` +
-    `(dsn-now module.wasm ${SOURCES["dsn-now"].moduleSha}, skydex ${SOURCES.skydex.moduleSha}): ` +
+    `(module.wasm dsn-now ${SOURCES["dsn-now"].moduleSha}, skydex ${SOURCES.skydex.moduleSha}, faa-notam ${SOURCES["faa-notam"].moduleSha}): ` +
     Object.entries(compiled).map(([n, c]) => `${n} ${c.wasm.length} B [${c.capabilities}]`).join(", "),
 );
 
@@ -440,6 +449,7 @@ try {
   for (const [id, request, why] of [
     ["dsn-now", { SCHEMA_NAME: "CAT", LIMIT: 5 }, "DSN $CAT (dsn.xml + config.xml joined in one translate)"],
     ["skydex", { SCHEMA_NAME: "ADF", LIMIT: 2 }, "Skydex $ADF (plan_request -> fetch -> plan_fetch -> fetches -> one translate)"],
+    ["faa-notam", { SCHEMA_NAME: "AVL", LIMIT: 5 }, "FAA NOTAM $AVL (TFR list -> plan_fetch -> XNOTAM files + operations plan -> one translate)"],
   ]) {
     let r = await rawQuery(id, request);
     if (r.status === 502 || r.status === 504) {
@@ -465,17 +475,27 @@ try {
     }
     const d = dsr?.sources?.[0]?.dsr;
     const runs = ran().map((line) => line.replace(/^.*?((cron|first-fire) )/, "$1").trim());
-    // The probes still egress their $DSR; the node keeps a $DSR written through hostcap/storage-write (#2412).
-    (d ? check : (_, what) => gated(what))(d?.SOURCE_ID === id && (d.SERVED_TYPES?.length ?? 0) > 0,
+    // The probe egresses its folded $DSR on egress.source; the node keeps it for the service's bound source.
+    check(d?.SOURCE_ID === id && (d.SERVED_TYPES?.length ?? 0) > 0,
       `getSource("${id}"): ` +
         (d
           ? `$DSR SOURCE_ID ${d.SOURCE_ID} NAME "${d.NAME}" REVISION ${d.REVISION} STATUS ${d.STATUS} SERVED_TYPES [${d.SERVED_TYPES?.map((t) => `${t.SCHEMA_CODE}:${t.RECORD_COUNT}`)}] ETag ${(dsr.etag || "").slice(0, 14)}…`
           : `no $DSR (${error ? error.message : "null"}); ${s.probe} runs: ${runs.length ? runs.slice(-2).join(" | ") : "none in the node log"}`));
   }
 
+  // 1b. Each kept $DSR is one row per source, announced by a signed $PNM.
+  const dsrRows = {};
+  for (const id of Object.keys(SOURCES)) dsrRows[id] = (await sql(`SELECT COUNT(*) FROM DSR WHERE SOURCE_ID = '${id}'`))[0][0];
+  const pnm = await poll("a $PNM for the kept $DSR set", async () => {
+    const n = (await sql("SELECT COUNT(*) FROM PNM"))[0][0];
+    return n > 0 ? n : null;
+  }, 60_000).catch(async () => (await sql("SELECT COUNT(*) FROM PNM"))[0][0]);
+  check(Object.values(dsrRows).every((n) => n === 1) && pnm > 0,
+    `$DSR rows per source ${JSON.stringify(dsrRows)}; ${pnm} $PNM row(s) announce the $DSR set`);
+
   // 4. Nothing the proxies served landed in record storage.
   const counts = {};
-  for (const table of ["SEN", "LKS", "GST", "ADF"]) {
+  for (const table of ["SEN", "LKS", "GST", "ADF", "AVL"]) {
     try {
       counts[table] = (await sql(`SELECT COUNT(*) FROM ${table}`))[0][0];
     } catch (e) {

@@ -99,7 +99,17 @@ type FlowMountDeps struct {
 	// (SourceRouteFlows): LoadFlowServices provisions a timer service of one
 	// of them as a data_proxy too, so a proxy's $DSR refresh runs under the
 	// same refusals as its records route.
-	SourceFlows map[string]bool
+	SourceFlows map[string]string
+
+	// SourceID is the source a timer service keeps (flows.services[].source,
+	// or the id of the source route its flow is mounted at). With
+	// SourceRecordSink set, the $DSR the service egresses for that source is
+	// stored (the SDK data_proxy probe contract: egress.source).
+	SourceID string
+
+	// SourceRecordSink stores one egressed frame for sourceID: true when it
+	// was that source's $DSR (sources.StoreProbeRecord).
+	SourceRecordSink func(sourceID, producerID string, frame []byte) (bool, error)
 
 	// PoolSize is the number of flow instances to load for the mount
 	// (<= 0: DefaultMountPool via RegisterFlowMounts, 1 when LoadMountedFlow
@@ -1609,12 +1619,14 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 }
 
 // SourceRouteFlows returns the flow references mounted in the source route
-// class (sources.IsRoute): the node's data_proxy flows.
-func SourceRouteFlows(mounts []config.FlowMount) map[string]bool {
-	out := map[string]bool{}
+// class (sources.IsRoute), the node's data_proxy flows, each with the id of
+// the source whose records route it serves.
+func SourceRouteFlows(mounts []config.FlowMount) map[string]string {
+	out := map[string]string{}
 	for _, mount := range mounts {
 		if sources.IsRoute(mount.Path) && strings.TrimSpace(mount.Flow) != "" {
-			out[strings.TrimSpace(mount.Flow)] = true
+			id, _ := sources.RecordsRouteID(mount.Path)
+			out[strings.TrimSpace(mount.Flow)] = id
 		}
 	}
 	return out

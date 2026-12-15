@@ -22,6 +22,7 @@ package sources
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -285,6 +286,36 @@ func unprefixed(data []byte) []byte {
 		return data[4:]
 	}
 	return nil
+}
+
+// StoreProbeRecord keeps the $DSR a data_proxy probe flow egressed (on
+// egress.source, the SDK data_proxy contract) for the source the flow is
+// bound to: stored as a storage.write of DSR.fbs would store it and told to
+// the same write observers, so the source store supersedes the older one and
+// announces a change. A frame that is not a $DSR is not a source record
+// (stored false, no error). A $DSR naming any other source is refused.
+func StoreProbeRecord(records *storage.FlatSQLStore, sourceID, producerID string, frame []byte) (bool, error) {
+	root := unprefixed(frame)
+	if root == nil {
+		return false, nil
+	}
+	if records == nil {
+		return false, fmt.Errorf("no record store")
+	}
+	id, _, ok := parse(root)
+	if !ok {
+		return false, fmt.Errorf("the egressed $DSR does not decode")
+	}
+	if id != sourceID {
+		return false, fmt.Errorf("the egressed $DSR names source %q; this flow keeps %q", id, sourceID)
+	}
+	data := append([]byte(nil), root...)
+	cid, err := records.Store(Schema, data, producerID, nil)
+	if err != nil {
+		return false, err
+	}
+	caps.NotifyWrite(caps.WriteObservation{ProducerID: producerID, Schema: Schema, CID: cid, Data: data})
+	return true, nil
 }
 
 // parse reads SOURCE_ID and REFRESH_CADENCE_S. A buffer that is not a $DSR,
