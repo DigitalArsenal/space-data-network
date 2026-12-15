@@ -267,6 +267,13 @@ func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, er
 		if schema == "" {
 			return errCapJSON("missing schema"), nil
 		}
+		// POLICY: a data_proxy keeps its source's $DSR and nothing else
+		// (stack #2360). Any other schema is a proxied record, which the
+		// node never stores.
+		if s.bridge.DataProxy() && schema != DataSourceRecordSchema {
+			return refuseCapJSON("storage.write", fmt.Sprintf(
+				"a data_proxy writes only %s; %s records are served by pass-through and never stored", DataSourceRecordSchema, schema)), nil
+		}
 		data := str("data")
 		if data == "" {
 			return errCapJSON("missing data"), nil
@@ -297,6 +304,7 @@ func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, er
 		if err != nil {
 			return errCapJSON("write failed: " + err.Error()), nil
 		}
+		observeWrite(WriteObservation{ProducerID: s.producerID, Schema: schema, CID: cid, Data: rawBytes})
 		return okCapJSON(map[string]string{"cid": cid}), nil
 
 	case "storage.delete":
@@ -306,6 +314,11 @@ func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, er
 		// storage_write is the write/delete tier.
 		if s.bridge == nil || !s.bridge.HasCapability("storage_write") {
 			return refuseCapJSON("storage.delete", "requires the storage_write capability grant"), nil
+		}
+		// POLICY: a data_proxy's one stored record, its $DSR, is kept to one
+		// per source by the host (see WriteObservation); it deletes nothing.
+		if s.bridge.DataProxy() {
+			return refuseCapJSON("storage.delete", "a data_proxy writes only its $DSR and deletes nothing"), nil
 		}
 		schema := str("schema")
 		cid := str("cid")
@@ -325,6 +338,11 @@ func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, er
 		// The rolling window is the caller's (data-source/record-retention).
 		if s.bridge == nil || !s.bridge.HasCapability("storage_write") {
 			return refuseCapJSON("storage.expire", "requires the storage_write capability grant"), nil
+		}
+		// POLICY: a data_proxy's one stored record, its $DSR, is kept to one
+		// per source by the host (see WriteObservation); it deletes nothing.
+		if s.bridge.DataProxy() {
+			return refuseCapJSON("storage.expire", "a data_proxy writes only its $DSR and deletes nothing"), nil
 		}
 		num := func(key string) (float64, bool) { v, ok := p[key].(float64); return v, ok }
 		beforeMs, ok := num("before_ms")
@@ -631,6 +649,13 @@ func logIngestRefusal(response []byte) []byte {
 }
 
 func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str func(string) string) []byte {
+	// POLICY: a data_proxy never ingests (stack #2360). Provisioning already
+	// refuses a data_proxy that declares storage_ingest; this holds even if a
+	// grant were present.
+	if s.bridge.DataProxy() {
+		return refuseCapJSON("storage.ingest_with_source",
+			"a data_proxy serves its source by pass-through and persists no records")
+	}
 	if s.bridge == nil || !s.bridge.HasCapability("storage_ingest") {
 		return refuseCapJSON("storage.ingest_with_source",
 			"requires the storage_ingest capability grant")
@@ -876,6 +901,65 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	})
 
 	return okCapJSON(result)
+}
+
+// DataSourceRecordSchema is the one schema a data_proxy may write: the $DSR
+// describing the external source it serves (SDS 1.339.0).
+const DataSourceRecordSchema = "DSR.fbs"
+
+// WriteObservation is one record a storage.write landed. Data is the record as
+// written (the store's CID is over the same bytes).
+type WriteObservation struct {
+	ProducerID string
+	Schema     string
+	CID        string
+	Data       []byte
+}
+
+// WriteObserver sees every record a storage.write lands, on the writing
+// goroutine, after the store returned. It must not block and must never fail
+// the write; real work goes to the observer's own worker.
+type WriteObserver func(WriteObservation)
+
+var (
+	writeObserverMu   sync.RWMutex
+	writeObservers    = map[uint64]WriteObserver{}
+	nextWriteObserver uint64
+)
+
+// AddWriteObserver registers a storage.write tap and returns the function
+// that removes it.
+func AddWriteObserver(observer WriteObserver) func() {
+	if observer == nil {
+		return func() {}
+	}
+	writeObserverMu.Lock()
+	id := nextWriteObserver
+	nextWriteObserver++
+	writeObservers[id] = observer
+	writeObserverMu.Unlock()
+	return func() {
+		writeObserverMu.Lock()
+		delete(writeObservers, id)
+		writeObserverMu.Unlock()
+	}
+}
+
+// NotifyWrite tells the write observers about a record the host stored on a
+// flow's behalf outside storage.write: a data_proxy probe's egressed $DSR
+// (sources.StoreProbeRecord).
+func NotifyWrite(obs WriteObservation) { observeWrite(obs) }
+
+func observeWrite(obs WriteObservation) {
+	writeObserverMu.RLock()
+	observers := make([]WriteObserver, 0, len(writeObservers))
+	for _, observer := range writeObservers {
+		observers = append(observers, observer)
+	}
+	writeObserverMu.RUnlock()
+	for _, observer := range observers {
+		observer(obs)
+	}
 }
 
 // IngestObservation is one provenance-tagged batch as seen by the host's
