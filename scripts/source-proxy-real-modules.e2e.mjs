@@ -17,6 +17,9 @@
 //      ledger, source-metrics.db fetch_events, read after the node stops; the TLS wire itself is not observable);
 // and asserts the fan-in shapes (DSN $CAT: one round of 2 requests; Skydex and FAA NOTAM: chained plan_fetch rounds),
 // and that each probe's egressed $DSR is kept for its bound source (flows.services[].source) and announced by a $PNM.
+// FAA NOTAM (modules main >= f87094c7, faa-notam 0.1.1): the FAA's operations plan page is flaky upstream, so its
+// records answer is Ok, or Partial with a MESSAGE naming www.fly.faa.gov/adv/adv_spt, and its $DSR OK, or DEGRADED
+// with LAST_ERROR naming that page; whichever state came back is asserted and never retried (the TFRs are complete).
 // Live upstream: one retry per query; an unreachable upstream is SKIP, not FAIL.
 //
 //   SDN_MODULES_DIR=<space-data-network-modules checkout> SDM_SDK_DIR=<space-data-module-sdk 0.18.1 checkout with
@@ -133,6 +136,8 @@ const fb = await import(pathToFileURL(req.resolve("flatbuffers")).href);
 const lib = async (p) => import(pathToFileURL(path.join(SDS_PIN, "lib/js", p)).href);
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
+const { qrpStatus } = await lib("QRP/qrpStatus.js");
+const { dsrStatus } = await lib("DSR/dsrStatus.js");
 const { qrpValueKind } = await lib("QRP/qrpValueKind.js");
 const { CAT } = await lib("CAT/CAT.js");
 const { ADF } = await lib("ADF/ADF.js");
@@ -380,6 +385,8 @@ async function live(fn) {
     }
   }
 }
+// faa-notam 0.1.1 names the FAA's operations plan page when it answered without the plan.
+const planMissing = (message) => /^https:\/\/www\.fly\.faa\.gov\/adv\/adv_spt [^;]*$/.test(message || "");
 const describeError = (e) => `${e?.name || "Error"} ${e?.status ?? ""} ${e?.code ?? ""} "${String(e?.message).slice(0, 200)}"`.replace(/\s+/g, " ");
 const describePage = (r) =>
   `HTTP ${r.status}, $QRP Page SCHEMA_NAME ${r.page?.SCHEMA_NAME} RECORD_COUNT ${r.page?.RECORD_COUNT} (${[...new Set(r.records.map(ident))].join(",")}), ` +
@@ -403,7 +410,7 @@ async function rawQuery(id, request) {
 const describeRaw = (r) =>
   `HTTP ${r.status} (${r.contentType}), ` +
   (r.head
-    ? `$QRP KIND ${qrpKind[r.head.KIND]} ERROR_CODE "${r.head.ERROR_CODE || ""}" RECORD_COUNT ${r.head.RECORD_COUNT}, ${r.frames - 1} record frame(s)` +
+    ? `$QRP KIND ${qrpKind[r.head.KIND]} STATUS ${qrpStatus[r.head.STATUS]} ERROR_CODE "${r.head.ERROR_CODE || ""}" RECORD_COUNT ${r.head.RECORD_COUNT}, ${r.frames - 1} record frame(s)` +
       `${r.records.length ? ` [${r.records.join(", ")}]` : ""}${r.head.MESSAGE ? `, MESSAGE "${r.head.MESSAGE.slice(0, 200)}"` : ""}`
     : `no $QRP frame: "${r.text}"`);
 
@@ -472,6 +479,13 @@ try {
     const works = r.status === 200 && r.head?.KIND === qrpKind.Page && r.head.RECORD_COUNT > 0 && r.frames - 1 === r.head.RECORD_COUNT;
     if (r.status === 502 || r.status === 504) skip(`${why}: upstream unreachable (${describeRaw(r)})`);
     else check(works, `${why}: GET ?${client.sourceRecordsQuery(request)} -> ${describeRaw(r)}`);
+    // faa-notam 0.1.1: the FAA's operations plan page is flaky upstream. Without the plan the page is Partial and its
+    // MESSAGE names that page; the TFRs are complete either way. Whichever state came back is asserted, never retried.
+    if (id === "faa-notam" && r.head) {
+      const named = r.head.STATUS === qrpStatus.Partial && planMissing(r.head.MESSAGE);
+      check(r.head.STATUS === qrpStatus.Ok || named,
+        `faa-notam records state: ${named ? `Partial, the operations plan named as missing ("${r.head.MESSAGE}")` : `${qrpStatus[r.head.STATUS]}${r.head.MESSAGE ? ` ("${r.head.MESSAGE}")` : ""}`}`);
+    }
   }
 
   // 1. Each source's $DSR, from its probe service. The probes egress the folded $DSR on egress.source.
@@ -489,10 +503,12 @@ try {
     const d = dsr?.sources?.[0]?.dsr;
     const runs = ran().map((line) => line.replace(/^.*?((cron|first-fire) )/, "$1").trim());
     // The probe egresses its folded $DSR on egress.source; the node keeps it for the service's bound source.
-    check(d?.SOURCE_ID === id && (d.SERVED_TYPES?.length ?? 0) > 0,
+    // faa-notam: OK, or DEGRADED with LAST_ERROR naming the operations plan page (flaky upstream; the TFRs are complete).
+    const state = id !== "faa-notam" || d?.STATUS === dsrStatus.OK || (d?.STATUS === dsrStatus.DEGRADED && planMissing(d.LAST_ERROR));
+    check(d?.SOURCE_ID === id && (d.SERVED_TYPES?.length ?? 0) > 0 && state,
       `getSource("${id}"): ` +
         (d
-          ? `$DSR SOURCE_ID ${d.SOURCE_ID} NAME "${d.NAME}" REVISION ${d.REVISION} STATUS ${d.STATUS} SERVED_TYPES [${d.SERVED_TYPES?.map((t) => `${t.SCHEMA_CODE}:${t.RECORD_COUNT}`)}] ETag ${(dsr.etag || "").slice(0, 14)}…`
+          ? `$DSR SOURCE_ID ${d.SOURCE_ID} NAME "${d.NAME}" REVISION ${d.REVISION} STATUS ${dsrStatus[d.STATUS]}${d.LAST_ERROR ? ` LAST_ERROR "${d.LAST_ERROR}"` : ""} SERVED_TYPES [${d.SERVED_TYPES?.map((t) => `${t.SCHEMA_CODE}:${t.RECORD_COUNT}`)}] ETag ${(dsr.etag || "").slice(0, 14)}…`
           : `no $DSR (${error ? error.message : "null"}); ${s.probe} runs: ${runs.length ? runs.slice(-2).join(" | ") : "none in the node log"}`));
   }
 
