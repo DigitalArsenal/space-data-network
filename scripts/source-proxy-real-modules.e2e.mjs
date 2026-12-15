@@ -263,7 +263,7 @@ const config = {
   setup: { data_path: work },
   admin: {
     enabled: true,
-    listen_addr: `0.0.0.0:${port.admin}`,
+    listen_addr: `127.0.0.1:${port.admin}`,
     require_auth: true,
     local_console: true,
     tls_enabled: false,
@@ -311,12 +311,12 @@ async function stopNode() {
 }
 const admin = `http://127.0.0.1:${port.admin}`;
 
-// An anonymous read from off the host: the node listens on every address and this request reaches it on a
-// non-loopback address, so neither local_console nor loopback trust applies (they hid a misplaced records route once).
-const lanAddress = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address ?? null;
+// An anonymous read as from off the host: a request that crossed a proxy (X-Forwarded-For) is never the loopback
+// console (auth requestCrossedAProxy), so it gets exactly what a browser on another origin gets. Loopback trust hid a
+// misplaced records route once. The control: the same hop on an admin-only route is refused.
+const FORWARDED_FOR = "203.0.113.9";
 async function anonymousRead(pathname) {
-  if (!lanAddress) return { skipped: "no non-loopback IPv4 address on this host" };
-  const r = await fetch(`http://${lanAddress}:${port.admin}${pathname}`, { headers: { Origin: "https://spaceaware.io", Accept: STREAM } });
+  const r = await fetch(`${admin}${pathname}`, { headers: { Origin: "https://spaceaware.io", Accept: STREAM, "X-Forwarded-For": FORWARDED_FOR } });
   const body = new Uint8Array(await r.arrayBuffer());
   return { status: r.status, acao: r.headers.get("access-control-allow-origin"), vary: r.headers.get("vary") || "", setCookie: r.headers.getSetCookie().length, body };
 }
@@ -496,6 +496,11 @@ try {
           : `no $DSR (${error ? error.message : "null"}); ${s.probe} runs: ${runs.length ? runs.slice(-2).join(" | ") : "none in the node log"}`));
   }
 
+  // Control: the same hop on an admin-only route is refused, so the anonymous reads below are truly anonymous.
+  {
+    const r = await fetch(`${admin}/api/accounts`, { headers: { "X-Forwarded-For": FORWARDED_FOR } });
+    check(r.status === 401 || r.status === 403, `control: GET /api/accounts via X-Forwarded-For ${FORWARDED_FOR}: HTTP ${r.status} (refused, not the loopback console)`);
+  }
   // 1a. Anonymous, from off the host: each real records route and each $DSR read, as a browser on another origin.
   for (const [id, request] of [["dsn-now", { SCHEMA_NAME: "SEN", LIMIT: 2 }], ["skydex", { SCHEMA_NAME: "ADF", LIMIT: 1 }], ["faa-notam", { SCHEMA_NAME: "AVL", LIMIT: 1 }]]) {
     for (const pathname of [`/api/v1/source/${id}/records?${client.sourceRecordsQuery(request)}`, `/api/v1/source/${id}`]) {
@@ -506,7 +511,7 @@ try {
       }
       if (a.skipped) skip(`anonymous GET ${pathname}: ${a.skipped}`);
       else if (a.status === 502 || a.status === 504) skip(`anonymous GET ${pathname}: upstream unreachable (${describeAnonymous(a)})`);
-      else check(anonymousOk(a), `anonymous GET ${pathname} from ${lanAddress} (not loopback, no session): ${describeAnonymous(a)}`);
+      else check(anonymousOk(a), `anonymous GET ${pathname} via X-Forwarded-For ${FORWARDED_FOR} (not the loopback console, no session): ${describeAnonymous(a)}`);
     }
   }
 

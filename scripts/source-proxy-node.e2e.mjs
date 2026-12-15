@@ -294,7 +294,7 @@ const config = {
   setup: { data_path: work },
   admin: {
     enabled: true,
-    listen_addr: `0.0.0.0:${port.admin}`,
+    listen_addr: `127.0.0.1:${port.admin}`,
     require_auth: true,
     local_console: true,
     tls_enabled: false,
@@ -342,12 +342,12 @@ async function stopNode() {
 let child = bootNode();
 const admin = `http://127.0.0.1:${port.admin}`;
 
-// An anonymous read from off the host: the node listens on every address and this request reaches it on a
-// non-loopback address, so neither local_console nor loopback trust applies (they hid a misplaced records route once).
-const lanAddress = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address ?? null;
+// An anonymous read as from off the host: a request that crossed a proxy (X-Forwarded-For) is never the loopback
+// console (auth requestCrossedAProxy), so it gets exactly what a browser on another origin gets. Loopback trust hid a
+// misplaced records route once. The control: the same hop on an admin-only route is refused.
+const FORWARDED_FOR = "203.0.113.9";
 async function anonymousRead(pathname) {
-  if (!lanAddress) return { skipped: "no non-loopback IPv4 address on this host" };
-  const r = await fetch(`http://${lanAddress}:${port.admin}${pathname}`, { headers: { Origin: "https://spaceaware.io", Accept: STREAM } });
+  const r = await fetch(`${admin}${pathname}`, { headers: { Origin: "https://spaceaware.io", Accept: STREAM, "X-Forwarded-For": FORWARDED_FOR } });
   const body = new Uint8Array(await r.arrayBuffer());
   return { status: r.status, acao: r.headers.get("access-control-allow-origin"), vary: r.headers.get("vary") || "", setCookie: r.headers.getSetCookie().length, body };
 }
@@ -536,6 +536,11 @@ try {
   check(ommRows === 0, `OMM table holds ${ommRows} rows after ${upstreamCount("GET /records")} pass-through answers`);
   // (the per-schema growth across the whole run is compared at the end, 4b)
 
+  // Control: the same hop on an admin-only route is refused, so the anonymous reads below are truly anonymous.
+  {
+    const r = await fetch(`${admin}/api/accounts`, { headers: { "X-Forwarded-For": FORWARDED_FOR } });
+    check(r.status === 401 || r.status === 403, `control: GET /api/accounts via X-Forwarded-For ${FORWARDED_FOR}: HTTP ${r.status} (refused, not the loopback console)`);
+  }
   // 1c. Anonymous, from off the host: the records route and the $DSR read, with the source route class headers.
   for (const pathname of [`${RECORDS}?${client.sourceRecordsQuery({ SCHEMA_NAME: "OMM", LIMIT: 3 })}`, "/api/v1/source/test-proxy"]) {
     const a = await poll(`an anonymous ${pathname}`, async () => {
@@ -543,7 +548,7 @@ try {
       return got.skipped || got.status === 200 ? got : null;
     }, 30_000).catch(() => anonymousRead(pathname));
     if (a.skipped) console.log(`SKIP anonymous GET ${pathname}: ${a.skipped}`);
-    else check(anonymousOk(a), `anonymous GET ${pathname} from ${lanAddress} (not loopback, no session): ${describeAnonymous(a)}`);
+    else check(anonymousOk(a), `anonymous GET ${pathname} via X-Forwarded-For ${FORWARDED_FOR} (not the loopback console, no session): ${describeAnonymous(a)}`);
   }
   // 1d. A flow mounted in the source route class at anything but RoutePrefix/<id>/records is refused at mount.
   check(nodeLog().includes('Flow mount "/api/v1/source/misplaced" refused') && (await fetch(`${admin}/api/node/info`)).ok,
