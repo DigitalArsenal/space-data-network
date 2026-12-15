@@ -4905,6 +4905,10 @@
       "reason": "Not available on spaceaware.io"
     },
     {
+      "key": "scene-builder:satellite-test-flight",
+      "reason": "The satellite builder in stack issue #2403 is still on a development branch. It lets you preview one satellite in orbit or fly a Walker constellation using the same editable design. The preview does not validate power, deployment or radio performance."
+    },
+    {
       "key": "search:ai",
       "reason": "Not available on spaceaware.io"
     },
