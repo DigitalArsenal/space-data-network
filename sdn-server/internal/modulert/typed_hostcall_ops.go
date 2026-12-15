@@ -148,6 +148,71 @@ func headersFromBlock(block []byte) map[string]string {
 	return headers
 }
 
+// httpRequestArgs is the http capability's request for one typed http.request (or one item of a batch).
+func httpRequestArgs(params map[string]any, url, headers, body []byte, hasBody bool) map[string]any {
+	method := str(params["METHOD"])
+	if method == "" {
+		method = "GET"
+	}
+	request := map[string]any{"method": method, "url": string(url), "response_encoding": "binary",
+		"follow_redirects": params["NO_REDIRECTS"] != true}
+	if len(headers) > 0 {
+		request["headers"] = headersFromBlock(headers)
+	}
+	if hasBody {
+		request["body"] = b64(body)
+		request["body_encoding"] = "base64"
+	}
+	if t := num(params["TIMEOUT_MS"]); t > 0 {
+		request["timeout_ms"] = int64(t)
+	}
+	if m := integer(params["MAX_BYTES"]); m > 0 {
+		request["max_bytes"] = m
+	}
+	return request
+}
+
+// httpBatchErrorCode is the ERROR_CODE of a failed http.request_batch item: one of the codes the ABI names for a
+// single request (timeout, too-large, not-authorized, invalid-params, failed).
+func httpBatchErrorCode(message string) string {
+	switch code := classifyHandlerError(message, ""); code {
+	case "timeout", "too-large", "not-authorized", "invalid-params":
+		return code
+	}
+	return "failed"
+}
+
+// splitSizePrefixed splits a run of size-prefixed frames (u32 little-endian length, then the bytes).
+func splitSizePrefixed(run []byte) ([][]byte, error) {
+	var frames [][]byte
+	for at := 0; at < len(run); {
+		if len(run)-at < 4 {
+			return nil, fmt.Errorf("a size prefix is cut short at byte %d", at)
+		}
+		size := int(binary.LittleEndian.Uint32(run[at:]))
+		if size > len(run)-at-4 {
+			return nil, fmt.Errorf("the frame at byte %d declares %d bytes past the end", at, size)
+		}
+		frames = append(frames, run[at+4:at+4+size])
+		at += 4 + size
+	}
+	return frames, nil
+}
+
+// joinSizePrefixed is a run of size-prefixed frames.
+func joinSizePrefixed(frames [][]byte) []byte {
+	size := 0
+	for _, f := range frames {
+		size += 4 + len(f)
+	}
+	out := make([]byte, 0, size)
+	for _, f := range frames {
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(f)))
+		out = append(out, f...)
+	}
+	return out
+}
+
 func headerBlock(object map[string]any) []byte {
 	var lines []string
 	if values, ok := object["header_values"].(map[string]any); ok {
@@ -622,34 +687,95 @@ var typedAdapters = map[string]typedAdapter{
 
 	// ---- network ---------------------------------------------------------------------------------------------
 	"http.request": {in: func(call *typedCall) (map[string]any, error) {
-		method := str(call.params["METHOD"])
-		if method == "" {
-			method = "GET"
-		}
-		request := map[string]any{"method": method, "url": string(call.raw["url"]), "response_encoding": "binary",
-			"follow_redirects": call.params["NO_REDIRECTS"] != true}
+		var headers, body []byte
 		if h, ok := call.raw["headers"]; ok {
-			request["headers"] = headersFromBlock(h)
+			headers = h
 		}
-		if body, ok := call.raw["body"]; ok {
-			request["body"] = b64(body)
-			request["body_encoding"] = "base64"
+		if b, ok := call.raw["body"]; ok {
+			body = b
 		}
-		if t := num(call.params["TIMEOUT_MS"]); t > 0 {
-			request["timeout_ms"] = int64(t)
-		}
-		if m := integer(call.params["MAX_BYTES"]); m > 0 {
-			request["max_bytes"] = m
-		}
-		return request, nil
+		return httpRequestArgs(call.params, call.raw["url"], headers, body, call.raw["body"] != nil), nil
 	}, out: func(call *typedCall, result any, segments [][]byte) (*typedAnswer, error) {
 		object, _ := result.(map[string]any)
 		body, ok := bytesOf(object["body"], segments)
 		if !ok {
 			body = []byte(str(object["body"]))
 		}
+		url := []byte(str(object["url"]))
+		if len(url) == 0 {
+			url = call.raw["url"]
+		}
 		return &typedAnswer{result: map[string]any{"STATUS": integer(object["status"]), "RETRIEVED_MS": time.Now().UnixMilli()},
-			raw: map[string][]byte{"url": call.raw["url"], "headers": headerBlock(object), "body": body}}, nil
+			raw: map[string][]byte{"url": url, "headers": headerBlock(object), "body": body}}, nil
+	}},
+	// http.request_batch (stack #2391): list "requests" (N HttpParams) and raw "url" / "headers" / "body", each N
+	// size-prefixed frames ("headers" / "body" may be left out) -> list "responses" (N HttpBatchResult) and raw "url" /
+	// "headers" / "body" / "error", N size-prefixed frames each, item i for request i.
+	"http.request_batch": {in: func(call *typedCall) (map[string]any, error) {
+		params := call.lists["requests"]
+		n := len(params)
+		if n == 0 {
+			return nil, typedErr("invalid-params", "http.request_batch: no requests")
+		}
+		frames := map[string][][]byte{}
+		for _, port := range []string{"url", "headers", "body"} {
+			raw, ok := call.raw[port]
+			if !ok {
+				if port == "url" {
+					return nil, typedErr("invalid-params", "http.request_batch: raw \"url\" is required")
+				}
+				continue
+			}
+			split, err := splitSizePrefixed(raw)
+			if err != nil {
+				return nil, typedErr("invalid-params", "http.request_batch: raw %q: %v", port, err)
+			}
+			if len(split) != n {
+				return nil, typedErr("invalid-params", "http.request_batch: raw %q holds %d frames for %d requests", port, len(split), n)
+			}
+			frames[port] = split
+		}
+		requests := make([]any, n)
+		for i, p := range params {
+			var headers, body []byte
+			if frames["headers"] != nil {
+				headers = frames["headers"][i]
+			}
+			if frames["body"] != nil {
+				body = frames["body"][i]
+			}
+			requests[i] = httpRequestArgs(p, frames["url"][i], headers, body, len(body) > 0)
+		}
+		return map[string]any{"requests": requests}, nil
+	}, out: func(call *typedCall, result any, segments [][]byte) (*typedAnswer, error) {
+		object, _ := result.(map[string]any)
+		list, _ := object["responses"].([]any)
+		if len(list) != len(call.lists["requests"]) {
+			return nil, typedErr("failed", "http.request_batch: %d answers for %d requests", len(list), len(call.lists["requests"]))
+		}
+		items := make([]map[string]any, len(list))
+		var urls, headers, bodies, errs [][]byte
+		for i, entry := range list {
+			item, _ := entry.(map[string]any)
+			body, _ := bytesOf(item["body"], segments)
+			code, message := "", str(item["error"])
+			if message != "" {
+				code = httpBatchErrorCode(message)
+				body = nil
+			}
+			items[i] = map[string]any{"STATUS": integer(item["status"]), "RETRIEVED_MS": integer(item["retrieved_ms"]), "ERROR_CODE": code}
+			urls = append(urls, []byte(str(item["url"])))
+			if message != "" {
+				headers = append(headers, nil)
+			} else {
+				headers = append(headers, headerBlock(item))
+			}
+			bodies = append(bodies, body)
+			errs = append(errs, []byte(message))
+		}
+		return &typedAnswer{lists: map[string][]map[string]any{"responses": items}, raw: map[string][]byte{
+			"url": joinSizePrefixed(urls), "headers": joinSizePrefixed(headers), "body": joinSizePrefixed(bodies), "error": joinSizePrefixed(errs),
+		}}, nil
 	}},
 	"protocol.request": {in: func(call *typedCall) (map[string]any, error) {
 		request := map[string]any{"target": str(call.params["TARGET"]), "protocolId": str(call.params["PROTOCOL_ID"])}
