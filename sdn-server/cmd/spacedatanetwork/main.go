@@ -1356,9 +1356,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// Source metadata store (stack #2365): one $DSR per external
 			// source a data_proxy flow serves by pass-through, kept by the
 			// storage.write tap and served at /api/v1/source.
-			var sourceStore *sources.Store
-			if n.Store() != nil {
-				sourceStore = sources.New(n.Store())
+			sourceStore := n.Sources()
+			if sourceStore != nil {
 				removeSourceObserver := caps.AddWriteObserver(sourceStore.Observe)
 				defer removeSourceObserver()
 				api.NewSourceHandler(sourceStore).RegisterRoutes(adminMux)

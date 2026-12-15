@@ -72,14 +72,16 @@ func (h *SourceHandler) handleOne(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeSources answers the $DSR records as one cacheable frame stream. The
-// ETag names exactly the records served; max-age is the shortest refresh
-// cadence among them, so no answer outlives its freshest source.
+// ETag names exactly the bytes served (a source's latest $DSR changes with
+// every probe, its stored one only with its content); max-age is the shortest
+// refresh cadence among them, so no answer outlives its freshest source.
 func writeSources(w http.ResponseWriter, r *http.Request, all []sources.Source) {
 	sum := sha256.New()
 	cadence := uint32(0)
 	frames := make([][]byte, 0, len(all))
 	for _, source := range all {
-		fmt.Fprintf(sum, "%s\x00%s\x00", source.ID, source.CID)
+		record := sha256.Sum256(source.Record)
+		fmt.Fprintf(sum, "%s\x00%x\x00", source.ID, record)
 		c := source.RefreshCadenceS
 		if c == 0 {
 			c = sourceDefaultCadenceS

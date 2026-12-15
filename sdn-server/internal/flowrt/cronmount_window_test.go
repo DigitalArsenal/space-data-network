@@ -23,11 +23,11 @@ func TestScheduledPullWaitsOutAClosingWindow(t *testing.T) {
 	// A gate that refuses the first `refusals` asks, then allows.
 	gate := func(refusals int32) (RetrievalGate, *atomic.Int32) {
 		calls := &atomic.Int32{}
-		return func() (bool, string, RetrievalOutcome) {
+		return func() (bool, string, time.Time, RetrievalOutcome) {
 			if calls.Add(1) <= refusals {
-				return false, "last attempt 2h59m40s ago is inside the 3h0m0s debounce window", nil
+				return false, "last attempt 2h59m40s ago is inside the 3h0m0s debounce window", time.Time{}, nil
 			}
-			return true, "", nil
+			return true, "", time.Time{}, nil
 		}, calls
 	}
 	// A one-second trigger: the wait runs for up to 50 ms. The flow itself is
