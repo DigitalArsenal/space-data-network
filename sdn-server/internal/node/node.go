@@ -4562,7 +4562,6 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 	}
 	latest := map[batchKey]batchChoice{}
 	wholeLane := map[batchKey][]window{}
-	hasFullDataset := map[string]bool{}
 	recordMeta := make(map[*storage.Record]struct {
 		key     batchKey
 		batchID string
@@ -4571,9 +4570,6 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 		dataset, schema, batchID := datasetPublicationRecordParts(record)
 		if dataset == "" || schema == "" || batchID == "" {
 			continue
-		}
-		if strings.Contains(dataset, "-full") {
-			hasFullDataset[schema] = true
 		}
 		providerID, sourceName := "", ""
 		if laneOf != nil {
@@ -4621,7 +4617,15 @@ func latestDatasetPublicationPNMBatchesByLane(records []*storage.Record, laneOf 
 			filtered = append(filtered, record)
 			continue
 		}
-		if hasFullDataset[meta.key.schema] && !strings.Contains(meta.key.dataset, "-full") {
+		// The API names a full export by appending "-full" to the base
+		// dataset. It can supersede only that dataset in the same lane
+		// and publication kind. Other publishers can share the schema.
+		full := meta.key
+		full.dataset += "-full"
+		// When replay uses a manifest lookup, an unresolved identity
+		// is not evidence that two datasets belong to the same source.
+		identified := laneOf == nil || (full.providerID != "" && full.sourceName != "")
+		if _, ok := latest[full]; ok && identified {
 			continue
 		}
 		if meta.key.wholeLane {
