@@ -286,6 +286,7 @@ import (
 	bSRO "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRO"
 	bSRT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SRT"
 	bSSF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SSF"
+	bSSG "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SSG"
 	bSSY "github.com/DigitalArsenal/spacedatastandards.org/lib/go/SSY"
 	bSTD "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STD"
 	bSTF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STF"
@@ -626,6 +627,7 @@ var driftGuardedSchemas = []struct {
 	{"SRO.fbs", &bSRO.SRO{}},
 	{"SRT.fbs", &bSRT.SRT{}},
 	{"SSF.fbs", &bSSF.SSF{}},
+	{"SSG.fbs", &bSSG.SSG{}},
 	{"SSY.fbs", &bSSY.SSY{}},
 	{"STD.fbs", &bSTD.STD{}},
 	{"STF.fbs", &bSTF.STF{}},

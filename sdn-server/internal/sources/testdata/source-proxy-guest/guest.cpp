@@ -8,7 +8,7 @@
 //            and selects on SCHEMA_NAME and LIMIT only. A request becomes ONE upstream GET
 //            <upstream_url>/records?schema=<SCHEMA_NAME>&limit=<LIMIT>. The answer is a size-prefixed
 //            $QRP{KIND=Page, SCHEMA_NAME, RECORD_COUNT=n} followed by the n upstream frames byte for byte, with the
-//            upstream ETag. A refusal is one $QRP{KIND=Error} frame with the SDK's codes and its HTTP_STATUS: 400
+//            upstream ETag; a request whose If-None-Match is that ETag gets a bodiless 304. A refusal is one $QRP{KIND=Error} frame with the SDK's codes and its HTTP_STATUS: 400
 //            invalid-query or unsupported-filter, 404 not-found or no-route, 405 method-not-allowed, 502
 //            upstream-failed.
 //   refresh  TimerTick in, $DSR out (egress.source, the data_proxy probe contract). GETs <upstream_url>/revision,
@@ -214,6 +214,8 @@ int serve_request() {
   if (!etag.empty()) {
     if (etag.front() != '"' && etag.rfind("W/", 0) != 0) etag = "\"" + etag + "\"";
     headers.push_back({"etag", etag});
+    // A conditional request naming this page's ETag: 304, no body (RFC 9110), as foundation/http-respond answers.
+    if (sdm::proxy::headerValue(request, "if-none-match") == etag) return push_htr(304, headers, std::string());
   }
   return push_htr(200, headers, body);
 }
