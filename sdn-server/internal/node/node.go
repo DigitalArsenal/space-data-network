@@ -2732,16 +2732,16 @@ func (n *Node) startFlowServices() error {
 		// Each admitted attempt gets its own outcome closure stamped with its
 		// start (stack issue 1018), so a sibling timer finishing cleanly does
 		// not erase a newer failure.
-		sf.SetRetrievalGate(func() (bool, string, flowrt.RetrievalOutcome) {
-			allowed, reason := n.flowServiceRetrievalDue(serviceID)
+		sf.SetRetrievalGate(func() (bool, string, time.Time, flowrt.RetrievalOutcome) {
+			allowed, reason, allowedAt := n.flowServiceRetrievalDue(serviceID)
 			if !allowed || n.sourceMetrics == nil {
-				return allowed, reason, nil
+				return allowed, reason, allowedAt, nil
 			}
 			// Stamp the ATTEMPT, not just the success. A flow whose pulls
 			// keep failing writes no source row, so without this it stays
 			// permanently "due" and retries on every restart.
 			stamp := n.sourceMetrics.RecordAttempt(serviceID)
-			return true, reason, func(runErr error) {
+			return true, reason, time.Time{}, func(runErr error) {
 				switch {
 				case errors.Is(runErr, flowrt.ErrRetrievalUnchanged):
 					n.sourceMetrics.RecordAttemptUnchangedAt(serviceID, stamp)
@@ -2847,7 +2847,7 @@ func (n *Node) firstFireFlowServiceIfDue(sf *flowrt.ServiceFlow) {
 // flow: past the retrieval debounce (flowServiceRetrievalDue) AND past the
 // timer's own interval since the flow's last successful retrieval.
 func (n *Node) flowServiceFirstFireDue(appID string, interval time.Duration) (bool, string) {
-	due, reason := n.flowServiceRetrievalDue(appID)
+	due, reason, _ := n.flowServiceRetrievalDue(appID)
 	if !due {
 		return false, reason
 	}
@@ -3010,15 +3010,14 @@ func (n *Node) flowServiceRetrievalWindow(appID string) time.Duration {
 // flow with no ledger rows has never retrieved anything and is due by
 // definition. A loaded flow that fetches from no publisher (a catalog builder
 // over this node's store) is held back only by its own failure backoff
-// (sourcemetrics.LocalRunDue).
-func (n *Node) flowServiceRetrievalDue(appID string) (bool, string) {
+// (sourcemetrics.LocalRunDue). When it is not due, allowedAt is when it will
+// be, zero when the ledger cannot say.
+func (n *Node) flowServiceRetrievalDue(appID string) (due bool, reason string, allowedAt time.Time) {
 	baseHours, _ := n.flowServiceRetrievalBaseHours(appID) // 0: node default
 	if n.flowServiceFetchesNothing(appID) {
-		due, reason, _ := n.sourceMetrics.LocalRunDue(appID, baseHours)
-		return due, reason
+		return n.sourceMetrics.LocalRunDue(appID, baseHours)
 	}
-	due, reason, _ := n.sourceMetrics.RetrievalDue(appID, baseHours, true)
-	return due, reason
+	return n.sourceMetrics.RetrievalDue(appID, baseHours, true)
 }
 
 // flowServiceFetchesNothing reports whether appID is a loaded flow service

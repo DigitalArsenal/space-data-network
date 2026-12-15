@@ -379,9 +379,10 @@ func (sf *ServiceFlow) CronMethods() []plugins.CronMethodSpec {
 }
 
 // RetrievalGate reports whether this service may pull from its sources right
-// now, why not when it may not, and when admitted returns the outcome sink
-// bound to that specific attempt's stamp (stack issue 1018). nil means ungated.
-type RetrievalGate func() (allowed bool, reason string, finish RetrievalOutcome)
+// now, why not and when it may (allowedAt, zero when it cannot say) when it may
+// not, and when admitted returns the outcome sink bound to that specific
+// attempt's stamp (stack issue 1018). nil means ungated.
+type RetrievalGate func() (allowed bool, reason string, allowedAt time.Time, finish RetrievalOutcome)
 
 // RetrievalOutcome reports how a gated retrieval ended, so the ledger that
 // counted the attempt as a failure can record WHY it stayed one.
@@ -539,9 +540,9 @@ func (sf *ServiceFlow) InvokeCron(ctx context.Context, method string, input []by
 		gate := sf.retrievalGate
 		sf.statsMu.Unlock()
 		if gate != nil {
-			allowed, reason, finish := gate()
+			allowed, reason, allowedAt, finish := gate()
 			if !allowed && plugins.ScheduledRun(ctx) {
-				allowed, reason, finish = sf.waitOutWindow(ctx, method, gate, reason)
+				allowed, reason, finish = sf.waitOutWindow(ctx, method, gate, reason, allowedAt)
 			}
 			if !allowed {
 				log.Infof("Flow service %q: trigger %q skipped (%s)", sf.programID, method, reason)
@@ -614,7 +615,8 @@ func (sf *ServiceFlow) InvokeCron(ctx context.Context, method string, input []by
 	return sf.FireTrigger(ctx, method)
 }
 
-// windowRecheck is how often a scheduled run that the gate refused asks again.
+// windowRecheck is how often a scheduled run that the gate refused asks again
+// when the gate cannot say when its window closes.
 var windowRecheck = 15 * time.Second
 
 // waitOutWindow lets a scheduled run that the gate refused wait for the
@@ -625,28 +627,52 @@ var windowRecheck = 15 * time.Second
 // few seconds after the ticker took its phase, or plain timer jitter.
 // Dropping that tick cost a whole cycle (host-02, 2026-10-05: the GP lane
 // skipped at 2h59m40s and ran every 6 h) and spared the publisher nothing.
-// The window itself is never shortened: the run waits, re-asking the gate,
-// for up to a twentieth of the interval, then pulls or is skipped as before.
-// An unscheduled gated run (first fire, FETCH NOW) never comes through here
-// and is refused at once.
-func (sf *ServiceFlow) waitOutWindow(ctx context.Context, method string, gate RetrievalGate, reason string) (bool, string, RetrievalOutcome) {
-	deadline := time.Now().Add(sf.ScheduledInterval(method) / 20)
-	for time.Now().Before(deadline) {
-		timer := time.NewTimer(windowRecheck)
+// The window itself is never shortened: the run waits for up to a twentieth
+// of the interval, then pulls or is skipped as before. An unscheduled gated
+// run (first fire, FETCH NOW) never comes through here and is refused at once.
+//
+// The wait is the window's own remaining time. A window that closes inside
+// the deadline is waited out to the moment it closes and asked again; one
+// that closes after it is skipped at once, since waiting cannot admit it.
+// Only a gate that cannot say when (allowedAt zero, or already past while it
+// still refuses) is re-asked every windowRecheck, and no sleep ever runs past
+// the deadline. An uncapped 15 s recheck made every gated tick of a 60 s
+// trigger wait 15 s, then pull: host-01's dsn-now probe took 15.3 s a run
+// (stack #2459).
+func (sf *ServiceFlow) waitOutWindow(ctx context.Context, method string, gate RetrievalGate, reason string, allowedAt time.Time) (bool, string, RetrievalOutcome) {
+	started := time.Now()
+	deadline := started.Add(sf.ScheduledInterval(method) / 20)
+	for {
+		now := time.Now()
+		if !now.Before(deadline) {
+			return false, reason, nil
+		}
+		if allowedAt.After(deadline) {
+			return false, fmt.Sprintf("%s; the window closes %s after this tick's wait of %s", reason,
+				allowedAt.Sub(deadline).Round(time.Millisecond), deadline.Sub(started).Round(time.Millisecond)), nil
+		}
+		wait := windowRecheck
+		if allowedAt.After(now) {
+			wait = allowedAt.Sub(now)
+		}
+		if remaining := deadline.Sub(now); wait > remaining {
+			wait = remaining
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return false, reason, nil
 		case <-timer.C:
 		}
-		allowed, again, finish := gate()
+		allowed, again, at, finish := gate()
 		if allowed {
-			log.Infof("Flow service %q: trigger %q waited out its window and runs (%s)", sf.programID, method, reason)
+			log.Infof("Flow service %q: trigger %q waited %s for its window to close and runs (%s)",
+				sf.programID, method, time.Since(started).Round(time.Millisecond), reason)
 			return true, again, finish
 		}
-		reason = again
+		reason, allowedAt = again, at
 	}
-	return false, reason, nil
 }
 
 // cronInvokeForced reads the optional {"force":true} escape from a cron
