@@ -1107,9 +1107,22 @@ func (p *htrPipe) writeBody(b []byte) {
 // every mount, including the one that will.
 func (p *htrPipe) stageHeaders(headers []httpabi.Header) {
 	dst := p.w.Header()
+	// A data_proxy's answer is shared-cacheable (stack #2365): it sets no
+	// cookie and does not vary by Origin, so a CDN keeps one copy for all.
+	sharedCache := p.bridge.DataProxy()
 	for _, h := range headers {
 		if p.json.active && strings.EqualFold(h.Name, "Content-Length") {
 			continue
+		}
+		if sharedCache {
+			if strings.EqualFold(h.Name, "Set-Cookie") {
+				continue
+			}
+			if strings.EqualFold(h.Name, "Vary") {
+				if h.Value = varyWithoutOrigin(h.Value); h.Value == "" {
+					continue
+				}
+			}
 		}
 		key := textproto.CanonicalMIMEHeaderKey(h.Name)
 		if p.staged == nil {
@@ -1120,6 +1133,17 @@ func (p *htrPipe) stageHeaders(headers []httpabi.Header) {
 		}
 		dst.Add(h.Name, h.Value)
 	}
+}
+
+// varyWithoutOrigin is a Vary value with its Origin token removed.
+func varyWithoutOrigin(value string) string {
+	kept := make([]string, 0, 2)
+	for _, token := range strings.Split(value, ",") {
+		if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "Origin") {
+			kept = append(kept, token)
+		}
+	}
+	return strings.Join(kept, ", ")
 }
 
 // dropStagedHeaders discards header fields staged for a response that will

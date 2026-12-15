@@ -4189,11 +4189,12 @@ func adminSecurityMiddleware(next http.Handler, tlsMode string, publicAPIRequest
 
 		if publicAPIRequest(r.Method, r.URL.Path) {
 			// The source route class (stack #2365) is shared-cacheable:
-			// any origin, no Vary: Origin, no Set-Cookie, whoever answers.
+			// any origin and no Vary: Origin, whoever answers.
 			if sources.IsRoute(r.URL.Path) {
-				w = api.SourceRouteClass(w)
+				api.ApplySourceRouteHeaders(w.Header())
+			} else {
+				applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
 			}
-			applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return

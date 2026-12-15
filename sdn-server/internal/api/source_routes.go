@@ -15,7 +15,7 @@ package api
 //
 // Answers are shared-cacheable (the route class is public): a strong ETag,
 // Cache-Control from the $DSR's own REFRESH_CADENCE_S, and no Set-Cookie or
-// Vary: Origin (SourceRouteClass, applied in front of the mux).
+// Vary: Origin (ApplySourceRouteHeaders in the public-API middleware).
 
 import (
 	"crypto/sha256"
@@ -23,7 +23,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/spacedatanetwork/sdn-server/internal/sources"
 )
@@ -115,61 +114,15 @@ func SourceCacheControl(cadenceS uint32) string {
 	return fmt.Sprintf("public, max-age=%d, stale-while-revalidate=%d, stale-if-error=86400", cadenceS, cadenceS)
 }
 
-// SourceRouteClass wraps a response so that every answer in the source route
-// class, host- or flow-served, is shared-cacheable. It allows any origin and
-// drops Set-Cookie and Vary: Origin, which would keep a CDN from caching the
-// answer or split it per origin. It leaves the answer's own Cache-Control
-// and ETag alone.
-func SourceRouteClass(w http.ResponseWriter) http.ResponseWriter {
-	return &sourceClassWriter{ResponseWriter: w}
+// ApplySourceRouteHeaders marks an answer in the source route class as
+// shared-cacheable across origins: any origin may read it, and nothing varies
+// it by Origin. Applied by the public-API middleware in place of its
+// per-origin CORS headers. A data_proxy flow's own Set-Cookie and Vary:
+// Origin are dropped by the flow mount (flowrt htrPipe.stageHeaders).
+func ApplySourceRouteHeaders(header http.Header) {
+	header.Set("Access-Control-Allow-Origin", "*")
+	header.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	header.Set("Access-Control-Allow-Headers", "Content-Type, Accept, If-None-Match")
+	header.Set("Access-Control-Expose-Headers", "ETag, Cache-Control, X-SDN-Schema")
+	header.Set("Cross-Origin-Resource-Policy", "cross-origin")
 }
-
-type sourceClassWriter struct {
-	http.ResponseWriter
-	wrote bool
-}
-
-func (s *sourceClassWriter) clean() {
-	if s.wrote {
-		return
-	}
-	s.wrote = true
-	hdr := s.ResponseWriter.Header()
-	hdr.Set("Access-Control-Allow-Origin", "*")
-	hdr.Set("Cross-Origin-Resource-Policy", "cross-origin")
-	hdr.Del("Set-Cookie")
-	var kept []string
-	for _, raw := range hdr.Values("Vary") {
-		for _, token := range strings.Split(raw, ",") {
-			token = strings.TrimSpace(token)
-			if token != "" && !strings.EqualFold(token, "Origin") {
-				kept = append(kept, token)
-			}
-		}
-	}
-	hdr.Del("Vary")
-	if len(kept) > 0 {
-		hdr.Set("Vary", strings.Join(kept, ", "))
-	}
-}
-
-func (s *sourceClassWriter) WriteHeader(status int) {
-	s.clean()
-	s.ResponseWriter.WriteHeader(status)
-}
-
-func (s *sourceClassWriter) Write(b []byte) (int, error) {
-	s.clean()
-	return s.ResponseWriter.Write(b)
-}
-
-// Flush keeps flow-streamed records streaming through the wrapper.
-func (s *sourceClassWriter) Flush() {
-	s.clean()
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-// Unwrap lets http.ResponseController reach the connection.
-func (s *sourceClassWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }

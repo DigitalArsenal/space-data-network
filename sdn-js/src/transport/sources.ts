@@ -22,6 +22,13 @@ import { QRPFilterT } from 'spacedatastandards.org/lib/js/QRP/QRPFilter.js';
 import { qrpFilterOp } from 'spacedatastandards.org/lib/js/QRP/qrpFilterOp.js';
 import { qrpKind } from 'spacedatastandards.org/lib/js/QRP/qrpKind.js';
 
+/** The transport surface a SourceClient needs (HttpTransport.request). */
+export interface SourceTransport {
+  request(path: string, init?: RequestInit, opts?: { allowStatuses?: number[] }): Promise<Response>;
+}
+
+const STREAM = 'application/vnd.sdn.flatbuffers.stream';
+
 /** Route class of proxied sources. */
 export const SOURCE_ROUTE_PREFIX = '/api/v1/source';
 
@@ -204,4 +211,74 @@ export function decodeSourceMetadata(status: number, body: Uint8Array): SourceMe
     if (!DSR.bufferHasIdentifier(buffer)) throw new SourceQueryError(status, 'malformed', 'a source answer frame is not a $DSR', 0);
     return { record, dsr: DSR.getRootAsDSR(buffer).unpack() };
   });
+}
+
+/**
+ * Reads a node's proxied sources over a transport: `new SourceClient(http)`.
+ * Kept out of HttpTransport so the HTTP reader bundle carries no SDS
+ * bindings.
+ */
+export class SourceClient {
+  constructor(private readonly transport: SourceTransport) {}
+
+  /**
+   * The `$DSR` of every source the node proxies (`GET /api/v1/source`). Pass
+   * `ifNoneMatch` with a previous `etag` to revalidate; a 304 comes back as
+   * `notModified: true` with no sources.
+   */
+  async getSources(opts: { ifNoneMatch?: string } = {}): Promise<SourceMetadataResult> {
+    return (await this.readMetadata(sourcePath(), opts.ifNoneMatch, false)) as SourceMetadataResult;
+  }
+
+  /**
+   * One source's `$DSR` (`GET /api/v1/source/<id>`): identity, terms and
+   * attribution, served types, upstream revision and freshness, health and
+   * limits. Null when the node serves no such source.
+   */
+  async getSource(sourceId: string, opts: { ifNoneMatch?: string } = {}): Promise<SourceMetadataResult | null> {
+    return this.readMetadata(sourcePath(sourceId), opts.ifNoneMatch, true);
+  }
+
+  /**
+   * One page of a proxied source's records. The node passes the `$QRP`
+   * request through the source's data_proxy flow to the upstream and stores
+   * nothing. `method: 'GET'` (the default) sends it in the query string,
+   * which a shared cache can answer; `'POST'` sends a size-prefixed `$QRP`
+   * body. A `$QRP{KIND=Error}` answer throws SourceQueryError.
+   */
+  async querySource(
+    sourceId: string,
+    request: SourceRecordsRequest,
+    opts: { method?: 'GET' | 'POST'; ifNoneMatch?: string } = {},
+  ): Promise<SourceRecordsPage> {
+    const headers: Record<string, string> = { Accept: STREAM };
+    if (opts.ifNoneMatch) headers['If-None-Match'] = opts.ifNoneMatch;
+    const init: RequestInit = { headers };
+    let path = sourceRecordsPath(sourceId);
+    if (opts.method === 'POST') {
+      headers['Content-Type'] = STREAM;
+      init.method = 'POST';
+      init.body = encodeSourceRecordsRequest(request) as BodyInit;
+    } else {
+      path += `?${sourceRecordsQuery(request)}`;
+    }
+    const resp = await this.transport.request(path, init, { allowStatuses: [304, 400, 404, 429, 502, 503, 504] });
+    const etag = resp.headers?.get?.('etag') ?? null;
+    const cacheControl = resp.headers?.get?.('cache-control') ?? null;
+    if (resp.status === 304) return { status: 304, notModified: true, etag, cacheControl, page: null, records: [] };
+    const { page, records } = decodeSourceRecordsPage(resp.status, new Uint8Array(await resp.arrayBuffer()));
+    return { status: resp.status, notModified: false, etag, cacheControl, page, records };
+  }
+
+  private async readMetadata(path: string, ifNoneMatch: string | undefined, allowMissing: boolean): Promise<SourceMetadataResult | null> {
+    const headers: Record<string, string> = { Accept: STREAM };
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch;
+    const resp = await this.transport.request(path, { headers }, { allowStatuses: allowMissing ? [304, 404] : [304] });
+    const etag = resp.headers?.get?.('etag') ?? null;
+    const cacheControl = resp.headers?.get?.('cache-control') ?? null;
+    if (resp.status === 404) return null;
+    if (resp.status === 304) return { status: 304, notModified: true, etag, cacheControl, sources: [] };
+    const sources = decodeSourceMetadata(resp.status, new Uint8Array(await resp.arrayBuffer()));
+    return { status: resp.status, notModified: false, etag, cacheControl, sources };
+  }
 }

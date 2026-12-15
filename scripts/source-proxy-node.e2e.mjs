@@ -120,7 +120,11 @@ mkdirSync(path.join(work, "kubo"), { recursive: true });
 const esbuild = await import(pathToFileURL(createRequire(path.join(root, "sdn-js/package.json")).resolve("esbuild")).href);
 const clientBundle = path.join(work, "sdn-js-sources.mjs");
 await esbuild.build({
-  entryPoints: [path.join(root, "sdn-js/src/transport/sources.ts")],
+  stdin: {
+    contents: 'export * from "./src/transport/sources.ts"; export { HttpTransport } from "./src/transport/http.ts";',
+    resolveDir: path.join(root, "sdn-js"),
+    loader: "ts",
+  },
   absWorkingDir: path.join(root, "sdn-js"),
   bundle: true,
   format: "esm",
@@ -130,17 +134,6 @@ await esbuild.build({
 });
 const client = await import(pathToFileURL(clientBundle).href);
 
-function frame(records) {
-  const out = new Uint8Array(records.reduce((n, bytes) => n + 4 + bytes.length, 0));
-  const view = new DataView(out.buffer);
-  let at = 0;
-  for (const bytes of records) {
-    view.setUint32(at, bytes.length, true);
-    out.set(bytes, at + 4);
-    at += 4 + bytes.length;
-  }
-  return out;
-}
 const u32 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at, true);
 function frames(body) {
   const out = [];
@@ -456,6 +449,27 @@ try {
   }
   check(metadata?.[0]?.dsr?.SOURCE_ID === "test-proxy" && metadata[0].dsr.REVISION === "r1",
     `sdn-js decodeSourceMetadata: ${metadata?.length} $DSR, ${metadata?.[0]?.dsr?.SOURCE_ID} ${metadata?.[0]?.dsr?.REVISION}${metadata?.error ? ` (${metadata.error.message})` : ""}`);
+  // The sdn-js client end to end: SourceClient over HttpTransport, GET and POST records and the $DSR reads.
+  let viaClient = null;
+  try {
+    const sources = new client.SourceClient(new client.HttpTransport(admin));
+    const [viaGet, viaPost, one, list, none] = [
+      await sources.querySource("test-proxy", { SCHEMA_NAME: "OMM", LIMIT: 3 }),
+      await sources.querySource("test-proxy", { SCHEMA_NAME: "OMM", LIMIT: 3 }, { method: "POST" }),
+      await sources.getSource("test-proxy"),
+      await sources.getSources(),
+      await sources.getSource("nope"),
+    ];
+    viaClient = { viaGet, viaPost, one, list, none };
+  } catch (error) {
+    viaClient = { error };
+  }
+  check(viaClient.viaGet?.page?.RECORD_COUNT === 3 && viaClient.viaGet.etag === '"up-1"' &&
+      viaClient.viaGet.records.every((r, i) => same(r, upstreamRoots[i])) && viaClient.viaPost?.records?.every((r, i) => same(r, upstreamRoots[i])) &&
+      viaClient.one?.sources?.[0]?.dsr?.SOURCE_ID === "test-proxy" && viaClient.list?.sources?.length === 1 && viaClient.none === null,
+    `sdn-js SourceClient over HttpTransport: querySource GET ${viaClient.viaGet?.page?.RECORD_COUNT} records (ETag ${viaClient.viaGet?.etag}), POST ` +
+      `${viaClient.viaPost?.records?.length}, getSource ${viaClient.one?.sources?.[0]?.dsr?.SOURCE_ID}, getSources ${viaClient.list?.sources?.length}, ` +
+      `getSource("nope") ${viaClient.none}${viaClient.error ? ` (${viaClient.error.message})` : ""}`);
   const all = await fetchBytes("/api/v1/source");
   const allIds = all.status === 200 ? frames(all.body).map((f) => DSR.getRootAsDSR(new fb.ByteBuffer(f)).SOURCE_ID()) : [];
   check(all.status === 200 && allIds.includes("test-proxy") && all.headers.get("access-control-allow-origin") === "*",
@@ -505,13 +519,14 @@ try {
     `${probesAfter - probesBefore} more refresh ticks with revision r2 unchanged: PNM rows stay ${pnmQuiet}, DSR rows for test-proxy ${dsrQuiet}`);
 
   // 7. The storage_ingest variant is refused at load, as a data_proxy.
+  const recordsBeforeRefused = upstreamCount("GET /records");
   const refused = await fetchBytes(`${BAD_RECORDS}?schema_name=OMM`);
   const refusedText = new TextDecoder().decode(refused.body).trim();
   const logged = nodeLog();
   const refusal = `data_proxy "${PROGRAM_INGEST}" declares storage_ingest`;
   check(refused.status >= 400 && logged.includes(refusal) && !/unapproved sensitive capabilit/.test(logged),
     `GET ${BAD_RECORDS}?schema_name=OMM: HTTP ${refused.status} ("${refusedText.slice(0, 160)}"); node log has '${refusal}' and no capability-policy denial`);
-  check(upstreamCount("GET /records") === 2, `the refused flow never reached the upstream (${upstreamCount("GET /records")} records requests, all from test-proxy)`);
+  check(upstreamCount("GET /records") === recordsBeforeRefused, `the refused flow never reached the upstream (${upstreamCount("GET /records")} records requests, all from test-proxy)`);
 
   // 4b. Across the whole run, stored records grew only in the source-metadata and publication schemas.
   const after = await schemaCounts();

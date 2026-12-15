@@ -567,6 +567,7 @@ export type {
 // Proxied sources (stack #2365): a source's $DSR and its pass-through records.
 export {
   SOURCE_ROUTE_PREFIX,
+  SourceClient,
   SourceQueryError,
   sourcePath,
   sourceRecordsPath,
@@ -576,6 +577,7 @@ export {
   decodeSourceMetadata,
 } from './transport/sources';
 export type {
+  SourceTransport,
   SourceRecordsRequest,
   SourceRecordsFilter,
   SourceRecordsPage,
