@@ -137,6 +137,10 @@ function frames(body) {
   }
   return out;
 }
+const fileId = (frame) => Buffer.from(frame.subarray(4, 8)).toString("latin1");
+// A page's data frames: every frame but the node's $SSG stream-signature trailer (stack #2414), which differs per answer.
+const dataFrames = (page) => page.records.filter((frame) => fileId(frame) !== "$SSG");
+const adfCount = (page) => page.records.filter((frame) => fileId(frame) === "$ADF").length;
 
 // ---- the upstream: /item/<i>?delay=<ms> answers item-<i> (ETag "e<i>") after <ms>; /hang/<i> never answers --------
 let arrivals = [];
@@ -365,7 +369,7 @@ try {
       const fetchCalls = page.calls.filter((c) => c.requests > 1);
       const aot = /Flow "com\.digitalarsenal\.flows\.skydex-proxy" loaded lazily at \S+ \(pool \d+, aot true/.test(readFileSync(logPath, "utf8"));
       check(aot && fetchCalls.length >= 5 && fetchCalls.every((c) => c.bound === want && c.most <= want && (want === 1 || c.most > 1)),
-        `[${label}] skydex (AOT ${aot}): ${page.records.length - 1} ADF records per page; ${fetchCalls.length} http.request_batch calls over 5 pages, ` +
+        `[${label}] skydex (AOT ${aot}): ${adfCount(page)} $ADF records per page (${page.records.map(fileId).filter((id, i, all) => all.indexOf(id) === i).join(", ")} frames); ${fetchCalls.length} http.request_batch calls over 5 pages, ` +
         `${fetchCalls.map((c) => `${c.requests} requests ${c.most} in flight ${c.overtaken} overtaken ${c.ms} ms`).join("; ")}; page times ${page.times.join(", ")} ms`);
     }
     await stopNode();
@@ -373,9 +377,9 @@ try {
 
   const fast = results["skydex-default"];
   const slow = results["skydex-bound-1"];
-  const sizes = (p) => p.records.map((r) => r.length).join(",");
-  check(fast.records.length === slow.records.length && sizes(fast) === sizes(slow),
-    `skydex: the same page at bounds 8 and 1 (${fast.records.length - 1} records, frame sizes equal${fast.records.every((r, i) => Buffer.compare(Buffer.from(r), Buffer.from(slow.records[i])) === 0) ? ", bytes equal" : ""})`);
+  const sizes = (p) => dataFrames(p).map((r) => r.length).join(",");
+  check(dataFrames(fast).length === dataFrames(slow).length && sizes(fast) === sizes(slow),
+    `skydex: the same page at bounds 8 and 1 (${adfCount(fast)} $ADF records, data frame sizes equal${dataFrames(fast).every((r, i) => Buffer.compare(Buffer.from(r), Buffer.from(dataFrames(slow)[i])) === 0) ? ", bytes equal" : ""})`);
   check(fast.median < slow.median,
     `skydex page time: median ${fast.median} ms batched (bound 8) vs ${slow.median} ms sequential (bound 1); test flow N=8: ${results.default} ms (8), ${results["bound-4"]} ms (4), ${results["bound-1"]} ms (1)`);
 } finally {

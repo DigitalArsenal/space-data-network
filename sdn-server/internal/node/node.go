@@ -78,6 +78,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
 	"github.com/spacedatanetwork/sdn-server/internal/sources"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/streamseal"
 	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -300,6 +301,11 @@ type Node struct {
 
 	moduleLoadFailureMu sync.Mutex
 	moduleLoadFailures  []ModuleLoadFailure
+
+	// answerSignerOnce builds answerSigners, the signer of data_proxy answers
+	// (answerSigner, stack #2414).
+	answerSignerOnce sync.Once
+	answerSigners    *streamseal.Signer
 }
 
 const licensingModuleID = "licensing"
@@ -5599,6 +5605,8 @@ func (n *Node) MountFlows(mux *http.ServeMux) error {
 			return nil
 		},
 	}
+	// A data_proxy mount's answers carry the node's signature (stack #2414).
+	deps.AnswerSigner = n.answerSigner()
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()
 	}
@@ -5791,6 +5799,28 @@ func (n *Node) Sources() *sources.Store {
 		}
 	})
 	return n.sources
+}
+
+// answerSigner is the signer of data_proxy answers (stack #2414): the node's
+// ML-DSA-65 publication key, the publisher_key GET /api/v1/id reports. It is
+// built once per node. Nil when the node has no publication key, and then a
+// data_proxy answers unsigned, which a verifying client refuses.
+func (n *Node) answerSigner() *streamseal.Signer {
+	n.answerSignerOnce.Do(func() {
+		seed := n.PublicationSeed()
+		defer clear(seed)
+		if len(seed) == 0 {
+			log.Warnf("No publication key: data_proxy answers go unsigned (stack #2414)")
+			return
+		}
+		signer, err := streamseal.NewSigner(seed)
+		if err != nil {
+			log.Warnf("data_proxy answer signer: %v", err)
+			return
+		}
+		n.answerSigners = signer
+	})
+	return n.answerSigners
 }
 
 // LogService returns the publication log service.
