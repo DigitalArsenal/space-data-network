@@ -153,6 +153,7 @@
       "summary": "Build a scenario from folders, ground sites, sensors, radios, regions and query-driven groups, then style every object and group with graphics you can keyframe over time.",
       "capabilities": [
         "Ground sites, sensors, radios and folders",
+        "Satellites on an orbit you shape with presets, sliders or 3D handles on the globe, about the Earth, the Moon and other bodies",
         "Query-driven groups with per-group graphics",
         "Color, size, labels, paths, axes, 3D models and covariance, keyframed over time",
         "Select by click, box or lasso; regions by shape, country, H3 hex or lat/lon grid",
