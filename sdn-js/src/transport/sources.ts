@@ -173,9 +173,9 @@ export function sourceRecordsQuery(request: SourceRecordsRequest): string {
   if (cursor !== null) pairs.push(['CURSOR', cursor]);
   for (const filter of request.FILTERS ?? []) {
     const field = optionalText('FILTERS FIELD', filter?.FIELD);
-    if (!field || !FIELD_NAME.test(field)) throw new TypeError(`FILTERS FIELD ${JSON.stringify(filter?.FIELD)} is not an IDL field name.`);
+    if (!field || !FIELD_NAME.test(field)) throw new TypeError(`FILTERS FIELD "${String(filter?.FIELD)}" is not an IDL field name.`);
     const op = FILTER_OPS[filter.OP ?? qrpFilterOp.Eq];
-    if (op === undefined) throw new TypeError(`FILTERS OP ${JSON.stringify(filter.OP)} is not a qrpFilterOp.`);
+    if (op === undefined) throw new TypeError(`FILTERS OP "${String(filter.OP)}" is not a qrpFilterOp.`);
     const value = optionalText('FILTERS VALUE', filter.VALUE);
     if (value === null) throw new TypeError('FILTERS VALUE is empty.');
     pairs.push(['FILTERS', `${field}:${op}:${value}`]);
