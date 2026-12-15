@@ -67,6 +67,12 @@ export const RESENT = {
   // Round 5 (2026-11-29, stack #1292, #1313): the LeoLabs radars typed RADAR_PULSE with their transmit frequency as the band,
   // Scout's published 50 to 1000 km slant range, PFISR named as SRI/NSF's: the LeoLabs sensor lane sent again whole.
   5: [{ network: "leolabs", schema: "SNR.fbs" }],
+  // Round 6 (2026-12-14, stack #2401): Swakopmund TT&C Tracking Station in Namibia confirmed active via 2026-12-10 Vantor
+  // WorldView-3 imagery (-22.574, 14.548) with parabolic dishes and geodesic radomes, promoted to OPERATING with S-band.
+  6: [
+    { network: "china-ttc", schema: "SIT.fbs" },
+    { network: "china-ttc", schema: "SNR.fbs" },
+  ],
 };
 export const providerOf = (network) => `sdn-ssa-${network.slug}`;
 // The source name carries the network, so the console's SOURCES list reads "ussf-ssn-sites · 12" and not nine lanes called "sites".
