@@ -113,13 +113,13 @@ func load(root, name, wasmPath, flowPath string, config map[string]interface{}, 
 // service with a configured retrieval_interval of window.
 func bind(sf *flowrt.ServiceFlow, ledger *sourcemetrics.Store, window time.Duration) {
 	id, baseHours := sf.ID(), window.Hours()
-	sf.SetRetrievalGate(func() (bool, string, flowrt.RetrievalOutcome) {
-		due, reason, _ := ledger.RetrievalDue(id, baseHours, true)
+	sf.SetRetrievalGate(func() (bool, string, time.Time, flowrt.RetrievalOutcome) {
+		due, reason, allowedAt := ledger.RetrievalDue(id, baseHours, true)
 		if !due {
-			return false, reason, nil
+			return false, reason, allowedAt, nil
 		}
 		stamp := ledger.RecordAttempt(id)
-		return true, "", func(err error) {
+		return true, "", time.Time{}, func(err error) {
 			switch {
 			case errors.Is(err, flowrt.ErrRetrievalUnchanged):
 				ledger.RecordAttemptUnchangedAt(id, stamp)
