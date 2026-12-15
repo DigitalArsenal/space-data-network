@@ -5,7 +5,7 @@
 // The test guest (sdn-server/internal/sources/testdata/source-proxy-guest, built artifacts committed) is mounted at
 // /api/v1/source/test-proxy/records and run as a flows.services timer with the same flow reference; a variant that
 // also declares storage_ingest is mounted at /api/v1/source/bad/records. A local fake upstream serves three $OMM
-// records built with the SDS 1.339.0 JS bindings, and a revision string. The records route is opened to anonymous
+// records built with the SDS 1.339.0 JS bindings, and "<revision>[ <record count>]". The records route is opened to anonymous
 // callers by the flow bundle's own api.routes[].anonymous declarations (no admin.public_paths entry). The guest decodes
 // every request with the SDK's own sdm::proxy::queryFromHttp (the data_proxy request grammar of space-data-module-sdk
 // docs/data-proxy.md: $QRP IDL names SCHEMA_NAME, FROM_EPOCH_MS, TO_EPOCH_MS, LIMIT, CURSOR, FILTERS). The run proves:
@@ -21,7 +21,9 @@
 //   4. no record landed: the OMM table is empty, and no table but DSR / PNM / DPM gained rows;
 //   5. the $DSR at /api/v1/source/test-proxy (cacheable, strong ETag, 304), in /api/v1/source and the catalog;
 //   6. the first $DSR after boot is announced; a changed upstream revision supersedes it (one left) and is announced
-//      by one more $PNM; ticks with an unchanged revision announce nothing;
+//      by one more $PNM. Every probe stamps LAST_CHECKED_AT_MS, like the real proxies (stack #2426): 60 probes of an
+//      unchanged upstream add no $PNM and leave the stored $DSR as it was, while /api/v1/source/test-proxy serves
+//      the latest probe's check time; a changed record count is announced by exactly one more $PNM;
 //   7. the storage_ingest variant is refused at load because it is a data_proxy, not for a missing approval;
 //   8. the node injects no conditional header into a data_proxy's upstream GETs (its URL ledger is for ingest), though
 //      the fake upstream sends ETags and answers a matching If-None-Match with a bodiless 304;
@@ -56,7 +58,7 @@ const BAD_RECORDS = "/api/v1/source/bad/records";
 const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-error=86400";
 const DSR_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-error=86400";
 const STREAM = "application/vnd.sdn.flatbuffers.stream";
-const TICK = "2s";
+const TICK = "1s";
 const SDK_VERSION = "0.18.1";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -195,6 +197,7 @@ check(
 
 // ---- the fake upstream --------------------------------------------------------------------------------------------
 let revision = "r1";
+let recordCount = null;
 const upstreamLog = [];
 // Conditional headers the upstream received. The guest sets none, so any here were injected by the node; a real
 // upstream honours them with a bodiless 304 a proxy (no record cache) cannot translate. This one does too.
@@ -216,14 +219,15 @@ const upstream = http.createServer((request, response) => {
     response.writeHead(200, { "Content-Type": STREAM, ETag: '"up-1"', "Content-Length": body.length });
     response.end(body);
   } else if (request.method === "GET" && url.pathname === "/revision") {
-    const etag = `"rev-${revision}"`;
+    const body = recordCount === null ? revision : `${revision} ${recordCount}`;
+    const etag = `"rev-${body.replace(" ", "-")}"`;
     if (request.headers["if-none-match"] === etag) {
       response.writeHead(304, { ETag: etag });
       response.end();
       return;
     }
     response.writeHead(200, { "Content-Type": "text/plain", ETag: etag });
-    response.end(revision);
+    response.end(body);
   } else {
     response.writeHead(404, { "Content-Type": "text/plain" });
     response.end("not found");
@@ -316,7 +320,7 @@ const config = {
       // Not a records route: refused at mount (the flow's routes would not resolve to RoutePrefix/<id>/records).
       { path: "/api/v1/source/misplaced", flow: PROGRAM, pool: 1, config: proxyConfig },
     ],
-    services: [{ flow: PROGRAM, intervals: { refresh: TICK }, retrieval_interval: "1s", config: proxyConfig }],
+    services: [{ flow: PROGRAM, intervals: { refresh: TICK }, retrieval_interval: "500ms", config: proxyConfig }],
   },
   update: { enabled: false },
 };
@@ -558,14 +562,21 @@ try {
   const r1 = await poll("the $DSR at /api/v1/source/test-proxy", currentDsr, 60_000);
   const d = r1.dsr;
   check(d.SOURCE_ID === "test-proxy" && d.REVISION === "r1" && d.NAME === "Test proxy" && d.PROVIDER === "e2e" &&
-      d.REFRESH_CADENCE_S === 60 && d.SERVED_TYPES?.[0]?.SCHEMA_CODE === "OMM" && Number(d.LAST_CHECKED_AT_MS) === 0,
-    `GET /api/v1/source/test-proxy: $DSR SOURCE_ID ${d.SOURCE_ID} REVISION ${d.REVISION} NAME "${d.NAME}" PROVIDER ${d.PROVIDER} REFRESH_CADENCE_S ${d.REFRESH_CADENCE_S} SERVED_TYPES [${d.SERVED_TYPES?.map((t) => t.SCHEMA_CODE)}]`);
+      d.REFRESH_CADENCE_S === 60 && d.SERVED_TYPES?.[0]?.SCHEMA_CODE === "OMM" && Number(d.LAST_CHECKED_AT_MS) > 0,
+    `GET /api/v1/source/test-proxy: $DSR SOURCE_ID ${d.SOURCE_ID} REVISION ${d.REVISION} NAME "${d.NAME}" PROVIDER ${d.PROVIDER} REFRESH_CADENCE_S ${d.REFRESH_CADENCE_S} SERVED_TYPES [${d.SERVED_TYPES?.map((t) => t.SCHEMA_CODE)}] LAST_CHECKED_AT_MS ${d.LAST_CHECKED_AT_MS}`);
   const dsrEtag = r1.headers.get("etag") || "";
   check(r1.headers.get("cache-control") === DSR_CACHE && /^"[0-9a-f]{64}"$/.test(dsrEtag) && r1.headers.get("x-sdn-schema") === "DSR" &&
       r1.headers.get("access-control-allow-origin") === "*",
     `$DSR headers: Cache-Control "${r1.headers.get("cache-control")}", ETag ${dsrEtag.slice(0, 18)}…", X-SDN-Schema ${r1.headers.get("x-sdn-schema")}, ACAO ${r1.headers.get("access-control-allow-origin")}`);
-  const cached = await fetchBytes("/api/v1/source/test-proxy", { headers: { "If-None-Match": dsrEtag } });
-  check(cached.status === 304 && cached.body.length === 0, `If-None-Match ${dsrEtag.slice(0, 18)}…": HTTP ${cached.status}`);
+  // The ETag names the bytes served, which change with every 1 s probe: a revalidation that lands across a probe
+  // answers 200 with the newer $DSR, so it is retried with the fresh ETag.
+  let cached = null;
+  let cachedEtag = dsrEtag;
+  for (let attempt = 0; attempt < 5 && cached?.status !== 304; attempt += 1) {
+    if (attempt > 0) cachedEtag = (await fetchBytes("/api/v1/source/test-proxy")).headers.get("etag") || "";
+    cached = await fetchBytes("/api/v1/source/test-proxy", { headers: { "If-None-Match": cachedEtag } });
+  }
+  check(cached.status === 304 && cached.body.length === 0, `If-None-Match ${cachedEtag.slice(0, 18)}…": HTTP ${cached.status}`);
   let metadata = null;
   try {
     metadata = client.decodeSourceMetadata(r1.status, r1.body);
@@ -605,8 +616,10 @@ try {
   const nopeQrp = nope.body.length >= 8 ? QRP.getRootAsQRP(new fb.ByteBuffer(frames(nope.body)[0])).unpack() : null;
   check(nope.status === 404 && nopeQrp?.KIND === qrpKind.Error, `GET /api/v1/source/nope: HTTP ${nope.status}, $QRP Error ${nopeQrp?.ERROR_CODE}`);
 
-  // 6. A changed revision supersedes the $DSR and is announced by one more $PNM; an unchanged one announces nothing.
-  // Baseline: the PNM row count, stable across two polls a tick apart (r1 is stored and refreshed every 2 s).
+  // 6. A changed revision supersedes the $DSR and is announced by one more $PNM. Every probe stamps
+  // LAST_CHECKED_AT_MS, so its $DSR bytes differ each time; one that differs from the stored $DSR only in its liveness
+  // stamps is neither stored nor announced, and /api/v1/source/<id> serves it (stack #2426).
+  // Baseline: the PNM row count, stable across two polls 2.5 s apart (r1 is probed every second).
   let pnmSettled = -1;
   const pnmR1 = await poll("the r1 $PNM count to settle", async () => {
     const n = await count("PNM");
@@ -630,18 +643,41 @@ try {
     const n = await count("PNM");
     return n > pnmR1 ? n : null;
   }, 60_000).catch(async () => count("PNM"));
-  check(pnmR2 > pnmR1, `r2 announced: PNM rows ${pnmR1} -> ${pnmR2}`);
-  // Three more refresh ticks against the unchanged r2. Waited for, not timed: a scheduled tick that lands inside the
-  // retrieval debounce window (e.g. beside the boot-time first fire) rechecks only after cronmount's 15 s windowRecheck.
+  check(pnmR2 === pnmR1 + 1, `r2 announced once: PNM rows ${pnmR1} -> ${pnmR2}`);
+  // 60 more probes of the unchanged r2, each with a new LAST_CHECKED_AT_MS. Waited for, not timed: a scheduled tick
+  // that lands inside the retrieval debounce window rechecks only after cronmount's windowRecheck.
+  const storedChecked = async () => Number((await sql("SELECT LAST_CHECKED_AT_MS FROM DSR WHERE SOURCE_ID = 'test-proxy'"))[0]?.[0] ?? -1);
+  const storedBefore = await storedChecked();
   const probesBefore = upstreamCount("GET /revision");
-  const probesAfter = await poll("3 more /revision probes", async () => {
+  const probesAfter = await poll("60 more /revision probes", async () => {
     const n = upstreamCount("GET /revision");
-    return n - probesBefore >= 3 ? n : null;
-  }, 45_000).catch(() => upstreamCount("GET /revision"));
+    return n - probesBefore >= 60 ? n : null;
+  }, 240_000, 1000).catch(() => upstreamCount("GET /revision"));
+  const latest = await currentDsr();
   const pnmQuiet = await count("PNM");
   const dsrQuiet = await count("DSR", "SOURCE_ID = 'test-proxy'");
-  check(probesAfter - probesBefore >= 3 && pnmQuiet === pnmR2 && dsrQuiet === 1,
-    `${probesAfter - probesBefore} more refresh ticks with revision r2 unchanged: PNM rows stay ${pnmQuiet}, DSR rows for test-proxy ${dsrQuiet}`);
+  const storedAfter = await storedChecked();
+  check(probesAfter - probesBefore >= 60 && pnmQuiet === pnmR2 && dsrQuiet === 1 && storedAfter === storedBefore &&
+      latest?.dsr.REVISION === "r2" && Number(latest.dsr.LAST_CHECKED_AT_MS) > storedBefore,
+    `${probesAfter - probesBefore} probes of the unchanged r2: PNM rows stay ${pnmQuiet} (1 announcement), ${dsrQuiet} $DSR row, ` +
+      `stored LAST_CHECKED_AT_MS ${storedBefore} -> ${storedAfter}, served LAST_CHECKED_AT_MS ${latest?.dsr.LAST_CHECKED_AT_MS}`);
+  // A changed record count is a content change: stored, and announced by exactly one more $PNM.
+  recordCount = 4;
+  const counted = await poll("UPSTREAM_RECORD_COUNT 4", async () => {
+    const current = await currentDsr();
+    return Number(current?.dsr.SERVED_TYPES?.[0]?.UPSTREAM_RECORD_COUNT ?? 0) === 4 ? current : null;
+  }, 60_000);
+  const pnmCounted = await poll("the count $PNM", async () => {
+    const n = await count("PNM");
+    return n > pnmQuiet ? n : null;
+  }, 60_000).catch(async () => count("PNM"));
+  const settleBefore = upstreamCount("GET /revision");
+  await poll("5 more /revision probes", async () => upstreamCount("GET /revision") - settleBefore >= 5, 60_000, 1000).catch(() => null);
+  const pnmCountedQuiet = await count("PNM");
+  const dsrCounted = await count("DSR", "SOURCE_ID = 'test-proxy'");
+  check(counted.dsr.SERVED_TYPES[0].HAS_UPSTREAM_RECORD_COUNT === true && pnmCounted === pnmQuiet + 1 &&
+      pnmCountedQuiet === pnmCounted && dsrCounted === 1 && (await storedChecked()) > storedAfter,
+    `record count 4: announced once (PNM rows ${pnmQuiet} -> ${pnmCounted}, ${pnmCountedQuiet} after 5 more probes), ${dsrCounted} $DSR row`);
 
   // 7. The storage_ingest variant is refused at load, as a data_proxy.
   const recordsBeforeRefused = upstreamCount("GET /records");
@@ -690,7 +726,8 @@ try {
   if (failures) throw new Error(`${failures} check(s) failed`);
   console.log(
     "SOURCE-PROXY-NODE-E2E PASS: data_proxy records route passes the upstream through byte for byte (GET and POST), " +
-      "stores no record, keeps one $DSR per source across a restart, announces only a changed $DSR as a $PNM, and refuses " +
+      "stores no record, keeps one $DSR per source across a restart, announces only a changed $DSR as a $PNM (never a probe's " +
+      "liveness stamps alone), and refuses " +
       "storage_ingest at load",
   );
 } catch (error) {

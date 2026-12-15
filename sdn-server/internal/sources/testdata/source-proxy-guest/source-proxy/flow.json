@@ -3,7 +3,7 @@
   "name": "Source proxy test flow",
   "version": "1.0.0",
   "engineLinkage": "bridge",
-  "description": "Test data_proxy flow (stack #2365). Mounted under /api/v1/source/<id>/records, the http-request trigger drives source-proxy:serve (a $QRP request in the query string or a size-prefixed $QRP body, passed through to the configured upstream; the $QRP page header and the upstream records out). Run as a flows.services timer, the refresh trigger drives source-proxy:refresh, which writes the source's one $DSR. Config: upstream_url, source_id.",
+  "description": "Test data_proxy flow (stack #2365). Mounted under /api/v1/source/<id>/records, the http-request trigger drives source-proxy:serve (a $QRP request in the query string or a size-prefixed $QRP body, passed through to the configured upstream; the $QRP page header and the upstream records out). Run as a flows.services timer, the refresh trigger drives source-proxy:refresh, which folds the upstream revision into the source's $DSR and egresses it on egress.source for the node's source store. Config: upstream_url, source_id.",
   "nodes": [
     { "nodeId": "serve", "pluginId": "com.digitalarsenal.tests.source-proxy", "methodId": "serve", "kind": "responder", "drainPolicy": "single-shot" },
     { "nodeId": "refresh", "pluginId": "com.digitalarsenal.tests.source-proxy", "methodId": "refresh", "kind": "transform", "drainPolicy": "single-shot" },
@@ -11,11 +11,11 @@
   ],
   "edges": [
     { "edgeId": "serve-response", "fromNodeId": "serve", "fromPortId": "response", "toNodeId": "egress", "toPortId": "response", "backpressurePolicy": "queue", "queueDepth": 16 },
-    { "edgeId": "refresh-notice", "fromNodeId": "refresh", "fromPortId": "report", "toNodeId": "egress", "toPortId": "notice", "backpressurePolicy": "queue", "queueDepth": 1 }
+    { "edgeId": "refresh-source", "fromNodeId": "refresh", "fromPortId": "source", "toNodeId": "egress", "toPortId": "source", "backpressurePolicy": "queue", "queueDepth": 1 }
   ],
   "triggers": [
     { "triggerId": "http-request", "kind": "http-request", "source": "host-http", "description": "One $HTQ HttpRequest per request to the records route." },
-    { "triggerId": "refresh", "kind": "timer", "source": "host-cron", "defaultIntervalMs": 60000, "description": "Probe the upstream revision and write the source's $DSR." }
+    { "triggerId": "refresh", "kind": "timer", "source": "host-cron", "defaultIntervalMs": 60000, "description": "Probe the upstream revision and egress the source's $DSR." }
   ],
   "triggerBindings": [
     { "triggerId": "http-request", "targetNodeId": "serve", "targetPortId": "request", "backpressurePolicy": "queue", "queueDepth": 16 },

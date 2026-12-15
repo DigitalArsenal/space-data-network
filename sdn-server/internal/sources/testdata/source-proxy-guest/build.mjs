@@ -6,7 +6,7 @@
 // The standards package defaults to this repository's sdn-js/node_modules/spacedatastandards.org (SDS 1.339.0, the
 // first release with $DSR). The guest is compiled twice, once per manifest:
 //
-//   - com.digitalarsenal.tests.source-proxy with capabilities http + storage_write, linked into
+//   - com.digitalarsenal.tests.source-proxy with capability http, linked into
 //     source-proxy/runtime.wasm (flow source-proxy/flow.json);
 //   - the same code whose manifest ALSO declares storage_ingest, linked into source-proxy-ingest/runtime.wasm
 //     (flow source-proxy-ingest/flow.json). Mounted in the source route class it must be refused at load.
@@ -59,7 +59,7 @@ const manifestWith = (capabilities) => ({
   name: "Source proxy test guest",
   version: "1.0.0",
   description:
-    "Test data_proxy guest (stack #2365): serve passes a $QRP request through to the configured upstream and answers the $QRP page header plus the upstream records byte for byte; refresh writes the source's $DSR.",
+    "Test data_proxy guest (stack #2365): serve passes a $QRP request through to the configured upstream and answers the $QRP page header plus the upstream records byte for byte; refresh folds the upstream revision into the source's $DSR and egresses it.",
   pluginFamily: "data_source",
   capabilities,
   externalInterfaces: [],
@@ -68,7 +68,7 @@ const manifestWith = (capabilities) => ({
   threadModel: "wasi-sequential",
   sequentialJustification: {
     kind: "pure-transform",
-    detail: "One request or tick per call: one upstream GET, then one response or one $DSR write. No threads.",
+    detail: "One request or tick per call: one upstream GET, then one response or one $DSR. No threads.",
   },
   schemasUsed: [
     { schemaName: "QRP.fbs", fileIdentifier: "$QRP", rootTypeName: "QRP" },
@@ -87,7 +87,7 @@ const manifestWith = (capabilities) => ({
       methodId: "refresh",
       displayName: "Refresh the source's $DSR",
       inputPorts: [flatbufferPort("tick", "TimerTick.fbs", "TICK", "TimerTick", "The refresh timer's tick.")],
-      outputPorts: [flatbufferPort("report", "FlowNotice.fbs", "FNTC", "FlowNotice", "What the refresh wrote.")],
+      outputPorts: [flatbufferPort("source", "DSR.fbs", "$DSR", "DSR", "The source's folded $DSR, for egress.source.")],
       maxBatch: 1,
       drainPolicy: "single-shot",
     },
@@ -108,8 +108,8 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "source-proxy-guest-"));
 try {
   for (const [bundle, capabilities] of [
-    ["source-proxy", ["http", "storage_write"]],
-    ["source-proxy-ingest", ["http", "storage_ingest", "storage_write"]],
+    ["source-proxy", ["http"]],
+    ["source-proxy-ingest", ["http", "storage_ingest"]],
   ]) {
     const manifest = manifestWith(capabilities);
     const compilation = await compileModuleFromSource({

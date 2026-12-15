@@ -149,6 +149,8 @@ type Node struct {
 	flatsqlSync    *protocol.FlatSQLSyncHandler
 	follows        *followManager
 	store          *storage.FlatSQLStore
+	sourcesOnce    sync.Once
+	sources        *sources.Store
 	protocol       *protocol.SDSExchangeHandler
 	plugins        *plugins.Manager
 	epmService     *epm.Service
@@ -2690,10 +2692,8 @@ func (n *Node) startFlowServices() error {
 		AOTCacheDir: flatsqldrv.DefaultAOTCacheDir(),
 		SourceFlows: flowrt.SourceRouteFlows(n.config.Flows.Mounts),
 	}
-	if store := n.Store(); store != nil {
-		deps.SourceRecordSink = func(sourceID, producerID string, frame []byte) (bool, error) {
-			return sources.StoreProbeRecord(store, sourceID, producerID, frame)
-		}
+	if sourceStore := n.Sources(); sourceStore != nil {
+		deps.SourceRecordSink = sourceStore.KeepProbeRecord
 	}
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()
@@ -5756,6 +5756,17 @@ func (n *Node) Config() *config.Config {
 // Store returns the local storage backend (nil for edge mode).
 func (n *Node) Store() *storage.FlatSQLStore {
 	return n.store
+}
+
+// Sources returns the node's source metadata store (stack #2365, #2426): the
+// $DSR of each source a data_proxy flow serves. Nil without a record store.
+func (n *Node) Sources() *sources.Store {
+	n.sourcesOnce.Do(func() {
+		if n.store != nil {
+			n.sources = sources.New(n.store)
+		}
+	})
+	return n.sources
 }
 
 // LogService returns the publication log service.
