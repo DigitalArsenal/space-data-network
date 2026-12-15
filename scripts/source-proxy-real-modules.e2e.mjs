@@ -263,7 +263,7 @@ const config = {
   setup: { data_path: work },
   admin: {
     enabled: true,
-    listen_addr: `127.0.0.1:${port.admin}`,
+    listen_addr: `0.0.0.0:${port.admin}`,
     require_auth: true,
     local_console: true,
     tls_enabled: false,
@@ -310,6 +310,19 @@ async function stopNode() {
   for (let i = 0; i < 40 && child.exitCode === null; i += 1) await sleep(250);
 }
 const admin = `http://127.0.0.1:${port.admin}`;
+
+// An anonymous read from off the host: the node listens on every address and this request reaches it on a
+// non-loopback address, so neither local_console nor loopback trust applies (they hid a misplaced records route once).
+const lanAddress = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address ?? null;
+async function anonymousRead(pathname) {
+  if (!lanAddress) return { skipped: "no non-loopback IPv4 address on this host" };
+  const r = await fetch(`http://${lanAddress}:${port.admin}${pathname}`, { headers: { Origin: "https://spaceaware.io", Accept: STREAM } });
+  const body = new Uint8Array(await r.arrayBuffer());
+  return { status: r.status, acao: r.headers.get("access-control-allow-origin"), vary: r.headers.get("vary") || "", setCookie: r.headers.getSetCookie().length, body };
+}
+const anonymousOk = (a) => a.status === 200 && a.acao === "*" && !/\borigin\b/i.test(a.vary) && a.setCookie === 0;
+const describeAnonymous = (a) => (a.skipped ? a.skipped : `HTTP ${a.status}, ACAO ${a.acao}, Vary "${a.vary}", Set-Cookie ${a.setCookie}` + (a.status !== 200 ? ` (${new TextDecoder().decode(a.body.subarray(0, 160))})` : ""));
+
 const nodeLog = () => readFileSync(logPath, "utf8");
 
 async function fetchBytes(pathname, init = {}) {
@@ -483,6 +496,20 @@ try {
           : `no $DSR (${error ? error.message : "null"}); ${s.probe} runs: ${runs.length ? runs.slice(-2).join(" | ") : "none in the node log"}`));
   }
 
+  // 1a. Anonymous, from off the host: each real records route and each $DSR read, as a browser on another origin.
+  for (const [id, request] of [["dsn-now", { SCHEMA_NAME: "SEN", LIMIT: 2 }], ["skydex", { SCHEMA_NAME: "ADF", LIMIT: 1 }], ["faa-notam", { SCHEMA_NAME: "AVL", LIMIT: 1 }]]) {
+    for (const pathname of [`/api/v1/source/${id}/records?${client.sourceRecordsQuery(request)}`, `/api/v1/source/${id}`]) {
+      let a = await anonymousRead(pathname);
+      if (!a.skipped && (a.status === 502 || a.status === 504)) {
+        await sleep(3000);
+        a = await anonymousRead(pathname);
+      }
+      if (a.skipped) skip(`anonymous GET ${pathname}: ${a.skipped}`);
+      else if (a.status === 502 || a.status === 504) skip(`anonymous GET ${pathname}: upstream unreachable (${describeAnonymous(a)})`);
+      else check(anonymousOk(a), `anonymous GET ${pathname} from ${lanAddress} (not loopback, no session): ${describeAnonymous(a)}`);
+    }
+  }
+
   // 1b. Each kept $DSR is one row per source, announced by a signed $PNM.
   const dsrRows = {};
   for (const id of Object.keys(SOURCES)) dsrRows[id] = (await sql(`SELECT COUNT(*) FROM DSR WHERE SOURCE_ID = '${id}'`))[0][0];
@@ -550,7 +577,7 @@ if (ledger[0]?.error) {
 if (failed) {
   console.error(`SOURCE-PROXY-REAL-MODULES-E2E FAIL: ${failed.message} (node log: ${logPath})`);
 } else {
-  console.log("SOURCE-PROXY-REAL-MODULES-E2E PASS: the dsn-now and skydex data_proxy flows serve live records by pass-through and keep only their $DSR");
+  console.log("SOURCE-PROXY-REAL-MODULES-E2E PASS: the dsn-now, skydex and faa-notam data_proxy flows serve live records by pass-through and keep only their $DSR");
   if (ownWork) rmSync(work, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

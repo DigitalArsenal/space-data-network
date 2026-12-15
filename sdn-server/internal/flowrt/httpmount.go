@@ -39,6 +39,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
+	"github.com/spacedatanetwork/sdn-server/internal/gateway"
 	"github.com/spacedatanetwork/sdn-server/internal/httpabi"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/sources"
@@ -1546,6 +1547,11 @@ func RegisterFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps Flow
 			}
 			return fail(fmt.Errorf("mount %q: %w", mount.Path, err))
 		}
+		if err := checkSourceRouteMount(mount.Path, mf.APIDoc()); err != nil {
+			log.Errorf("Flow mount %q refused: %v", mount.Path, err)
+			mf.Close()
+			continue
+		}
 		mf.mountPath = mount.Path
 		mf.private = mount.Private
 		mux.Handle(mount.Path, mf)
@@ -1605,6 +1611,10 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 		mountDeps.NodeCtx = mountNodeContext(deps.NodeCtx, mount.Config)
 		mountDeps.DataProxy = sources.IsRoute(mount.Path)
 		mf := newLazyMountedFlow(mount.Flow, mountDeps)
+		if err := checkSourceRouteMount(mount.Path, mf.APIDoc()); err != nil {
+			log.Errorf("Flow mount %q refused: %v", mount.Path, err)
+			continue
+		}
 		mf.mountPath = mount.Path
 		mf.private = mount.Private
 		mux.Handle(mount.Path, mf)
@@ -1618,14 +1628,44 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 	return mounted, nil
 }
 
+// checkSourceRouteMount refuses a mount in the source route class that would
+// not serve exactly its source's records route (stack #2365): the mount is
+// RoutePrefix/<source-id>/records, the flow's api basePath (when it states
+// one) is that path, and every route it declares resolves to it (path "").
+// The anonymous and CORS policy is built from the declared routes joined to
+// the mount (gateway.JoinMountPath), so a flow declaring "/records" under a
+// records mount would be served at a path no browser may read. A mount
+// outside the class passes.
+func checkSourceRouteMount(mountPath string, doc *FlowAPIDoc) error {
+	if !sources.IsRoute(mountPath) {
+		return nil
+	}
+	want := strings.TrimSuffix(mountPath, "/")
+	id, ok := sources.RecordsRouteID(want)
+	if !ok || want != sources.RoutePrefix+"/"+id+"/records" {
+		return fmt.Errorf("a flow in the source route class mounts at %s/<source-id>/records, not %s", sources.RoutePrefix, mountPath)
+	}
+	if doc == nil || len(doc.Routes) == 0 {
+		return fmt.Errorf("the flow declares no api routes; a data_proxy declares its records route (api basePath %q, routes with path \"\")", want)
+	}
+	if base := strings.TrimSuffix(strings.TrimSpace(doc.BasePath), "/"); base != "" && base != want {
+		return fmt.Errorf("the flow declares api basePath %q, but it is mounted at %q", doc.BasePath, want)
+	}
+	for _, route := range doc.Routes {
+		if got := gateway.JoinMountPath(want, route.Path); got != want {
+			return fmt.Errorf("the flow's route %s %q resolves to %s, not the records route %s (declare path \"\")", route.Method, route.Path, got, want)
+		}
+	}
+	return nil
+}
+
 // SourceRouteFlows returns the flow references mounted in the source route
 // class (sources.IsRoute), the node's data_proxy flows, each with the id of
 // the source whose records route it serves.
 func SourceRouteFlows(mounts []config.FlowMount) map[string]string {
 	out := map[string]string{}
 	for _, mount := range mounts {
-		if sources.IsRoute(mount.Path) && strings.TrimSpace(mount.Flow) != "" {
-			id, _ := sources.RecordsRouteID(mount.Path)
+		if id, ok := sources.RecordsRouteID(mount.Path); ok && strings.TrimSpace(mount.Flow) != "" {
 			out[strings.TrimSpace(mount.Flow)] = id
 		}
 	}

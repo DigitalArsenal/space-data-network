@@ -294,7 +294,7 @@ const config = {
   setup: { data_path: work },
   admin: {
     enabled: true,
-    listen_addr: `127.0.0.1:${port.admin}`,
+    listen_addr: `0.0.0.0:${port.admin}`,
     require_auth: true,
     local_console: true,
     tls_enabled: false,
@@ -313,6 +313,8 @@ const config = {
     mounts: [
       { path: RECORDS, flow: PROGRAM, pool: 1, config: proxyConfig },
       { path: BAD_RECORDS, flow: PROGRAM_INGEST, pool: 1, config: { upstream_url: upstreamUrl, source_id: "bad" } },
+      // Not a records route: refused at mount (the flow's routes would not resolve to RoutePrefix/<id>/records).
+      { path: "/api/v1/source/misplaced", flow: PROGRAM, pool: 1, config: proxyConfig },
     ],
     services: [{ flow: PROGRAM, intervals: { refresh: TICK }, retrieval_interval: "1s", config: proxyConfig }],
   },
@@ -339,6 +341,19 @@ async function stopNode() {
 }
 let child = bootNode();
 const admin = `http://127.0.0.1:${port.admin}`;
+
+// An anonymous read from off the host: the node listens on every address and this request reaches it on a
+// non-loopback address, so neither local_console nor loopback trust applies (they hid a misplaced records route once).
+const lanAddress = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address ?? null;
+async function anonymousRead(pathname) {
+  if (!lanAddress) return { skipped: "no non-loopback IPv4 address on this host" };
+  const r = await fetch(`http://${lanAddress}:${port.admin}${pathname}`, { headers: { Origin: "https://spaceaware.io", Accept: STREAM } });
+  const body = new Uint8Array(await r.arrayBuffer());
+  return { status: r.status, acao: r.headers.get("access-control-allow-origin"), vary: r.headers.get("vary") || "", setCookie: r.headers.getSetCookie().length, body };
+}
+const anonymousOk = (a) => a.status === 200 && a.acao === "*" && !/\borigin\b/i.test(a.vary) && a.setCookie === 0;
+const describeAnonymous = (a) => (a.skipped ? a.skipped : `HTTP ${a.status}, ACAO ${a.acao}, Vary "${a.vary}", Set-Cookie ${a.setCookie}` + (a.status !== 200 ? ` (${new TextDecoder().decode(a.body.subarray(0, 160))})` : ""));
+
 const nodeLog = () => readFileSync(logPath, "utf8");
 
 async function fetchBytes(pathname, init = {}) {
@@ -520,6 +535,19 @@ try {
   const ommRows = await count("OMM");
   check(ommRows === 0, `OMM table holds ${ommRows} rows after ${upstreamCount("GET /records")} pass-through answers`);
   // (the per-schema growth across the whole run is compared at the end, 4b)
+
+  // 1c. Anonymous, from off the host: the records route and the $DSR read, with the source route class headers.
+  for (const pathname of [`${RECORDS}?${client.sourceRecordsQuery({ SCHEMA_NAME: "OMM", LIMIT: 3 })}`, "/api/v1/source/test-proxy"]) {
+    const a = await poll(`an anonymous ${pathname}`, async () => {
+      const got = await anonymousRead(pathname);
+      return got.skipped || got.status === 200 ? got : null;
+    }, 30_000).catch(() => anonymousRead(pathname));
+    if (a.skipped) console.log(`SKIP anonymous GET ${pathname}: ${a.skipped}`);
+    else check(anonymousOk(a), `anonymous GET ${pathname} from ${lanAddress} (not loopback, no session): ${describeAnonymous(a)}`);
+  }
+  // 1d. A flow mounted in the source route class at anything but RoutePrefix/<id>/records is refused at mount.
+  check(nodeLog().includes('Flow mount "/api/v1/source/misplaced" refused') && (await fetch(`${admin}/api/node/info`)).ok,
+    `the source-route flow mounted at /api/v1/source/misplaced was refused at mount (node log), and the node serves on`);
 
   // 5. The $DSR the refresh service wrote.
   const r1 = await poll("the $DSR at /api/v1/source/test-proxy", currentDsr, 60_000);
