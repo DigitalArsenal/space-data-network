@@ -66,7 +66,11 @@ func observeFetch(url string, status int, bytes, durationMs int64, errMsg string
 //	    "follow_redirects": false,      // optional; defaults to true
 //	    "response_encoding": "binary", // optional; raw hostcall segment
 //	}
-//	→ {"status": 200, "headers": {...}, "header_values": {"Set-Cookie": ["..."]}, "body": "...", "body_encoding": "utf8|base64"}
+//	→ {"status": 200, "url": "<the URL that answered>", "headers": {...}, "header_values": {"Set-Cookie": ["..."]}, "body": "...", "body_encoding": "utf8|base64"}
+//
+//	http.request_batch — {"requests": [<http.request>, ...]}
+//	→ {"responses": [{"status", "url", "headers", "header_values", "body": {"$bin": k}, "retrieved_ms"}
+//	   | {"status": 0, "url": <the request URL>, "error": "<message>", "retrieved_ms"}, ...]}, item i for request i
 //
 // Response bodies are bounded by httpCapMaxResponseBytes (100 MB — the same
 // ceiling the in-daemon ingest runner reads sources with; capability-gated,
@@ -190,31 +194,210 @@ func httpCapHandle(operation string, payload []byte) ([]byte, error) {
 	return httpCapHandleContext(context.Background(), operation, payload, false)
 }
 
-// httpCapHandleContext performs one http.request. exactHeaders sends the
-// module's headers and nothing else: no ledger validators are presented and
-// none are booked (a data_proxy's fetches).
+// httpCapHandleContext performs http.request or http.request_batch.
+// exactHeaders sends the module's headers and nothing else: no ledger
+// validators are presented and none are booked (a data_proxy's fetches).
 func httpCapHandleContext(parent context.Context, operation string, payload []byte, exactHeaders bool) ([]byte, error) {
-	if operation != "http.request" {
+	if operation != "http.request" && operation != "http.request_batch" {
 		return errCapJSON(fmt.Sprintf("unknown http operation: %s", operation)), nil
 	}
-
-	var req struct {
-		Method           string            `json:"method"`
-		URL              string            `json:"url"`
-		Headers          map[string]string `json:"headers"`
-		Body             string            `json:"body"`
-		BodyEncoding     string            `json:"body_encoding"`
-		ResponseEncoding string            `json:"response_encoding"`
-		TimeoutMs        int               `json:"timeout_ms"`
-		MaxBytes         int64             `json:"max_bytes"`
-		FollowRedirects  *bool             `json:"follow_redirects"`
+	// One decode serves both: http.request's own fields, or the requests of
+	// an http.request_batch.
+	var params struct {
+		httpCapRequest
+		Requests []httpCapRequest `json:"requests"`
 	}
-	if err := json.Unmarshal(payload, &req); err != nil {
+	if err := json.Unmarshal(payload, &params); err != nil {
 		return errCapJSON("invalid request payload: " + err.Error()), nil
 	}
+	if operation == "http.request_batch" {
+		return httpCapBatch(parent, params.Requests, exactHeaders), nil
+	}
+	return httpCapPerform(parent, params.httpCapRequest, exactHeaders).encode(params.ResponseEncoding), nil
+}
 
+// httpCapRequest is one http.request.
+type httpCapRequest struct {
+	Method           string            `json:"method"`
+	URL              string            `json:"url"`
+	Headers          map[string]string `json:"headers"`
+	Body             string            `json:"body"`
+	BodyEncoding     string            `json:"body_encoding"`
+	ResponseEncoding string            `json:"response_encoding"`
+	TimeoutMs        int               `json:"timeout_ms"`
+	MaxBytes         int64             `json:"max_bytes"`
+	FollowRedirects  *bool             `json:"follow_redirects"`
+}
+
+// httpCapAnswer is how one request ended: the upstream's answer (any HTTP
+// status) or, when there is none, failure.
+type httpCapAnswer struct {
+	status  int
+	header  http.Header
+	body    []byte
+	url     string // the URL that answered, after redirects
+	failure string
+}
+
+// encode is the http.request answer: JSON, or with responseEncoding
+// "binary" the raw body as a hostcall segment.
+func (a httpCapAnswer) encode(responseEncoding string) []byte {
+	if a.failure != "" {
+		return errCapJSON(a.failure)
+	}
+	respHeaders := make(map[string]string, len(a.header))
+	for k := range a.header {
+		respHeaders[k] = a.header.Get(k)
+	}
+	// 304 Not Modified: the publisher confirmed the bytes we hold are current.
+	// No body is delivered; the parser treats the status as "unchanged".
+	if a.status == http.StatusNotModified {
+		return okCapJSON(map[string]interface{}{
+			"status":        a.status,
+			"url":           a.url,
+			"headers":       respHeaders,
+			"header_values": a.header.Clone(),
+			"body":          "",
+			"body_encoding": "utf8",
+		})
+	}
+	// The existing binary hostcall envelope avoids JSON/base64 expansion for
+	// callers that need exact source bytes. Default responses remain unchanged.
+	if responseEncoding == "binary" {
+		return modulert.PreEncodedEnvelope(map[string]interface{}{
+			"ok": true, "result": map[string]interface{}{
+				"status": a.status, "url": a.url, "headers": respHeaders,
+				"header_values": a.header.Clone(),
+				"body":          map[string]int{"$bin": 0}, "body_encoding": "binary",
+			},
+		}, [][]byte{a.body})
+	}
+	// Determine body encoding: use base64 for binary content
+	bodyEncoding := "utf8"
+	contentType := a.header.Get("Content-Type")
+	isBinary := !strings.HasPrefix(contentType, "text/") &&
+		!strings.Contains(contentType, "json") &&
+		!strings.Contains(contentType, "xml")
+	var bodyOut string
+	if isBinary {
+		bodyEncoding = "base64"
+		bodyOut = encodeBase64Cap(a.body)
+	} else {
+		bodyOut = string(a.body)
+	}
+	return okCapJSON(map[string]interface{}{
+		"status":        a.status,
+		"url":           a.url,
+		"headers":       respHeaders,
+		"header_values": a.header.Clone(),
+		"body":          bodyOut,
+		"body_encoding": bodyEncoding,
+	})
+}
+
+// httpBatchBound is the most requests one http.request_batch keeps in
+// flight (modules.http_batch_concurrency; SetHTTPBatchConcurrency).
+var httpBatchBound atomic.Int32
+
+// DefaultHTTPBatchConcurrency is the bound when the node config sets none:
+// the SDK hosts' default (httpBatchConcurrency, space-data-module-sdk).
+const DefaultHTTPBatchConcurrency = 8
+
+// SetHTTPBatchConcurrency sets the bound of every http.request_batch: at most
+// n requests of one call in flight. n <= 0 restores the default.
+func SetHTTPBatchConcurrency(n int) {
+	if n <= 0 {
+		n = DefaultHTTPBatchConcurrency
+	}
+	httpBatchBound.Store(int32(min(n, 1<<16)))
+}
+
+// HTTPBatchConcurrency is the bound in force.
+func HTTPBatchConcurrency() int {
+	if n := httpBatchBound.Load(); n > 0 {
+		return int(n)
+	}
+	return DefaultHTTPBatchConcurrency
+}
+
+// httpCapBatch performs http.request_batch (stack #2391; the SDK's
+// HostOps.fbs ABI): N requests, each exactly as http.request performs it
+// (egress pacing, limits, a data_proxy's exact headers), at most
+// HTTPBatchConcurrency in flight, started in request order as slots free up,
+// each TIMEOUT_MS from its own start. The answer holds item i for request i
+// whatever order they complete in; a request that fails answers its own item
+// (status 0 and the message) and no other.
+func httpCapBatch(parent context.Context, requests []httpCapRequest, exactHeaders bool) []byte {
+	if len(requests) == 0 {
+		return errCapJSON("invalid request payload: http.request_batch needs at least one request")
+	}
+	answers := make([]httpCapAnswer, len(requests))
+	retrieved := make([]int64, len(requests))
+	bound := HTTPBatchConcurrency()
+	slots := make(chan struct{}, bound)
+	started := time.Now()
+	var wg sync.WaitGroup
+	var inFlight, mostInFlight, done atomic.Int32
+	finished := make([]int32, len(requests))
+	for i := range requests {
+		slots <- struct{}{}
+		wg.Add(1)
+		for n := inFlight.Add(1); ; {
+			most := mostInFlight.Load()
+			if n <= most || mostInFlight.CompareAndSwap(most, n) {
+				break
+			}
+		}
+		go func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					answers[i] = httpCapAnswer{url: requests[i].URL, failure: fmt.Sprintf("hostcall failed in the host: %v", r)}
+				}
+				retrieved[i] = time.Now().UnixMilli()
+				finished[i] = done.Add(1)
+				inFlight.Add(-1)
+				<-slots
+				wg.Done()
+			}()
+			answers[i] = httpCapPerform(parent, requests[i], exactHeaders)
+		}(i)
+	}
+	wg.Wait()
+	overtaken := 0
+	for i := range finished {
+		for j := i + 1; j < len(finished); j++ {
+			if finished[j] < finished[i] {
+				overtaken++
+			}
+		}
+	}
+	log.Debugf("http.request_batch: %d requests, bound %d, at most %d in flight, %d pairs completed out of request order, %d ms",
+		len(requests), bound, mostInFlight.Load(), overtaken, time.Since(started).Milliseconds())
+	items := make([]map[string]interface{}, len(answers))
+	segments := make([][]byte, 0, len(answers))
+	for i, a := range answers {
+		if a.failure != "" {
+			items[i] = map[string]interface{}{"status": 0, "url": requests[i].URL, "error": a.failure, "retrieved_ms": retrieved[i]}
+			continue
+		}
+		respHeaders := make(map[string]string, len(a.header))
+		for k := range a.header {
+			respHeaders[k] = a.header.Get(k)
+		}
+		items[i] = map[string]interface{}{
+			"status": a.status, "url": a.url, "headers": respHeaders, "header_values": a.header.Clone(),
+			"body": map[string]int{"$bin": len(segments)}, "body_encoding": "binary", "retrieved_ms": retrieved[i],
+		}
+		segments = append(segments, a.body)
+	}
+	return modulert.PreEncodedEnvelope(map[string]interface{}{"ok": true, "result": map[string]interface{}{"responses": items}}, segments)
+}
+
+// httpCapPerform performs one request.
+func httpCapPerform(parent context.Context, req httpCapRequest, exactHeaders bool) httpCapAnswer {
+	failed := func(msg string) httpCapAnswer { return httpCapAnswer{url: req.URL, failure: msg} }
 	if req.URL == "" {
-		return errCapJSON("missing url"), nil
+		return failed("missing url")
 	}
 	// The node's own dataset publication is the run's work, not an upstream
 	// that may be down: anything but a success fails the run.
@@ -245,6 +428,14 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 	ctx, cancelRead := context.WithCancelCause(deadlineCtx)
 	defer cancelRead(nil)
 	started := time.Now()
+	// A request whose own TIMEOUT_MS elapsed fails in the words every SDK
+	// host uses, so a module's answer is the same whichever host served it.
+	timedOut := func(msg string) string {
+		if errors.Is(deadlineCtx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			return fmt.Sprintf("timed out after %d ms", req.TimeoutMs)
+		}
+		return msg
+	}
 
 	// Host egress pacing (see http_egress.go): serialize per destination host
 	// and honor the minimum spacing that host is owed. Pure connector policy —
@@ -259,10 +450,10 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 		release, paceWait, paceErr = sharedEgressPacer.acquire(ctx, destHost)
 	}
 	if paceErr != nil {
-		msg := fmt.Sprintf("egress pacing for %s stopped after %s waiting for the request slot: %v", destHost, paceWait.Round(time.Millisecond), paceErr)
+		msg := timedOut(fmt.Sprintf("egress pacing for %s stopped after %s waiting for the request slot: %v", destHost, paceWait.Round(time.Millisecond), paceErr))
 		observeFetch(req.URL, 0, 0, paceWait.Milliseconds(), msg)
 		fault("failed: " + msg)
-		return errCapJSON(msg), nil
+		return failed(msg)
 	}
 	defer release()
 
@@ -280,7 +471,7 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 	httpReq, err := http.NewRequestWithContext(ctx, strings.ToUpper(req.Method), req.URL, bodyReader)
 	if err != nil {
 		fault("failed: " + err.Error())
-		return errCapJSON("invalid request: " + err.Error()), nil
+		return failed("invalid request: " + err.Error())
 	}
 
 	for k, v := range req.Headers {
@@ -305,28 +496,21 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		observeFetch(req.URL, 0, 0, time.Since(started).Milliseconds(), err.Error())
-		fault("failed: " + err.Error())
-		return errCapJSON("request failed: " + err.Error()), nil
+		msg := timedOut("request failed: " + err.Error())
+		observeFetch(req.URL, 0, 0, time.Since(started).Milliseconds(), msg)
+		fault("failed: " + msg)
+		return failed(msg)
 	}
 	defer resp.Body.Close()
 	resp.Body = &httpCapBodyReader{ReadCloser: resp.Body, ctx: ctx, cancel: cancelRead}
+	answered := req.URL
+	if resp.Request != nil && resp.Request.URL != nil {
+		answered = resp.Request.URL.String()
+	}
 
-	// 304 Not Modified: the publisher confirmed the bytes we hold are current.
-	// No body is delivered; the parser treats the status as "unchanged".
 	if resp.StatusCode == http.StatusNotModified {
 		observeFetch(req.URL, resp.StatusCode, 0, time.Since(started).Milliseconds(), "")
-		respHeaders := make(map[string]string, len(resp.Header))
-		for k := range resp.Header {
-			respHeaders[k] = resp.Header.Get(k)
-		}
-		return okCapJSON(map[string]interface{}{
-			"status":        resp.StatusCode,
-			"headers":       respHeaders,
-			"header_values": resp.Header.Clone(),
-			"body":          "",
-			"body_encoding": "utf8",
-		}), nil
+		return httpCapAnswer{status: resp.StatusCode, header: resp.Header, url: answered}
 	}
 
 	limit := int64(httpCapMaxResponseBytes)
@@ -338,15 +522,16 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 		respBody, err = resumeHTTPCapRange(client, httpReq, resp, respBody, ctx, cancelRead)
 	}
 	if err != nil {
-		observeFetch(req.URL, resp.StatusCode, int64(len(respBody)), time.Since(started).Milliseconds(), err.Error())
-		fault("failed while reading its answer: " + err.Error())
-		return errCapJSON("failed to read response body: " + err.Error()), nil
+		msg := timedOut("failed to read response body: " + err.Error())
+		observeFetch(req.URL, resp.StatusCode, int64(len(respBody)), time.Since(started).Milliseconds(), msg)
+		fault("failed while reading its answer: " + msg)
+		return failed(msg)
 	}
 	if int64(len(respBody)) > limit {
 		msg := fmt.Sprintf("response body exceeds the %d-byte limit — refusing to deliver a truncated payload", limit)
 		observeFetch(req.URL, resp.StatusCode, int64(len(respBody)), time.Since(started).Milliseconds(), msg)
 		fault("failed: " + msg)
-		return errCapJSON(msg), nil
+		return failed(msg)
 	}
 	observeFetch(req.URL, resp.StatusCode, int64(len(respBody)), time.Since(started).Milliseconds(), "")
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -355,47 +540,7 @@ func httpCapHandleContext(parent context.Context, operation string, payload []by
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 && !exactHeaders {
 		observeFetchValidators(req.URL, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"))
 	}
-
-	// Collect response headers
-	respHeaders := make(map[string]string)
-	for k := range resp.Header {
-		respHeaders[k] = resp.Header.Get(k)
-	}
-
-	// The existing binary hostcall envelope avoids JSON/base64 expansion for
-	// callers that need exact source bytes. Default responses remain unchanged.
-	if req.ResponseEncoding == "binary" {
-		return modulert.PreEncodedEnvelope(map[string]interface{}{
-			"ok": true, "result": map[string]interface{}{
-				"status": resp.StatusCode, "headers": respHeaders,
-				"header_values": resp.Header.Clone(),
-				"body":          map[string]int{"$bin": 0}, "body_encoding": "binary",
-			},
-		}, [][]byte{respBody}), nil
-	}
-
-	// Determine body encoding: use base64 for binary content
-	bodyEncoding := "utf8"
-	contentType := resp.Header.Get("Content-Type")
-	isBinary := !strings.HasPrefix(contentType, "text/") &&
-		!strings.Contains(contentType, "json") &&
-		!strings.Contains(contentType, "xml")
-	var bodyOut string
-	if isBinary {
-		bodyEncoding = "base64"
-		bodyOut = encodeBase64Cap(respBody)
-	} else {
-		bodyOut = string(respBody)
-	}
-
-	result := map[string]interface{}{
-		"status":        resp.StatusCode,
-		"headers":       respHeaders,
-		"header_values": resp.Header.Clone(),
-		"body":          bodyOut,
-		"body_encoding": bodyEncoding,
-	}
-	return okCapJSON(result), nil
+	return httpCapAnswer{status: resp.StatusCode, header: resp.Header, body: respBody, url: answered}
 }
 
 // Each underlying read gets an inactivity budget. Progress resets that budget;
