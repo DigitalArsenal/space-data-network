@@ -25,7 +25,7 @@ import { QRP, QRPT } from 'spacedatastandards.org/lib/js/QRP/QRP.js';
 import { QRPFilterT } from 'spacedatastandards.org/lib/js/QRP/QRPFilter.js';
 import { qrpFilterOp } from 'spacedatastandards.org/lib/js/QRP/qrpFilterOp.js';
 import { qrpKind } from 'spacedatastandards.org/lib/js/QRP/qrpKind.js';
-import { publisherKeyBytes, StreamSignatureError, verifyStreamSignature, type VerifiedStream } from './stream-signature.js';
+import { publisherKeyBytes, StreamSignatureError, verifyStreamSignature, withoutStreamSignature, type VerifiedStream } from './stream-signature.js';
 
 export {
   DEFAULT_MAX_SIGNATURE_AGE_MS,
@@ -79,7 +79,10 @@ export interface SourceRecordsPage {
   page: QRPT | null;
   /** The records, each its unprefixed SDS root buffer (views into the body). */
   records: Uint8Array[];
-  /** When the node signed this answer (Unix ms); null on a 304. A cached replay keeps its original time. */
+  /**
+   * When the node signed this answer (Unix ms), once its signature verified; a cached replay keeps its original time.
+   * Null on a 304 and for a client given no publisher key, which reads without verifying.
+   */
   signedAtMs: number | null;
 }
 
@@ -88,8 +91,11 @@ export interface SourceClientOptions {
   /**
    * The node's ML-DSA-65 publisher key, hex or 1952 bytes: the
    * `publisher_key` that `GET /api/v1/id` reports, or a key pinned out of
-   * band. Every records answer must carry the node's `$SSG` signature under
-   * it. Without one, querySource refuses to read.
+   * band. Given one, every records answer must carry the node's `$SSG`
+   * signature under it. Without one, querySource reads records unverified,
+   * from a signed node (its `$SSG` trailer dropped) or an unsigned one alike:
+   * the rollout of stack #2414, while nodes start signing and consoles start
+   * passing the key. Requiring the key is the rollout's last step.
    */
   publisherKey?: string | Uint8Array;
   /** The oldest signing time accepted, ms (default DEFAULT_MAX_SIGNATURE_AGE_MS). */
@@ -336,8 +342,10 @@ export class SourceClient {
    * request through the source's data_proxy flow to the upstream and stores
    * nothing. `method: 'GET'` (the default) sends it in the query string,
    * which a shared cache can answer; `'POST'` sends a size-prefixed `$QRP`
-   * body. The answer's `$SSG` signature is verified first: an unsigned,
-   * tampered or misdirected answer throws StreamSignatureError. A
+   * body. Given a publisher key, the answer's `$SSG` signature is verified
+   * first: an unsigned, tampered or misdirected answer throws
+   * StreamSignatureError. Given none, the records are read unverified (a
+   * trailing `$SSG` is dropped) and `signedAtMs` is null. A
    * `$QRP{KIND=Error}` answer throws SourceQueryError.
    */
   async querySource(
@@ -364,10 +372,12 @@ export class SourceClient {
     if (contentType.split(';')[0].trim().toLowerCase() !== STREAM) {
       throw new SourceQueryError(resp.status, 'not-a-stream', `the node answered HTTP ${resp.status} ${contentType || 'without a Content-Type'}, not a records stream`, 0);
     }
-    if (!this.publicKey) {
-      throw new StreamSignatureError('key', 'SourceClient needs the node publisher key ({ publisherKey }: GET /api/v1/id publisher_key) to read records');
-    }
     const body = new Uint8Array(await resp.arrayBuffer());
+    if (!this.publicKey) {
+      // No key: read unverified, from a signed node or an unsigned one (stack #2414 rollout).
+      const { page, records } = decodeSourceRecordsPage(resp.status, withoutStreamSignature(body));
+      return { status: resp.status, notModified: false, etag, cacheControl, page, records, signedAtMs: null };
+    }
     let verified: VerifiedStream;
     try {
       verified = verifyStreamSignature(body, {
