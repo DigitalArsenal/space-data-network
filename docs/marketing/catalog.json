@@ -2048,6 +2048,30 @@
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     },
     {
+      "id": "noaa-cloud-profiles",
+      "name": "NOAA cloud profiles",
+      "category": "earth-sky",
+      "tagline": "See how forecast clouds vary with height",
+      "summary": "Request a regional forecast of cloud liquid water and ice from NOAA’s global GFS model or its higher-resolution HRRR models for Alaska and the contiguous United States. GFS also supplies cloud fraction.",
+      "capabilities": [
+        "Request one forecast hour and region as $WXF records at 250 m intervals above the WGS84 ellipsoid",
+        "Distinguish clear air from missing or terrain-masked values",
+        "Inspect the model run, forecast hour, retrieval time and NOAA attribution on each field"
+      ],
+      "standards": [
+        "SDS WXF",
+        "SDS DSR",
+        "SDS QRP",
+        "GRIB2"
+      ],
+      "access": "free",
+      "delivery": "node",
+      "covers": [],
+      "learnMore": "https://nomads.ncep.noaa.gov/",
+      "evidence": "The SDN service in deployment/noaa-cloud-profiles stages the NOAA proxy and inventory probe from data-proxy/noaa-cloud-profiles and its two flows (stack #2405 and #2406). The binary grant policy restricts distribution of the server modules. Forecast and source records are public on nodes running the service.",
+      "plan": "free"
+    },
+    {
       "id": "orion-wx-source",
       "name": "3D volumetric weather ingest (NEXRAD Level II, MRMS, METAR -> $WXF)",
       "category": "earth-sky",
@@ -3948,6 +3972,27 @@
       "termsUrl": "https://open-meteo.com/en/license"
     },
     {
+      "id": "noaa-cloud-profiles",
+      "name": "GFS and HRRR cloud forecasts",
+      "provider": "NOAA / NCEP",
+      "url": "https://nomads.ncep.noaa.gov/",
+      "data": "Forecast cloud water and ice mixing ratios and GFS cloud fraction resampled from model pressure levels to heights above the ellipsoid.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/noaa-cloud-profiles/records ($WXF) and /api/v1/source/noaa-cloud-profiles ($DSR)",
+      "via": [
+        "data-proxy/noaa-cloud-profiles",
+        "flows/noaa-cloud-profiles-proxy",
+        "flows/noaa-cloud-profiles-probe"
+      ],
+      "modules": [
+        "noaa-cloud-profiles",
+        "globe-environment"
+      ],
+      "terms": "Modified NOAA/NCEP forecasts via NOMADS and NOAA Open Data. Heights derived using NGA EGM96. No NOAA endorsement implied.",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.weather.gov/disclaimer"
+    },
+    {
       "id": "weathernext",
       "name": "WeatherNext",
       "provider": "Google DeepMind and Google Research",
@@ -4623,6 +4668,7 @@
         "spaceaware-account",
         "solar-system",
         "analytic-ephemeris",
+        "noaa-cloud-profiles",
         "orion-wx-source",
         "nws-alerts-source",
         "weather-voxel-tiler",
@@ -4770,6 +4816,7 @@
         "laser-clearinghouse",
         "debris-flux",
         "optimizer-core",
+        "noaa-cloud-profiles",
         "orion-wx-source",
         "nws-alerts-source",
         "weather-voxel-tiler",
