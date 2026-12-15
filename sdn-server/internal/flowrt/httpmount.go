@@ -39,8 +39,10 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
+	"github.com/spacedatanetwork/sdn-server/internal/gateway"
 	"github.com/spacedatanetwork/sdn-server/internal/httpabi"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/sources"
 	"github.com/spacedatanetwork/sdn-server/internal/wasmrt"
 )
 
@@ -87,6 +89,28 @@ type FlowMountDeps struct {
 	// MaxMemoryPages caps each flow instance's linear memory (64KB pages,
 	// 0 = 1024). Per-mount config.FlowMount.MemoryPages overrides it.
 	MaxMemoryPages uint32
+
+	// DataProxy provisions the flow as a data_proxy (stack #2365): set for a
+	// mount in the source route class (sources.IsRoute), whatever its
+	// manifest says. Such a flow serves its source by pass-through; its
+	// bridge refuses storage_ingest and every write but its $DSR.
+	DataProxy bool
+
+	// SourceFlows are the flow references mounted in the source route class
+	// (SourceRouteFlows): LoadFlowServices provisions a timer service of one
+	// of them as a data_proxy too, so a proxy's $DSR refresh runs under the
+	// same refusals as its records route.
+	SourceFlows map[string]string
+
+	// SourceID is the source a timer service keeps (flows.services[].source,
+	// or the id of the source route its flow is mounted at). With
+	// SourceRecordSink set, the $DSR the service egresses for that source is
+	// stored (the SDK data_proxy probe contract: egress.source).
+	SourceID string
+
+	// SourceRecordSink stores one egressed frame for sourceID: true when it
+	// was that source's $DSR (sources.StoreProbeRecord).
+	SourceRecordSink func(sourceID, producerID string, frame []byte) (bool, error)
 
 	// PoolSize is the number of flow instances to load for the mount
 	// (<= 0: DefaultMountPool via RegisterFlowMounts, 1 when LoadMountedFlow
@@ -439,9 +463,11 @@ func loadFlowInstanceWithIsomorphic(
 		policy = deps.NodeCtx.CapabilityPolicy
 	}
 	identity := modulert.ProvisionIdentity{
-		ContentHash: contentHash,
-		PluginID:    manifest.PluginID,
-		Policy:      policy,
+		ContentHash:  contentHash,
+		PluginID:     manifest.PluginID,
+		Policy:       policy,
+		PluginFamily: manifest.PluginFamily,
+		DataProxy:    deps.DataProxy,
 	}
 	if err := modulert.ProvisionBridge(bridge, deps.CapRegistry, capabilities, nil, identity); err != nil {
 		rt.Release()
@@ -461,6 +487,7 @@ func loadFlowInstanceWithIsomorphic(
 			NodeCtx:          deps.NodeCtx,
 			MaxMemoryPages:   pages,
 			ExecutionTimeout: deps.ExecutionTimeout,
+			DataProxy:        deps.DataProxy,
 		})
 		if isoErr != nil {
 			rt.Release()
@@ -1091,9 +1118,33 @@ func (p *htrPipe) writeBody(b []byte) {
 // every mount, including the one that will.
 func (p *htrPipe) stageHeaders(headers []httpabi.Header) {
 	dst := p.w.Header()
+	// A data_proxy's answer is shared-cacheable (stack #2365): it sets no
+	// cookie and does not vary by Origin, so a CDN keeps one copy for all.
+	sharedCache := p.bridge.DataProxy()
 	for _, h := range headers {
 		if p.json.active && strings.EqualFold(h.Name, "Content-Length") {
 			continue
+		}
+		if sharedCache {
+			if strings.EqualFold(h.Name, "Set-Cookie") {
+				continue
+			}
+			// The flow's own cache policy replaces the host's default for
+			// the source (api.SourceRecordsCacheDefaults).
+			if strings.EqualFold(h.Name, "Cache-Control") {
+				if _, seen := p.staged["Cache-Control"]; !seen {
+					if p.staged == nil {
+						p.staged = make(map[string]int, len(headers))
+					}
+					p.staged["Cache-Control"] = 0
+					dst.Del("Cache-Control")
+				}
+			}
+			if strings.EqualFold(h.Name, "Vary") {
+				if h.Value = varyWithoutOrigin(h.Value); h.Value == "" {
+					continue
+				}
+			}
 		}
 		key := textproto.CanonicalMIMEHeaderKey(h.Name)
 		if p.staged == nil {
@@ -1104,6 +1155,17 @@ func (p *htrPipe) stageHeaders(headers []httpabi.Header) {
 		}
 		dst.Add(h.Name, h.Value)
 	}
+}
+
+// varyWithoutOrigin is a Vary value with its Origin token removed.
+func varyWithoutOrigin(value string) string {
+	kept := make([]string, 0, 2)
+	for _, token := range strings.Split(value, ",") {
+		if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "Origin") {
+			kept = append(kept, token)
+		}
+	}
+	return strings.Join(kept, ", ")
 }
 
 // dropStagedHeaders discards header fields staged for a response that will
@@ -1471,6 +1533,7 @@ func RegisterFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps Flow
 			mountDeps.MaxMemoryPages = mount.MemoryPages
 		}
 		mountDeps.NodeCtx = mountNodeContext(deps.NodeCtx, mount.Config)
+		mountDeps.DataProxy = sources.IsRoute(mount.Path)
 		mf, err := LoadMountedFlow(mount.Flow, mountDeps)
 		if err != nil {
 			if errors.Is(err, ErrFlowNotInstalled) {
@@ -1483,6 +1546,11 @@ func RegisterFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps Flow
 				continue
 			}
 			return fail(fmt.Errorf("mount %q: %w", mount.Path, err))
+		}
+		if err := checkSourceRouteMount(mount.Path, mf.APIDoc()); err != nil {
+			log.Errorf("Flow mount %q refused: %v", mount.Path, err)
+			mf.Close()
+			continue
 		}
 		mf.mountPath = mount.Path
 		mf.private = mount.Private
@@ -1541,7 +1609,12 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 			mountDeps.MaxMemoryPages = mount.MemoryPages
 		}
 		mountDeps.NodeCtx = mountNodeContext(deps.NodeCtx, mount.Config)
+		mountDeps.DataProxy = sources.IsRoute(mount.Path)
 		mf := newLazyMountedFlow(mount.Flow, mountDeps)
+		if err := checkSourceRouteMount(mount.Path, mf.APIDoc()); err != nil {
+			log.Errorf("Flow mount %q refused: %v", mount.Path, err)
+			continue
+		}
 		mf.mountPath = mount.Path
 		mf.private = mount.Private
 		mux.Handle(mount.Path, mf)
@@ -1553,6 +1626,50 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 			mount.Flow, mount.Path, mf.PoolSize())
 	}
 	return mounted, nil
+}
+
+// checkSourceRouteMount refuses a mount in the source route class that would
+// not serve exactly its source's records route (stack #2365): the mount is
+// RoutePrefix/<source-id>/records, the flow's api basePath (when it states
+// one) is that path, and every route it declares resolves to it (path "").
+// The anonymous and CORS policy is built from the declared routes joined to
+// the mount (gateway.JoinMountPath), so a flow declaring "/records" under a
+// records mount would be served at a path no browser may read. A mount
+// outside the class passes.
+func checkSourceRouteMount(mountPath string, doc *FlowAPIDoc) error {
+	if !sources.IsRoute(mountPath) {
+		return nil
+	}
+	want := strings.TrimSuffix(mountPath, "/")
+	id, ok := sources.RecordsRouteID(want)
+	if !ok || want != sources.RoutePrefix+"/"+id+"/records" {
+		return fmt.Errorf("a flow in the source route class mounts at %s/<source-id>/records, not %s", sources.RoutePrefix, mountPath)
+	}
+	if doc == nil || len(doc.Routes) == 0 {
+		return fmt.Errorf("the flow declares no api routes; a data_proxy declares its records route (api basePath %q, routes with path \"\")", want)
+	}
+	if base := strings.TrimSuffix(strings.TrimSpace(doc.BasePath), "/"); base != "" && base != want {
+		return fmt.Errorf("the flow declares api basePath %q, but it is mounted at %q", doc.BasePath, want)
+	}
+	for _, route := range doc.Routes {
+		if got := gateway.JoinMountPath(want, route.Path); got != want {
+			return fmt.Errorf("the flow's route %s %q resolves to %s, not the records route %s (declare path \"\")", route.Method, route.Path, got, want)
+		}
+	}
+	return nil
+}
+
+// SourceRouteFlows returns the flow references mounted in the source route
+// class (sources.IsRoute), the node's data_proxy flows, each with the id of
+// the source whose records route it serves.
+func SourceRouteFlows(mounts []config.FlowMount) map[string]string {
+	out := map[string]string{}
+	for _, mount := range mounts {
+		if id, ok := sources.RecordsRouteID(mount.Path); ok && strings.TrimSpace(mount.Flow) != "" {
+			out[strings.TrimSpace(mount.Flow)] = id
+		}
+	}
+	return out
 }
 
 // mountNodeContext returns the node context one mount's flow nodes see,

@@ -519,6 +519,16 @@ export class HttpTransport {
   }
 
   /**
+   * One request to the node with this transport's base URL and auth, the
+   * Response as the node answered it. Statuses outside 2xx throw
+   * SDNTransportError unless listed in `allowStatuses`. Typed clients that
+   * stay out of this reader's bundle (SourceClient) are built on it.
+   */
+  async request(path: string, init?: RequestInit, opts?: { allowStatuses?: number[] }): Promise<Response> {
+    return this.fetch(path, init, opts);
+  }
+
+  /**
    * Query data records via the flow-served bulk endpoint
    * (`GET /api/v1/data/<standard>/bulk`).
    *
