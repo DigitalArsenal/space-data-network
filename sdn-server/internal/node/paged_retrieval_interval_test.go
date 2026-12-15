@@ -57,7 +57,7 @@ func TestPagedLaneWithoutOverrideKeepsTheThreeHourWindow(t *testing.T) {
 	n := newPagedLaneNode(t, "")
 	recordPagedChunk(t, n, "mls-archive@262144", 90*time.Second)
 
-	if due, reason := n.flowServiceRetrievalDue(pagedAppID); due {
+	if due, reason, _ := n.flowServiceRetrievalDue(pagedAppID); due {
 		t.Fatalf("a 90s-old chunk must stay inside the default window, got due (%s)", reason)
 	}
 }
@@ -68,7 +68,7 @@ func TestPagedLaneWithOverrideAdmitsTheNextChunk(t *testing.T) {
 	n := newPagedLaneNode(t, "45s")
 	recordPagedChunk(t, n, "mls-archive@262144", 90*time.Second)
 
-	due, reason := n.flowServiceRetrievalDue(pagedAppID)
+	due, reason, _ := n.flowServiceRetrievalDue(pagedAppID)
 	if !due {
 		t.Fatalf("a 90s-old chunk is past a 45s window and must be due, got: %s", reason)
 	}
@@ -83,7 +83,7 @@ func TestPagedLaneOverrideStillGatesInsideItsWindow(t *testing.T) {
 	n := newPagedLaneNode(t, "45s")
 	recordPagedChunk(t, n, "mls-archive@262144", 10*time.Second)
 
-	if due, reason := n.flowServiceRetrievalDue(pagedAppID); due {
+	if due, reason, _ := n.flowServiceRetrievalDue(pagedAppID); due {
 		t.Fatalf("a 10s-old chunk is inside a 45s window and must be gated, got due (%s)", reason)
 	}
 }
@@ -103,7 +103,7 @@ func TestRetrievalOverrideIsScopedToItsOwnFlow(t *testing.T) {
 		At:         time.Now().Add(-90 * time.Second),
 	})
 
-	if due, reason := n.flowServiceRetrievalDue(otherApp); due {
+	if due, reason, _ := n.flowServiceRetrievalDue(otherApp); due {
 		t.Fatalf("the CelesTrak lane keeps the 3 h window, got due (%s)", reason)
 	}
 }
@@ -114,7 +114,7 @@ func TestUnparseableRetrievalIntervalFallsBackToTheDefaultWindow(t *testing.T) {
 	n := newPagedLaneNode(t, "45 seconds")
 	recordPagedChunk(t, n, "mls-archive@262144", 90*time.Second)
 
-	if due, reason := n.flowServiceRetrievalDue(pagedAppID); due {
+	if due, reason, _ := n.flowServiceRetrievalDue(pagedAppID); due {
 		t.Fatalf("an unparseable interval must keep the default window, got due (%s)", reason)
 	}
 	if _, ok, err := n.config.Flows.Services[0].EffectiveRetrievalInterval(); err == nil || ok {
@@ -142,7 +142,7 @@ func TestRetrievalOverrideStillBacksOffOnConsecutiveFailures(t *testing.T) {
 	if widened <= base.Hours() {
 		t.Fatalf("backoff must widen the configured base: %v vs %v", widened, base.Hours())
 	}
-	if due, reason := n.flowServiceRetrievalDue(pagedAppID); due {
+	if due, reason, _ := n.flowServiceRetrievalDue(pagedAppID); due {
 		t.Fatalf("a just-failed attempt must be inside its widened window, got due (%s)", reason)
 	}
 }

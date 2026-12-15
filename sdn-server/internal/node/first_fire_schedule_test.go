@@ -53,7 +53,7 @@ func TestFirstFireSkipsAWeeklySourcePulledHoursBeforeTheRestart(t *testing.T) {
 	landBatch(n, sigmfAppID, "IQEngine", "iqengine-a", 5*time.Hour+14*time.Minute)
 
 	// The debounce alone says "due": this is the defect.
-	if due, reason := n.flowServiceRetrievalDue(sigmfAppID); !due {
+	if due, reason, _ := n.flowServiceRetrievalDue(sigmfAppID); !due {
 		t.Fatalf("premise: 5h14m is past the 3 h debounce, got not due (%s)", reason)
 	}
 	due, reason := n.flowServiceFirstFireDue(sigmfAppID, sigmfInterval)

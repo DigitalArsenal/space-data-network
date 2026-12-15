@@ -108,8 +108,9 @@ type FlowMountDeps struct {
 	// stored (the SDK data_proxy probe contract: egress.source).
 	SourceID string
 
-	// SourceRecordSink stores one egressed frame for sourceID: true when it
-	// was that source's $DSR (sources.StoreProbeRecord).
+	// SourceRecordSink keeps one egressed frame for sourceID: true when it
+	// was stored as that source's $DSR (sources.Store.KeepProbeRecord; a
+	// $DSR that changed only its liveness stamps is kept unstored).
 	SourceRecordSink func(sourceID, producerID string, frame []byte) (bool, error)
 
 	// PoolSize is the number of flow instances to load for the mount
