@@ -1,0 +1,28 @@
+{
+  "programId": "com.digitalarsenal.tests.flows.http-batch",
+  "name": "http.request_batch test flow",
+  "version": "1.0.0",
+  "engineLinkage": "bridge",
+  "description": "Test flow for http.request_batch (stack #2391). The http-request trigger drives http-batch:serve, which fetches N upstream URLs through one http.request_batch hostcall and answers one text line per request, in request order. Config: upstream_url.",
+  "nodes": [
+    { "nodeId": "serve", "pluginId": "com.digitalarsenal.tests.http-batch", "methodId": "serve", "kind": "responder", "drainPolicy": "single-shot" },
+    { "nodeId": "egress", "pluginId": "sdn.flow.egress", "methodId": "emit", "kind": "sink", "drainPolicy": "single-shot" }
+  ],
+  "edges": [
+    { "edgeId": "serve-response", "fromNodeId": "serve", "fromPortId": "response", "toNodeId": "egress", "toPortId": "response", "backpressurePolicy": "queue", "queueDepth": 16 }
+  ],
+  "triggers": [
+    { "triggerId": "http-request", "kind": "http-request", "source": "host-http", "description": "One $HTQ HttpRequest per request to the mount." }
+  ],
+  "triggerBindings": [
+    { "triggerId": "http-request", "targetNodeId": "serve", "targetPortId": "request", "backpressurePolicy": "queue", "queueDepth": 16 }
+  ],
+  "api": {
+    "tag": "http-batch",
+    "tagDescription": "http.request_batch test: N upstream answers, one line each, in request order.",
+    "routes": [
+      { "path": "/", "method": "GET", "operationId": "getHttpBatch", "summary": "Fetch N upstream URLs in one http.request_batch", "anonymous": true }
+    ]
+  },
+  "requiredPlugins": ["com.digitalarsenal.tests.http-batch"]
+}

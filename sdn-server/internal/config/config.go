@@ -391,6 +391,14 @@ type ModulesConfig struct {
 	// policy (2.5 s serial) is enforced whether or not it is configured here.
 	// YAML: modules.egress_min_interval.
 	EgressMinInterval map[string]string `yaml:"egress_min_interval,omitempty"`
+
+	// HTTPBatchConcurrency bounds one http.request_batch hostcall: at most
+	// this many of its requests in flight, started in request order (stack
+	// #2391). 0 (default) is 8, the SDK hosts' default. Egress pacing still
+	// applies per destination host, so a host owed spacing (CelesTrak, or
+	// egress_min_interval) is still asked one request at a time. YAML:
+	// modules.http_batch_concurrency.
+	HTTPBatchConcurrency int `yaml:"http_batch_concurrency,omitempty"`
 }
 
 // EffectiveEgressMinIntervals parses the configured per-host egress spacing,
@@ -766,6 +774,14 @@ type FlowsConfig struct {
 type FlowService struct {
 	// ExecutionTimeout bounds one timer run. Empty preserves the runtime defaults.
 	ExecutionTimeout string `yaml:"execution_timeout,omitempty"`
+
+	// Source names the proxied source (its SOURCE_ID, served at
+	// /api/v1/source/<source>) whose $DSR this timer flow keeps: the flow is
+	// provisioned as a data_proxy (stack #2365), refused storage_ingest,
+	// allowed storage.write of DSR.fbs only, and its upstream requests carry
+	// exactly the module's headers. A service whose flow is also mounted in
+	// the source route class is one without saying so.
+	Source string `yaml:"source,omitempty"`
 
 	// Flow references the flow module: an installed flow program ID, or a
 	// filesystem path to a compiled flow bundle directory (containing

@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.2.3",
+  "version": "4.3.0",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -136,7 +136,7 @@
     "@noble/post-quantum": "0.7.1",
     "flatbuffers": "^25.9.23",
     "flatc-wasm": "26.2.0",
-    "flatsql": "3.12.21",
+    "flatsql": "3.12.22",
     "hd-wallet-ui": "2.4.0",
     "hd-wallet-wasm": "2.4.0",
     "helia": "7.1.12",
@@ -146,7 +146,7 @@
     "multiformats": "^14.0.5",
     "qrcode": "^1.5.3",
     "space-data-module-sdk": "0.15.1",
-    "spacedatastandards.org": "1.331.0",
+    "spacedatastandards.org": "1.339.0",
     "uint8arraylist": "^3.0.2",
     "uint8arrays": "^6.1.1",
     "vcard-cryptoperson": "^1.1.10"

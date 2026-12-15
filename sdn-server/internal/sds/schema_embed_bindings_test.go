@@ -78,6 +78,7 @@ import (
 	bDOA "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DOA"
 	bDPM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DPM"
 	bDRB "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DRB"
+	bDSR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DSR"
 	bDSS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DSS"
 	bDTT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/DTT"
 	bEGP "github.com/DigitalArsenal/spacedatastandards.org/lib/go/EGP"
@@ -160,6 +161,7 @@ import (
 	bMEM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MEM"
 	bMET "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MET"
 	bMFE "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MFE"
+	bMLS "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MLS"
 	bMNF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MNF"
 	bMNV "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MNV"
 	bMOR "github.com/DigitalArsenal/spacedatastandards.org/lib/go/MOR"
@@ -333,6 +335,7 @@ import (
 	bWXA "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WXA"
 	bWXF "github.com/DigitalArsenal/spacedatastandards.org/lib/go/WXF"
 	bXMT "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XMT"
+	bXRC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XRC"
 	bXTC "github.com/DigitalArsenal/spacedatastandards.org/lib/go/XTC"
 )
 
@@ -415,6 +418,7 @@ var driftGuardedSchemas = []struct {
 	{"DOA.fbs", &bDOA.DOA{}},
 	{"DPM.fbs", &bDPM.DPM{}},
 	{"DRB.fbs", &bDRB.DRB{}},
+	{"DSR.fbs", &bDSR.DSR{}},
 	{"DSS.fbs", &bDSS.DSS{}},
 	{"DTT.fbs", &bDTT.DTT{}},
 	{"EGP.fbs", &bEGP.EGP{}},
@@ -497,6 +501,7 @@ var driftGuardedSchemas = []struct {
 	{"MEM.fbs", &bMEM.MEM{}},
 	{"MET.fbs", &bMET.MET{}},
 	{"MFE.fbs", &bMFE.MFE{}},
+	{"MLS.fbs", &bMLS.MLS{}},
 	{"MNF.fbs", &bMNF.MNF{}},
 	{"MNV.fbs", &bMNV.MNV{}},
 	{"MOR.fbs", &bMOR.MOR{}},
@@ -670,6 +675,7 @@ var driftGuardedSchemas = []struct {
 	{"WXA.fbs", &bWXA.WXA{}},
 	{"WXF.fbs", &bWXF.WXF{}},
 	{"XMT.fbs", &bXMT.XMT{}},
+	{"XRC.fbs", &bXRC.XRC{}},
 	{"XTC.fbs", &bXTC.XTC{}},
 }
 

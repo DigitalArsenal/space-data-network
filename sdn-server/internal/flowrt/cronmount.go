@@ -90,6 +90,7 @@ type ServiceFlow struct {
 
 	statsMu         sync.Mutex
 	retrievalGate   RetrievalGate
+	retrievalWindow RetrievalWindow
 	manualRunGate   ManualRunGate
 	startedAt       time.Time
 	timerRunCount   uint64
@@ -378,9 +379,10 @@ func (sf *ServiceFlow) CronMethods() []plugins.CronMethodSpec {
 }
 
 // RetrievalGate reports whether this service may pull from its sources right
-// now, why not when it may not, and when admitted returns the outcome sink
-// bound to that specific attempt's stamp (stack issue 1018). nil means ungated.
-type RetrievalGate func() (allowed bool, reason string, finish RetrievalOutcome)
+// now, why not and when it may (allowedAt, zero when it cannot say) when it may
+// not, and when admitted returns the outcome sink bound to that specific
+// attempt's stamp (stack issue 1018). nil means ungated.
+type RetrievalGate func() (allowed bool, reason string, allowedAt time.Time, finish RetrievalOutcome)
 
 // RetrievalOutcome reports how a gated retrieval ended, so the ledger that
 // counted the attempt as a failure can record WHY it stayed one.
@@ -458,6 +460,37 @@ func (sf *ServiceFlow) ScheduledInterval(triggerID string) time.Duration {
 	return 0
 }
 
+// RetrievalWindow reports the base window of the service's retrieval gate
+// (its debounce, failure backoff excluded): no automatic run comes sooner
+// after the last. 0 when the gate holds the service to no window.
+type RetrievalWindow func() time.Duration
+
+// SetRetrievalWindow installs the retrieval gate's base window. Injected by
+// the node with the gate.
+func (sf *ServiceFlow) SetRetrievalWindow(window RetrievalWindow) {
+	sf.statsMu.Lock()
+	sf.retrievalWindow = window
+	sf.statsMu.Unlock()
+}
+
+// RunInterval is the cadence the node runs a trigger at: the interval the
+// scheduler resolved, or the retrieval gate's base window when that is
+// longer (failure backoff excluded). Every TimerTick carries it as
+// INTERVAL_MS (SDK 0.20.0), so a data_proxy states the node's cadence as its
+// $DSR REFRESH_CADENCE_S (stack #2426).
+func (sf *ServiceFlow) RunInterval(triggerID string) time.Duration {
+	interval := sf.ScheduledInterval(triggerID)
+	sf.statsMu.Lock()
+	window := sf.retrievalWindow
+	sf.statsMu.Unlock()
+	if window != nil {
+		if w := window(); w > interval {
+			interval = w
+		}
+	}
+	return interval
+}
+
 // SetRetrievalGate installs the debounce gate. Injected by the node so this
 // package never learns what a "source" is.
 func (sf *ServiceFlow) SetRetrievalGate(gate RetrievalGate) {
@@ -507,9 +540,9 @@ func (sf *ServiceFlow) InvokeCron(ctx context.Context, method string, input []by
 		gate := sf.retrievalGate
 		sf.statsMu.Unlock()
 		if gate != nil {
-			allowed, reason, finish := gate()
+			allowed, reason, allowedAt, finish := gate()
 			if !allowed && plugins.ScheduledRun(ctx) {
-				allowed, reason, finish = sf.waitOutWindow(ctx, method, gate, reason)
+				allowed, reason, finish = sf.waitOutWindow(ctx, method, gate, reason, allowedAt)
 			}
 			if !allowed {
 				log.Infof("Flow service %q: trigger %q skipped (%s)", sf.programID, method, reason)
@@ -582,7 +615,8 @@ func (sf *ServiceFlow) InvokeCron(ctx context.Context, method string, input []by
 	return sf.FireTrigger(ctx, method)
 }
 
-// windowRecheck is how often a scheduled run that the gate refused asks again.
+// windowRecheck is how often a scheduled run that the gate refused asks again
+// when the gate cannot say when its window closes.
 var windowRecheck = 15 * time.Second
 
 // waitOutWindow lets a scheduled run that the gate refused wait for the
@@ -593,28 +627,52 @@ var windowRecheck = 15 * time.Second
 // few seconds after the ticker took its phase, or plain timer jitter.
 // Dropping that tick cost a whole cycle (host-02, 2026-10-05: the GP lane
 // skipped at 2h59m40s and ran every 6 h) and spared the publisher nothing.
-// The window itself is never shortened: the run waits, re-asking the gate,
-// for up to a twentieth of the interval, then pulls or is skipped as before.
-// An unscheduled gated run (first fire, FETCH NOW) never comes through here
-// and is refused at once.
-func (sf *ServiceFlow) waitOutWindow(ctx context.Context, method string, gate RetrievalGate, reason string) (bool, string, RetrievalOutcome) {
-	deadline := time.Now().Add(sf.ScheduledInterval(method) / 20)
-	for time.Now().Before(deadline) {
-		timer := time.NewTimer(windowRecheck)
+// The window itself is never shortened: the run waits for up to a twentieth
+// of the interval, then pulls or is skipped as before. An unscheduled gated
+// run (first fire, FETCH NOW) never comes through here and is refused at once.
+//
+// The wait is the window's own remaining time. A window that closes inside
+// the deadline is waited out to the moment it closes and asked again; one
+// that closes after it is skipped at once, since waiting cannot admit it.
+// Only a gate that cannot say when (allowedAt zero, or already past while it
+// still refuses) is re-asked every windowRecheck, and no sleep ever runs past
+// the deadline. An uncapped 15 s recheck made every gated tick of a 60 s
+// trigger wait 15 s, then pull: host-01's dsn-now probe took 15.3 s a run
+// (stack #2459).
+func (sf *ServiceFlow) waitOutWindow(ctx context.Context, method string, gate RetrievalGate, reason string, allowedAt time.Time) (bool, string, RetrievalOutcome) {
+	started := time.Now()
+	deadline := started.Add(sf.ScheduledInterval(method) / 20)
+	for {
+		now := time.Now()
+		if !now.Before(deadline) {
+			return false, reason, nil
+		}
+		if allowedAt.After(deadline) {
+			return false, fmt.Sprintf("%s; the window closes %s after this tick's wait of %s", reason,
+				allowedAt.Sub(deadline).Round(time.Millisecond), deadline.Sub(started).Round(time.Millisecond)), nil
+		}
+		wait := windowRecheck
+		if allowedAt.After(now) {
+			wait = allowedAt.Sub(now)
+		}
+		if remaining := deadline.Sub(now); wait > remaining {
+			wait = remaining
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return false, reason, nil
 		case <-timer.C:
 		}
-		allowed, again, finish := gate()
+		allowed, again, at, finish := gate()
 		if allowed {
-			log.Infof("Flow service %q: trigger %q waited out its window and runs (%s)", sf.programID, method, reason)
+			log.Infof("Flow service %q: trigger %q waited %s for its window to close and runs (%s)",
+				sf.programID, method, time.Since(started).Round(time.Millisecond), reason)
 			return true, again, finish
 		}
-		reason = again
+		reason, allowedAt = again, at
 	}
-	return false, reason, nil
 }
 
 // cronInvokeForced reads the optional {"force":true} escape from a cron
@@ -709,7 +767,7 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 	defer sf.inst.bridge.SetInvocationContext(nil)
 	defer sf.inst.bridge.ResetBodyRefs()
 
-	tick := timerTickFrame(trigger.TriggerID, time.Now(), trigger.Fired)
+	tick := timerTickFrame(trigger.TriggerID, time.Now(), trigger.Fired, sf.RunInterval(trigger.TriggerID))
 	trigger.Fired++
 
 	// One tick frame into the flow's linear memory at the trigger's bound
@@ -788,6 +846,18 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 		return nil, fmt.Errorf("flow service %q trigger %q: %w", sf.programID, triggerID, err)
 	}
 
+	// A data_proxy probe egresses its source's folded $DSR (egress.source):
+	// the node keeps it, for that source only.
+	if sf.deps.DataProxy && sf.deps.SourceID != "" && sf.deps.SourceRecordSink != nil {
+		for _, frame := range frames {
+			if stored, err := sf.deps.SourceRecordSink(sf.deps.SourceID, sf.programID, frame); err != nil {
+				log.Warnf("Flow service %q: source %q record not kept: %v", sf.programID, sf.deps.SourceID, err)
+			} else if stored {
+				log.Infof("Flow service %q: kept the $DSR of source %q", sf.programID, sf.deps.SourceID)
+			}
+		}
+	}
+
 	result := map[string]interface{}{
 		"trigger": triggerID,
 		"results": egressSummary(frames),
@@ -802,8 +872,9 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 
 // timerTickFrame is the frame a timer trigger hands its bound port: an SDK
 // TimerTick (TICK). The host fires a trigger when it is due, so SCHEDULED_MS
-// and FIRED_MS are the same instant.
-func timerTickFrame(triggerID string, firedAt time.Time, sequence uint64) []byte {
+// and FIRED_MS are the same instant. INTERVAL_MS is the cadence the node runs
+// the trigger at (ServiceFlow.RunInterval).
+func timerTickFrame(triggerID string, firedAt time.Time, sequence uint64, interval time.Duration) []byte {
 	builder := flatbuffers.NewBuilder(64)
 	id := builder.CreateString(triggerID)
 	ms := uint64(firedAt.UnixMilli())
@@ -812,6 +883,7 @@ func timerTickFrame(triggerID string, firedAt time.Time, sequence uint64) []byte
 	timertick.TimerTickAddScheduledMs(builder, ms)
 	timertick.TimerTickAddFiredMs(builder, ms)
 	timertick.TimerTickAddSequence(builder, sequence)
+	timertick.TimerTickAddIntervalMs(builder, uint64(max(interval, 0)/time.Millisecond))
 	timertick.FinishTimerTickBuffer(builder, timertick.TimerTickEnd(builder))
 	return builder.FinishedBytes()
 }
@@ -1208,6 +1280,12 @@ func LoadFlowServices(services []config.FlowService, deps FlowMountDeps) ([]*Ser
 			return fail(fmt.Errorf("flow service requires a flow reference"))
 		}
 		serviceDeps := deps
+		mountedSource, mounted := deps.SourceFlows[strings.TrimSpace(service.Flow)]
+		serviceDeps.SourceID = strings.TrimSpace(service.Source)
+		if serviceDeps.SourceID == "" {
+			serviceDeps.SourceID = mountedSource
+		}
+		serviceDeps.DataProxy = deps.DataProxy || mounted || serviceDeps.SourceID != ""
 		if raw := strings.TrimSpace(service.ExecutionTimeout); raw != "" {
 			d, err := time.ParseDuration(raw)
 			if err != nil || d <= 0 {

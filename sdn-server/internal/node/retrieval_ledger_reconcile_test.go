@@ -36,7 +36,7 @@ func TestInvalidatedLedgerRowMakesRetrievalDue(t *testing.T) {
 	})
 
 	// A ten-minute-old success is inside the 3 h window: correctly NOT due.
-	if due, reason := n.flowServiceRetrievalDue(appID); due {
+	if due, reason, _ := n.flowServiceRetrievalDue(appID); due {
 		t.Fatalf("a fresh, corroborated pull should gate the lane shut, got due (%s)", reason)
 	}
 
@@ -49,7 +49,7 @@ func TestInvalidatedLedgerRowMakesRetrievalDue(t *testing.T) {
 		t.Fatalf("invalidated %d row(s), want 1", len(invalidated))
 	}
 
-	due, reason := n.flowServiceRetrievalDue(appID)
+	due, reason, _ := n.flowServiceRetrievalDue(appID)
 	if !due {
 		t.Fatalf("an invalidated source should read as never retrieved and be due, got: %s", reason)
 	}
@@ -82,7 +82,7 @@ func TestInvalidationDoesNotBypassTheAttemptWindow(t *testing.T) {
 		t.Fatalf("ReconcileAgainstStore: %v", err)
 	}
 
-	due, reason := n.flowServiceRetrievalDue(appID)
+	due, reason, _ := n.flowServiceRetrievalDue(appID)
 	if due {
 		t.Fatal("invalidation opened the lane despite a just-made attempt; a restart loop would now hammer the publisher")
 	}
@@ -118,7 +118,7 @@ func TestCorroboratedLedgerKeepsGating(t *testing.T) {
 	if len(invalidated) != 0 {
 		t.Fatalf("a corroborated ledger was invalidated: %+v", invalidated)
 	}
-	if due, reason := n.flowServiceRetrievalDue(appID); due {
+	if due, reason, _ := n.flowServiceRetrievalDue(appID); due {
 		t.Fatalf("a corroborated lane opened after reconciliation (%s)", reason)
 	}
 }
