@@ -236,6 +236,20 @@ func parseManifestFlatBuffer(buf []byte) (m *Manifest, err error) {
 	return m, nil
 }
 
+// PLGPluginFamily returns the manifest family of a canonical $PLG manifest
+// buffer, or "" when the buffer is not one.
+func PLGPluginFamily(buf []byte) (family string) {
+	defer func() {
+		if recover() != nil {
+			family = ""
+		}
+	}()
+	if len(buf) < 8 || !plg.PLGBufferHasIdentifier(buf) {
+		return ""
+	}
+	return pluginFamilyFromPLGType(fmt.Sprint(plg.GetRootAsPLG(buf, 0).PLUGIN_TYPE()))
+}
+
 func parsePLGManifestFlatBuffer(buf []byte) (*Manifest, error) {
 	if !plg.PLGBufferHasIdentifier(buf) {
 		return nil, fmt.Errorf("unexpected file identifier: %q", string(buf[4:8]))

@@ -674,6 +674,12 @@ func (b *CATBuilder) WithLaunchDate(date string) *CATBuilder {
 	return b
 }
 
+// WithDecayDate sets the decay date.
+func (b *CATBuilder) WithDecayDate(date string) *CATBuilder {
+	b.decayDate = date
+	return b
+}
+
 // WithOrbitalParams sets orbital parameters.
 func (b *CATBuilder) WithOrbitalParams(period, inclination, apogee, perigee float64) *CATBuilder {
 	b.period = period

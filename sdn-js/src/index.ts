@@ -564,6 +564,26 @@ export type {
   DefaultAppUIPage,
   DefaultAppsDocument,
 } from './transport/http';
+// Proxied sources (stack #2365): a source's $DSR and its pass-through records.
+export {
+  SOURCE_ROUTE_PREFIX,
+  SourceClient,
+  SourceQueryError,
+  sourcePath,
+  sourceRecordsPath,
+  sourceRecordsQuery,
+  encodeSourceRecordsRequest,
+  decodeSourceRecordsPage,
+  decodeSourceMetadata,
+} from './transport/sources';
+export type {
+  SourceTransport,
+  SourceRecordsRequest,
+  SourceRecordsFilter,
+  SourceRecordsPage,
+  SourceMetadata,
+  SourceMetadataResult,
+} from './transport/sources';
 export { SessionAuth } from './transport/auth';
 export type { AuthProvider } from './transport/auth';
 // TLE text -> CCSDS OMM record. FORMAT CONVERSION ONLY (owner law 2026-08-09:

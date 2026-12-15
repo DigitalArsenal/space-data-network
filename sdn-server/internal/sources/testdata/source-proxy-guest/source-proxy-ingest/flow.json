@@ -1,0 +1,33 @@
+{
+  "programId": "com.digitalarsenal.tests.flows.source-proxy-ingest",
+  "name": "Source proxy test flow (declares storage_ingest)",
+  "version": "1.0.0",
+  "engineLinkage": "bridge",
+  "description": "Test data_proxy flow (stack #2365), identical to source-proxy except that its module ALSO declares storage_ingest: mounted in the source route class it must be refused at load. Mounted under /api/v1/source/<id>/records, the http-request trigger drives source-proxy:serve (a $QRP request in the query string or a size-prefixed $QRP body, passed through to the configured upstream; the $QRP page header and the upstream records out). Run as a flows.services timer, the refresh trigger drives source-proxy:refresh, which writes the source's one $DSR. Config: upstream_url, source_id.",
+  "nodes": [
+    { "nodeId": "serve", "pluginId": "com.digitalarsenal.tests.source-proxy", "methodId": "serve", "kind": "responder", "drainPolicy": "single-shot" },
+    { "nodeId": "refresh", "pluginId": "com.digitalarsenal.tests.source-proxy", "methodId": "refresh", "kind": "transform", "drainPolicy": "single-shot" },
+    { "nodeId": "egress", "pluginId": "sdn.flow.egress", "methodId": "emit", "kind": "sink", "drainPolicy": "single-shot" }
+  ],
+  "edges": [
+    { "edgeId": "serve-response", "fromNodeId": "serve", "fromPortId": "response", "toNodeId": "egress", "toPortId": "response", "backpressurePolicy": "queue", "queueDepth": 16 },
+    { "edgeId": "refresh-notice", "fromNodeId": "refresh", "fromPortId": "report", "toNodeId": "egress", "toPortId": "notice", "backpressurePolicy": "queue", "queueDepth": 1 }
+  ],
+  "triggers": [
+    { "triggerId": "http-request", "kind": "http-request", "source": "host-http", "description": "One $HTQ HttpRequest per request to the records route." },
+    { "triggerId": "refresh", "kind": "timer", "source": "host-cron", "defaultIntervalMs": 60000, "description": "Probe the upstream revision and write the source's $DSR." }
+  ],
+  "triggerBindings": [
+    { "triggerId": "http-request", "targetNodeId": "serve", "targetPortId": "request", "backpressurePolicy": "queue", "queueDepth": 16 },
+    { "triggerId": "refresh", "targetNodeId": "refresh", "targetPortId": "tick", "backpressurePolicy": "queue", "queueDepth": 1 }
+  ],
+  "api": {
+    "tag": "source",
+    "tagDescription": "A proxied source's records, passed through from its upstream; the node stores none of them.",
+    "routes": [
+      { "path": "/", "method": "GET", "operationId": "getBadProxyRecords", "summary": "Records of the source ($QRP request in the query string)", "anonymous": true },
+      { "path": "/", "method": "POST", "operationId": "postBadProxyRecords", "summary": "Records of the source (size-prefixed $QRP request body)", "anonymous": true }
+    ]
+  },
+  "requiredPlugins": ["com.digitalarsenal.tests.source-proxy"]
+}

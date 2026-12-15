@@ -2231,28 +2231,29 @@ export const NEW_NETWORKS = [
    },
    {
     "slug": "swakopmund-ttc",
-    "name": "Swakopmund tracking station, Namibia",
-    "abbr": "Swakopmund tracking.",
+    "name": "Swakopmund TT&C Tracking Station, Namibia",
+    "abbr": "Swakopmund TT&C",
     "type": "SATELLITE_GROUND_STATION",
     "kind": "space tracking site",
     "country": "516",
     "lat": -22.574746,
     "lon": 14.54778,
-    "precision": "Published as 22 deg 34 min 29 sec S, 14 deg 32 min 52 sec E on Wikipedia for the station.",
+    "precision": "Published as 22 deg 34 min 29 sec S, 14 deg 32 min 52 sec E on Wikipedia; corroborated at -22.574, 14.548 by Vantor WorldView-3 imagery (2026-12-10).",
     "where": "Swakopmund, Namibia",
     "cite": {
-     "url": "https://en.wikipedia.org/wiki/Swakopmund_tracking_station",
-     "text": "Wikipedia: coordinates, agreement Oct 2000, opened July 2001, 5 m and 9 m antennas, S band"
+     "url": "https://x.com/atsushitakata8/status/2132607818448490604",
+     "text": "Vantor WorldView-3 imagery (2026-12-10, @atsushitakata8): Chinese Dual-Use TT&C Station at -22.574, 14.548; Wikipedia Swakopmund tracking station (22 deg 34 min 29 sec S, 14 deg 32 min 52 sec E, opened July 2001, 5 m and 9 m S-band antennas)",
+     "retrievedAt": "2026-12-14T00:00:00.000Z"
     },
     "parties": [
      {
       "role": "OPERATOR",
-      "name": "Part of China Manned Space Engineering tracking system (per Wikipedia)"
+      "name": "China Telemetry, Tracking and Command Station / CLTC (dual-use TT&C per Vantor 2026-12-10 and Wikipedia)"
      }
     ],
-    "status": "UNVERIFIED",
-    "statusDate": "2012",
-    "note": "Latest dated event on the page is June 2012 (Shenzhou 9 descent). No end date published."
+    "status": "OPERATING",
+    "statusDate": "2026-12-10",
+    "note": "Chinese Dual-Use Telemetry, Tracking & Command (TT&C) Station; Oct 2000 agreement, opened July 2001. WorldView-3 imagery (2026-12-10, Vantor / @atsushitakata8, -22.574, 14.548) confirms an active walled compound with parabolic tracking dishes and geodesic radomes."
    },
    {
     "slug": "sanya-ttc",
@@ -2350,16 +2351,21 @@ export const NEW_NETWORKS = [
    {
     "id": "swakopmund-ttc-antennas",
     "site": "swakopmund-ttc",
-    "name": "Swakopmund 5 m and 9 m antennas",
+    "name": "Swakopmund 5 m and 9 m S-band TT&C antennas",
     "type": "TT_AND_C_ANTENNA",
     "emission": "ACTIVE",
     "apertureM": 9,
-    "status": "UNVERIFIED",
-    "cite": {
-     "url": "https://en.wikipedia.org/wiki/Swakopmund_tracking_station",
-     "text": "Wikipedia: two antennas 5 m and 9 m, S band"
+    "band": {
+     "designation": "S-band",
+     "name": "S-band (limits not published)"
     },
-    "note": "Tracks Chinese crewed spacecraft re-entry per source."
+    "status": "OPERATING",
+    "cite": {
+     "url": "https://x.com/atsushitakata8/status/2132607818448490604",
+     "text": "Vantor WorldView-3 imagery (2026-12-10, @atsushitakata8): active parabolic tracking dishes and geodesic radomes at -22.574, 14.548; Wikipedia: 5 m and 9 m S-band antennas",
+     "retrievedAt": "2026-12-14T00:00:00.000Z"
+    },
+    "note": "Dual-use TT&C antenna complex supporting Chinese crewed spacecraft and orbital tracking. WorldView-3 imagery (2026-12-10) shows multiple parabolic tracking dishes and geodesic radomes inside the compound; Wikipedia reports 5 m and 9 m S-band dishes."
    },
    {
     "id": "sanya-ttc-antenna",
@@ -2393,10 +2399,6 @@ export const NEW_NETWORKS = [
    [
     "Espacio Lejano Station, Neuquen (Wikipedia tag 38.1914 S, 70.1495 W; 35 m antenna, operating since 2018 per Wikipedia and CSIS)",
     "Coordinates and 35 m size verified, but it is a TT&C and deep space dish; no opened page says it observes space objects as a surveillance sensor, and no allowed sensorType fits. Removed with its site."
-   ],
-   [
-    "Swakopmund TT&C station, Namibia (22.574746 S, 14.54778 E on Wikipedia; 5 m and 9 m S-band dishes; opened July 2001)",
-    "Coordinates exist but no opened page states current status (latest documented mission 2012); an AidData snippet claims the agreement expired in 2015."
    ],
    [
     "Kashgar, Jiamusi, Sanya, Changchun, Qingdao, Xiamen, Weinan, Nanning, Lingshui, Menghai, Zhanyi, Western Fujian, Western Hunan domestic stations",
