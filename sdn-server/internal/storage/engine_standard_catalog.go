@@ -4753,6 +4753,10 @@ const engineStandardCatalogGraph = `
     FUZE_TYPE:ubyte;
     RESERVED:[ubyte];
   }
+  table WSH {
+    QUERY:string;
+    RETRIEVED_AT:string;
+  }
   table WTH {
     ID:string;
     ID_SENSOR:string;
@@ -5178,6 +5182,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"WHA.fbs":  {Table: "WHA", FileID: "$WHA"},
 	"WKS.fbs":  {Table: "WKS", FileID: "$WKS"},
 	"WPN.fbs":  {Table: "WPN", FileID: "$WPN"},
+	"WSH.fbs":  {Table: "WSH", FileID: "$WSH"},
 	"WTH.fbs":  {Table: "WTH", FileID: "$WTH"},
 	"WXA.fbs":  {Table: "WXA", FileID: "$WXA"},
 	"WXF.fbs":  {Table: "WXF", FileID: "$WXF"},
