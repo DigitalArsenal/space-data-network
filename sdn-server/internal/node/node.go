@@ -4295,6 +4295,10 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 		return false, fmt.Errorf("dataset publication PNM from %s not imported: the node is stopping", from.ShortString())
 	}
 	defer releaseGC()
+	// The announcing peer holds the publication: Kubo asks it for the blocks
+	// while they are fetched, also when this node follows no lane from it
+	// (stack #2585: every such fetch ended at the budget).
+	defer n.follows.peerForFetch(from)()
 	// The 2-minute budget bounds the FETCH only. The import runs under the
 	// node context, like the feed-head path's: a 42K-record shard takes
 	// minutes on host-01, and while the budget also bounded the import every
@@ -5791,11 +5795,12 @@ func (n *Node) Store() *storage.FlatSQLStore {
 }
 
 // Sources returns the node's source metadata store (stack #2365, #2426): the
-// $DSR of each source a data_proxy flow serves. Nil without a record store.
+// $DSR of each source a data_proxy flow serves. Nil without a record store or
+// a host.
 func (n *Node) Sources() *sources.Store {
 	n.sourcesOnce.Do(func() {
-		if n.store != nil {
-			n.sources = sources.New(n.store)
+		if n.store != nil && n.host != nil {
+			n.sources = sources.New(n.store, n.host.ID().String())
 		}
 	})
 	return n.sources

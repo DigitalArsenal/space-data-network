@@ -482,6 +482,15 @@ producer refuses imports through its signed publication (nothing received on
 the stream, records equal); an OMM lane whose stream is connected does not
 fetch its publication's shard.
 
+`TestPublicationSourceMetadataRealDaemons` (a receiver built with the tag
+`sdn_e2e_public_peers`, or `SDN_E2E_PUBLICATION_PUBLIC_PEERS_BINARY`, whose
+Bitswap knows every peer by a public address, so it does not ask a loopback
+producer for blocks as it would a LAN peer): the `$DSR` of a source the
+producer proxies. The receiver fetches and verifies the announced manifest of
+a lane it does not subscribe to and declines the lane; subscribed
+(`--publications only`), it answers each new revision on
+`/api/v1/source/{id}`, also after a restart.
+
 `TestPublicationLaneCountRealDaemons` compares a scan's `TOTAL_COUNT` on one
 daemon with the distinct records sent: lanes with one tag instance (counted
 from the lane counters) and a source whose records sit in two batches

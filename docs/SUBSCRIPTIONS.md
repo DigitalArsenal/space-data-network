@@ -296,17 +296,22 @@ stored-`$PNM` catch-up while a row lacks its completion (every 5 minutes at
 first, then less often, down to once an hour). A row whose revision the
 producer no longer lists stays without a completion.
 
-A node with its DHT off (`peers.enable_dht: false`) has no content routing,
-and Kubo's Bitswap asks for a block only the peers that served it blocks
+Kubo's Bitswap asks for a block only the peers that served the node blocks
 before, its LAN peers and its peered peers (broadcast control, on since Kubo
-0.37). A producer it is merely connected to is never asked, so its fetches by
-content address (a kept publication's shard) and its gateway's would time
-out. Such a node therefore adds each producer it follows a lane from to
-Kubo's peering service when the followed stream opens (for a
-publications-only lane, once it knows the producer's addresses), which keeps
-the connection and makes Bitswap ask it, and removes it when no lane is
-subscribed from that producer. A producer in the Kubo repository's `Peering.Peers` is
-left as it is. `swarm/peering/ls` on the node's Kubo API lists them.
+0.37). A producer the node is merely connected to is found only through a
+provider record in the DHT, which a node with its DHT off
+(`peers.enable_dht: false`) never reads and a producer with its DHT off never
+writes: the fetches by content address (a publication's manifest and shard) and
+the node's gateway's would time out. A node therefore adds each producer it
+follows a lane from to Kubo's peering service when the followed stream opens
+(for a publications-only lane, once it knows the producer's addresses), which
+keeps the connection and makes Bitswap ask it, and removes it when no lane is
+subscribed from that producer. A trusted peer whose `$PNM` the node is reading
+is peered the same way while the publication is fetched, also when the node
+subscribes to nothing from it: the lane is named in the manifest, so it is
+read before the lane is declined. A producer in the Kubo repository's
+`Peering.Peers` is left as it is. `swarm/peering/ls` on the node's Kubo API
+lists them.
 
 A producer serves a peer it does not list as trusted at most 8 followed
 streams (one per lane), and all such peers together 64; a peer it lists as
@@ -380,6 +385,28 @@ second, doubling after each such stream up to 20 minutes, each wait drawn
 within 20% of that, and at least the retry hint of a `busy` refusal. A
 stream that delivers a page starts the wait at 1 second again. Meanwhile the
 lane's `$PNM` publications import, as above.
+
+### Another node's proxied sources (`$DSR`)
+
+A node that proxies an external source keeps one `$DSR` for it and publishes
+each change on a lane of its own: standard `DSR`, provider the node's peer ID,
+source the `SOURCE_ID`. Another node subscribes to the lane's publications:
+
+```sh
+spacedatanetwork sync subscribe --schema DSR --provider-id <producer peer id> \
+  --source-name dsn-now --from <producer peer id> --publications only
+```
+
+`--publications only` because a producer does not serve the stream of `DSR` to
+a peer it grants no private reads: the standard is not on its public read
+surface. The node then answers the newest `$DSR` it imported of that source at
+`GET /api/v1/source/dsn-now` and in `GET /api/v1/source`. `DSR` is `keep-all`
+like every standard but CAT, so each changed `$DSR` stays in the store.
+
+The source's records stay with the producer (a proxy stores none), so the
+subscriber's catalog does not name the source as its own, and a source the
+subscriber proxies itself under the same `SOURCE_ID` is answered from its own
+`$DSR`.
 
 ## Where subscriptions are kept
 
