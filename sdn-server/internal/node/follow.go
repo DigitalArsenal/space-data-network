@@ -500,74 +500,95 @@ type followManager struct {
 	// blocked is why the subscription files are not loaded ("" once they
 	// are): while it is set nothing writes them and no lane runs.
 	blocked string
-	// peered is the producers peerProducer has seen (guarded by mu): true
+	// fetching counts, per producer, the publications being fetched from it
+	// (peerForFetch, guarded by mu).
+	fetching map[peer.ID]int
+	// peerMu serializes changes of Kubo's peering service with peered; taken
+	// before mu.
+	peerMu sync.Mutex
+	// peered is the producers peerProducer has seen (guarded by peerMu): true
 	// for one this node added to Kubo's peering service, false for one that
 	// was peered already (the repository's Peering.Peers), which it never
 	// removes.
 	peered map[peer.ID]bool
 }
 
-// peerProducer keeps a followed lane's producer in Kubo's peering service
-// when this node has no content routing (its DHT off). Bitswap's broadcast
-// control asks only peers that served this node before, LAN peers and
-// peered peers for a block, so without it the node's own fetches by CID
-// (a kept publication's shard) and its gateway's never reach the producer
-// (host-01 and host-02, 2026-11-21). A node with a DHT finds the producer
-// as a provider and needs none of this.
+// peerProducer keeps a producer in Kubo's peering service. Bitswap's
+// broadcast control asks only peers that served this node before, LAN peers
+// and peered peers for a block, so without it the node's own fetches by CID
+// (a publication's manifest, shard and index) and its gateway's never reach a
+// producer it is merely connected to: the fetch waits for a provider record
+// in the DHT, which a node with its DHT off never gets and a producer with its
+// DHT off never writes (host-01 and host-02, 2026-11-21 and, for a producer
+// this node follows no lane from, stack #2585).
 func (m *followManager) peerProducer(pid peer.ID) {
-	if m.n == nil || m.n.kubo == nil || m.n.host == nil || m.n.dhtParticipation() != dhtParticipationOff {
+	if m == nil || m.n == nil || m.n.kubo == nil || m.n.host == nil || pid == m.n.host.ID() {
 		return
 	}
-	m.mu.Lock()
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	// Peered without an address, the producer would stay undialable for every
+	// later caller.
+	addrs := m.n.host.Peerstore().Addrs(pid)
+	if _, seen := m.peered[pid]; seen || len(addrs) == 0 {
+		return
+	}
 	if m.peered == nil {
 		m.peered = map[peer.ID]bool{}
 	}
-	_, seen := m.peered[pid]
-	if !seen {
-		m.peered[pid] = false
-	}
-	m.mu.Unlock()
-	if seen {
-		return
-	}
-	if m.n.kubo.Peer(peer.AddrInfo{ID: pid, Addrs: m.n.host.Peerstore().Addrs(pid)}) {
-		m.mu.Lock()
-		m.peered[pid] = true
-		m.mu.Unlock()
-		log.Infof("Followed producer %s peered in Kubo: this node's DHT is off, and Bitswap asks only peered, LAN and earlier serving peers for a block", pid)
+	m.peered[pid] = m.n.kubo.Peer(peer.AddrInfo{ID: pid, Addrs: addrs})
+	if m.peered[pid] {
+		log.Debugf("Producer %s peered in Kubo: Bitswap asks only peered, LAN and earlier serving peers for a block", pid)
 	}
 }
 
-// unpeerProducers removes from Kubo's peering service each producer in
-// stopped that peerProducer added and no remaining subscription follows.
-func (m *followManager) unpeerProducers(stopped []*followEntry) {
-	if m.n == nil || m.n.kubo == nil {
+// peerForFetch peers pid (peerProducer) while this node fetches a
+// publication pid announced. The returned func ends that; the producer stays
+// peered while a lane is followed from it or another fetch from it runs.
+func (m *followManager) peerForFetch(pid peer.ID) (done func()) {
+	if m == nil {
+		return func() {}
+	}
+	m.mu.Lock()
+	if m.fetching == nil {
+		m.fetching = map[peer.ID]int{}
+	}
+	m.fetching[pid]++
+	m.mu.Unlock()
+	m.peerProducer(pid)
+	return func() {
+		m.mu.Lock()
+		if m.fetching[pid]--; m.fetching[pid] <= 0 {
+			delete(m.fetching, pid)
+		}
+		m.mu.Unlock()
+		m.unpeerIdle(pid)
+	}
+}
+
+// unpeerIdle removes pid from Kubo's peering service when peerProducer added
+// it, no remaining subscription follows it and no fetch from it runs.
+func (m *followManager) unpeerIdle(pid peer.ID) {
+	if m == nil || m.n == nil || m.n.kubo == nil {
 		return
 	}
-	var drop []peer.ID
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	if !m.peered[pid] {
+		return
+	}
 	m.mu.Lock()
-	for _, e := range stopped {
-		pid, err := peer.Decode(e.status.Producer)
-		if err != nil || !m.peered[pid] {
-			continue
-		}
-		still := false
-		for k := range m.subs {
-			if k.Producer == e.status.Producer {
-				still = true
-				break
-			}
-		}
-		if !still {
-			delete(m.peered, pid)
-			drop = append(drop, pid)
-		}
+	busy := m.fetching[pid] > 0
+	for k := range m.subs {
+		busy = busy || k.Producer == pid.String()
 	}
 	m.mu.Unlock()
-	for _, pid := range drop {
-		m.n.kubo.Unpeer(pid)
-		log.Infof("Producer %s removed from Kubo's peering: no lane is followed from it", pid)
+	if busy {
+		return
 	}
+	delete(m.peered, pid)
+	m.n.kubo.Unpeer(pid)
+	log.Debugf("Producer %s removed from Kubo's peering: no lane is followed from it", pid)
 }
 
 // storeDir is where the followed records are stored (storage.path), whose
@@ -1225,7 +1246,11 @@ func (m *followManager) Follow(key FollowKey, on bool) error {
 			m.n.alerts.Clear(kind, subject)
 		}
 	}
-	m.unpeerProducers(stopped)
+	for _, e := range stopped {
+		if pid, err := peer.Decode(e.status.Producer); err == nil {
+			m.unpeerIdle(pid)
+		}
+	}
 	return m.save()
 }
 
@@ -1490,10 +1515,10 @@ func (m *followManager) run(ctx context.Context, e *followEntry) {
 const followPeerWait = 10 * time.Second
 
 // runPublicationsOnly is a lane imported from its publications alone: it
-// opens no stream and asks the producer nothing. A node with its DHT off
-// peers the producer in Kubo's peering service once it knows the producer's
-// addresses (peerProducer), as a followed stream does when it opens, so
-// Bitswap asks the producer for the publications' blocks.
+// opens no stream and asks the producer nothing. It peers the producer in
+// Kubo's peering service once it knows the producer's addresses
+// (peerProducer), as a followed stream does when it opens, so Bitswap asks
+// the producer for the publications' blocks.
 func (m *followManager) runPublicationsOnly(ctx context.Context, e *followEntry) {
 	m.mu.Lock()
 	e.settled = true

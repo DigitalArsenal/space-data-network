@@ -1413,12 +1413,14 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				// The publication_failed alerts the last run stopped with.
 				publicationService.RestorePublicationAlerts()
 				publications = publicationService
-				// A changed $DSR is announced as a dataset publication of the
-				// $DSR set: its DPM and signed $PNM, with this node's
+				// A changed $DSR is announced as a dataset publication of its
+				// source's lane: its DPM and signed $PNM, with this node's
 				// publication key, only on a node whose key is live.
-				if len(publicationSigningKey) == ed25519.PrivateKeySize {
-					sourceStore.Start(ctx, func(ctx context.Context) error {
-						_, err := publicationService.PublishDatasetUpdate(ctx, api.DatasetPublicationRequest{Schema: sources.Schema})
+				if sourceStore != nil && len(publicationSigningKey) == ed25519.PrivateKeySize {
+					sourceStore.Start(ctx, func(ctx context.Context, lane sources.Lane) error {
+						_, err := publicationService.PublishDatasetUpdate(ctx, api.DatasetPublicationRequest{
+							Schema: sources.Schema, ProviderID: lane.ProviderID, SourceName: lane.SourceName, BatchID: lane.BatchID,
+						})
 						return err
 					})
 				}
