@@ -184,11 +184,6 @@ func TestHotWindowBoundHoldsAcrossWarmBoot(t *testing.T) {
 // writes an arena that holds the window only.
 func TestMostlyDeadArenaIsRebuiltAndShrinks(t *testing.T) {
 	t.Setenv(checkpointIntervalEnv, "0")
-	// A boot compacts only an arena past the compaction mark
-	// (engineArenaNeedsCompaction); this one is a few kilobytes.
-	prevCompact := engineArenaCompactBytes
-	engineArenaCompactBytes = 0
-	defer func() { engineArenaCompactBytes = prevCompact }()
 	basePath := filepath.Join(t.TempDir(), "store")
 	store := newEngineRecordsStoreWithOptions(t, basePath, WithEngineHotWindow(2))
 	if !store.BootState().Durable {
@@ -199,10 +194,28 @@ func TestMostlyDeadArenaIsRebuiltAndShrinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Keep the normal mark during writes. Runtime compaction uses the same
+	// mark as boot and could otherwise reclaim the three evicted rows here.
+	store.mu.RLock()
+	arena, err := store.engineDB.ArenaStats()
+	store.mu.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arena.Records != 5 || arena.DeadBytes*2 <= arena.Size {
+		t.Fatalf("expected five frames with a majority of dead bytes before closing: %+v", arena)
+	}
+	if got := engineFrameCount(t, store, "OMM"); got != 2 {
+		t.Fatalf("window before the rebuild holds %d frames, want 2", got)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// 5 persisted rows, 2 live: rebuilt, not reconciled.
+
+	// Both reopens must evaluate the persisted arena against the lower mark.
+	prevCompact := engineArenaCompactBytes
+	engineArenaCompactBytes = 0
+	defer func() { engineArenaCompactBytes = prevCompact }()
 	rebuilt := newEngineRecordsStoreWithOptions(t, basePath, WithEngineHotWindow(2))
 	if rebuilt.BootState().EngineWarm {
 		t.Fatalf("a mostly-dead arena was opened warm: %+v", rebuilt.BootState())
