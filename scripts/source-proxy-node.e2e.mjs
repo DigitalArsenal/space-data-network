@@ -9,8 +9,8 @@
 // callers by the flow bundle's own api.routes[].anonymous declarations (no admin.public_paths entry). The guest decodes
 // every request with the SDK's own sdm::proxy::queryFromHttp (the data_proxy request grammar of space-data-module-sdk
 // docs/data-proxy.md: $QRP IDL names SCHEMA_NAME, FROM_EPOCH_MS, TO_EPOCH_MS, LIMIT, CURSOR, FILTERS). The run proves:
-//   0. sdn-js sourceRecordsQuery is byte for byte the SDK 0.18.1 encodeProxyQuery (space-data-module-sdk/proxy, from
-//      SDM_PROXY_JS or `npm pack space-data-module-sdk@0.18.1` into the work dir) over requests with epochs, a
+//   0. sdn-js sourceRecordsQuery is byte for byte the pinned SDK's encodeProxyQuery (space-data-module-sdk/proxy, from
+//      SDM_PROXY_JS or `npm pack` at the sdn-js pin into the work dir) over requests with epochs, a
 //      cursor, UTF-8 and FILTERS (In included);
 //   1. GET records (sdn-js sourceRecordsQuery, SCHEMA_NAME=OMM&LIMIT=3): the $QRP page header plus the upstream records
 //      byte for byte, the module's Cache-Control and the upstream ETag, and the source route class headers (ACAO *, no
@@ -44,7 +44,7 @@
 // Standalone (builds the node from this checkout when SDN_NODE_BINARY is unset):
 //   node scripts/source-proxy-node.e2e.mjs
 // Explicit binary, SDK proxy encoder and work dir:
-//   SDN_NODE_BINARY=<spacedatanetwork> SDM_PROXY_JS=<space-data-module-sdk 0.18.1>/src/proxy/index.js \
+//   SDN_NODE_BINARY=<spacedatanetwork> SDM_PROXY_JS=<pinned space-data-module-sdk>/src/proxy/index.js \
 //     node scripts/source-proxy-node.e2e.mjs /tmp/source-proxy-e2e/work
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -72,7 +72,9 @@ const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-erro
 const DSR_CACHE = "public, max-age=1, stale-while-revalidate=1, stale-if-error=86400";
 const STREAM = "application/vnd.sdn.flatbuffers.stream";
 const TICK = "1s";
-const SDK_VERSION = "0.18.1";
+const SDK_VERSION = JSON.parse(readFileSync(path.join(root, "sdn-js/package.json"), "utf8"))
+  .dependencies["space-data-module-sdk"];
+assert.match(SDK_VERSION, /^\d+\.\d+\.\d+$/, "sdn-js must pin an exact SDK release");
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
