@@ -469,6 +469,17 @@ without discarding successful ones. Check each returned $OEM for the requested
 epochs, since a series can end early. Shared resource and frame failures
 still reject the call. Use `propagate()` when every requested series must succeed.
 
+For a display, `positions()` gives the state of every loaded object at one instant, fast enough for every frame:
+
+```typescript
+await sdnAp.prepare({ time: Date.now(), aheadSeconds: 600 });
+const { count, states, status } = sdnAp.positions({ time: Date.now(), frame: 'ECEF' });
+// object i: x = states[i], y = states[count + i], z = states[2 * count + i], in meters
+```
+
+Call `prepare()` again as time moves on. Records that carry their polynomials need no preparation. The bundled
+guide, `getDocumentation()`, describes both calls.
+
 The SDK requests the publisher's `sdn-ap` provider and source on the assigned
 Host-01 relay over authenticated libp2p WebSockets. Browser clients need
 permission to connect to `wss://sdn.spaceaware.io`. When bundling browser

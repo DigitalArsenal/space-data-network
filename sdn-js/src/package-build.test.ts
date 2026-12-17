@@ -209,6 +209,11 @@ describe('sdn-js package build', () => {
         }
         continue;
       }
+      // The reader's guide as one string. Its code samples import things; the module itself imports nothing.
+      if (rel === 'sdn-ap/src/documentation.mjs') {
+        expect(source.replace(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"/gs, '')).not.toMatch(/\bimport\b/);
+        continue;
+      }
       if (rel.startsWith('sdn-ap/')) {
         const invalid = collectBareSpecifiers(source).filter((spec) => {
           if (spec.startsWith('node:')) {

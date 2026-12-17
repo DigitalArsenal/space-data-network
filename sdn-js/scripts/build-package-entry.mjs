@@ -601,7 +601,9 @@ async function stageSdnApBundle() {
     if (!existsSync(srcPath)) {
       throw new Error(`[sdn-js] missing @spacedatanetwork/sdn-ap entry: ${entry}`);
     }
-    await fs.cp(srcPath, destPath, { recursive: true });
+    // The example programs run from the package itself. Nothing the SDK exports imports them.
+    const examples = path.join(sdnApSourceRoot, 'src/examples');
+    await fs.cp(srcPath, destPath, { recursive: true, filter: (file) => file !== examples });
   }
 
   // The SDK owns network composition. Keep the upstream package independent
