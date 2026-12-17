@@ -135,19 +135,21 @@ try {
       await evaluate('scrollTo(0,0)'); await noOverflow(); await screenshot('overview-mobile');
       await screenshot('student-mobile');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-      // The contractor slick sheet: opened from the flagship section, two fitted Letter pages, every graphic drawn, and back.
-      await click('.mp-flagship-actions a[href="marketing/spaceedge-slick-sheet.html"]');
-      await waitFor('document.querySelectorAll(".ss-sheet").length === 2 && document.readyState === "complete"');
-      assert.deepEqual(await evaluate('Promise.all(Array.from(document.images, (i) => i.decode().then(() => i.naturalWidth > 0, () => false))).then((r) => [r.length, r.every(Boolean)])'), [8, true], 'Slick sheet graphics are drawn');
-      assert(await evaluate('Array.from(document.querySelectorAll(".ss-sheet")).every((s) => s.scrollHeight <= s.clientHeight)'), 'Slick sheet pages fit US Letter');
-      await noOverflow(); await localLinks(); await screenshot('overview-slick-sheet');
-      const sheetPdf = Buffer.from(await (await fetch(origin + '/marketing/spaceedge-slick-sheet.pdf')).arrayBuffer()).toString('latin1');
-      assert.equal((sheetPdf.match(/\/Type\s*\/Page\b/g) || []).length, 2, 'Slick sheet PDF has two pages');
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-      await noOverflow(); await screenshot('overview-slick-sheet-mobile');
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-      await click('a[href="../marketing.html"]');
-      await waitFor('document.querySelectorAll(".mp-plan").length === 4');
+      // Each slick sheet: opened from the flagship section, two fitted Letter pages, every graphic drawn, its PDF, and back.
+      for (const [sheet, images, shot] of [['spaceedge-slick-sheet', 8, 'contractors'], ['slick-sheet/software-partners', 7, 'partners']]) {
+        await click(`.mp-flagship-actions a[href="marketing/${sheet}.html"]`);
+        await waitFor('document.querySelectorAll(".ss-sheet").length === 2 && document.readyState === "complete"');
+        assert.deepEqual(await evaluate('Promise.all(Array.from(document.images, (i) => i.decode().then(() => i.naturalWidth > 0, () => false))).then((r) => [r.length, r.every(Boolean)])'), [images, true], `${sheet} graphics are drawn`);
+        assert(await evaluate('Array.from(document.querySelectorAll(".ss-sheet")).every((s) => s.scrollHeight <= s.clientHeight)'), `${sheet} pages fit US Letter`);
+        await noOverflow(); await localLinks(); await screenshot(`overview-slick-sheet-${shot}`);
+        const sheetPdf = Buffer.from(await (await fetch(`${origin}/marketing/${sheet}.pdf`)).arrayBuffer()).toString('latin1');
+        assert.equal((sheetPdf.match(/\/Type\s*\/Page\b/g) || []).length, 2, `${sheet} PDF has two pages`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await noOverflow(); await screenshot(`overview-slick-sheet-${shot}-mobile`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+        await click('.ss-tools a[href$="../marketing.html"]');
+        await waitFor('document.querySelectorAll(".mp-plan").length === 4');
+      }
       await click('[data-plan="analysis"] a');
       await waitFor('document.querySelector("[data-key=plan]")?.value === "analysis"');
       console.log('Inventory navigation and plan filter loaded');
