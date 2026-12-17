@@ -1,6 +1,6 @@
 /*
  * Positioning on spacedatanetwork.org/marketing.html: the incumbent (ASW) and where each side leads, status by
- * capability area, the claims the copy may make and those it may not, and the accuracy targets set by open literature.
+ * capability area, the claims and their conditions, and the accuracy targets set by open literature.
  * Read from marketing/positioning.json; the summary counts come from its areas. The text follows the page's audience
  * level (plans.js sends plans:level).
  */
@@ -26,10 +26,8 @@
       <div><h3>Where we lead</h3><ul>${data.weLead.map((x) => `<li>${link(x)}</li>`).join("")}</ul></div>`;
     $("[data-po=areas]").innerHTML = `<table class="ud-table po-table"><thead><tr><th scope="col">Capability area</th><th scope="col">ASW</th><th scope="col">SpaceAware</th><th scope="col">Parity benchmark</th></tr></thead>
       <tbody>${data.areas.map((a) => `<tr><th scope="row"><b>${esc(a.name)}</b></th><td>${esc(a.asw)}</td><td>${a.status.map(chip).join("<br>")}</td><td class="ud-sds">${esc(a.bar)}</td></tr>`).join("")}</tbody></table>`;
-    $("[data-po=say]").innerHTML = `<table class="ud-table po-table"><thead><tr><th scope="col">Say</th><th scope="col">With</th></tr></thead>
+    $("[data-po=say]").innerHTML = `<table class="ud-table po-table"><thead><tr><th scope="col">Claim</th><th scope="col">Conditions</th></tr></thead>
       <tbody>${data.say.map((x) => `<tr><td>${esc(x.claim)}</td><td class="ud-note">${esc(x.note)}</td></tr>`).join("")}</tbody></table>`;
-    $("[data-po=dont]").innerHTML = `<table class="ud-table po-table"><thead><tr><th scope="col">Do not say</th><th scope="col">Why</th></tr></thead>
-      <tbody>${data.dontSay.map((x) => `<tr><td>${esc(x.claim)}</td><td class="ud-note">${esc(x.why)}</td></tr>`).join("")}</tbody></table>`;
     $("[data-po=targets]").innerHTML = `<table class="ud-table po-table"><thead><tr><th scope="col">Target</th><th scope="col">Reference</th><th scope="col">Testable on public data</th></tr></thead>
       <tbody>${data.targets.map((x) => `<tr><td>${esc(x.target)}</td><td class="ud-note">${esc(x.reference)}</td><td>${esc(x.public)}</td></tr>`).join("")}</tbody></table>`;
   }

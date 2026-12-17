@@ -227,48 +227,6 @@
       "note": "LEO only; few samples per cell."
     }
   ],
-  "dontSay": [
-    {
-      "claim": "Operational, or ASW-equivalent",
-      "why": "Behind ASW, at least in part, in 9 of the 12 capability areas below, and missing whole parts of 4."
-    },
-    {
-      "claim": "Operational probability of collision for objects with only public element sets",
-      "why": "NASA's handbook and the Space-Track user agreement: public element sets alone must not drive conjunction decisions."
-    },
-    {
-      "claim": "Calibrated covariance in LEO 600-800 km",
-      "why": "Not realistic on held-out data at any age past epoch."
-    },
-    {
-      "claim": "The Alfano value as the largest possible probability",
-      "why": "It is the spherical-covariance maximum; the maximum for the covariance's own shape is 3 to 131 times higher (the shape-scaled maximum)."
-    },
-    {
-      "claim": "A green Low band as safe",
-      "why": "No dilution flag or calibration label; real near misses of 5.7-14.3 m scored 1e-6 to 4e-5."
-    },
-    {
-      "claim": "FFM screening from public element sets as more accurate",
-      "why": "It starts from the set's epoch state and inherits its error: against precise orbits, its LEO error at 24 h is larger than the set's own prediction."
-    },
-    {
-      "claim": "Meter-level LEO prediction",
-      "why": "481 m median at 24 h even from a precise state."
-    },
-    {
-      "claim": "The screen finds every pair within the threshold",
-      "why": "No brute-force recall test has been run."
-    },
-    {
-      "claim": "A CCSDS-conformant CDM, or a live CA service",
-      "why": "The CDM lacks required fields; the node's CA endpoint returns no events."
-    },
-    {
-      "claim": "Orbit-determination accuracy",
-      "why": "No result yet; the laser-OD experiment (E18) is scored from late November 2026."
-    }
-  ],
   "targets": [
     {
       "target": "Laser residuals at centimeter level on cooperative LEO",
