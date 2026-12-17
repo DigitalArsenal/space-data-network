@@ -57,6 +57,10 @@ img, svg { display: block; max-width: 100%; }
 .ss-end h2 { font-size: 16px; } .ss-end p { font-size: 11.8px; line-height: 1.45; }
 .ss-end a { color: var(--gold); font-weight: 600; text-decoration: none; }
 .ss-end img { flex: none; width: 74px; height: 74px; }
+.ss-gap { margin-top: 18px; }
+.ss-rows, .ss-row { display: grid; }
+.ss-row { grid-template-columns: 210px minmax(0, 1fr); gap: 0 24px; margin-top: 15px; }
+.ss-row h3 { font-size: 14px; } .ss-row p { margin-top: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .ss-foot { padding-top: 10px; padding-bottom: 18px; font-size: 9px; line-height: 1.4; color: var(--muted); }
 .ss-tools { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; padding: 4px 20px 36px; }
 .ss-tools .btn { font-size: 14px; padding: 10px 18px; }
@@ -78,6 +82,7 @@ img, svg { display: block; max-width: 100%; }
   .ss-end { flex-wrap: wrap; } .ss-end > div { flex: 1 1 100%; }
   .ss-sheet h3, .ss-sum b { font-size: 16px; }
   .ss-sub, .ss-block p, .ss-end p, .ss-suite p, .ss-ways p, .ss-sum figcaption, .ss-laptop p { font-size: 14px; line-height: 1.5; }
+  .ss-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .ss-row p { font-size: 14px; }
   .ss-foot, .ss-bleed figcaption { font-size: 12px; }
   .ss-tools { padding-top: 24px; }
 }
