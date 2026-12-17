@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+// Prints docs/marketing/spaceedge-slick-sheet.html to the PDF beside it: two US Letter pages.
+// Run it after any change to the page or its graphics, and commit both.
+//
+//   node scripts/build-slick-sheet.mjs --stack-root <stack>
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const at = process.argv.indexOf('--stack-root');
+const stack = at < 0 ? process.env.GAUNTLET_STACK_ROOT : process.argv[at + 1];
+if (!stack) throw new Error('Pass --stack-root pointing to the stack browser harness');
+const { withHeadlessShell, openTab } = await import(pathToFileURL(path.join(path.resolve(stack), 'graph/e2e/headless.mjs')));
+const page = path.join(root, 'docs/marketing/spaceedge-slick-sheet.html');
+
+await withHeadlessShell(async (browser) => {
+  const { cdp, close } = await openTab(browser);
+  try {
+    await cdp.send('Page.enable');
+    const loaded = new Promise((resolve) => cdp.on((method) => { if (method === 'Page.loadEventFired') resolve(); }));
+    await cdp.send('Page.navigate', { url: pathToFileURL(page).href });
+    await loaded;
+    await cdp.send('Runtime.evaluate', { expression: 'document.fonts.ready.then(() => Promise.all(Array.from(document.images, (i) => i.decode()))).then(() => true)', awaitPromise: true });
+    const { data } = await cdp.send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
+    fs.writeFileSync(page.replace(/\.html$/, '.pdf'), Buffer.from(data, 'base64'));
+  } finally { await close(); }
+});
+console.log('wrote docs/marketing/spaceedge-slick-sheet.pdf');
