@@ -4,6 +4,7 @@ import {
   requestFlatSqlPublishedList,
   requestFlatSqlPublishedShard,
   requestFlatSqlPublishedShardBatch,
+  requestFlatSqlRecordsByCid,
   requestFlatSqlSyncChunk,
   requestFlatSqlSyncDatastores,
   requestFlatSqlSyncManifest,
@@ -49,7 +50,9 @@ import { createUnavailableChannelBackend } from './channel-backend';
 import { flatSqlSourceNameForSchema } from './data-source-routing';
 
 export interface Libp2pFlatSqlSyncClient {
+  readonly peerId?: string;
   readFlatSqlSyncChunk(query: FlatSqlSyncQuery): Promise<FlatSqlSyncChunk>;
+  readFlatSqlRecordsByCid?(query: Parameters<typeof requestFlatSqlRecordsByCid>[1]): Promise<FlatSqlSyncChunk>;
   listFlatSqlSyncDatastores?(query: Pick<FlatSqlSyncQuery, 'targetPeerId' | 'candidateAddrs'>): Promise<FlatSqlSyncDatastoreList>;
   openFlatSqlSyncManifest?(query: FlatSqlSyncQuery): Promise<FlatSqlSyncManifest>;
   listFlatSqlPublished?(query: FlatSqlSyncQuery): Promise<FlatSqlPublishedList>;
@@ -572,8 +575,12 @@ export async function createDefaultLibp2pFlatSqlSyncClient(
   };
 
   return {
+    peerId: libp2p.peerId.toString(),
     readFlatSqlSyncChunk(query) {
       return requestFlatSqlSyncChunk(transport, query);
+    },
+    readFlatSqlRecordsByCid(query) {
+      return requestFlatSqlRecordsByCid(transport, query);
     },
     listFlatSqlSyncDatastores(query) {
       return requestFlatSqlSyncDatastores(transport, query);
