@@ -107,18 +107,32 @@
 .mp-talking article { border-top: 1px solid var(--border-strong); padding-top: 18px; }
 .mp-talking h3 { font-size: 17px; margin-bottom: 10px; }
 .mp-talking p { color: var(--text-2); font-size: 14px; line-height: 1.65; }
+/* Slick sheets: each two-page sheet with its cover, then the other briefs */
+.mp-sheets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.mp-sheet { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 22px; align-items: start; padding: 20px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--panel); }
+.mp-sheet-cover img { display: block; width: 100%; height: auto; border: 1px solid var(--border-strong); border-radius: 6px; }
+.mp-sheet h3 { font-size: 20px; line-height: 1.3; margin: 0 0 8px; }
+.mp-sheet p, .mp-briefs p { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--text-2); }
+.mp-sheet nav { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.mp-briefs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
+.mp-briefs a { display: block; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; text-decoration: none; }
+.mp-briefs a:hover { background: var(--wash); border-color: var(--border-strong); }
+.mp-briefs a:focus-visible, .mp-sheet a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.mp-briefs h3 { font-size: 16.5px; line-height: 1.35; margin: 0 0 6px; }
 .mp-reference { display: grid; gap: 12px; justify-items: start; margin-top: 28px; padding-top: 28px; border-top: 1px solid var(--border); }
 .mp-details { margin: 24px 0 64px; padding: 20px; border: 1px solid var(--border); border-radius: 10px; }
 .mp-details > summary { cursor: pointer; font-weight: 600; }
 .mp-nav a:focus-visible, .mp-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
 @media (max-width: 1100px) { .mp-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mp-rights-group[data-rights="general"] ul { columns: 2; } }
-@media (max-width: 900px) { .mp-ap-points, .mp-band, .mp-pillars, .mp-acq-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .mp-ap-points, .mp-band, .mp-pillars, .mp-acq-grid, .mp-sheets, .mp-briefs { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   .mp-hero { padding: 32px 0 20px; }
   .mp-lede { font-size: 16px; }
   .mp-band, .mp-pillar, .mp-acq-card, .mp-acq-cta { padding: 18px; }
   .mp-plans, .mp-talking, .mp-rights, .mp-pillars, .mp-acq-grid { grid-template-columns: 1fr; }
   .mp-rights-group[data-rights="general"] ul { columns: 1; }
+  .mp-sheet { grid-template-columns: minmax(0, 1fr); }
+  .mp-sheet-cover { max-width: 240px; }
   .mp-summary { min-height: 0; }
   .mp-table th, .mp-table td { padding: 12px 10px; font-size: 13px; }
   .mp-data-rule { padding: 20px; }

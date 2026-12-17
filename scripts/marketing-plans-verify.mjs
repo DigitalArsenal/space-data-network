@@ -135,9 +135,11 @@ try {
       await evaluate('scrollTo(0,0)'); await noOverflow(); await screenshot('overview-mobile');
       await screenshot('student-mobile');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-      // Each slick sheet: opened from the flagship section, two fitted Letter pages, every graphic drawn, its PDF, and back.
+      // The menu reaches the Slick Sheets section; each sheet: opened from there, two fitted Letter pages, every graphic drawn, its PDF, and back.
       for (const [sheet, images, shot] of [['spaceedge-slick-sheet', 8, 'contractors'], ['slick-sheet/software-partners', 7, 'partners']]) {
-        await click(`.mp-flagship-actions a[href="marketing/${sheet}.html"]`);
+        await click('.sdn-header-links a[href="#slick-sheets"]');
+        assert.equal(await evaluate('location.hash'), '#slick-sheets');
+        await click(`#slick-sheets nav a[href="marketing/${sheet}.html"]`);
         await waitFor('document.querySelectorAll(".ss-sheet").length === 2 && document.readyState === "complete"');
         assert.deepEqual(await evaluate('Promise.all(Array.from(document.images, (i) => i.decode().then(() => i.naturalWidth > 0, () => false))).then((r) => [r.length, r.every(Boolean)])'), [images, true], `${sheet} graphics are drawn`);
         assert(await evaluate('Array.from(document.querySelectorAll(".ss-sheet")).every((s) => s.scrollHeight <= s.clientHeight)'), `${sheet} pages fit US Letter`);
