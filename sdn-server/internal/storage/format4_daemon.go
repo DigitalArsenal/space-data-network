@@ -656,7 +656,7 @@ func (d *format4Daemon) registerTypes(validator *sds.Validator) error {
 	for _, schema := range schemas {
 		if err := d.ensureType(schema); err != nil {
 			if d.opt.UnlimitedVisibility || errors.Is(err, format4.ErrUnlimitedRelationsUnsupported) {
-				if m, readErr := marker.Read(d.opt.DataRoot); d.opt.UnlimitedVisibility && readErr == nil && m.RequiredLayout >= 2 {
+				if m, readErr := marker.Read(d.opt.DataRoot); d.opt.UnlimitedVisibility && readErr == nil && m.Unlimited {
 					log.Errorf("format 5: %s unavailable after layout promotion: %v", schema, err)
 					continue
 				}
@@ -686,13 +686,13 @@ func (d *format4Daemon) ensureType(schema string) error {
 			return err
 		}
 	}
-	if spec.UnlimitedVisibility && before.Layout < 2 {
-		log.Infof("format 5: promoting stream format %d from layout %d to layout 2 for unlimited SQL visibility", before.Format, before.Layout)
+	if spec.UnlimitedVisibility && !before.Unlimited {
+		log.Infof("format 5: promoting the store (stream format %d, layout %d) to unlimited SQL visibility", before.Format, before.Layout)
 	}
 	if err := d.api().RegisterType(spec); err != nil {
 		return fmt.Errorf("register %s: %w", schema, err)
 	}
-	if spec.UnlimitedVisibility && before.Layout < 2 {
+	if spec.UnlimitedVisibility && !before.Unlimited {
 		after, err := marker.Read(d.opt.DataRoot)
 		if err != nil {
 			return err

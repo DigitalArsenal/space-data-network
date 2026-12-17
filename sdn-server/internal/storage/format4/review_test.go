@@ -57,6 +57,9 @@ func TestEmbeddedLayoutStampMatchesCapability(t *testing.T) {
 		if bits&1 != 0 {
 			layout = 2
 		}
+		if bits&2 != 0 {
+			layout = 3
+		}
 	}
 	if versioninfo.MaxStoreLayout != layout {
 		t.Fatalf("stamp %d, embedded capability requires %d", versioninfo.MaxStoreLayout, layout)
