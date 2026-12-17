@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.3.0",
+  "version": "4.3.1",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -42,12 +42,12 @@
       "import": "./dist/external-wallet/status/index.mjs"
     },
     "./sdn-ap": {
-      "browser": "./dist/sdn-ap/src/browser.mjs",
-      "node": "./dist/sdn-ap/src/node.mjs",
-      "default": "./dist/sdn-ap/src/node.mjs"
+      "browser": "./dist/sdn-ap/browser.mjs",
+      "node": "./dist/sdn-ap/node.mjs",
+      "default": "./dist/sdn-ap/node.mjs"
     },
-    "./sdn-ap/node": "./dist/sdn-ap/src/node.mjs",
-    "./sdn-ap/browser": "./dist/sdn-ap/src/browser.mjs",
+    "./sdn-ap/node": "./dist/sdn-ap/node.mjs",
+    "./sdn-ap/browser": "./dist/sdn-ap/browser.mjs",
     "./sdn-ap/core": "./dist/sdn-ap/src/core.mjs",
     "./sdn-ap/ffm": "./dist/sdn-ap/src/ffm.mjs",
     "./sdn-ap/history": "./dist/sdn-ap/src/history.mjs",
@@ -154,7 +154,7 @@
   "devDependencies": {
     "@ipshipyard/libp2p-auto-tls": "file:stubs/libp2p-auto-tls",
     "@playwright/test": "^1.59.1",
-    "@spacedatanetwork/sdn-ap": "https://codeload.github.com/DigitalArsenal/sdn-ap-pkg/tar.gz/76bfa7f287041c0c0fbd7a5e9daa13853792c2a2",
+    "@spacedatanetwork/sdn-ap": "https://codeload.github.com/DigitalArsenal/sdn-ap-pkg/tar.gz/54567df7e8b4cbb56edaebbbe39a2e52ac1d1f88",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@types/node": "^20.10.0",
     "eslint": "^8.55.0",
