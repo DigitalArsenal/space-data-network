@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "updated": "2026-12-17",
   "currency": "USD",
   "rights": {
@@ -112,7 +112,7 @@
         "Space combat, rendezvous and proximity, and threat characterization scenarios",
         "Electronic warfare and spectrum analysis",
         "Unified Data Library data through your own authorized account",
-        "Nodes for classified, tactical and isolated networks",
+        "Nodes on your own servers and networks",
         "Engineering support from cleared Edgesource staff"
       ],
       "cta": "Request a Briefing",
