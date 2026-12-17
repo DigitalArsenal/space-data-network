@@ -22,6 +22,7 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/DSS"
 	"github.com/spacedatanetwork/sdn-server/internal/api"
 	"github.com/spacedatanetwork/sdn-server/internal/config"
+	"github.com/spacedatanetwork/sdn-server/internal/datasync"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
@@ -531,6 +532,15 @@ func (d *publicationDaemon) requireIsolated(t *testing.T) {
 
 func (d *publicationDaemon) request(t *testing.T, method, path, contentType string, body []byte, want int) []byte {
 	t.Helper()
+	status, raw := d.answer(t, method, path, contentType, body)
+	if status != want {
+		t.Fatalf("%s %s: HTTP %d, want %d; %.1024q", method, path, status, want, raw)
+	}
+	return raw
+}
+
+func (d *publicationDaemon) answer(t *testing.T, method, path, contentType string, body []byte) (int, []byte) {
+	t.Helper()
 	req, err := http.NewRequest(method, d.base+path, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -548,10 +558,7 @@ func (d *publicationDaemon) request(t *testing.T, method, path, contentType stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.StatusCode != want {
-		t.Fatalf("%s %s: HTTP %d, want %d; %.1024q", method, path, res.StatusCode, want, raw)
-	}
-	return raw
+	return res.StatusCode, raw
 }
 
 func (d *publicationDaemon) ingestOMM(t *testing.T, source, batch string, offset, n int) {
@@ -613,9 +620,19 @@ func (d *publicationDaemon) scanBatch(t *testing.T, schema, source, batch string
 	t.Helper()
 	result := map[string]int{}
 	cursor := ""
+	restartUntil := time.Now().Add(time.Minute)
 	for {
 		request := syncwire.BuildQRP(syncwire.QRPFields{Kind: syncwire.QRPKindRequest, SchemaName: schema, ProviderID: "publication-e2e", SourceName: source, BatchID: batch, Limit: 1000, Cursor: cursor})
-		raw := d.request(t, "POST", "/api/v1/data/scan", publicationStreamType, request, http.StatusOK)
+		status, raw := d.answer(t, "POST", "/api/v1/data/scan", publicationStreamType, request)
+		if status == http.StatusConflict && bytes.Contains(raw, []byte(datasync.SnapshotChangedCode)) && time.Now().Before(restartUntil) {
+			// The lane was replaced under this walk: start again from the first page.
+			result, cursor = map[string]int{}, ""
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		if status != http.StatusOK {
+			t.Fatalf("POST /api/v1/data/scan: HTTP %d, want %d; %.1024q", status, http.StatusOK, raw)
+		}
 		frames, err := syncwire.SplitFrames(raw)
 		if err != nil {
 			t.Fatal(err)
