@@ -17,7 +17,7 @@
 <!-- SDN_CONSUMER_ASSETS_END -->
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="marketing/inventory.css?v=e4d78d2fe62c">
-  <link rel="stylesheet" href="marketing/plans.css?v=cfd5fe417292">
+  <link rel="stylesheet" href="marketing/plans.css?v=42f3d32da332">
   <style>
     :root {
       --sdn-stack-footer-height: 40px;
@@ -36,6 +36,7 @@
     <div class="sdn-header-inner">
       <a class="sdn-header-brand" href="index.html"><span>Space Data Network</span></a>
       <nav class="sdn-header-links" aria-label="Site">
+        <a href="#slick-sheets">Slick sheets</a>
         <a href="onboarding.html">Get started</a>
         <a href="catalog.html">Catalog</a>
         <a href="collision-avoidance.html">CA</a>
@@ -60,6 +61,7 @@
       <p class="mp-lede" data-plans="intro"></p>
       <nav class="mp-nav" aria-label="Plans">
         <a class="btn btn-primary" href="#spaceedge-flagship">SpaceEdge for DoD &amp; Primes</a>
+        <a class="btn" href="#slick-sheets">Slick Sheets</a>
         <a class="btn" href="#acquisition">SBIR / TACFI / Contracting</a>
         <a class="btn" href="https://spaceaware.io">Verify Live in SpaceAware</a>
         <a class="btn" href="#plans">Compare Tiers</a>
@@ -78,12 +80,33 @@
         </div>
         <div class="mp-flagship-actions">
           <a class="btn btn-primary" href="mailto:tj@edgesource.com?subject=SpaceEdge%20Program%20%2F%20SBIR%20%2F%20TACFI%20Briefing">Request Program Briefing</a>
-          <a class="btn" href="marketing/spaceedge-slick-sheet.html">Contractor Slick Sheet</a>
-          <a class="btn" href="marketing/slick-sheet/software-partners.html">Software Partner Slick Sheet</a>
+          <a class="btn" href="#slick-sheets">Slick Sheets</a>
           <a class="btn" href="marketing-modules.html#reference-details">UDL &amp; Warfighting Matrix</a>
         </div>
       </div>
       <div class="mp-pillars" data-plans="pillars"></div>
+    </section>
+
+    <section id="slick-sheets" class="mp-section" aria-labelledby="sheets-title">
+      <p class="eyebrow">Two Pages To Read, Print Or Send</p>
+      <h2 id="sheets-title">Slick Sheets</h2>
+      <div class="mp-sheets">
+        <article class="mp-sheet">
+          <a class="mp-sheet-cover" href="marketing/spaceedge-slick-sheet.html" tabindex="-1" aria-hidden="true"><img src="marketing/slick-sheet/cover-contractors.webp" alt="" width="816" height="1056" loading="lazy"></a>
+          <div><h3>SpaceEdge for contractors and integrators</h3><p>Add space analysis to a system you already deliver. Less to build, no back end to scale, desktop power in a browser, and an open plugin standard.</p>
+          <nav aria-label="Contractor slick sheet"><a class="btn btn-primary" href="marketing/spaceedge-slick-sheet.html">Open</a><a class="btn" href="marketing/spaceedge-slick-sheet.pdf">PDF</a></nav></div>
+        </article>
+        <article class="mp-sheet">
+          <a class="mp-sheet-cover" href="marketing/slick-sheet/software-partners.html" tabindex="-1" aria-hidden="true"><img src="marketing/slick-sheet/cover-partners.webp" alt="" width="816" height="1056" loading="lazy"></a>
+          <div><h3>SpaceEdge for software partners</h3><p>Connect a solver you already trust, such as an RF suite, to orbits, live data and a 4D display. Your code still computes the answer.</p>
+          <nav aria-label="Software partner slick sheet"><a class="btn btn-primary" href="marketing/slick-sheet/software-partners.html">Open</a><a class="btn" href="marketing/slick-sheet/software-partners.pdf">PDF</a></nav></div>
+        </article>
+      </div>
+      <div class="mp-briefs">
+        <a href="udl.html"><h3>Data producer brief</h3><p>For companies that deliver data to the Unified Data Library and want to offer it to every buyer.</p></a>
+        <a href="onboarding.html#security-review"><h3>IT and security spec sheet</h3><p>For the people who approve software: what a node runs, what it needs and what it talks to.</p></a>
+        <a href="marketing-cesium-webgpu.html"><h3>WebGPU engine brief</h3><p>For program sponsors: a 14-week plan to rebuild the 4D globe engine for modern graphics cards.</p></a>
+      </div>
     </section>
 
     <section id="acquisition" class="mp-section mp-acq" aria-labelledby="acq-title">
@@ -98,8 +121,7 @@
         </div>
         <nav class="mp-nav" aria-label="Acquisition actions">
           <a class="btn btn-primary" href="mailto:tj@edgesource.com?subject=SpaceEdge%20SBIR%20%2F%20TACFI%20%2F%20Contracting">Contact Edgesource Space BD</a>
-          <a class="btn" href="marketing/spaceedge-slick-sheet.pdf">Contractor Slick Sheet (PDF)</a>
-          <a class="btn" href="marketing/slick-sheet/software-partners.pdf">Software Partner Slick Sheet (PDF)</a>
+          <a class="btn" href="#slick-sheets">Slick Sheets</a>
           <a class="btn" href="marketing/deployed.html">Live Network Tally</a>
           <a class="btn" href="onboarding.html#security-review">IT &amp; Security Spec Sheet</a>
         </nav>
