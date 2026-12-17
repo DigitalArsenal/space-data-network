@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="SpaceEdge for defense contractors: orbit, sensor, RF and maneuver analysis that plugs into the system you already deliver.">
+  <title>SpaceEdge for Defense Contractors · Slick Sheet</title>
+  <link rel="stylesheet" href="../site.css">
+  <style>
+    @font-face { font-family: "SpaceEdge Wordmark"; font-display: block; src: url("fonts/michroma-spaceedge.woff2") format("woff2"); }
+    @page { size: 8.5in 11in; margin: 0; }
+    :root { --edge-blue: #2474f5; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--font-sans); }
+    main { padding: 0; }
+    h1, h2, h3, p, figure, ul, dl, dd { margin: 0; padding: 0; }
+    img { display: block; max-width: 100%; }
+    .ss-tools { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; padding: 20px; }
+    .ss-tools .btn { font-size: 14px; padding: 10px 18px; }
+    .ss-sheet { position: relative; width: 816px; height: 1056px; margin: 0 auto 28px; overflow: hidden; background: #000; border: 1px solid var(--border); display: flex; flex-direction: column; }
+    .ss-pad { padding: 0 44px; }
+    .ss-top { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 26px; padding-bottom: 18px; }
+    .ss-brand { display: flex; align-items: center; gap: 12px; }
+    .ss-wordmark { font: 400 25px/1 "SpaceEdge Wordmark", var(--font-sans); letter-spacing: .04em; transform: skewX(-12deg); white-space: nowrap; }
+    .ss-wordmark small { font-size: .74em; letter-spacing: .05em; }
+    .ss-top .ss-maker { height: 40px; width: auto; }
+    .eyebrow { margin: 0 0 8px; font-size: 11px; }
+    h1 { font-size: 36px; line-height: 1.06; letter-spacing: -.03em; font-weight: 700; text-wrap: balance; }
+    h2 { font-size: 23px; line-height: 1.15; letter-spacing: -.02em; font-weight: 700; }
+    h3 { font-size: 14.5px; line-height: 1.3; font-weight: 600; }
+    .ss-lede { margin-top: 14px; max-width: none; font-size: 15.5px; line-height: 1.5; color: var(--text-2); }
+    .ss-hero img { width: 100%; height: auto; }
+    .ss-hero figcaption { padding-top: 7px; font-size: 10.5px; color: var(--muted); }
+    .ss-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .ss-reasons { gap: 26px; margin-top: 20px; }
+    .ss-reasons p { margin-top: 5px; font-size: 12.5px; color: var(--text-2); }
+    .ss-shots { margin-top: 12px; }
+    .ss-shot { border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; background: #0b0b0c; }
+    .ss-shot img { width: 100%; height: auto; aspect-ratio: 2.32; object-fit: cover; }
+    .ss-shot div { padding: 11px 13px 12px; }
+    .ss-ask { font-size: 11.5px; line-height: 1.4; color: var(--text-2); min-height: 32px; }
+    .ss-num { margin-top: 6px; font-size: 21px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; color: var(--accent); }
+    .ss-got { margin-top: 4px; font-size: 11.5px; line-height: 1.42; color: var(--text-2); }
+    .ss-foot { margin-top: auto; padding-top: 12px; padding-bottom: 22px; font-size: 9.5px; line-height: 1.45; color: var(--muted); }
+    .ss-block { margin-top: 19px; }
+    .ss-diagram { margin-top: 12px; width: 100%; height: auto; display: block; }
+    .ss-ways { margin-top: 12px; gap: 22px; }
+    .ss-ways p { margin-top: 4px; font-size: 12px; line-height: 1.45; color: var(--text-2); }
+    table { width: 100%; margin-top: 10px; border-collapse: separate; border-spacing: 0 4px; font-size: 12px; line-height: 1.4; }
+    th, td { border: 0; text-align: left; vertical-align: top; padding: 5px 12px; background: #141415; }
+    thead th { background: none; padding-block: 0 2px; font-size: 10.5px; font-weight: 600; color: var(--muted); }
+    tbody th { width: 27%; font-weight: 600; border-radius: 8px 0 0 8px; }
+    tbody td { color: var(--text-2); border-radius: 0 8px 8px 0; }
+    .ss-trace img { margin-top: 10px; width: 100%; height: auto; border: 1px solid var(--border-strong); border-radius: 8px; }
+    .ss-trace p { margin-top: 7px; font-size: 12px; color: var(--text-2); }
+    .ss-status { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .ss-status > div { border: 1px solid var(--border-strong); border-radius: 12px; padding: 12px 15px; background: #0b0b0c; }
+    .ss-status p { margin-top: 4px; font-size: 11.5px; line-height: 1.45; color: var(--text-2); }
+    .ss-cta { margin-top: auto; padding-top: 14px; padding-bottom: 24px; display: flex; align-items: center; gap: 22px; }
+    .ss-cta > div { flex: 1; min-width: 0; }
+    .ss-cta p { margin-top: 5px; font-size: 12.5px; color: var(--text-2); }
+    .ss-cta .ss-who { color: var(--text); font-weight: 600; }
+    .ss-cta a { color: var(--accent); text-decoration: none; }
+    .ss-cta img { flex: none; width: 92px; height: 92px; border-radius: 6px; }
+    .ss-cta small { display: block; margin-top: 6px; font-size: 9.5px; color: var(--muted); }
+    @media screen and (max-width: 860px) {
+      .ss-sheet { width: auto; height: auto; border: 0; margin-bottom: 0; overflow: visible; }
+      .ss-pad { padding-inline: 20px; }
+      .ss-three, .ss-status { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+      .ss-ask { min-height: 0; }
+      h1 { font-size: 31px; }
+      .ss-top .ss-maker { height: 30px; } .ss-wordmark { font-size: 19px; }
+      .ss-foot, .ss-cta small, .ss-hero figcaption { font-size: 12px; }
+      .ss-diagram-box, .ss-trace-box { overflow-x: auto; }
+      .ss-diagram, .ss-trace-box img { min-width: 640px; }
+      thead { display: none; }
+      tbody th, tbody td { display: block; width: auto; border-radius: 0; }
+      tbody th { padding-bottom: 0; border-radius: 8px 8px 0 0; } tbody td { padding-top: 3px; border-radius: 0 0 8px 8px; }
+    }
+    @media print {
+      .ss-tools { display: none; }
+      body { background: #000; }
+      .ss-sheet { margin: 0; border: 0; break-after: page; }
+      .ss-sheet:last-of-type { break-after: auto; }
+    }
+  </style>
+</head>
+<body>
+  <nav class="ss-tools" aria-label="Slick sheet">
+    <a class="btn btn-primary" href="spaceedge-slick-sheet.pdf" download>Download PDF</a>
+    <a class="btn" href="../marketing.html">All plans and programs</a>
+  </nav>
+
+  <main>
+  <section class="ss-sheet" aria-label="Page 1">
+    <header class="ss-top ss-pad">
+      <div class="ss-brand"><img src="spaceedge-mark-dark.svg" alt="" width="38" height="38"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
+      <img class="ss-maker" src="edgesource-space-dark.svg" alt="Edgesource Space" width="160" height="40">
+    </header>
+    <figure class="ss-hero">
+      <img src="slick-sheet/spectrum-denial.webp" alt="A SpaceAware scene: a ground terminal's uplink beam and a jammer's beam meet at a satellite above the Mediterranean" width="1650" height="458">
+      <figcaption class="ss-pad">A jammer contests a satellite uplink in the live console. Beam color shows antenna gain.</figcaption>
+    </figure>
+    <div class="ss-pad" style="margin-top:18px">
+      <p class="eyebrow">For defense contractors and integrators</p>
+      <h1>Add space to the system you already deliver.</h1>
+      <p class="ss-lede">SpaceEdge is a software suite for orbit, sensor, RF and maneuver analysis that plugs into your existing architecture and speeds up development. Your team starts from working modules, a 4D display and open data standards, and spends its hours on the part only you can build.</p>
+      <div class="ss-three ss-reasons">
+        <div><h3>Keep your baseline</h3><p>A SpaceEdge node runs beside your system and converts CCSDS and legacy messages to digitally signed standard records. Nothing has to be replaced first.</p></div>
+        <div><h3>Skip the groundwork</h3><p>Propagation, conjunction screening, maneuver planning, sensor coverage and link budgets are modules you call, not subsystems you write.</p></div>
+        <div><h3>Build a module once</h3><p>The same WebAssembly build runs in a browser and on a small server, with byte-identical results. There is no second version to port and test.</p></div>
+      </div>
+    </div>
+    <div class="ss-pad ss-block">
+      <h2>Ask An Operator’s Question, Get Numbers Back</h2>
+      <div class="ss-three ss-shots">
+        <article class="ss-shot"><img src="slick-sheet/jamming.webp" alt="Terminal and jammer beams drawn over the Mediterranean" width="1020" height="440"><div><p class="ss-ask">Is the uplink jammed during its pass, and what restores it?</p><p class="ss-num">Denied, all 8 min 27 s</p><p class="ss-got">Worst margin −5.9 dB. A null steered at the jammer brings it to +7.6 dB; a clear frequency, +3.9 dB.</p></div></article>
+        <article class="ss-shot"><img src="slick-sheet/avoidance.webp" alt="Crossing orbits above the Earth's limb" width="1020" height="440"><div><p class="ss-ask">Debris will pass 1.53 km away. What does each option cost?</p><p class="ss-num">0.183 m/s, 2.41 days</p><p class="ss-got">That is the burn 6 hours before. At 3 hours it is 0.261 m/s and 4.28 days out of service.</p></div></article>
+        <article class="ss-shot"><img src="slick-sheet/pointing.webp" alt="An imaging satellite with its solar array turned to the Sun" width="905" height="390"><div><p class="ss-ask">Can it hold the ground target and keep its array on the Sun?</p><p class="ss-num">6.00° to 0.067°</p><p class="ss-got">Pointing error over 10 minutes, with 945 to 1,010 W from the array, computed with Basilisk.</p></div></article>
+      </div>
+    </div>
+    <p class="ss-foot ss-pad">Screens and figures: SpaceAware, the workspace SpaceEdge is built on, run 4 December 2026. The jamming and avoidance results use the ALPHA exercise scenario for 17 November 2026, computed after the date from a public element set and exercise radio values; they are not forecasts. The radio models are not yet checked against an outside reference. Results from public element sets are advisory, not for maneuver decisions. The pointing case is a simulation; spacecraft model: NASA 3D Resources (Landsat 4 and 5), scene geometry illustrative.</p>
+  </section>
+
+  <section class="ss-sheet" aria-label="Page 2">
+    <div class="ss-pad" style="padding-top:28px">
+      <p class="eyebrow">How it fits</p>
+      <h2>Three Ways Into Your Program</h2>
+      <div class="ss-diagram-box">
+      <svg class="ss-diagram" viewBox="0 0 728 168" role="img" aria-labelledby="dt dd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+        <title id="dt">SpaceEdge beside an existing system</title>
+        <desc id="dd">Your system sends its messages to a SpaceEdge node on your hardware. The node converts and signs them, runs modules on them, and returns results to your code and your display.</desc>
+        <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#f5a524"/></marker></defs>
+        <rect x=".5" y=".5" width="727" height="167" rx="14" fill="#0b0b0c" stroke="#fff" stroke-opacity=".12"/>
+        <g fill="#161617" stroke="#fff" stroke-opacity=".3"><rect x="20" y="42" width="152" height="84" rx="10"/><rect x="556" y="22" width="152" height="54" rx="10"/><rect x="556" y="92" width="152" height="54" rx="10"/></g>
+        <rect x="244" y="22" width="240" height="124" rx="12" fill="#161617" stroke="#f5a524"/>
+        <g fill="#f5f5f7" font-size="13" font-weight="600" text-anchor="middle"><text x="96" y="78">Your system</text><text x="364" y="45">SpaceEdge node</text><text x="632" y="46">Your code</text><text x="632" y="116">Your display</text></g>
+        <g fill="#a9a9ae" font-size="11" text-anchor="middle"><text x="96" y="96">stays as it is</text><text x="364" y="61">on your hardware</text><text x="632" y="62">calls the modules</text><text x="632" y="132">embeds the 4D view</text></g>
+        <g fill="#000" stroke="#fff" stroke-opacity=".2"><rect x="258" y="78" width="66" height="52" rx="8"/><rect x="331" y="78" width="66" height="52" rx="8"/><rect x="404" y="78" width="66" height="52" rx="8"/></g>
+        <g fill="#f5f5f7" font-size="11" text-anchor="middle"><text x="291" y="101">Convert</text><text x="291" y="116">and sign</text><text x="364" y="108">Store</text><text x="437" y="101">Run</text><text x="437" y="116">modules</text></g>
+        <g stroke="#f5a524" stroke-width="1.6" fill="none"><path d="M172 84H241" marker-end="url(#a)"/><path d="M484 66H520V49H553" marker-end="url(#a)"/><path d="M484 102H520V119H553" marker-end="url(#a)"/></g>
+        <text x="207" y="76" fill="#a9a9ae" font-size="10.5" text-anchor="middle">messages</text>
+      </svg>
+      </div>
+      <div class="ss-three ss-ways">
+        <div><h3>Call a module</h3><p>Take one capability, such as a link budget or a conjunction screen, and call it from your own code.</p></div>
+        <div><h3>Run a node beside it</h3><p>Install it on your hardware. Your customer’s Unified Data Library (UDL) account and data stay on that node.</p></div>
+        <div><h3>Embed the 4D view</h3><p>Put the live console inside your interface. Select objects, set the clock and receive what the operator picks.</p></div>
+      </div>
+    </div>
+
+    <div class="ss-pad ss-block">
+      <h2>Start From Working Parts</h2>
+      <table>
+        <thead><tr><th scope="col">What the program needs</th><th scope="col">What you start with</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Orbits and maneuvers</th><td>SGP4, a full force model and ephemeris interpolation; transfer, rendezvous and avoidance planning; maneuver detection.</td></tr>
+          <tr><th scope="row">Sensors and spectrum</th><td>Coverage and access for your sensors; link budgets, rain and terrain loss, interference, jamming and countermeasures.</td></tr>
+          <tr><th scope="row">Data interchange</th><td>CCSDS OEM, AEM and TDM, plus SP3 and SPK. Modules for Link 16, Cursor on Target, STANAG 4607 and 4609, DIS, HLA, NITF and DTED are built and supplied per program.</td></tr>
+          <tr><th scope="row">Your own algorithms</th><td>A module SDK that packages, validates and signs your code, so it runs beside ours under the same contract. Swap in your own propagator.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="ss-pad ss-block ss-trace">
+      <h2>Every Answer Shows Its Work</h2>
+      <div class="ss-trace-box"><img src="slick-sheet/traceability.webp" alt="Traceability matrix for the avoidance answer: 5 WebAssembly modules, 12 data standards and 10 steps, naming each module and function that ran" width="1548" height="102"></div>
+      <p>The avoidance result on page 1 ran 5 modules and used 12 data standards in 10 steps. Each one is named, and the list exports to CSV for your verification and validation package.</p>
+    </div>
+
+    <div class="ss-pad ss-block ss-status">
+      <div><h3>Ready to evaluate now</h3><p>The node and modules, digitally signed records, encrypted transport between nodes, the console, and the demo scenarios.</p></div>
+      <div><h3>Targets, not yet granted or delivered</h3><p>RMF ATO, DoD Cloud SRG IL4 and IL5, DISA STIGs, FIPS 140-3 and CMMC Level 2. Also installing from a signed offline bundle and syncing after a disconnection.</p></div>
+    </div>
+
+    <div class="ss-cta ss-pad">
+      <div>
+        <h2>Bring Us One Requirement</h2>
+        <p>We map it to modules that exist, show it running and scope what is left. License by program, not by seat: prime subcontract, OEM, SBIR/STTR or TACFI/STRATFI.</p>
+        <p class="ss-who"><a href="mailto:tj@edgesource.com?subject=SpaceEdge%20for%20our%20program">tj@edgesource.com</a> &nbsp;·&nbsp; <a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p>
+        <small>© Edgesource Corporation. Built on SpaceAware and the open-source Space Data Network. December 2026.</small>
+      </div>
+      <a href="https://spaceaware.io/demo"><img src="slick-sheet/demo-qr.svg" alt="QR code for spaceaware.io/demo" width="92" height="92"></a>
+    </div>
+  </section>
+  </main>
+</body>
+</html>
