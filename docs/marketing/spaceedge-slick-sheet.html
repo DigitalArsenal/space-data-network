@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="description" content="SpaceEdge for integrators: space analysis that runs on each user's machine, desktop power in a browser, and an open plugin standard.">
+  <meta name="description" content="SpaceEdge for integrators: orbit, conjunction, sensor and link analysis with a 4D display, running in the browser and open to plugins.">
   <title>SpaceEdge for Integrators · Slick Sheet</title>
   <link rel="stylesheet" href="../site.css">
   <link rel="stylesheet" href="slick-sheet/sheet.css">
@@ -18,104 +18,69 @@
         <div class="ss-brand"><img src="spaceedge-mark-dark.svg" alt="" width="36" height="36"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
       </header>
       <div class="ss-pad">
-        <h1>Add space analysis to your system without a back end to scale.</h1>
-        <p class="ss-lede">SpaceEdge is a software suite integrators build into the systems they already deliver. The space parts arrive working, so your engineers spend their hours on your mission.</p>
-        <div class="ss-hero">
-          <figure>
-            <div class="ss-window"><div class="ss-bar" aria-hidden="true"><i></i><i></i><i></i><span>spaceaware.io</span></div><img src="slick-sheet/console-catalog.webp" alt="The console in a browser: Earth at the day and night line with the entire public catalog in orbit around it" width="1500" height="938"></div>
-            <figcaption class="ss-cap">The entire public catalog, live in a browser tab. Nothing was installed.</figcaption>
-          </figure>
-          <div class="ss-gains">
-            <div><h3>Less to build</h3><p>Start from tested modules and a finished console. Embed the view, or call one module.</p></div>
-            <div><h3>Nothing to scale</h3><p>Analysis runs on each user’s machine. New users bring their own computing power.</p></div>
-            <div><h3>Desktop power in a browser</h3><p>Compiled code, every processor core and the graphics card, opened from a link. No installer for each seat.</p></div>
-            <div><h3>Open to your plugins</h3><p>Your modules, ours and other suppliers’ share one open standard.</p></div>
-          </div>
-        </div>
+        <h1>Space analysis for the systems you deliver</h1>
+        <p class="ss-lede">SpaceEdge is a software suite that integrators build into larger systems. It provides orbit propagation, conjunction assessment, sensor and link analysis, and a 4D display, so your team does not have to develop and maintain them.</p>
+        <figure class="ss-shot"><img src="slick-sheet/console-catalog.webp" alt="The console in a browser: Earth at the day and night line with the entire public catalog in orbit around it" width="1500" height="938"><figcaption>The entire public catalog in SpaceAware, the console SpaceEdge is built on.</figcaption></figure>
       </div>
     </div>
-
     <div class="ss-pad ss-block">
-      <h2>Adding Users Shouldn’t Mean Adding Servers</h2>
-      <div class="ss-compare">
-        <svg viewBox="0 0 352 212" role="img" aria-labelledby="ct cd" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-          <title id="ct">Central back end</title>
-          <desc id="cd">Every user's request goes to central propagation, conjunction and analysis servers.</desc>
-          <rect x=".5" y=".5" width="351" height="211" rx="12" fill="#f3f3f6"/>
-          <text x="18" y="26" font-size="13.5" font-weight="650" fill="#1d1d1f">Central back end</text>
-          <path d="M49 128V110H303V128M134 110V128M218 110V128M68 92V110M176 92V110M284 92V110" stroke="#8e8e93" stroke-width="1.2" fill="none"/>
-          <g fill="#fff" stroke="#8e8e93"><rect x="18" y="42" width="100" height="50" rx="8"/><rect x="126" y="42" width="100" height="50" rx="8"/><rect x="234" y="42" width="100" height="50" rx="8"/></g>
-          <g font-size="11.5" font-weight="600" fill="#1d1d1f" text-anchor="middle"><text x="68" y="64">Propagation</text><text x="68" y="79">servers</text><text x="176" y="64">Conjunction</text><text x="176" y="79">servers</text><text x="284" y="64">Analysis</text><text x="284" y="79">servers</text></g>
-          <g fill="#fff" stroke="#c7c7cc"><rect x="18" y="128" width="62" height="34" rx="5"/><rect x="103" y="128" width="62" height="34" rx="5"/><rect x="187" y="128" width="62" height="34" rx="5"/><rect x="272" y="128" width="62" height="34" rx="5"/></g>
-          <g font-size="11" fill="#424247" text-anchor="middle"><text x="49" y="149">User</text><text x="134" y="149">User</text><text x="218" y="149">User</text><text x="303" y="149">User</text></g>
-          <g font-size="11.5" fill="#424247"><text x="18" y="182">Every request goes to the center.</text><text x="18" y="198">You size, host, patch and pay for the peak.</text></g>
+      <h2>Analysis Runs on the User’s Machine</h2>
+      <p>In a centralized system, every propagation and screening request goes to servers that have to grow with the number of users. With SpaceEdge, a node serves digitally signed data and each user’s browser does the computing on that machine’s own processor and graphics card. There is no desktop software to install.</p>
+      <div class="ss-diagram">
+        <svg viewBox="0 0 328 130" role="img" aria-labelledby="t1 d1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+          <title id="t1">Centralized system</title>
+          <desc id="d1">Servers run the analysis for every user.</desc>
+          <text x="0" y="12" font-size="12" font-weight="600" fill="#1d1d1f">Centralized system</text>
+          <path d="M164 60V76M38 92V76H290V92M122 76V92M206 76V92" stroke="#8e8e93" fill="none"/>
+          <g fill="#fff" stroke="#6a6a70"><rect x="64" y="24" width="200" height="36" rx="3"/><rect x="0" y="92" width="76" height="36" rx="3"/><rect x="84" y="92" width="76" height="36" rx="3"/><rect x="168" y="92" width="76" height="36" rx="3"/><rect x="252" y="92" width="76" height="36" rx="3"/></g>
+          <text x="164" y="46" font-size="11.5" fill="#1d1d1f" text-anchor="middle">Servers run the analysis</text>
+          <g font-size="11" fill="#424247" text-anchor="middle"><text x="38" y="114">User</text><text x="122" y="114">User</text><text x="206" y="114">User</text><text x="290" y="114">User</text></g>
         </svg>
-        <svg viewBox="0 0 352 212" role="img" aria-labelledby="et ed" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-          <title id="et">SpaceEdge</title>
-          <desc id="ed">One node publishes signed data, and each user's browser runs propagation, conjunction assessment and analysis itself.</desc>
-          <rect x=".5" y=".5" width="351" height="211" rx="12" fill="#fff6e5" stroke="#e0a030"/>
-          <text x="18" y="26" font-size="13.5" font-weight="650" fill="#1d1d1f">SpaceEdge</text>
-          <path d="M176 70V94M68 94V82H284V94" stroke="#c98a1b" stroke-width="1.4" fill="none"/>
-          <rect x="96" y="38" width="160" height="32" rx="8" fill="#fff" stroke="#c98a1b"/><text x="176" y="58" font-size="11.5" font-weight="600" fill="#1d1d1f" text-anchor="middle">One node: signed data</text>
-          <g fill="#1d1d1f"><rect x="18" y="94" width="100" height="72" rx="8"/><rect x="126" y="94" width="100" height="72" rx="8"/><rect x="234" y="94" width="100" height="72" rx="8"/></g>
-          <g font-size="11" font-weight="650" fill="#f5a524" text-anchor="middle"><text x="68" y="111">User’s browser</text><text x="176" y="111">User’s browser</text><text x="284" y="111">User’s browser</text></g>
-          <g font-size="10.8" fill="#f5f5f7" text-anchor="middle"><text x="68" y="128">Propagation</text><text x="68" y="143">Conjunctions</text><text x="68" y="158">Analysis</text><text x="176" y="128">Propagation</text><text x="176" y="143">Conjunctions</text><text x="176" y="158">Analysis</text><text x="284" y="128">Propagation</text><text x="284" y="143">Conjunctions</text><text x="284" y="158">Analysis</text></g>
-          <g font-size="11.5" fill="#424247"><text x="18" y="184">The node serves data.</text><text x="18" y="200">Each user’s own machine does the work.</text></g>
+        <svg viewBox="0 0 328 130" role="img" aria-labelledby="t2 d2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+          <title id="t2">SpaceEdge</title>
+          <desc id="d2">A node serves signed data and each user's browser runs the analysis.</desc>
+          <text x="0" y="12" font-size="12" font-weight="600" fill="#1d1d1f">SpaceEdge</text>
+          <path d="M164 60V76M38 92V76H290V92M122 76V92M206 76V92" stroke="#8e8e93" fill="none"/>
+          <g fill="#fff" stroke="#6a6a70"><rect x="64" y="24" width="200" height="36" rx="3"/><rect x="0" y="92" width="76" height="36" rx="3"/><rect x="84" y="92" width="76" height="36" rx="3"/><rect x="168" y="92" width="76" height="36" rx="3"/><rect x="252" y="92" width="76" height="36" rx="3"/></g>
+          <text x="164" y="46" font-size="11.5" fill="#1d1d1f" text-anchor="middle">Node serves signed data</text>
+          <g font-size="11" fill="#424247" text-anchor="middle"><text x="38" y="107">Browser runs</text><text x="38" y="121">the analysis</text><text x="122" y="107">Browser runs</text><text x="122" y="121">the analysis</text><text x="206" y="107">Browser runs</text><text x="206" y="121">the analysis</text><text x="290" y="107">Browser runs</text><text x="290" y="121">the analysis</text></g>
         </svg>
       </div>
-      <div class="ss-proof"><strong>21 s</strong><p>to screen <b>the entire public catalog against itself, three days ahead</b>, in a browser on one workstation. No cluster and no job queue.</p></div>
     </div>
-    <p class="ss-foot ss-pad">Screening time: SGP4 on a 28-core Mac Studio, pair search on its graphics card through WebGPU in headless Chrome; 5 km threshold, 60 s steps. A forecast from 1 October 2026 using Space-Track elements available 30 September 2026. Smaller machines take longer. Method: spacedatanetwork.org/whitepapers. Results from public element sets are advisory, not for maneuver decisions. Screens show SpaceAware, the console SpaceEdge is built on, 17 December 2026.</p>
   </section>
 
   <section class="ss-sheet" aria-label="Page 2">
-    <header class="ss-top ss-pad" style="padding-bottom:16px">
-      <img class="ss-maker" src="edgesource-space-light.svg" alt="Edgesource Space" width="160" height="40">
-      <div class="ss-brand"><img src="spaceedge-mark-light.svg" alt="" width="36" height="36"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
-    </header>
+      <header class="ss-top ss-pad">
+        <img class="ss-maker" src="edgesource-space-light.svg" alt="Edgesource Space" width="160" height="40">
+        <div class="ss-brand"><img src="spaceedge-mark-light.svg" alt="" width="36" height="36"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
+      </header>
     <div class="ss-pad">
-      <h2>Work Your Team No Longer Has To Do</h2>
+      <h2>What Is Included</h2>
       <table>
-        <thead><tr><th scope="col">Your program needs</th><th scope="col">Building it yourself</th><th scope="col">With SpaceEdge</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Propagators</th><td>Write, validate and host them</td><td>Call SGP4 or a full force model, or plug in your own</td></tr>
-          <tr><th scope="row">Conjunction assessment</th><td>Size servers for every screening run</td><td>Screen on the user’s machine; compare avoidance burns</td></tr>
-          <tr><th scope="row">Sensors and links</th><td>Code geometry and radio models</td><td>Call access, coverage and link budget modules</td></tr>
-          <tr><th scope="row">4D display</th><td>Build a globe, a timeline and panels</td><td>Embed the console and drive it from your own code</td></tr>
-          <tr><th scope="row">Message formats</th><td>Write a parser for each one</td><td>A node beside your system converts CCSDS and more</td></tr>
+          <tr><th scope="row">Orbit propagation</th><td>SGP4 and a full force model. Your own propagator can be added as a plugin.</td></tr>
+          <tr><th scope="row">Conjunction assessment</th><td>Screening in the browser, with tools to compare avoidance burns.</td></tr>
+          <tr><th scope="row">Sensors and links</th><td>Access, coverage and link budget modules.</td></tr>
+          <tr><th scope="row">4D display</th><td>A globe, timeline and data panels that can be embedded in your application and controlled from your code.</td></tr>
+          <tr><th scope="row">Data exchange</th><td>A node that runs beside your system and converts CCSDS and other message formats.</td></tr>
         </tbody>
       </table>
-      <div class="ss-shots">
-        <figure><img src="slick-sheet/console-tracking.webp" alt="The console following a satellite over Earth, with its orbit, its details, its access windows and a timeline of which sensors can see it" width="1400" height="848"><figcaption class="ss-cap">Globe, object details, sensor access and timeline in one view.</figcaption></figure>
-        <figure><img src="slick-sheet/answer-table.webp" alt="A bar chart and a table of collection passes for each commercial and allied sensor" width="1400" height="848"><figcaption class="ss-cap">The same plan as numbers: passes, closest range and time.</figcaption></figure>
-      </div>
+      <figure class="ss-shot ss-beside"><img src="slick-sheet/console-tracking.webp" alt="The console following a satellite over Earth, with its orbit, its details, its access windows and a timeline" width="1400" height="848"><figcaption>Sensor access planning. Forecast for 4 to 11 December 2026 from data available 4 December 2026; sensor limits are open-source estimates.</figcaption></figure>
     </div>
-
-    <div class="ss-dark ss-open ss-pad">
-      <h2>An Open Plugin Standard, And An Ecosystem To Join</h2>
-      <p class="ss-sub">SpaceEdge’s analysis ships as plugins built to a public standard. Your algorithms, and your other suppliers’, use the same standard and run beside ours.</p>
-      <ol class="ss-steps">
-        <li><h3>1. Bring your code</h3><p>Compile C, C++ or Fortran to a single WebAssembly file.</p></li>
-        <li><h3>2. Check it</h3><p>The open SDK tests it against the standard and the data types it declares.</p></li>
-        <li><h3>3. Run it anywhere</h3><p>One file for browser, server and edge. No ports to maintain.</p></li>
-        <li><h3>4. Keep it or sell it</h3><p>Hold it on your own node, or list it in the storefront on your terms.</p></li>
-      </ol>
-      <div class="ss-terms">
-        <p><b>No permission needed</b>The module SDK and data standards are Apache 2.0; the node is MIT.</p>
-        <p><b>Your algorithms stay yours</b>Modules are digitally signed, and paid ones are encrypted to each buyer.</p>
-        <p><b>Modules to build on today</b>103 published as of 24 October 2026, 84 of them under Apache 2.0.</p>
-      </div>
+    <div class="ss-pad ss-block">
+      <h2>Open Plugin Standard</h2>
+      <p>SpaceEdge’s analysis modules are plugins built to a public standard, and plugins from your team or other suppliers run alongside them. Code written in C, C++ or Fortran compiles to one WebAssembly file that runs in a browser, on a server or on edge hardware. The development kit is open source under Apache 2.0.</p>
+      <p>You can keep a plugin on your own node or offer it to others under your own terms. Plugins are digitally signed, and paid plugins are encrypted to each buyer.</p>
     </div>
-
-    <div class="ss-cta ss-pad">
+    <div class="ss-contact ss-pad">
       <div>
-        <h2>Bring Us One Requirement</h2>
-        <p>We show you which modules already meet it, run them, and scope what is left. License by program, not by seat: prime subcontract, OEM, SBIR/STTR or TACFI/STRATFI.</p>
-        <p><a href="mailto:tj@edgesource.com?subject=SpaceEdge%20for%20our%20program">tj@edgesource.com</a> &nbsp;·&nbsp; <a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p>
+        <h2>Licensing and Contact</h2>
+        <p>SpaceEdge is licensed by program, through a prime subcontract, OEM agreement, SBIR/STTR or TACFI/STRATFI. Send us a requirement and we will show you which modules meet it and what work remains.</p>
+        <p><a href="mailto:tj@edgesource.com?subject=SpaceEdge%20for%20our%20program">tj@edgesource.com</a><br><a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p>
       </div>
       <a href="https://spaceaware.io/demo"><img src="slick-sheet/demo-qr.svg" alt="QR code for spaceaware.io/demo" width="82" height="82"></a>
     </div>
-    <p class="ss-foot ss-pad">Collection plan: a forecast for 4 to 11 December 2026 from data available 4 December 2026, 20:47 UTC; sensor limits are open-source estimates. Accreditation targets, not yet granted: RMF ATO, DoD Cloud SRG IL4 and IL5, DISA STIGs, FIPS 140-3, CMMC Level 2. © 2026 Edgesource Corporation.</p>
+    <p class="ss-foot ss-pad">Conjunction results from public orbit data are advisory and are not for maneuver decisions. © 2026 Edgesource Corporation.</p>
   </section>
   </main>
 

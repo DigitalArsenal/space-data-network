@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="description" content="SpaceEdge for software partners: connect the solver you already trust to orbits, live data and a 4D display.">
+  <meta name="description" content="SpaceEdge for software partners: connect an existing solver to orbits, live satellite data and a 4D display.">
   <title>SpaceEdge for Software Partners · Slick Sheet</title>
   <link rel="stylesheet" href="../../site.css">
   <link rel="stylesheet" href="sheet.css">
@@ -18,84 +18,61 @@
         <div class="ss-brand"><img src="../spaceedge-mark-dark.svg" alt="" width="36" height="36"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
       </header>
       <div class="ss-pad">
-        <h1>Keep your solver.<br>Skip building the space around it.</h1>
-        <p class="ss-lede">Your RF suite already gets the physics right. SpaceEdge adds the rest of a space project: orbits, moving geometry, live data and a 4D display. Your code still computes the answer.</p>
-        <div class="ss-hero">
-          <figure>
-            <div class="ss-window"><div class="ss-bar" aria-hidden="true"><i></i><i></i><i></i><span>spaceaware.io</span></div><img src="console-radios.webp" alt="The console showing a satellite's orbit around Earth beside a list of its published radio bands, with a note that no record gives gain, beamwidth, polarization or power" width="1500" height="938"></div>
-            <figcaption class="ss-cap">A live satellite and its public radio record, in a browser tab.</figcaption>
-          </figure>
-          <div class="ss-gains">
-            <div><h3>Your numbers, unchanged</h3><p>Results from your engine go straight through. Our models don’t replace or refit them.</p></div>
-            <div><h3>No wheel to reinvent</h3><p>Orbits, Earth rotation, access times and the globe are already built.</p></div>
-            <div><h3>Connect once</h3><p>One open standard links you to every module built to it.</p></div>
-            <div><h3>Your license, your price</h3><p>Keep your module private, or sell access from your own node.</p></div>
-          </div>
-        </div>
+        <h1>Bring your own solver to space analysis</h1>
+        <p class="ss-lede">SpaceEdge connects existing engineering software, such as an RF, thermal, structural or optical suite, to orbits, live satellite data and a 4D display. Your solver still computes the results, and you do not have to build the space software around it.</p>
+        <figure class="ss-shot"><img src="console-radios.webp" alt="The console showing a satellite’s orbit around Earth beside a list of its published radio bands" width="1500" height="938"><figcaption>A satellite and its public radio record in SpaceAware, the console SpaceEdge is built on.</figcaption></figure>
       </div>
-    </div>
-    <div class="ss-pad ss-block ss-gap">
-      <img src="radio-gap.webp" alt="Console detail: two published radio bands, then the note: no record gives peak gain, edge gain, beamwidth, polarization, ERP or EIRP" width="770" height="278">
-      <div><h2>The Gap Your Solver Fills</h2><p>Public filings give a satellite’s radio bands. They leave out gain, beamwidth, polarization and power. Those numbers come from an antenna model like yours.</p></div>
     </div>
     <div class="ss-pad ss-block">
-      <h2>What Each Side Brings To An RF Project</h2>
-      <div class="ss-duo">
-        <div class="ss-side"><h3>Your RF suite</h3><ul><li>Antenna patterns from the real design</li><li>Effects of the spacecraft body on each antenna</li><li>Coupling, interference and radar signature</li><li>Propagation models you have validated</li></ul></div>
-        <div class="ss-side ss-ours"><h3>SpaceEdge</h3><ul><li>Where each cataloged satellite is, at any moment</li><li>When each link opens and closes</li><li>The entire public catalog and published radio data</li><li>A 4D view and timeline that run in a browser</li></ul></div>
-      </div>
-      <p class="ss-result"><b>Together:</b> link margin, coverage and interference for real satellites as they move, computed with the antenna you designed instead of a textbook pattern.</p>
+      <h2>An RF Project</h2>
+      <p>The public record shown above lists a satellite’s radio bands but not its antenna gain, beamwidth, polarization or power. Those values have to come from an antenna model. Combining your model with SpaceEdge gives link margin, coverage and interference for satellites as they move.</p>
+      <table class="ss-split">
+        <thead><tr><th scope="col">Your RF suite provides</th><th scope="col">SpaceEdge provides</th></tr></thead>
+        <tbody>
+          <tr><td>Antenna patterns, including spacecraft body effects</td><td>Satellite positions and motion over time</td></tr>
+          <tr><td>Coupling, interference and radar signature</td><td>Access times for each link</td></tr>
+          <tr><td>Your propagation models</td><td>The public catalog, radio records and 4D display</td></tr>
+        </tbody>
+      </table>
     </div>
-    <p class="ss-foot ss-pad">The same approach fits thermal, structural, optical and power solvers. Screen: SpaceAware, the console SpaceEdge is built on, 17 December 2026; radio bands from public FCC filings. The satellite and its operator are shown as a public data example, not as a partner or customer.</p>
   </section>
 
-  <section class="ss-sheet" aria-label="Page 2">
-    <header class="ss-top ss-pad" style="padding-bottom:16px">
+  <section class="ss-sheet ss-text" aria-label="Page 2">
+      <header class="ss-top ss-pad">
         <img class="ss-maker" src="../edgesource-space-light.svg" alt="Edgesource Space" width="160" height="40">
         <div class="ss-brand"><img src="../spaceedge-mark-light.svg" alt="" width="36" height="36"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
       </header>
     <div class="ss-pad">
-      <h2>Three Ways To Connect</h2>
-      <table class="ss-routes">
-        <thead><tr><th scope="col">Route</th><th scope="col">How it works</th><th scope="col">Where your code stays</th></tr></thead>
+      <h2>Ways to Connect</h2>
+      <table>
         <tbody>
-          <tr><th scope="row">Bring your results</th><td>Export antenna patterns, link samples or coverage as open standard records. Suits long-running solvers.</td><td>With you. Only results move.</td></tr>
-          <tr><th scope="row">Connect your service</th><td>A small module sends each request to your server and returns your answer as standard records.</td><td>On your servers, under your license controls.</td></tr>
-          <tr><th scope="row">Run it as a plugin</th><td>Compile your C, C++ or Fortran engine with your own build to a single WebAssembly file. Suits fast engines.</td><td>In a digitally signed file, encrypted to each buyer. You share no source code.</td></tr>
+          <tr><th scope="row">Exchange results</th><td>Export antenna patterns, link samples or coverage as open standard records. Your software stays with you.</td></tr>
+          <tr><th scope="row">Connect a service</th><td>A small module sends requests to your server and returns the results. Your software stays on your servers, under your license controls.</td></tr>
+          <tr><th scope="row">Build a plugin</th><td>Compile a C, C++ or Fortran engine to one WebAssembly file. It is digitally signed and encrypted to each buyer, and you do not share source code.</td></tr>
         </tbody>
       </table>
     </div>
-
-    <div class="ss-pad ss-block" style="margin-top:34px">
-      <h2>The Accuracy You Already Proved</h2>
-      <div class="ss-checks">
-        <div><h3>Your physics decides</h3><p>Where your engine supplies a value, that value is used. Nothing of ours is blended into it.</p></div>
-        <div><h3>Your cases are the test</h3><p>We agree reference cases with you at the start and check the integration against them.</p></div>
-        <div><h3>Every answer is traceable</h3><p>Each answer names the modules and functions that ran. Export the list for your validation file.</p></div>
-      </div>
-      <div class="ss-proof"><strong>28.5 m</strong><p><b>median position error for GPS satellites a day ahead</b>, from a precise starting orbit. Your antenna pattern starts from a measured place, not an assumed one.</p></div>
+    <div class="ss-pad ss-block">
+      <h2>Accuracy and Validation</h2>
+      <p>Values from your solver are used as supplied. SpaceEdge does not adjust them or replace them with its own. At the start of a project we agree on reference cases with you and check the connected system against them. Each result lists the modules and functions that produced it, and that list can be exported for your validation records.</p>
     </div>
-
-    <div class="ss-dark ss-open ss-pad" style="margin-top:34px;padding-block:26px">
-      <h2>What You Don’t Have To Build</h2>
-      <ol class="ss-steps">
-        <li><h3>Motion</h3><p>Orbit models, Earth orientation and coordinate frames.</p></li>
-        <li><h3>Timing</h3><p>Access windows, coverage and gaps, shown on a timeline.</p></li>
-        <li><h3>Display</h3><p>Globe, terrain, spacecraft models and tables, in a browser.</p></li>
-        <li><h3>Delivery</h3><p>Digital signatures, encryption, and a storefront for your module.</p></li>
-      </ol>
-      <p class="ss-ready"><b>Ready now:</b> the open plugin standard, its SDK (Apache 2.0), the RF record formats and signed delivery. <b>Set up with you for each project:</b> readers for your file formats, the connection to your service, and console views of your results.</p>
+    <div class="ss-pad ss-block">
+      <h2>Availability</h2>
+      <p>The plugin standard, its development kit (open source under Apache 2.0), the RF record formats and signed delivery are available now. Readers for your file formats, the connection to your service and console views of your results are set up with you for each project.</p>
     </div>
-
-    <div class="ss-cta ss-pad">
+    <div class="ss-pad ss-block">
+      <h2>Licensing</h2>
+      <p>You set the terms for your own software. A module can stay private to your company or be sold from your own node.</p>
+    </div>
+    <div class="ss-contact ss-pad">
       <div>
-        <h2>Start With One Antenna And One Question</h2>
-        <p>Pick a design you have already validated. We connect it, run it on a real orbit and compare it with your reference result, so you can judge the fit before either side commits to more.</p>
-        <p><a href="mailto:tj@edgesource.com?subject=SpaceEdge%20software%20partner">tj@edgesource.com</a> &nbsp;·&nbsp; <a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p>
+        <h2>Getting Started</h2>
+        <p>A first project can be a single antenna design you have already validated. We connect it, run it on a real orbit and compare the output with your reference result.</p>
+        <p><a href="mailto:tj@edgesource.com?subject=SpaceEdge%20software%20partner">tj@edgesource.com</a><br><a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p>
       </div>
       <a href="https://spaceaware.io/demo"><img src="demo-qr.svg" alt="QR code for spaceaware.io/demo" width="82" height="82"></a>
     </div>
-    <p class="ss-foot ss-pad">Position error: our full force model, 96 starts on 32 GPS satellites from precise orbits, compared with the same orbits 24 hours later; largest error 117 m. Low orbits are harder to predict: the median error there is 481 m at 24 hours, because of drag. Method: Evidence-Supported ASO Catalog, spacedatanetwork.org/whitepapers. © 2026 Edgesource Corporation.</p>
+    <p class="ss-foot ss-pad">Radio bands on page 1 are from public FCC filings. The satellite is a public data example; its operator is not a partner or customer. © 2026 Edgesource Corporation.</p>
   </section>
   </main>
 
