@@ -1,96 +1,7 @@
 {
-  "version": 4,
-  "updated": "2026-11-28",
+  "version": 5,
+  "updated": "2026-12-17",
   "currency": "USD",
-  "headline": "Tactical Space C2 and deterministic physics. Open to verify, built to field.",
-  "intro": "Edgesource builds SpaceEdge for DoD, intelligence and prime programs on top of SpaceAware, the live browser workspace anyone can verify without signing in. Every orbit, sensor volume, RF link budget and conjunction study runs on deterministic WebAssembly physics modules, canonical Space Data Standards (SDS) FlatBuffers and the SDN-AP propagator—deployable from an open browser to an air-gapped tactical node.",
-  "flagshipLede": "While vendors pitch generative-AI slideware and legacy desktop tools charge tens of thousands per seat, Edgesource delivers an operational 4D astrodynamics, sensor/EW and conjunction engine that runs identically in an open browser, on a tactical edge server, or inside an air-gapped SCIF.",
-  "pillars": [
-    {
-      "tag": "Seat-License Displacement",
-      "title": "Eliminate the legacy desktop per-seat tax",
-      "summary": "Replace $15k–$50k/seat desktop astrodynamics installs with OrbPro, a zero-install 4D engine running directly in an accredited Chromium browser with zero external-origin bytes.",
-      "points": [
-        "Render the entire catalog, phased-array/EO/IR/RF sensor volumes ($SEN) and solar-system bodies at high frame rates",
-        "Interactive RIC-frame Rendezvous & Proximity Operations (RPO) and burn-sequence targeting in the browser",
-        "Command-wide or program-wide site deployment without per-operator seat lock-in"
-      ]
-    },
-    {
-      "tag": "Tactical Edge & SCIF Deployment",
-      "title": "Air-gapped SDN node and resilient mesh sync",
-      "summary": "Deploy a single self-contained binary and signed WebAssembly module bundle onto SIPR, JWICS, CDAO environments, shipboard servers or disconnected DIL links.",
-      "points": [
-        "Ingest customer-authorized Unified Data Library (UDL) feeds and local sensors on the customer's own node",
-        "Cache signed SDS FlatBuffer shards locally in FlatSQL with zero external network calls",
-        "Synchronize updates peer-to-peer via $PNM notifications across contested or intermittent links"
-      ]
-    },
-    {
-      "tag": "AI-Ready Execution Bus",
-      "title": "Deterministic physics substrate for autonomous C2",
-      "summary": "Generative AI cannot guess orbital mechanics, covariance realism or RF link budgets in a battle-management loop. SpaceEdge provides the deterministic tool layer AI agents call.",
-      "points": [
-        "Isomorphic wasm32-wasip1-threads modules produce byte-identical answers in browser, WasmEdge and native hosts",
-        "60+ auditable modules covering orbit determination, conjunction Pc, maneuver targeting and sensor tasking",
-        "Human-on-the-loop 4D console shares the exact binary state vector and FlatSQL store as autonomous agents"
-      ]
-    },
-    {
-      "tag": "Multi-Domain Convergence",
-      "title": "Space Domain Awareness + EW / Spectrum in one workspace",
-      "summary": "Unify orbital custody and maneuver indications & warning with electromagnetic spectrum operations, backed by Edgesource Corporation's cleared defense engineering footprint.",
-      "points": [
-        "Physical RF link budgets ($RFB), antenna patterns, rain/cloud/gaseous loss and terrain diffraction",
-        "Co-channel interference, jamming geometry and TDOA/FDOA emitter geolocation workflows",
-        "METOC cloud and sea-state layers tied directly to optical and RF collection windows"
-      ]
-    }
-  ],
-  "acquisitionLede": "Every core engine layer—OrbPro 4D visualization, SDN-AP propagation, FlatSQL local storage and 60+ signed WebAssembly physics modules—is built and verifiable today. Government funds go directly to sponsor-specific sensor onboarding, UDL workflows, accreditation and tactical fielding rather than from-scratch software R&D.",
-  "acquisition": [
-    {
-      "vehicle": "SBIR / STTR Phase I, II & Direct-to-Phase-II",
-      "title": "Rapid prototype adaptation on a live baseline",
-      "summary": "Start day one from a live 4D engine and validated WebAssembly module catalog. Scope Phase I/II deliverables to sponsor-specific sensor models, UDL topics, threat kinematics and operator CONOPS.",
-      "deliverables": [
-        "Custom WASM physics, sensor ($SEN) and EW ($RFB) module development",
-        "Sponsor UDL account integration and automated SDS FlatBuffer ingest pipelines",
-        "Live interactive browser deliverables verifiable by TPOCs at every milestone"
-      ]
-    },
-    {
-      "vehicle": "TACFI / STRATFI & Phase III Sole-Source",
-      "title": "Operational transition without re-competition",
-      "summary": "Scale proven SBIR capabilities directly into operational commands (USSPACECOM, SSC, AFRL, NRO, Service Battle Labs) under non-competitive Phase III authority and matched funding.",
-      "deliverables": [
-        "Command-wide or enterprise SpaceEdge node and OrbPro seat licensing",
-        "High-density GPU SDN-AP catalog maintenance and conjunction screening",
-        "Dedicated cleared Edgesource field engineering and operational sustainment"
-      ]
-    },
-    {
-      "vehicle": "Defense Prime Subcontracts & OEM SDK",
-      "title": "Embeddable 4D Space C2 & physics subsystem",
-      "summary": "Drop OrbPro, canonical SDS FlatBuffer schemas and signed WASM astrodynamics/EW modules straight into prime BMC3, Golden Dome, C4ISR and training architectures.",
-      "deliverables": [
-        "Zero-copy WebGPU/WebGL2 4D globe and RIC relative-motion views embedded in prime UIs",
-        "Pluggable propagator and sensor-coverage runtime with zero external-origin bytes",
-        "Predictable program licensing without legacy per-seat runtime royalties"
-      ]
-    },
-    {
-      "vehicle": "Legacy Sidecar & Accredited Environments",
-      "title": "Zero-disruption fielding beside existing baselines",
-      "summary": "Run an SDN node as a sidecar beside legacy CCSDS, VCM, TLE and JSpOC systems, translating legacy traffic into signed SDS records while targeting full DoD accreditation.",
-      "deliverables": [
-        "Ed25519 source-signed records, encrypted node transport and offline signed update bundles",
-        "Targets RMF ATO (IATT to ATO), DoD Cloud SRG IL4/IL5/IL6, DISA STIGs and FIPS 140-3",
-        "Designed for CDAO environments: Advana, Open DAGIR and Tradewinds Solutions Marketplace"
-      ]
-    }
-  ],
-  "dataRule": "Public records stay free and visible without a subscription or sign-in, each with its credit and terms. Plans pay for processing and program deployment, never for the public records themselves, and paying does not change any source's terms. Every source carries one rights class.",
   "rights": {
     "general": {
       "title": "General-purpose rights",
@@ -110,8 +21,7 @@
       "id": "free",
       "name": "Free",
       "monthlyPrice": 0,
-      "audience": "Open verification & baseline",
-      "summary": "Verify the engine live on the entire catalog in your browser with zero sign-in wall.",
+      "summary": "The public catalog in your browser, with no sign-in.",
       "includes": [
         "The entire satellite catalog, with search and object details",
         "Earth and planetary imagery, terrain and maps",
@@ -119,7 +29,6 @@
         "Stars, galaxies, the Moon and the solar system",
         "Public orbit products and source-based results"
       ],
-      "example": "Inspect the live catalog, verify performance or evaluate the 4D workspace in seconds.",
       "cta": "Open SpaceAware",
       "href": "https://spaceaware.io"
     },
@@ -127,15 +36,13 @@
       "id": "plus",
       "name": "Plus",
       "monthlyPrice": 5,
-      "audience": "Individual operators",
       "inherits": "free",
-      "summary": "Everything in Free, with high-definition global weather cloud layers.",
+      "summary": "Adds high-definition weather clouds.",
       "includes": [
         "High-definition weather clouds",
         "Everything in Free"
       ],
-      "example": "Overlay high-definition cloud cover on ground sites and collection tracks.",
-      "note": "High-definition clouds are in build.",
+      "note": "High-definition clouds are in development.",
       "cta": "Open SpaceAware",
       "href": "https://spaceaware.io"
     },
@@ -143,9 +50,8 @@
       "id": "analysis",
       "name": "Analysis",
       "monthlyPrice": 29,
-      "audience": "Analysts, TPOCs & engineers",
       "inherits": "plus",
-      "summary": "Run deterministic WebAssembly astrodynamics, sensor and RF engineering studies yourself.",
+      "summary": "Run orbit, sensor and radio studies yourself.",
       "includes": [
         "Sensor placement, coverage and observation planning",
         "Custom conjunction and uncertainty studies",
@@ -154,7 +60,6 @@
         "Radio links, interference and network analysis",
         "Everything in Plus"
       ],
-      "example": "Model phased-array and optical sensor coverage, RIC maneuvers and RF link margins.",
       "cta": "See Analysis modules",
       "href": "marketing-modules.html#plan=analysis"
     },
@@ -162,21 +67,15 @@
       "id": "ai",
       "name": "AI",
       "monthlyPrice": 79,
-      "audience": "Deterministic AI orchestration",
       "inherits": "analysis",
-      "summary": "Describe the operational problem. AI configures the scenario and invokes deterministic WASM modules to solve it.",
+      "summary": "Describe a problem in plain language and have AI run the analysis.",
       "includes": [
-        "AI that sets up a whole scenario and runs the Analysis modules for you",
-        "Answers from the same deterministic modules you run by hand, with every step shown and repeatable",
+        "AI that sets up a scenario and runs the Analysis modules for you",
+        "Results from the same modules you would run by hand, with every step shown",
         "AI object detection in imagery",
         "Everything in Analysis"
       ],
-      "examples": [
-        "Plan my next maneuver to stay out of known sensor coverage.",
-        "Design a constellation that covers one site around the clock.",
-        "Show every threat to my satellite, in every domain."
-      ],
-      "note": "Scenario orchestration is in build. Imagery object detection is available now.",
+      "note": "Scenario setup is in development. Imagery object detection is available now.",
       "cta": "See AI capabilities",
       "href": "marketing-modules.html#plan=ai"
     },
@@ -185,16 +84,14 @@
       "name": "Student AI",
       "band": true,
       "monthlyPrice": 9,
-      "audience": "Verified .edu, Faculty & Cadets (Non-Commercial)",
       "inherits": "ai",
-      "summary": "Full Analysis modules and deterministic AI scenario orchestration for students, university labs, ROTC and service academies—replacing legacy desktop seat licenses in the classroom.",
+      "summary": "The Analysis and AI plans for coursework and research.",
       "includes": [
-        "Everything in Analysis and AI: deterministic WASM modules plus AI scenario orchestration",
-        "Verified .edu students, faculty, ROTC, USAFA / USNA / AFIT and military academy eligibility",
-        "Non-commercial coursework, thesis research and SDN-AP truth-orbit validation",
-        "Zero desktop install—runs in any browser on lab machines or personal laptops"
+        "Everything in Analysis and AI",
+        "Open to verified .edu students and faculty, ROTC and the service academies",
+        "Coursework, thesis research and orbit validation",
+        "Runs in a browser on lab machines or personal laptops"
       ],
-      "example": "Learn astrodynamics, sensor coverage, RIC rendezvous and RF link budgets on the same deterministic engine used in SpaceEdge.",
       "note": "Non-commercial academic use only; requires .edu or military academy verification.",
       "cta": "Get Student AI ($9/mo)",
       "href": "mailto:tj@edgesource.com?subject=SpaceAware%20Student%20AI%20(%249%2Fmo)"
@@ -202,68 +99,24 @@
     {
       "id": "spaceedge",
       "name": "SpaceEdge",
-      "mark": { "dark": "marketing/spaceedge-mark-dark.svg", "light": "marketing/spaceedge-mark-light.svg" },
+      "mark": {
+        "dark": "marketing/spaceedge-mark-dark.svg",
+        "light": "marketing/spaceedge-mark-light.svg"
+      },
       "monthlyPrice": null,
       "priceLabel": "Contact us",
-      "audience": "DoD, IC, SBIR/TACFI & Prime Programs",
       "inherits": "ai",
-      "summary": "The complete operational stack—OrbPro, SDN-AP, air-gapped SDN nodes, space combat modules and UDL integration—deployed on your program's network.",
+      "summary": "The complete suite on your program’s own network.",
       "includes": [
-        "Space combat, RPO threat characterization and EW/spectrum operations",
-        "Unified Data Library (UDL) ingest through the customer's own authorized account",
-        "Air-gapped SIPR/JWICS/tactical SDN node deployment with zero external network calls",
-        "SBIR Phase I/II/III, TACFI/STRATFI, OEM prime embedding and cleared Edgesource engineering support"
+        "Everything in AI",
+        "Space combat, rendezvous and proximity, and threat characterization scenarios",
+        "Electronic warfare and spectrum analysis",
+        "Unified Data Library data through your own authorized account",
+        "Nodes for classified, tactical and isolated networks",
+        "Engineering support from cleared Edgesource staff"
       ],
-      "example": "Field an air-gapped Space C2 node or transition an SBIR/TACFI prototype to operations.",
-      "cta": "Discuss SpaceEdge Program",
-      "href": "mailto:tj@edgesource.com?subject=SpaceEdge%20Program%20%2F%20SBIR%20%2F%20TACFI"
-    }
-  ],
-  "capabilities": [
-    {
-      "name": "Satellites and public orbit data",
-      "description": "Find any object in the catalog, inspect its orbit and follow published results.",
-      "plan": "free"
-    },
-    {
-      "name": "Earth, weather and space weather",
-      "description": "Explore imagery, terrain, 4K clouds, forecasts and solar activity from free sources.",
-      "plan": "free"
-    },
-    {
-      "name": "Stars and the solar system",
-      "description": "Explore the Moon, planets, stars and nearby galaxies.",
-      "plan": "free"
-    },
-    {
-      "name": "High-definition weather clouds",
-      "description": "See the weather as high-definition clouds. The 4K clouds stay in Free.",
-      "plan": "plus"
-    },
-    {
-      "name": "Sensors",
-      "description": "Plan sensor locations, coverage and observations.",
-      "plan": "analysis"
-    },
-    {
-      "name": "Advanced analysis",
-      "description": "Run custom orbit, maneuver, conjunction, communications and uncertainty studies.",
-      "plan": "analysis"
-    },
-    {
-      "name": "AI",
-      "description": "Ask in plain language and have AI run the modules, plus imagery object detection.",
-      "plan": "ai"
-    },
-    {
-      "name": "Space combat & EW operations",
-      "description": "Program-specific space combat scenarios, threat characterization and tactical C2.",
-      "plan": "spaceedge"
-    },
-    {
-      "name": "UDL & air-gapped SDN nodes",
-      "description": "Connect authorized UDL accounts and deploy self-contained SDN nodes on classified or tactical networks.",
-      "plan": "spaceedge"
+      "cta": "Request a Briefing",
+      "href": "mailto:tj@edgesource.com?subject=SpaceEdge%20briefing"
     }
   ],
   "talkingPoints": [
