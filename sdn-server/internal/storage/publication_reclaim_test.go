@@ -8,6 +8,7 @@ import (
 	flatbuffers "github.com/google/flatbuffers/go"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -493,4 +494,91 @@ func TestPublicationReclamationMetadataRepair(t *testing.T) {
 	if s.PublicationJournalStats().Reclaimed != 4 {
 		t.Fatalf("reclaimed count=%d", s.PublicationJournalStats().Reclaimed)
 	}
+}
+
+// A copy that a fault cuts off leaves one ":complete" batch of many entries
+// with no products (stack #2733). A start tries that batch once, at its last
+// entry, before it opens the node; three starts set the whole batch aside, and
+// a requeue brings it back. A batch that has its products still completes.
+func TestPublicationCutOffBatchIsTriedOncePerStart(t *testing.T) {
+	t.Setenv("SDN_STORE_FORMAT", "5")
+	const pieces = 12
+	dir := t.TempDir()
+	s := reclamationStore(t, dir)
+	reclamationDay(t, s, 0, 2)
+	products, good := reclamationRecords(1, 2)
+	_, bad := reclamationRecords(2, pieces)
+	put := func(schema, source, batch string, rows [][]byte) error {
+		_, err := s.StoreBatchWithSourceTags(schema, rows, "synthetic", nil, SourceTags{ProviderID: "synthetic", SourceName: source, BatchID: batch})
+		return err
+	}
+	// Index before products: both writes refuse, and the batch can complete once they arrive.
+	for _, row := range good {
+		if err := put("CAT.fbs", "index", "late:complete", [][]byte{row}); err == nil {
+			t.Fatal("unresolved generation accepted")
+		}
+	}
+	if err := put("OCM.fbs", "products", "late", products); err != nil {
+		t.Fatal(err)
+	}
+	attempts := func(batch string) (out []int) {
+		for _, e := range s.publicationEntries {
+			if e.Tags.BatchID == batch {
+				out = append(out, e.GenerationFailure.Attempts)
+			}
+		}
+		return out
+	}
+	pending := func(batch string) bool {
+		for _, b := range s.RetainedPublicationBatches() {
+			if b.Batch == batch {
+				return true
+			}
+		}
+		return false
+	}
+	reopen := func() {
+		s.Close()
+		s = journalTestStore(t, dir)
+	}
+	reopen()
+	snap, err := s.CaptureCatalogSnapshot("synthetic", "index", 0)
+	if err != nil {
+		t.Fatalf("the batch whose products arrived late did not complete at the start: %v", err)
+	}
+	snap.Close()
+
+	for _, row := range bad {
+		if err := put("CAT.fbs", "index", "cut-off:complete", [][]byte{row}); err == nil {
+			t.Fatal("unresolved generation accepted")
+		}
+	}
+	want := attempts("cut-off:complete")
+	if len(want) != pieces {
+		t.Fatalf("the cut-off batch has %d entries, want %d", len(want), pieces)
+	}
+	for want[pieces-1] < 2 {
+		reopen()
+		want[pieces-1]++
+		if got := attempts("cut-off:complete"); !slices.Equal(got, want) {
+			t.Fatalf("tries per entry after a start = %v, want %v", got, want)
+		}
+	}
+	if !pending("cut-off:complete") {
+		t.Fatal("the batch was set aside before its third try")
+	}
+	for range 2 { // the third try, and a start that only reads its receipt
+		reopen()
+		if got := attempts("cut-off:complete"); slices.Min(got) != 3 || slices.Max(got) != 3 {
+			t.Fatalf("tries per entry of the batch set aside = %v", got)
+		}
+		if pending("cut-off:complete") {
+			t.Fatal("the batch set aside still blocks dispatch")
+		}
+	}
+	s.retryQuarantinedPublication(time.Now().Add(7 * time.Hour))
+	if got := attempts("cut-off:complete"); slices.Max(got) != 0 || !pending("cut-off:complete") {
+		t.Fatalf("the requeue left tries %v", got)
+	}
+	s.Close()
 }
