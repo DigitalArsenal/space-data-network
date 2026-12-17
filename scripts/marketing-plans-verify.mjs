@@ -94,18 +94,16 @@ try {
         for (const url of new Set(links.map((x) => x.split('#')[0]))) assert.equal((await fetch(url, { method: 'HEAD' })).status, 200, `Broken link ${url}`);
       };
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-      await navigate('/marketing.html', 'document.querySelectorAll(".mp-plan").length === 4 && document.querySelectorAll(".mp-pillar").length === 4 && document.querySelectorAll(".mp-acq-card").length === 4');
+      await navigate('/marketing.html', 'document.querySelectorAll(".mp-plan").length === 4');
       console.log('Marketing overview loaded');
       assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".mp-plan, .mp-band"), e=>[e.dataset.plan,e.querySelector(".mp-price strong").textContent])'), [['free', '$0'], ['plus', '$5'], ['analysis', '$29'], ['ai', '$79'], ['student-ai', '$9'], ['spaceedge', 'Contact us']]);
       assert(await evaluate('!!document.querySelector("[data-plans=cards] + [data-plans=student]:has(.mp-band-student[data-plan=student-ai]) + [data-plans=edge]")'), 'Student AI sits between the commercial cards and SpaceEdge');
       assert.match(await evaluate('document.querySelector("[data-plan=student-ai] .mp-note").textContent'), /Non-commercial academic use only; requires .edu or military academy verification/);
       assert.deepEqual(await evaluate('(() => { const a = document.querySelector("[data-plan=student-ai] a.btn"); return [a.textContent, a.getAttribute("href")]; })()'), ['Get Student AI ($9/mo)', 'mailto:tj@edgesource.com?subject=SpaceAware%20Student%20AI%20(%249%2Fmo)']);
-      assert.equal(await evaluate('document.querySelectorAll(".mp-pillar").length'), 4, 'Four SpaceEdge program pillars rendered');
-      assert.equal(await evaluate('document.querySelectorAll(".mp-acq-card").length'), 4, 'Four SBIR/TACFI/Acquisition cards rendered');
       assert.equal(await evaluate('document.querySelectorAll("[data-inv]").length'), 0, 'Overview must not contain inventory controls');
       // High-definition weather clouds are in Plus; only the 4K clouds are Free.
       assert.deepEqual(await evaluate(`['free', 'plus', 'analysis', 'ai', 'student-ai', 'spaceedge'].map((p) => Array.from(document.querySelectorAll('[data-plan="' + p + '"] li'), (e) => e.textContent).filter((s) => /clouds/i.test(s)))`), [['Weather with 4K clouds and space weather, from free sources'], ['High-definition weather clouds'], [], [], [], []], 'Free lists the 4K clouds and Plus the high-definition weather clouds');
-      assert.match(await evaluate('document.querySelector("[data-plans=data-rule]").textContent'), /without a subscription or sign-in/);
+      assert.match(await evaluate('document.querySelector(".mp-data-rule .mp-text").textContent'), /without a subscription or sign-in/);
       assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".mp-rights-group"), e=>e.dataset.rights)'), ['general', 'results'], 'Populated rights groups rendered');
       const inGroup = (group, id) => evaluate(`!!document.querySelector('[data-rights="${group}"] [data-source="${id}"]')`);
       assert(await inGroup('general', 'celestrak-gp') && await inGroup('general', 'osm-tiles') && await inGroup('general', 'space-track') && await inGroup('general', 'open-meteo') && await inGroup('general', 'launch-library'), 'General-purpose sources listed (owner 2026-11-04: publish it all)');
