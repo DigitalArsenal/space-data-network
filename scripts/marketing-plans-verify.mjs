@@ -138,7 +138,7 @@ try {
       // The contractor slick sheet: opened from the flagship section, two fitted Letter pages, every graphic drawn, and back.
       await click('.mp-flagship-actions a[href="marketing/spaceedge-slick-sheet.html"]');
       await waitFor('document.querySelectorAll(".ss-sheet").length === 2 && document.readyState === "complete"');
-      assert.deepEqual(await evaluate('Promise.all(Array.from(document.images, (i) => i.decode().then(() => i.naturalWidth > 0, () => false))).then((r) => [r.length, r.every(Boolean)])'), [9, true], 'Slick sheet graphics are drawn');
+      assert.deepEqual(await evaluate('Promise.all(Array.from(document.images, (i) => i.decode().then(() => i.naturalWidth > 0, () => false))).then((r) => [r.length, r.every(Boolean)])'), [8, true], 'Slick sheet graphics are drawn');
       assert(await evaluate('Array.from(document.querySelectorAll(".ss-sheet")).every((s) => s.scrollHeight <= s.clientHeight)'), 'Slick sheet pages fit US Letter');
       await noOverflow(); await localLinks(); await screenshot('overview-slick-sheet');
       const sheetPdf = Buffer.from(await (await fetch(origin + '/marketing/spaceedge-slick-sheet.pdf')).arrayBuffer()).toString('latin1');
