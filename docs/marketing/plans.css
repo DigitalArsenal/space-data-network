@@ -266,9 +266,7 @@
 .po-leads ul { margin: 0; padding-left: 18px; font-size: 14px; color: var(--text-2); display: grid; gap: 4px; }
 .po-leads a, .po-table a { color: var(--accent); font-size: 12px; }
 .pl-section > h3 { font-size: 16px; margin-top: 8px; }
-.po-claims { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 12px; }
 .po-table { min-width: 640px; }
-.po-claims .po-table { min-width: 440px; }
 .po-state { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; font-size: 13px; color: var(--text-2); }
 .po-chip { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .po-ok { color: var(--ok); background: var(--ok-soft); }
@@ -283,7 +281,3 @@
 .se-table { min-width: 0; }
 .pl-section h4 { margin: 0; }
 
-/* Launch: targets, waves and the launch kit. */
-.ln-table tbody th a { display: block; color: var(--accent); font-size: 12px; }
-.ln-table .ln-plan { min-width: 340px; }
-.ln-table ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-2); }
