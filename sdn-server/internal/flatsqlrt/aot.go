@@ -252,6 +252,10 @@ func threadedAOTKey(prefix string) string {
 // EnsureThreadedAOTArtifact returns the threaded Interruptible artifact for
 // wasm from cacheDir, compiling it on a miss only when compileOnMiss (tests,
 // prewarm). Returns the artifact bytes and its path.
+//
+// It deletes nothing. Nodes of several versions share the cache, and a node
+// never compiles when it opens a store, so one whose engine is fenced reopens
+// only if its own artifact is still there (stack #2734).
 func EnsureThreadedAOTArtifact(cacheDir, prefix string, wasm []byte, compileOnMiss bool) ([]byte, string, error) {
 	if cacheDir == "" {
 		return nil, "", fmt.Errorf("flatsqlrt: a threaded instance needs an AOT cache directory")
@@ -286,7 +290,6 @@ func EnsureThreadedAOTArtifact(cacheDir, prefix string, wasm []byte, compileOnMi
 		os.Remove(tmp)
 		return nil, path, fmt.Errorf("flatsqlrt: AOT cache rename: %w", err)
 	}
-	pruneAOTArtifacts(cacheDir, key, filepath.Base(path))
 	out, err := os.ReadFile(path)
 	return out, path, err
 }
