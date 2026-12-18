@@ -97,6 +97,11 @@ type FlowMountDeps struct {
 	// bridge refuses storage_ingest and every write but its $DSR.
 	DataProxy bool
 
+	// RequestDriven provisions the flow for an HTTP mount (stack #2906): set
+	// for every flows.mounts entry, never for a timer-driven service. Its
+	// http requests carry exactly the headers its modules set.
+	RequestDriven bool
+
 	// AnswerSigner signs a data_proxy mount's answers (stack #2414): every
 	// frame-stream answer gains a final $SSG Stream Signature frame
 	// (httpmount_seal.go). It is built once per node from the publication key.
@@ -471,11 +476,12 @@ func loadFlowInstanceWithIsomorphic(
 		policy = deps.NodeCtx.CapabilityPolicy
 	}
 	identity := modulert.ProvisionIdentity{
-		ContentHash:  contentHash,
-		PluginID:     manifest.PluginID,
-		Policy:       policy,
-		PluginFamily: manifest.PluginFamily,
-		DataProxy:    deps.DataProxy,
+		ContentHash:   contentHash,
+		PluginID:      manifest.PluginID,
+		Policy:        policy,
+		PluginFamily:  manifest.PluginFamily,
+		DataProxy:     deps.DataProxy,
+		RequestDriven: deps.RequestDriven,
 	}
 	if err := modulert.ProvisionBridge(bridge, deps.CapRegistry, capabilities, nil, identity); err != nil {
 		rt.Release()
@@ -496,6 +502,7 @@ func loadFlowInstanceWithIsomorphic(
 			MaxMemoryPages:   pages,
 			ExecutionTimeout: deps.ExecutionTimeout,
 			DataProxy:        deps.DataProxy,
+			RequestDriven:    deps.RequestDriven,
 		})
 		if isoErr != nil {
 			rt.Release()
@@ -1569,6 +1576,7 @@ func RegisterFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps Flow
 		}
 		mountDeps.NodeCtx = mountNodeContext(deps.NodeCtx, mount.Config)
 		mountDeps.DataProxy = sources.IsRoute(mount.Path)
+		mountDeps.RequestDriven = true
 		mf, err := LoadMountedFlow(mount.Flow, mountDeps)
 		if err != nil {
 			if errors.Is(err, ErrFlowNotInstalled) {
@@ -1645,6 +1653,7 @@ func RegisterLazyFlowMounts(mux *http.ServeMux, mounts []config.FlowMount, deps 
 		}
 		mountDeps.NodeCtx = mountNodeContext(deps.NodeCtx, mount.Config)
 		mountDeps.DataProxy = sources.IsRoute(mount.Path)
+		mountDeps.RequestDriven = true
 		mf := newLazyMountedFlow(mount.Flow, mountDeps)
 		if err := checkSourceRouteMount(mount.Path, mf.APIDoc()); err != nil {
 			log.Errorf("Flow mount %q refused: %v", mount.Path, err)
