@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-14",
+  "updated": "2026-12-18",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -450,7 +450,8 @@
         "FAA launch and reentry notices (temporary flight restrictions and the operations plan's launch windows) as airspace volumes",
         "US Coast Guard launch and reentry hazard areas at sea (the SOLAR chart and every district's Local Notices to Mariners) as navigation warning volumes, each area with its boundary and every period of its notice text in UTC",
         "Hazard notices linked to the launches they were issued for, with the evidence for each link (named mission, window or backup day, near the pad, on the ascent bearing), its confidence and whether the notice still stands",
-        "Launch trajectory estimated from its hazard notices before liftoff: launch azimuth fitted to the linked areas, insertion orbit with one-sigma uncertainty, ascent and the estimated orbit's ground track, each area marked fitted, checked or unused"
+        "Launch trajectory estimated from its hazard notices before liftoff: launch azimuth fitted to the linked areas, insertion orbit with one-sigma uncertainty, ascent and the estimated orbit's ground track, each area marked fitted, checked or unused",
+        "Trajectory estimates for every upcoming launch a node holds, answered on request at /api/v1/launch/estimates from every hazard notice source the node serves, computed when asked and never stored"
       ],
       "standards": [
         "SDS CQR",
@@ -462,6 +463,7 @@
         "SDS ACW",
         "SDS LDM",
         "SDS AVL",
+        "SDS LAM",
         "SDS RDM",
         "SDS REM",
         "SDS PCE",
