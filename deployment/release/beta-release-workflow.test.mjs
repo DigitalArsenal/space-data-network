@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const workflowPaths = [
   '.github/workflows/beta-release-artifacts.yml',
-  '.github/workflows/ci.yml',
   '.github/workflows/docker-publish.yml',
+  '.github/workflows/e2e.yml',
   '.github/workflows/encryption-tests.yml',
   '.github/workflows/linux-vm-bundle.yml',
   '.github/workflows/npm-publish-sdn-js.yml',
@@ -126,9 +126,9 @@ test('workflows opt into Node 24 for GitHub actions and project scripts', () => 
 
 // The release and CI share one patched prefix cache. Every runtime consumer
 // downloads that run's artifact and requires the patches before executing.
-test('CI Go jobs consume one release-compatible patched prefix', () => {
+test('the E2E check consumes one release-compatible patched prefix', () => {
   const action = readRepoFile('.github/actions/sdn-go-env/action.yml');
-  const workflow = readRepoFile('.github/workflows/ci.yml');
+  const workflow = readRepoFile('.github/workflows/e2e.yml');
   const release = readRepoFile('.github/workflows/beta-release-artifacts.yml');
   const script = readRepoFile('scripts/ci-local.sh');
   const jobs = splitWorkflowJobs(workflow);
@@ -178,65 +178,10 @@ test('CI Go jobs consume one release-compatible patched prefix', () => {
       const setup = /^ {6}- uses: \.\/\.github\/actions\/sdn-go-env[ \t]*$/m.exec(body);
       assert.ok(setup && setup.index < run.index, `${job} must restore the prefix before ${run[1]}`);
       assert.ok(dependsOn(job, producer), `${job} must wait for the prefix producer`);
-      // The release-container self-test runs beside the other jobs, not before
-      // them: waiting for it held every job for about 9 of CI's 59 minutes
-      // (run 50214981560), and each job already refuses an unpatched runtime
-      // itself (SDN_WASM_REQUIRE_PATCHED, asserted above). CI complete needs it.
-      if (run[1] !== 'runtime') assert.ok(!dependsOn(job, 'wasmedge-runtime'), `${job} must not wait for the release-container self-test`);
       assert.doesNotMatch(body, /^[ \t]+(?:WASMEDGE_DIR|SDN_WASM_REQUIRE_PATCHED):/m, `${job} must preserve the shared runtime environment`);
     }
   }
-  assert.ok(consumers >= 9, 'all runtime consumers must be checked');
-  const complete = /^    needs:\n((?:      - [a-z-]+\n)+)/m.exec(jobs['ci-complete'] ?? '')?.[1] ?? '';
-  assert.match(complete, /^      - wasmedge-runtime$/m, 'CI complete must need the release-container self-test');
-});
-
-// Each lane runs for its own files (stack #2795): scripts/ci-changes.sh names
-// the lanes a change needs, and each job runs only for its lane.
-test('CI runs each lane only for the files it tests', () => {
-  const workflow = readRepoFile('.github/workflows/ci.yml');
-  const jobs = splitWorkflowJobs(workflow);
-  const lanes = (paths, args = []) => {
-    const result = spawnSync('bash', [join(repoRoot, 'scripts/ci-changes.sh'), ...args], { input: paths.join('\n'), encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    return Object.fromEntries(result.stdout.trim().split('\n').map((line) => line.split('=')).map(([k, v]) => [k, v === 'true']));
-  };
-  const running = (paths, args) => Object.entries(lanes(paths, args)).filter(([, run]) => run).map(([lane]) => lane).sort();
-
-  // The script's lanes are the ones the jobs ask for, each job asks for one,
-  // and the jobs that ask for none are the plan itself, preflight and CI complete.
-  const outputs = Object.keys(lanes([]));
-  const asked = new Set();
-  for (const [job, body] of Object.entries(jobs)) {
-    const gate = [...body.matchAll(/^    if: needs\.changes\.outputs\.([a-z]+) == 'true'$/gm)].map((m) => m[1]);
-    if (['changes', 'preflight', 'ci-complete'].includes(job)) { assert.deepEqual(gate, [], `${job} runs every time`); continue; }
-    assert.equal(gate.length, 1, `${job} must run for one lane`);
-    assert.ok(outputs.includes(gate[0]), `${job} asks for ${gate[0]}, which scripts/ci-changes.sh does not print`);
-    assert.match(body, /^    needs: (?:changes|\[changes, [a-z-]+\])$/m, `${job} must wait for the changes job`);
-    asked.add(gate[0]);
-  }
-  for (const lane of outputs) {
-    assert.ok(asked.has(lane), `scripts/ci-changes.sh prints ${lane}, which no job asks for`);
-    assert.match(jobs.changes, new RegExp(`^      ${lane}: \\$\\{\\{ steps\\.lanes\\.outputs\\.${lane} \\}\\}$`, 'm'), `the changes job must output ${lane}`);
-  }
-  const complete = /^    needs:\n((?:      - [a-z0-9-]+\n)+)/m.exec(jobs['ci-complete'])?.[1] ?? '';
-  for (const job of Object.keys(jobs)) {
-    if (job !== 'ci-complete') assert.match(complete, new RegExp(`^      - ${job}$`, 'm'), `CI complete must need ${job}`);
-  }
-
-  // What runs for what.
-  assert.deepEqual(running(['scripts/marketing/sheet.mjs', 'docs/a.md']), []);
-  assert.deepEqual(running(['sdn-js/spaceaware-ui']), []);
-  assert.deepEqual(running(['sdn-server/internal/node/licensing_lifecycle.go']), ['dashboard', 'go', 'prefix']);
-  assert.deepEqual(running(['sdn-server/internal/kubo/gc.go']), ['dashboard', 'go', 'prefix', 'publication']);
-  assert.deepEqual(running(['sdn-server/internal/storage/format4_api.go']), ['dashboard', 'go', 'migrations', 'prefix', 'store']);
-  assert.deepEqual(running(['sdn-server/cmd/spacedatanetwork/update_cli.go']), ['dashboard', 'go', 'prefix', 'update']);
-  assert.deepEqual(running(['sdn-js/src/client.ts']), ['delivery', 'js', 'prefix']);
-  assert.deepEqual(running(['scripts/install.ps1']), ['installer']);
-  const every = outputs.slice().sort();
-  assert.deepEqual(running(['.github/workflows/ci.yml']), every);
-  assert.deepEqual(running(['sdn-server/go.sum']), every);
-  assert.deepEqual(running([], ['all', 'a schedule run']), every);
+  assert.ok(consumers >= 2, 'both lanes of the E2E check must be checked');
 });
 
 test('local Go suites serialize package builds while bypassing the test cache', () => {
@@ -286,22 +231,6 @@ test('local Go suites serialize package builds while bypassing the test cache', 
     ['-timeout=25m'],
     'run_go_heavy must carry the long budget the heavy packages were split out for',
   );
-  // And go test must hit that budget before the CI job's own timeout kills the
-  // runner, so an overrun names the running test instead of vanishing.
-  const heavyJob = splitWorkflowJobs(readRepoFile('.github/workflows/ci.yml'))['go-heavy'];
-  assert.ok(heavyJob, 'CI must keep a go-heavy job for the record store');
-  assert.match(heavyJob, /^ {8}run: \.\/scripts\/ci-local\.sh heavy[ \t]*$/m, 'the go-heavy job must run the heavy lane');
-  const heavyJobMinutes = Number(/^ {4}timeout-minutes: (\d+)[ \t]*$/m.exec(heavyJob)?.[1]);
-  assert.ok(heavyJobMinutes > 60 + 25, 'the job must exceed both sequential test budgets');
-  // The CI matrix runs exactly the groups run_go_heavy defines (long, each
-  // HEAVY_GO_GROUPS name, rest), each once: a group missing from the matrix
-  // would be tests no CI job runs.
-  const heavyGroups = /^HEAVY_GO_GROUPS="([^"]*)"[ \t]*$/m.exec(script)?.[1];
-  assert.ok(heavyGroups, 'HEAVY_GO_GROUPS must be assigned a literal');
-  const groupNames = ['long', ...heavyGroups.split(/\s+/).map((def) => def.split(':')[0]), 'rest'];
-  const matrixGroups = /^ {8}group: \[([^\]]*)\][ \t]*$/m.exec(heavyJob)?.[1]?.split(',').map((name) => name.trim());
-  assert.deepEqual(matrixGroups, groupNames, 'the go-heavy matrix must list every record store group once');
-  assert.match(heavyJob, /^ {6}SDN_CI_STORAGE_GROUP: \$\{\{ matrix\.group \}\}[ \t]*$/m, 'each go-heavy job must select its group');
   // Unset, the remaining record-store tests run as background groups. The
   // execution coverage suite also includes the isolated scale exercise.
   assert.deepEqual(
@@ -438,7 +367,7 @@ test('every workflow installs the WasmEdge the release cutter and Docker image u
     'the release cutter must use the canonical WasmEdge pin',
   );
 
-  for (const workflow of ['beta-release-artifacts.yml', 'live-dht-cross-platform.yml', 'ci.yml']) {
+  for (const workflow of ['beta-release-artifacts.yml', 'live-dht-cross-platform.yml', 'e2e.yml']) {
     const text = readRepoFile(`.github/workflows/${workflow}`);
     const declared = [...text.matchAll(/^\s*WASMEDGE_VERSION:\s*[\x27\x22]?([0-9.]+)[\x27\x22]?\s*$/gm)].map((m) => m[1]);
     assert.deepEqual(
@@ -1215,16 +1144,6 @@ test('release maturity reaches only the release notes, never a --channel', () =>
 
 
 test('the real update channel runs prebuilt fixtures with only loopback networking', () => {
-  const workflow = readRepoFile('.github/workflows/ci.yml');
-  const job = workflow.slice(workflow.indexOf('  update-channel-e2e:'), workflow.indexOf('  go-builds:'));
-  // The job names an ordinary user and runs the update-channel lane, which
-  // then builds the fixtures and runs the test as that user, loopback only.
-  assert.match(job, /options: --cap-add SYS_ADMIN --cap-add NET_ADMIN/);
-  assert.match(job, /useradd --create-home update-e2e/);
-  assert.match(job, /SDN_E2E_UPDATE_USER: update-e2e/);
-  assert.match(job, /^\s+\.\/scripts\/ci-local\.sh update-channel$/m);
-  assert.doesNotMatch(job, /\bsudo\b/);
-  assert.match(job, /if: always\(\)/);
   const script = readRepoFile('scripts/ci-local.sh');
   const lane = extractShellFunction(script, 'run_update_channel_isolated');
   const fixture = extractShellFunction(script, 'update_fixture_build');

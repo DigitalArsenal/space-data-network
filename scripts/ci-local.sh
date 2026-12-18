@@ -1,38 +1,15 @@
 #!/usr/bin/env bash
 # Canonical local CI runner.
-# This script is intentionally aligned with .github/workflows/ci.yml.
 #
-# ONE SCRIPT, TWO CALLERS. A developer runs `quick` (opt-in at pre-push with
-# SDN_PREPUSH_CI=1; the default pre-push hook runs only the secret and
-# mnemonic scans); CI runs the same modes, one per job. Splitting CI into
-# parallel jobs is a job-shape change only — every check still lives here,
-# and no check lives in the workflow file.
-#
-#   .github/workflows/ci.yml job   modes it runs
-#   ----------------------------   ---------------------------
-#   preflight                      preflight, encryption
-#   go-quick (eight package groups) go
-#   go-heavy (twelve test groups)  heavy
-#   publication-e2e (ten groups)    publication
-#   go-builds                      builds
-#   js                             js
-#   delivery                       delivery
-#   demo                           demo
-#   wasmedge-static                prefix-pack
-#   wasmedge-runtime               runtime
-#   wasmedge-substrate             migrations
-#   update-channel-e2e (five groups) update-channel
-#   dashboard                      dashboard
-#   kubo-bolt-on                   kubo
-#
-# WHERE THEY DIVERGE, AND WHY. `quick` is all of the above except `heavy` —
-# internal/storage is ~5 minutes on its own and a pre-push gate should not
-# carry it, which is exactly why it is a separate CI job rather than a dropped
-# check. `race` is the other way round: local/`full` only, no CI job, as
-# before. `full` is the union of everything.
+# CI ON GITHUB IS ONE CHECK (owner 2026-12-18): .github/workflows/e2e.yml runs
+# `demo` and `dashboard` on a real node when a change merges to main. Nothing
+# runs on pull requests or on a schedule. Every other mode here runs by hand:
+# `quick` before pushing (opt-in at pre-push with SDN_PREPUSH_CI=1; the
+# default pre-push hook runs only the secret and mnemonic scans), `heavy` for
+# the record store, `full` for everything.
 #
 # Usage:
-#   ./scripts/ci-local.sh quick      # default: everything CI runs except the heavy lane
+#   ./scripts/ci-local.sh quick      # default: every check except the heavy lane
 #   ./scripts/ci-local.sh heavy      # the heavy Go packages (internal/storage) with the budget they need; SDN_CI_STORAGE_GROUP=<group> runs one group
 #   ./scripts/ci-local.sh full       # quick + heavy + race
 #   ./scripts/ci-local.sh preflight  # OSS preflight + gofmt only (no toolchain needed)
