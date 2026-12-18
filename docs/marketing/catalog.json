@@ -106,6 +106,9 @@
       "capabilities": [
         "Name, catalog number and international designator search",
         "Operator and constellation search",
+        "Ctrl-click or Command-click to select or deselect one object without closing search.",
+        "Shift-click to select a range in result order, including both endpoints. Hold Ctrl or Command while Shift-clicking to add the range to your selection.",
+        "Double-click an object to close search and track it with the camera.",
         "SQL predicates over the catalog",
         "Recent-launch SATCAT SQL filtering and breakup debris family resolution from the authoritative COSPAR breakup registry",
         "Place names and typed coordinates with boundary outlines",
@@ -119,7 +122,7 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/components/SearchPanel.svelte:141-152; search/EntitySearch.ts; search/constellations.ts; geo/geoPlaces.ts; geo/coordinateQuery.ts; geo/moonPlaces.ts; tools/moon-place-search-verify.mjs",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/components/SearchPanel.svelte; search/resultSelection.ts; search/EntitySearch.ts; search/constellations.ts; geo/geoPlaces.ts; geo/coordinateQuery.ts; geo/moonPlaces.ts; tools/moon-place-search-verify.mjs; src/tools/search-selection-verify.mjs",
       "plan": "free"
     },
     {
