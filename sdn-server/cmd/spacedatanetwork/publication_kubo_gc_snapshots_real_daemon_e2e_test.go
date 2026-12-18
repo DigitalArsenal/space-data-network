@@ -114,10 +114,21 @@ func TestPublicationKuboGCSnapshotsRealDaemons(t *testing.T) {
 	b.startWithKuboGC(t)
 	time.Sleep(3 * time.Second)
 	// The windows here are a few records each. A pinned file keeps the
-	// repository above the size it collects at, so every check collects.
+	// repository above the size it collects at. A collection that ends above
+	// that size is not repeated until the repository has grown by the room
+	// between it and StorageMax, 6.4 KB here, or for 24 periods (stack
+	// #2706), so garbage hands the follower 16 KB, unpinned, to set off the
+	// next collection.
 	ballast := make([]byte, 300<<10)
 	rand.Read(ballast)
 	b.kuboAdd(t, ballast, true)
+	collected := func() int { return len(kuboGCLine.FindAllString(readFileString(b.logPath), -1)) }
+	garbage := func(t *testing.T) {
+		t.Helper()
+		loose := make([]byte, 16<<10)
+		rand.Read(loose)
+		b.kuboAdd(t, loose, false)
+	}
 
 	const source = "kubo-gc-snapshots"
 	snapshot := func(t *testing.T, name string, chunk, records, windows int) []publicationResult {
@@ -128,9 +139,12 @@ func TestPublicationKuboGCSnapshotsRealDaemons(t *testing.T) {
 		}
 		return windowsOf(result)
 	}
-	// awaitGone waits until the repository holds none of the shards.
+	// awaitGone waits until the repository holds none of the shards, with
+	// garbage for each collection to come.
 	awaitGone := func(t *testing.T, what string, shards []string, failure string) {
 		t.Helper()
+		runs := collected()
+		garbage(t)
 		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
 			var held []string
 			for _, shard := range shards {
@@ -141,8 +155,12 @@ func TestPublicationKuboGCSnapshotsRealDaemons(t *testing.T) {
 			if len(held) == 0 {
 				return
 			}
+			if n := collected(); n > runs {
+				runs = n
+				garbage(t)
+			}
 			if time.Now().After(deadline) {
-				t.Fatalf("%s: the follower's Kubo still holds %s of %s (%d collections so far)", failure, strings.Join(held, ", "), what, len(kuboGCLine.FindAllString(readFileString(b.logPath), -1)))
+				t.Fatalf("%s: the follower's Kubo still holds %s of %s (%d collections so far)", failure, strings.Join(held, ", "), what, collected())
 			}
 		}
 	}
@@ -224,11 +242,15 @@ func TestPublicationKuboGCSnapshotsRealDaemons(t *testing.T) {
 			t.Fatalf("the follower lists %d of the two announced windows of snapshot 3: %s", len(landing), describeRows(rows))
 		}
 	}
-	// Four more collections run with snapshot 3 two thirds landed.
-	collections := len(kuboGCLine.FindAllString(readFileString(b.logPath), -1))
-	for deadline := time.Now().Add(2 * time.Minute); len(kuboGCLine.FindAllString(readFileString(b.logPath), -1)) < collections+4; time.Sleep(time.Second) {
-		if time.Now().After(deadline) {
-			t.Fatalf("fewer than four collections in two minutes after snapshot 3 began to land (%d before)", collections)
+	// Four more collections run with snapshot 3 two thirds landed, each set
+	// off by garbage.
+	for i := 1; i <= 4; i++ {
+		before := collected()
+		garbage(t)
+		for deadline := time.Now().Add(time.Minute); collected() <= before; time.Sleep(time.Second) {
+			if time.Now().After(deadline) {
+				t.Fatalf("collection %d of four did not run within a minute of 16 KB of garbage, with snapshot 3 two thirds landed (%d before)", i, before)
+			}
 		}
 	}
 	blocks = b.requireWindowsWhole(t, "snapshot 2, while the newer snapshot 3 lacks a window", second)
