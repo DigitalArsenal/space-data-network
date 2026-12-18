@@ -995,7 +995,7 @@ func (m *migrator4) openTarget(ctx context.Context, mode format4.CreateMode) err
 	}
 	opt := format4.Options{DataRoot: m.root, Create: mode, AOTCacheDir: m.opt.AOTCacheDir,
 		CompileOnMiss: m.opt.CompileOnMiss, Wasm: m.opt.Wasm, Tuning: m.opt.Tuning,
-		UnlimitedVisibility: state.RequiredLayout >= 2}
+		UnlimitedVisibility: state.Unlimited}
 	if m.j != nil {
 		opt.GseqFloor = m.j.GseqFloor
 	}

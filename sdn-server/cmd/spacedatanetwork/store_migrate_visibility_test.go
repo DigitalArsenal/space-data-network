@@ -36,8 +36,8 @@ func TestMigrate4RegistrationKeepsBoundedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The migration keeps the source's layout; the daemon promotes the store
-	// to layout 2 (every record visible) the first time it registers types.
+	// The migration keeps the source's visibility; the daemon promotes the
+	// store to unlimited (every record visible) the first time it registers types.
 	m := migrator4{root: root, rep: &migrate4Report{}, opt: migrate4Options{CompileOnMiss: true, AOTCacheDir: visibilityAOTDir(t)},
 		schemas: []string{"OCM.fbs"}, specs: map[string]format4.TypeSpec{"OCM.fbs": spec}}
 	for _, mode := range []format4.CreateMode{format4.CreateFresh, format4.OpenExisting} {
@@ -48,7 +48,7 @@ func TestMigrate4RegistrationKeepsBoundedLayout(t *testing.T) {
 			t.Fatal(err)
 		}
 		state, err := marker.Read(root)
-		if err != nil || state.Layout != 1 {
+		if err != nil || state.Unlimited {
 			t.Fatalf("migration layout: %+v %v", state, err)
 		}
 	}
@@ -81,7 +81,7 @@ func TestMigrate4VerificationOpensPromotedLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, err := marker.Read(root)
-	if err != nil || state.Layout != 2 {
+	if err != nil || !state.Unlimited {
 		t.Fatalf("promoted verification: %+v %v", state, err)
 	}
 }

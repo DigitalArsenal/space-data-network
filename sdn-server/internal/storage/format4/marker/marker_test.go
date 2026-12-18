@@ -228,11 +228,28 @@ func TestReadPromotedAndRecoverableStore(t *testing.T) {
 	writeBytes(t, filepath.Join(root, Dir, MigratedFile), MigratedBytes(goldenUUID(), 1))
 	writeBytes(t, filepath.Join(root, Dir, StoreFile), promoted)
 	state, err := Read(root)
-	if err != nil || !state.Activated() || state.Layout != 2 || state.RequiredLayout != 2 {
+	if err != nil || !state.Activated() || state.Layout != 2 || state.RequiredLayout != 2 || !state.Unlimited {
 		t.Fatalf("promoted layout-2 store must count as activated: %+v %v", state, err)
 	}
 	if state.ActivatedAs(4) {
 		t.Fatal("layout 2 must not activate as legacy format 4")
+	}
+
+	// Layout 3 says it in a flag; a layout this build does not know is refused.
+	for _, c := range []struct {
+		layout    uint16
+		flag      uint32
+		activated bool
+	}{{3, 0, true}, {3, 1, true}, {4, 1, false}} {
+		b := append([]byte(nil), promoted...)
+		binary.LittleEndian.PutUint16(b[6:], c.layout)
+		binary.LittleEndian.PutUint32(b[44:], c.flag)
+		fixCRC(b, 56)
+		writeBytes(t, filepath.Join(root, Dir, StoreFile), b)
+		state, err := Read(root)
+		if err != nil || state.Activated() != c.activated || state.RequiredLayout != c.layout || state.Unlimited != (c.flag == 1) {
+			t.Fatalf("layout %d flag %d: %+v %v", c.layout, c.flag, state, err)
+		}
 	}
 
 	writeBytes(t, filepath.Join(root, Dir, "STORE.unlimited"), promoted)
@@ -241,5 +258,29 @@ func TestReadPromotedAndRecoverableStore(t *testing.T) {
 	state, err = Read(root)
 	if err != nil || state.Activated() || !state.RecoverablePromotion || state.RequiredLayout != 2 || state.Format != StoreFormat {
 		t.Fatalf("interrupted promotion must report recoverable layout 2: %+v %v", state, err)
+	}
+
+	// FlatSQL 3.12.25 lowers a layout-3 store through the same intent: to
+	// layout 2 when unlimited, else to layout 1. Until it finishes the store
+	// still requires layout 3; a torn STORE beside the intent is recoverable.
+	for _, unl := range []bool{true, false} {
+		from := append([]byte(nil), promoted...)
+		binary.LittleEndian.PutUint16(from[6:], 3)
+		binary.LittleEndian.PutUint32(from[44:], map[bool]uint32{true: 1, false: 0}[unl])
+		fixCRC(from, 56)
+		to := append([]byte(nil), promoted...)
+		binary.LittleEndian.PutUint16(to[6:], map[bool]uint16{true: 2, false: 1}[unl])
+		fixCRC(to, 56)
+		writeBytes(t, filepath.Join(root, Dir, "STORE.unlimited"), to)
+		writeBytes(t, filepath.Join(root, Dir, StoreFile), from)
+		state, err = Read(root)
+		if err != nil || !state.Activated() || !state.RecoverablePromotion || state.RequiredLayout != 3 || state.Unlimited != unl {
+			t.Fatalf("lowering (unlimited %v) under way: %+v %v", unl, state, err)
+		}
+		writeBytes(t, filepath.Join(root, Dir, StoreFile), torn)
+		state, err = Read(root)
+		if err != nil || state.Activated() || !state.RecoverablePromotion || state.Format != StoreFormat || state.Unlimited != unl {
+			t.Fatalf("lowering (unlimited %v) torn: %+v %v", unl, state, err)
+		}
 	}
 }

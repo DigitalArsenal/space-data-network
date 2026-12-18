@@ -193,9 +193,9 @@ func TestProofSmallFixture(t *testing.T) {
 }
 
 // TestProofSmallFixturePromote promotes a copy of the format-5 fixture
-// (P4PROOF_PROMOTE=<store>) to layout 2: unlimited SQL visibility, so the
+// (P4PROOF_PROMOTE=<store>) to unlimited SQL visibility, so the
 // coverage classes compare format 1 with a promoted store too (the s arm
-// opens a layout-2 store with the setting true).
+// opens an unlimited store with the setting true).
 func TestProofSmallFixturePromote(t *testing.T) {
 	dir := os.Getenv("P4PROOF_PROMOTE")
 	if dir == "" {
@@ -209,7 +209,7 @@ func TestProofSmallFixturePromote(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, err := marker.Read(dir)
-	if err != nil || m.Layout != 2 || m.RequiredLayout != 2 {
+	if err != nil || !m.Unlimited {
 		t.Fatalf("promoted fixture: %+v %v", m, err)
 	}
 }
