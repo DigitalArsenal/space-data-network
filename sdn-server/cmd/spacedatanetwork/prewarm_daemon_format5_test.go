@@ -48,6 +48,25 @@ func TestDaemonPrewarmCompilesFormat5EngineForFreshStore(t *testing.T) {
 		t.Fatalf("a new store's format = %d (%v), want 5", format, err)
 	}
 
+	// Nodes of other versions share the cache; each reopens its store only from
+	// its own engine's artifact, so the prewarm must leave them all (stack #2734).
+	p4 := flatsqlrt.P4ThreadsAOTPath(cacheDir)
+	digest := flatsqlrt.P4ThreadsDigest()[:16]
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var others []string
+	for _, other := range []string{"00000000000000a1", "00000000000000a2", "00000000000000a3"} {
+		path := strings.Replace(p4, digest, other, 1)
+		if path == p4 {
+			t.Fatalf("the artifact name %q does not carry the engine digest %s", p4, digest)
+		}
+		if err := os.WriteFile(path, []byte("another version's engine"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		others = append(others, path)
+	}
+
 	var out bytes.Buffer
 	if err := prewarmEngineAOTForDaemon(&out, cfg); err != nil {
 		if strings.Contains(err.Error(), "AOT compiler unavailable") {
@@ -55,9 +74,13 @@ func TestDaemonPrewarmCompilesFormat5EngineForFreshStore(t *testing.T) {
 		}
 		t.Fatalf("prewarmEngineAOTForDaemon: %v", err)
 	}
-	p4 := flatsqlrt.P4ThreadsAOTPath(cacheDir)
 	if info, err := os.Stat(p4); err != nil || info.Size() == 0 {
 		t.Fatalf("the format-5 engine's threaded artifact is missing after the daemon's prewarm (%s): %v\noutput:\n%s", p4, err, out.String())
+	}
+	for _, path := range others {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the prewarm deleted another version's engine: %v", err)
+		}
 	}
 	if !strings.Contains(out.String(), "compiled the format-4 engine AOT artifact") {
 		t.Fatalf("the daemon's prewarm did not report compiling the format-5 engine:\n%s", out.String())

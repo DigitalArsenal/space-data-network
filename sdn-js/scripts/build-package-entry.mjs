@@ -506,27 +506,25 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
 
 await buildPackageEntries({ outdir: 'dist', walletPlugins: walletBuildMode.plugins });
 
-// Node-only subpath (`@spacedatanetwork/sdn-js/node`): filesystem identity
-// persistence (`fileIdentityStore`) plus `loadOrCreateIdentity`. Built with
-// `platform: 'node'` so browser bundles never pull `node:fs` or `node:crypto`.
-await build({
-  ...sharedBuildOptions,
-  platform: 'node',
-  mainFields: ['module', 'main'],
-  conditions: ['node', 'import', 'module'],
-  external: ['node:*'],
-  plugins: [...sharedBuildOptions.plugins, ...walletBuildMode.plugins],
-  entryPoints: [path.join(packageRoot, 'src/node/index.ts')],
-  outdir: path.join(packageRoot, 'dist/node'),
-  outbase: path.join(packageRoot, 'src/node'),
-  splitting: false,
-  entryNames: '[dir]/[name]',
-  outExtension: {
-    '.js': '.mjs',
-  },
-});
-await escapeNonAsciiCodeUnits(path.join(packageRoot, 'dist/node/index.mjs'));
-await emitReferencedWasmSidecars(path.join(packageRoot, 'dist/node'), path.join(packageRoot, 'dist/node/index.mjs'));
+// The general Node entry remains self-contained. Only the SDK's SDN-AP
+// transport uses libp2p's declared native runtime dependencies.
+async function buildNodeEntry(input, output, external = []) {
+  const outfile = path.join(packageRoot, 'dist', output);
+  await build({
+    ...sharedBuildOptions,
+    platform: 'node',
+    mainFields: ['module', 'main'],
+    conditions: ['node', 'import', 'module'],
+    external: ['node:*', ...external],
+    plugins: [...sharedBuildOptions.plugins, ...walletBuildMode.plugins],
+    entryPoints: [path.join(packageRoot, 'src/node', input)],
+    splitting: false,
+    outfile,
+  });
+  await escapeNonAsciiCodeUnits(outfile);
+  await emitReferencedWasmSidecars(path.dirname(outfile), outfile);
+}
+await buildNodeEntry('index.ts', 'node/index.mjs');
 
 // The published `./external-wallet` subpath: the same entries with the HD
 // wallet runtime externalized through the committed adapter, under
@@ -603,9 +601,20 @@ async function stageSdnApBundle() {
     if (!existsSync(srcPath)) {
       throw new Error(`[sdn-js] missing @spacedatanetwork/sdn-ap entry: ${entry}`);
     }
-    await fs.cp(srcPath, destPath, { recursive: true });
+    // The example programs run from the package itself. Nothing the SDK exports imports them.
+    const examples = path.join(sdnApSourceRoot, 'src/examples');
+    await fs.cp(srcPath, destPath, { recursive: true, filter: (file) => file !== examples });
   }
 
+  // The SDK owns network composition. Keep the upstream package independent
+  // of this SDK and scan the configured entry points with the same gate.
+  await fs.cp(path.join(packageRoot, 'src/sdn-ap'), sdnApDestRoot, { recursive: true });
+  await buildNodeEntry('sdn-ap-relay.ts', 'sdn-ap/relay-node.mjs', [
+    'libp2p', '@libp2p/*', '@multiformats/multiaddr',
+    // In Node, load the exact wallet dependency with its own WASM loader.
+    // Retain the host's adapter in an explicit external-wallet build.
+    ...(walletBuildMode.external ? [] : ['hd-wallet-wasm']),
+  ]);
   const verifiedCount = await verifySha256Sums(path.join(sdnApDestRoot, 'wasm'));
 
   const forbiddenWebCrypto = [/\bcrypto\.subtle\b/, /\bsubtle\.[A-Za-z_$][\w$]*\s*\(/, /\bSubtleCrypto\b/];

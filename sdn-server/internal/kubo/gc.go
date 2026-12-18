@@ -21,6 +21,16 @@ package kubo
 // A collection never runs while an import is between its first fetch and the
 // store taking the result (HoldGC), and an import that starts while a
 // collection runs, or waits to run, waits for it to end.
+//
+// A collection that ends still above the watermark has shown that what remains
+// is kept, so the next one waits until there can be something to free: until
+// the repository has grown by the headroom between the watermark and
+// StorageMax past where that collection left it, or for gcFloorRetryPeriods
+// periods (what was unpinned meanwhile without the repository growing). Plain
+// Kubo collects again every period, and each collection holds Kubo's
+// collection lock, which every pinned add and pin waits for: host-01 kept 59 GB
+// against a watermark of 58.5 GB, and from December 2026 collected every hour
+// for 11 to 110 minutes while module publishes waited and failed (stack #2706).
 
 import (
 	"context"
@@ -50,6 +60,40 @@ type gcPlan struct {
 	// storageMax is Datastore.StorageMax in bytes, and watermark the size
 	// above which a check collects.
 	storageMax, watermark uint64
+}
+
+// gcFloorRetryPeriods is how many periods a collection that ended above the
+// watermark waits at most before the next one, however little the repository
+// grew: a day at Kubo's default period of an hour.
+const gcFloorRetryPeriods = 24
+
+// headroom is how much the repository grows past where a collection left it,
+// above the watermark, before the next one runs: the room between the
+// watermark and StorageMax, at least a hundredth of StorageMax.
+func (p gcPlan) headroom() uint64 {
+	room := p.storageMax - p.watermark
+	return max(room, p.storageMax/100)
+}
+
+// gcFloor is where the last collection left the repository when that was
+// still above the watermark; the zero gcFloor is none.
+type gcFloor struct {
+	// size is the repository's size when that collection ended, and at when.
+	size uint64
+	at   time.Time
+	// told is whether a check has said it waits for this floor.
+	told bool
+}
+
+// due reports whether a check at size and now collects: with no floor, or
+// once the repository has grown by the headroom past it, or the floor is
+// gcFloorRetryPeriods periods old.
+func (f gcFloor) due(plan gcPlan, size uint64, now time.Time) bool {
+	return f.at.IsZero() || size >= f.size+plan.headroom() || !now.Before(f.retryAt(plan))
+}
+
+func (f gcFloor) retryAt(plan gcPlan) time.Time {
+	return f.at.Add(gcFloorRetryPeriods * plan.period)
 }
 
 // gcPlanFrom reads Datastore.GCPeriod, StorageMax and StorageGCWatermark as
@@ -218,13 +262,14 @@ func (n *Node) startGC(ctx context.Context, cfg Config, k *config.Config) bool {
 		defer close(n.gcDone)
 		timer := time.NewTimer(plan.period)
 		defer timer.Stop()
+		var floor gcFloor
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
 			}
-			n.collectAboveWatermark(ctx, cfg, plan)
+			floor = n.collectAboveWatermark(ctx, cfg, plan, floor)
 			timer.Reset(plan.period)
 		}
 	}()
@@ -245,18 +290,28 @@ const gcWaitNotice = time.Minute
 // the node under one that is still waiting for Kubo's collection lock.
 const gcStopWait = 15 * time.Second
 
-// collectAboveWatermark is one check: above the watermark it collects, and
-// logs the one line of that run.
-func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPlan) {
+// collectAboveWatermark is one check: above the watermark, and past the floor
+// the last collection left (gcFloor.due), it collects and logs the one line of
+// that run. It answers the floor for the next check.
+func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPlan, floor gcFloor) gcFloor {
 	before, err := n.ipfs.Repo.GetStorageUsage(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			cfg.Logf("Kubo GC: could not read the repository size: %v", err)
 		}
-		return
+		return floor
 	}
 	if before <= plan.watermark {
-		return
+		return gcFloor{}
+	}
+	if !floor.due(plan, before, time.Now()) {
+		if !floor.told {
+			floor.told = true
+			cfg.Logf("Kubo GC: repository at %s, above %s, not collected: the last collection left it at %s, pinned or publications in use; the next collects once it is past %s, or at %s",
+				humanize.Bytes(before), humanize.Bytes(plan.watermark), humanize.Bytes(floor.size),
+				humanize.Bytes(floor.size+plan.headroom()), floor.retryAt(plan).UTC().Format(time.RFC3339))
+		}
+		return floor
 	}
 	// A collection waits for the imports in flight; it says so once when the
 	// wait is long, and names how long it waited in its line.
@@ -272,7 +327,7 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 	began := n.gcGate.begin(ctx)
 	stopNotice()
 	if !began {
-		return
+		return floor
 	}
 	defer n.gcGate.end()
 	waited := time.Since(waitStart)
@@ -283,7 +338,7 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 			if ctx.Err() == nil {
 				cfg.Logf("Kubo GC: could not read the repository size: %v", err)
 			}
-			return
+			return floor
 		}
 	}
 
@@ -296,7 +351,7 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 			// Without the list the collection would remove the publications
 			// the node serves. The next check tries again.
 			cfg.Logf("Kubo GC: not run, repository at %s: the publications in use could not be listed: %v", humanize.Bytes(before), err)
-			return
+			return floor
 		}
 		for _, text := range held {
 			c, err := cid.Decode(text)
@@ -304,7 +359,7 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 				// An address that cannot be kept is content that would be
 				// removed: nothing is collected until the list reads whole.
 				cfg.Logf("Kubo GC: not run, repository at %s: a publication in use has the content address %q, which does not parse: %v", humanize.Bytes(before), text, err)
-				return
+				return floor
 			}
 			keep = append(keep, c)
 		}
@@ -343,7 +398,7 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 	after, err := n.ipfs.Repo.GetStorageUsage(sizeCtx)
 	if err != nil {
 		cfg.Logf("Kubo GC: removed %d blocks in %s, repository was %s; its size now could not be read: %v", removed, took.Round(time.Millisecond), humanize.Bytes(before), err)
-		return
+		return gcFloor{}
 	}
 	var freed uint64
 	if before > after {
@@ -357,11 +412,16 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 	if runErr != nil {
 		line += fmt.Sprintf("; ended with: %v", runErr)
 	}
-	switch {
-	case after > plan.storageMax:
-		line += "; still above Datastore.StorageMax: what remains is pinned or a publication in use"
-	case after > plan.watermark:
-		line += "; still above the size it collects at, so the next check collects again: what remains is pinned or a publication in use"
+	next := gcFloor{}
+	if after > plan.watermark {
+		next = gcFloor{size: after, at: time.Now()}
+		over := "the size it collects at"
+		if after > plan.storageMax {
+			over = "Datastore.StorageMax"
+		}
+		line += fmt.Sprintf("; still above %s: what remains is pinned or a publication in use, so the next collection waits until the repository is past %s, or until %s",
+			over, humanize.Bytes(after+plan.headroom()), next.retryAt(plan).UTC().Format(time.RFC3339))
 	}
 	cfg.Logf("%s", line)
+	return next
 }

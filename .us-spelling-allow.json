@@ -65,10 +65,6 @@
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": ".github/workflows/ci.yml",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "deployment/celestrak/config.yaml",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },

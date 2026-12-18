@@ -247,6 +247,7 @@ type Node struct {
 	entitlements            *license.EntitlementStore
 	computeSvc              *compute.Service
 	licensingModule         *modulert.Module
+	licensingHealer         *licensingHealer // replaces a faulted licensing instance (licensing_lifecycle.go)
 	capabilityPolicy        *modulert.CapabilityPolicyStore
 	moduleSignaturePolicy   *modulert.ModuleSignaturePolicy
 	modulePublishAuthorizer license.ModulePublishAuthorizer
@@ -1252,9 +1253,17 @@ func (n *Node) init() error {
 
 	if licensingModule != nil {
 		if n.pluginRegistry != nil {
+			licensingCopies.use(n.pins, licensingModule.ID())
 			if err := bootstrapLicensingModule(licensingModule, n.pluginRegistry); err != nil {
 				log.Warnf("Licensing module bootstrap completed with errors: %v", err)
+				log.Warnf("licensing module: Kubo copies of old module versions are kept until the whole catalog publishes")
+			} else {
+				// Every published version's copy is in the book: what Kubo
+				// still holds for other versions is let go of.
+				go dropStaleLicensingCopies(n.ctx, n.kubo.HoldGC)
 			}
+			n.licensingHealer = newLicensingHealer(n.ctx, licensingModule, n.pluginRegistry, n.kubo.HoldGC)
+			n.licensingHealer.watch()
 		}
 		if err := n.plugins.Register(licensingModule); err != nil {
 			n.recordModuleLoadFailure("register", licensingModule.ID(), err)
@@ -1444,6 +1453,7 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 	capReg := n.buildCapRegistry()
 
 	var errs []error
+	var browserOnly []string
 	// Register dependency-first so a module's dependencies are brought up before
 	// the module that composes with them (WS4.4).
 	for _, pluginID := range catalogRegistrationOrder(reg) {
@@ -1462,6 +1472,16 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 			errMsg := fmt.Errorf("plugin %q decryption failed: %w", pluginID, err)
 			_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
 			errs = append(errs, errMsg)
+			continue
+		}
+
+		// The catalog also delivers what only browsers run: shader bundles and
+		// browser modules. Loading them here failed at every start, and a
+		// browser module was poisoned by the call for a manifest it lacks
+		// (stack #2808); the node leaves them to browsers.
+		if reason := modulert.NonPluginReason(wasmBytes); reason != "" {
+			_ = reg.SetRuntimeStatus(pluginID, "stopped", "browser-only: "+reason+"; the node does not run it")
+			browserOnly = append(browserOnly, pluginID)
 			continue
 		}
 
@@ -1487,6 +1507,10 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 		log.Infof("Registered catalog plugin %q via generic module runner", pluginID)
 	}
 
+	if len(browserOnly) > 0 {
+		log.Infof("Plugin catalog: %d entries are for browsers only (not WASM, or no plugin manifest) and are not run on the node: %s",
+			len(browserOnly), strings.Join(browserOnly, " "))
+	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}

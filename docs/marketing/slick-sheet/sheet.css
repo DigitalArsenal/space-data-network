@@ -1,0 +1,107 @@
+/* Shared by the SpaceEdge slick sheets: US Letter pages on screen, on a phone and in print. */
+@font-face { font-family: "SpaceEdge Wordmark"; font-display: block; src: url("../fonts/michroma-spaceedge.woff2") format("woff2"); }
+@page { size: 8.5in 11in; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--font-sans); }
+main { padding: 28px 0 0; }
+h1, h2, h3, p, figure, ul, ol, pre { margin: 0; padding: 0; }
+img, svg { display: block; max-width: 100%; }
+.ss-sheet { position: relative; width: 816px; height: 1056px; margin: 0 auto 28px; overflow: hidden; display: flex; flex-direction: column; background: #fff; color: #1d1d1f; --text-2: #424247; --muted: #6a6a70; --line: #d9d9de; --gold: #8f5a00; }
+.ss-dark { background: #000; color: #f5f5f7; --text-2: rgba(245,245,247,.82); --muted: #a0a0a6; --line: rgba(255,255,255,.2); --gold: #f5a524; }
+.ss-pad { padding-inline: 44px; }
+.ss-top { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 24px; padding-bottom: 20px; }
+.ss-top .ss-maker { height: 40px; width: auto; }
+.ss-brand { display: flex; align-items: center; gap: 11px; }
+.ss-wordmark { font: 400 23px/1 "SpaceEdge Wordmark", var(--font-sans); letter-spacing: .04em; transform: skewX(-12deg); white-space: nowrap; }
+.ss-wordmark small { font-size: .74em; letter-spacing: .05em; }
+.ss-sheet h1 { max-width: none; font-size: 39px; line-height: 1.06; letter-spacing: -.03em; font-weight: 700; text-wrap: balance; }
+.ss-sheet h2 { max-width: none; font-size: 20px; line-height: 1.2; letter-spacing: -.015em; font-weight: 700; }
+.ss-sheet h3 { font-size: 13px; line-height: 1.3; font-weight: 650; }
+.ss-lede { margin-top: 10px; max-width: none; font-size: 15px; line-height: 1.48; color: var(--text-2); }
+.ss-sub, .ss-block p, .ss-end p { margin-top: 5px; max-width: none; font-size: 12.5px; line-height: 1.48; color: var(--text-2); }
+/* Pictures run edge to edge with the caption underneath */
+.ss-bleed { margin-top: 18px; }
+.ss-bleed img { width: 100%; height: 384px; object-fit: cover; }
+.ss-bleed.ss-hero-rf img { height: 383px; }
+.ss-bleed.ss-hero-sim img { height: 340px; }
+.ss-bleed figcaption { padding-top: 7px; padding-bottom: 12px; font-size: 10.5px; line-height: 1.4; color: var(--muted); }
+.ss-fill { flex: 1; padding-top: 8px; }
+.ss-block { margin-top: 20px; }
+/* One node, many laptops */
+.ss-flow { width: 100%; height: auto; margin-top: 12px; }
+.ss-laptops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ss-laptop { text-align: center; }
+.ss-screen { margin: 0 12px; padding: 5px 5px 6px; border: 1px solid #77777d; border-bottom: 0; border-radius: 9px 9px 0 0; background: #141416; }
+.ss-screen img { width: 100%; height: 104px; object-fit: cover; border-radius: 3px; }
+.ss-laptop i { display: block; height: 8px; border-radius: 1px 1px 9px 9px; background: linear-gradient(#c7c7cc, #7c7c82); }
+.ss-laptop p { margin-top: 7px; font-size: 12px; color: var(--text-2); }
+/* The suite: a scene with its name and contents underneath */
+.ss-suite { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; margin-top: 11px; list-style: none; }
+.ss-suite img { width: 100%; height: 94px; object-fit: cover; background: #000; }
+.ss-suite svg { width: 100%; height: auto; }
+.ss-suite h3 { margin-top: 6px; }
+.ss-suite p { margin-top: 2px; font-size: 11px; line-height: 1.4; color: var(--text-2); }
+/* Twelve families in four columns */
+.ss-suite.ss-four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; }
+.ss-four img { height: 80px; }
+.ss-ways p, .ss-more .ss-suite p { font-size: 12px; line-height: 1.45; }
+.ss-more { margin-top: 34px; }
+.ss-more .ss-suite img { height: 140px; }
+.ss-more + .ss-two { margin-top: 34px; }
+.ss-block > .ss-sum + p { margin-top: 16px; }
+/* Antenna + orbit = coverage */
+.ss-sum { display: grid; grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr); gap: 0 6px; margin-top: 11px; }
+.ss-sum span { align-self: start; line-height: 168px; text-align: center; font-size: 26px; font-weight: 600; color: var(--gold); }
+.ss-sum img { width: 100%; height: 168px; object-fit: cover; background: #000; }
+.ss-sum figcaption { margin-top: 7px; font-size: 11.5px; line-height: 1.42; color: var(--text-2); }
+.ss-sum b { display: block; font-size: 13px; color: #1d1d1f; }
+.ss-two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.ss-end { margin-top: auto; padding-top: 14px; display: flex; align-items: flex-start; gap: 26px; }
+.ss-end > div { flex: 1; min-width: 0; }
+.ss-end h2 { font-size: 16px; } .ss-end p { font-size: 11.8px; line-height: 1.45; }
+.ss-end a { color: var(--gold); font-weight: 600; text-decoration: none; }
+.ss-end img { flex: none; width: 74px; height: 74px; }
+.ss-gap { margin-top: 18px; }
+.ss-rows, .ss-row { display: grid; }
+.ss-row { grid-template-columns: 210px minmax(0, 1fr); gap: 0 24px; margin-top: 15px; }
+.ss-tight .ss-row { margin-top: 9px; }
+.ss-wide .ss-row { grid-template-columns: 236px minmax(0, 1fr); }
+/* What you need, beside a screenshot */
+.ss-need { grid-template-columns: minmax(0, 1fr) 320px; }
+.ss-need p { margin-top: 7px; }
+.ss-need b { color: #1d1d1f; }
+.ss-shot { margin-top: 4px; }
+.ss-shot img { width: 100%; height: auto; }
+.ss-shot figcaption { margin-top: 7px; font-size: 10.5px; line-height: 1.4; color: var(--muted); }
+.ss-row h3 { font-size: 14px; } .ss-row p { margin-top: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.ss-foot { padding-top: 10px; padding-bottom: 18px; font-size: 9px; line-height: 1.4; color: var(--muted); }
+.ss-tools { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; padding: 4px 20px 36px; }
+.ss-tools .btn { font-size: 14px; padding: 10px 18px; }
+@media screen and (max-width: 860px) {
+  main { padding: 0; }
+  .ss-sheet { width: auto; height: auto; margin-bottom: 0; overflow: visible; }
+  .ss-pad { padding-inline: 20px; }
+  .ss-top { gap: 12px; } .ss-top .ss-maker { height: 28px; }
+  .ss-brand { gap: 8px; } .ss-brand img { width: 26px; height: 26px; } .ss-wordmark { font-size: 15px; }
+  .ss-sheet h1 { font-size: 30px; }
+  .ss-sheet + .ss-sheet { padding-top: 26px; } .ss-sheet + .ss-sheet .ss-top { display: none; }
+  .ss-bleed img, .ss-bleed.ss-hero-rf img, .ss-bleed.ss-hero-sim img { height: 260px; }
+  .ss-fill { padding-bottom: 28px; }
+  .ss-flow { display: none; }
+  .ss-laptops, .ss-suite, .ss-suite.ss-four, .ss-sum, .ss-two { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .ss-laptops { margin-top: 18px; }
+  .ss-suite img, .ss-more .ss-suite img { height: auto; } .ss-screen img, .ss-sum img { height: 170px; }
+  .ss-sum { gap: 8px; } .ss-sum span { line-height: 1; }
+  .ss-end { flex-wrap: wrap; } .ss-end > div { flex: 1 1 100%; }
+  .ss-sheet h3, .ss-sum b { font-size: 16px; }
+  .ss-sub, .ss-block p, .ss-end p, .ss-suite p, .ss-ways p, .ss-sum figcaption, .ss-laptop p { font-size: 14px; line-height: 1.5; }
+  .ss-row, .ss-wide .ss-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .ss-row p { font-size: 14px; }
+  .ss-foot, .ss-bleed figcaption { font-size: 12px; }
+  .ss-tools { padding-top: 24px; }
+}
+@media print {
+  main { padding: 0; }
+  .ss-tools { display: none; }
+  .ss-sheet { margin: 0; break-after: page; }
+  .ss-sheet:last-of-type { break-after: auto; }
+}

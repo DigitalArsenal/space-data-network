@@ -55,7 +55,7 @@ func TestFormat4UnlimitedStoreOpensThroughAnEngineDecorator(t *testing.T) {
 				t.Fatal(err)
 			}
 			m, err := marker.Read(root)
-			if err != nil || !unlimited || m.Layout != 2 {
+			if err != nil || !unlimited || !m.Unlimited {
 				t.Fatalf("%s decorator: unlimited=%v markers=%+v %v", wrap.name, unlimited, m, err)
 			}
 		}

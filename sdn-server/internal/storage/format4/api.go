@@ -393,7 +393,8 @@ type API interface {
 	RegisterType(spec TypeSpec) error
 	// ValidateType checks that RegisterType would accept spec without
 	// changing the store: the preflight of an unlimited registration, run for
-	// every type before the first one promotes the store (one way) to layout 2.
+	// every type before the first one promotes the store (one way) to
+	// unlimited visibility.
 	ValidateType(spec TypeSpec) error
 	SetQuota(bytes int64) error
 	Activate(ctx context.Context) error // CreateForMigration only: engine step 1 of §2.3 (Go then calls marker.FinishActivation)

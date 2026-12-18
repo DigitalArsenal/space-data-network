@@ -224,6 +224,17 @@ func TestFindPluginDecryptPrivateKeyRefusesLegacyX25519(t *testing.T) {
 
 func newLicensingTestModule(t *testing.T) *modulert.Module {
 	t.Helper()
+	return newLicensingTestModuleWithIPFS(t, func(_ *modulert.Module) modulert.CapHandler {
+		return func(operation string, payload []byte) ([]byte, error) {
+			return fakeIPFSCapResponse(t, operation, payload), nil
+		}
+	})
+}
+
+// newLicensingTestModuleWithIPFS is newLicensingTestModule with the module's
+// ipfs capability served by ipfs.
+func newLicensingTestModuleWithIPFS(t *testing.T, ipfs modulert.CapFactory) *modulert.Module {
+	t.Helper()
 
 	wasmPath := testsupport.SkipIfNoLicensingModuleWasm(t)
 	wasmBytes, err := os.ReadFile(wasmPath)
@@ -281,11 +292,7 @@ func newLicensingTestModule(t *testing.T) *modulert.Module {
 	capReg.Register("crypto_key_agreement", cryptoFactory)
 	capReg.Register("crypto_kdf", cryptoFactory)
 	capReg.RegisterBridgeAware("wallet_sign", caps.NewKeyslotCapFactory())
-	capReg.Register("ipfs", func(_ *modulert.Module) modulert.CapHandler {
-		return func(operation string, payload []byte) ([]byte, error) {
-			return fakeIPFSCapResponse(t, operation, payload), nil
-		}
-	})
+	capReg.Register("ipfs", ipfs)
 
 	mod, err := modulert.NewModule(wasmBytes, capReg, nodeCtx)
 	if err != nil {

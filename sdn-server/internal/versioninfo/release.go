@@ -66,11 +66,11 @@ const (
 	// P4EngineSHA256 is the release pin of the threaded engine (store format
 	// 5, the stream engine: per source feed a pure FlatBuffer stream plus a
 	// SQLite index file): the sha256 of the published flatsql.wasm
-	// (flatsql@3.12.22, its package's wasm/integrity.json), which flatsqlrt
+	// (flatsql@3.12.25, its package's wasm/integrity.json), which flatsqlrt
 	// embeds. Empty means no format-5 engine is embedded. flatsqlrt refuses to
 	// start a binary whose embedded bytes are not this engine (empty bytes
 	// with no pin, else bytes with exactly this sha256).
-	P4EngineSHA256 = "99c1afa759e056652b939e0cccb42ca335b30312065eb1dde3f482327f6c532e"
+	P4EngineSHA256 = "dbd1fd7b9a4bacdbef4f3ae0583b0dfd372ca914fda84a23bc4789f107815b80"
 
 	// P4StoreFormat is the embedded engine's fsql5/STORE format. Layout
 	// compatibility is stamped separately via MaxStoreLayout.
@@ -89,9 +89,12 @@ const (
 )
 
 const (
-	// MaxStoreLayout describes the embedded engine. A layout-2 artifact pin
-	// must raise this with the engine release; development overrides do not.
-	MaxStoreLayout            = 2
+	// MaxStoreLayout is the newest store layout the embedded engine opens. An
+	// artifact pin whose engine opens a newer layout must raise this;
+	// development overrides do not. FlatSQL 3.12.25 opens the layout 3 that
+	// 3.12.24 wrote and lowers it to 2 or 1 (stack #1378), so the update guard
+	// lets an older build in again once a store has been lowered.
+	MaxStoreLayout            = 3
 	storeFormatStampVersion   = 1
 	storeFormatStampHeaderLen = 22
 )

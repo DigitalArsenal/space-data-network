@@ -115,7 +115,7 @@ func TestFormat4PromotedConvertedStoreStartsAfterStopUnderLoad(t *testing.T) {
 		}
 		root := t.TempDir()
 
-		// The store before v1.1.22: layout 1, bounded registrations, and
+		// The store before v1.1.22: bounded registrations, and
 		// the reserved registrations a conversion kept.
 		e, err := format4.Open(ctx, format4.Options{DataRoot: root, Create: format4.CreateFresh,
 			Wasm: wasm, CompileOnMiss: true, AOTCacheDir: format4SharedAOTDir(t, wasm)})
@@ -134,16 +134,16 @@ func TestFormat4PromotedConvertedStoreStartsAfterStopUnderLoad(t *testing.T) {
 			t.Fatal(err)
 		}
 		plantReservedRegistrations(t, root, v)
-		if m, err := marker.Read(root); err != nil || m.Layout != 1 {
-			t.Fatalf("the store before the first start: layout %d, %v; want layout 1", m.Layout, err)
+		if m, err := marker.Read(root); err != nil || m.Unlimited {
+			t.Fatalf("the store before the first start: unlimited %v, %v; want a bounded store", m.Unlimited, err)
 		}
 
 		// First start: every registration is unlimited, so the store is
-		// promoted to layout 2.
+		// promoted.
 		s := openFormat4ForTest(t, root)
-		if m, err := marker.Read(root); err != nil || m.Layout != 2 {
+		if m, err := marker.Read(root); err != nil || !m.Unlimited {
 			s.Close()
-			t.Fatalf("after the first start: layout %d, %v; want the promotion to layout 2", m.Layout, err)
+			t.Fatalf("after the first start: layout %d, %v; want the promotion to unlimited visibility", m.Layout, err)
 		}
 
 		// Writes, and the stop while they run.

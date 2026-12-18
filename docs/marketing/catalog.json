@@ -4907,7 +4907,15 @@
   "notListed": [
     {
       "key": "module:gfs-0p25-precipitation",
-      "reason": "Forecast rain and snow in the Earth weather layer use NOAA GFS surface precipitation and wind fields. The publication is in private review under #2784 and has no separate commercial listing."
+      "reason": "The Earth weather layer displays rain and snow from NOAA GFS precipitation and wind fields. These fields are included in the layer and have no separate plan."
+    },
+    {
+      "key": "module:catalog-release",
+      "reason": "Catalog release prepares an index of attributed orbit products for a publisher. It runs privately and has no console interface."
+    },
+    {
+      "key": "sdk:sdn-ap",
+      "reason": "The signed catalog reader is a developer API in sdn-js. A successful connection or a cached response alone cannot establish live GP, XP and AP coverage."
     },
     {
       "key": "CBT",

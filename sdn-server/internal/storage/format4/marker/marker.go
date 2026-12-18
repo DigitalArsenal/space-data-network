@@ -38,6 +38,13 @@ const (
 	storeLen      = 64
 	migratedLen   = 40
 	storeLayout   = 1
+	// maxStoreLayout is the newest layout the engine opens
+	// (versioninfo.MaxStoreLayout). Layout 2: some relation is unlimited.
+	// Layout 3 was written by FlatSQL 3.12.24 only (stack #1378): a feed's
+	// batch ids could have gaps, and whether a relation is unlimited is bit 0
+	// of the u32 at 44. From 3.12.25 the engine fills the gaps and lowers such
+	// a store to layout 2 or 1 when it opens, so an older engine opens it again.
+	maxStoreLayout = 3
 )
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
@@ -49,6 +56,7 @@ type Markers struct {
 	MigratedPresent, MigratedValid bool
 	Format, Layout                 uint16
 	RequiredLayout                 uint16 // includes a valid pending promotion intent
+	Unlimited                      bool   // every record is visible to SQL; includes a valid pending promotion intent
 	RecoverablePromotion           bool   // valid STORE.unlimited paired with valid MIGRATED can recover STORE on open
 	UUID                           [16]byte
 	CreatedMs                      int64
@@ -113,18 +121,21 @@ func readDir(dataRoot, engineDir string) (Markers, error) {
 		m.MigratedFrom = binary.LittleEndian.Uint32(b[40:])
 	}
 	m.RequiredLayout = m.Layout
+	m.Unlimited = m.StoreValid && unlimited(b)
 	intent, _, err := readFile(filepath.Join(dir, "STORE.unlimited"))
 	if err != nil {
 		return m, err
 	}
 	if len(intent) == storeLen && binary.LittleEndian.Uint32(intent) == storeMagic &&
-		binary.LittleEndian.Uint16(intent[4:]) == StoreFormat && binary.LittleEndian.Uint16(intent[6:]) == 2 &&
+		binary.LittleEndian.Uint16(intent[4:]) == StoreFormat && binary.LittleEndian.Uint16(intent[6:]) >= 1 &&
+		binary.LittleEndian.Uint16(intent[6:]) <= maxStoreLayout &&
 		binary.LittleEndian.Uint32(intent[56:]) == crc32.Checksum(intent[:56], castagnoli) {
-		m.RequiredLayout = max(m.RequiredLayout, 2)
+		m.RequiredLayout = max(m.RequiredLayout, binary.LittleEndian.Uint16(intent[6:]))
+		m.Unlimited = m.Unlimited || unlimited(intent)
 		var intentUUID [16]byte
 		copy(intentUUID[:], intent[8:24])
 		if engineDir == Dir && m.MigratedValid && m.migratedFormat == StoreFormat && intentUUID == m.migratedUUID &&
-			(!m.StoreValid || (m.Format == StoreFormat && m.Layout <= 2 && m.UUID == intentUUID &&
+			(!m.StoreValid || (m.Format == StoreFormat && m.Layout <= maxStoreLayout && m.UUID == intentUUID &&
 				m.GseqFloor == binary.LittleEndian.Uint64(intent[32:]))) {
 			m.RecoverablePromotion = true
 			if !m.StoreValid {
@@ -140,6 +151,12 @@ func readDir(dataRoot, engineDir string) (Markers, error) {
 		return m, err
 	}
 	return m, nil
+}
+
+// unlimited reads a valid STORE's (or promotion intent's) visibility.
+func unlimited(store []byte) bool {
+	layout := binary.LittleEndian.Uint16(store[6:])
+	return layout == 2 || (layout > 2 && binary.LittleEndian.Uint32(store[44:])&1 != 0)
 }
 
 // readFile reads a marker; present is false when it does not exist.
@@ -168,7 +185,7 @@ func (m Markers) Activated() bool {
 func (m Markers) ActivatedAs(format uint16) bool {
 	maxLayout := uint16(storeLayout)
 	if format >= StoreFormat {
-		maxLayout = 2
+		maxLayout = maxStoreLayout
 	}
 	return m.StoreValid && m.MigratedValid && m.UUID == m.migratedUUID &&
 		m.Format == format && m.migratedFormat == format &&
