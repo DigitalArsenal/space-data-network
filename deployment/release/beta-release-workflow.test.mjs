@@ -12,12 +12,9 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const workflowPaths = [
   '.github/workflows/beta-release-artifacts.yml',
   '.github/workflows/docker-publish.yml',
-  '.github/workflows/e2e.yml',
-  '.github/workflows/encryption-tests.yml',
   '.github/workflows/linux-vm-bundle.yml',
   '.github/workflows/npm-publish-sdn-js.yml',
   '.github/workflows/release-deploy.yml',
-  '.github/workflows/security.yml',
 ];
 
 function readRepoFile(relativePath) {
@@ -60,19 +57,6 @@ function extractGoTestArguments(script, functionBody, functionName, count = 1) {
   return count === 1 ? parsed[0] : parsed;
 }
 
-// One `- name: <name>` step of a workflow or composite action, up to the next
-// step at the same indent or the end of the enclosing list.
-function extractYamlStep(text, name, indent) {
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const starts = [...text.matchAll(new RegExp(`^${indent}- name: ${escapedName}[ \\t]*$`, 'gm'))];
-  assert.equal(starts.length, 1, `exactly one step must be named "${name}"`);
-
-  const start = starts[0].index;
-  const rest = text.slice(start + starts[0][0].length);
-  const end = new RegExp(`^(?:${indent}- | {0,${Math.max(indent.length - 1, 0)}}\\S)`, 'm').exec(rest);
-  return text.slice(start, start + starts[0][0].length + (end?.index ?? rest.length));
-}
-
 function splitWorkflowJobs(workflow) {
   const jobsStart = /^jobs:[ \t]*$/m.exec(workflow);
   assert.ok(jobsStart, 'workflow must declare jobs');
@@ -82,29 +66,6 @@ function splitWorkflowJobs(workflow) {
     header[1],
     body.slice(header.index, headers[i + 1]?.index ?? body.length),
   ]));
-}
-
-// The ci-local.sh modes that reach prepare_go_toolchain, i.e. the ones that
-// fail without a WASMEDGE_DIR holding WasmEdge headers and libraries.
-function ciLocalModesNeedingWasmEdge(script) {
-  const needing = new Set(
-    [...script.matchAll(/^([_a-zA-Z][_a-zA-Z0-9]*)\(\) \{[ \t]*$/gm)]
-      .map((header) => header[1])
-      .filter((name) => name !== 'prepare_go_toolchain'
-        && /^[ \t]+prepare_go_toolchain\b/m.test(extractShellFunction(script, name).split(/^case "\$MODE" in/m)[0])),
-  );
-  assert.ok(needing.size > 0, 'no ci-local.sh lane calls prepare_go_toolchain any more');
-
-  const dispatch = /^case "\$MODE" in\n([\s\S]*?)^esac$/m.exec(script);
-  assert.ok(dispatch, 'ci-local.sh must dispatch on $MODE');
-  const modes = new Set();
-  for (const arm of dispatch[1].matchAll(/^ {2}([a-z|-]+)\)([\s\S]*?);;$/gm)) {
-    const calls = [...arm[2].matchAll(/(?:^|\n)[ \t]*([_a-zA-Z][_a-zA-Z0-9]*)\b/g)].map((call) => call[1]);
-    if (calls.some((call) => needing.has(call))) {
-      for (const mode of arm[1].split('|')) modes.add(mode);
-    }
-  }
-  return modes;
 }
 
 test('workflows opt into Node 24 for GitHub actions and project scripts', () => {
@@ -122,66 +83,6 @@ test('workflows opt into Node 24 for GitHub actions and project scripts', () => 
       `${workflowPath} must not run project scripts on Node 20`,
     );
   }
-});
-
-// The release and CI share one patched prefix cache. Every runtime consumer
-// downloads that run's artifact and requires the patches before executing.
-test('the E2E check consumes one release-compatible patched prefix', () => {
-  const action = readRepoFile('.github/actions/sdn-go-env/action.yml');
-  const workflow = readRepoFile('.github/workflows/e2e.yml');
-  const release = readRepoFile('.github/workflows/beta-release-artifacts.yml');
-  const script = readRepoFile('scripts/ci-local.sh');
-  const jobs = splitWorkflowJobs(workflow);
-  const producers = Object.entries(jobs).filter(([, body]) => /run: \.\/scripts\/ci-local\.sh prefix-build\s*$/m.test(body));
-  assert.equal(producers.length, 1, 'exactly one job builds the prefix');
-  const [producer, body] = producers[0];
-  assert.match(body, /^    container: ubuntu:20\.04$/m);
-  const key = /^          key: (wasmedge-static-.*)$/m.exec(body)?.[1];
-  assert.ok(key, 'producer must cache the prefix');
-  const releaseKeys = [...release.matchAll(/^          key: (wasmedge-static-.*)$/gm)].map((m) => m[1]);
-  assert.ok(releaseKeys.includes(key), 'CI and release prefix keys must match exactly');
-  assert.match(key, /linux-amd64-focal-llvm16/);
-  const build = extractYamlStep(body, 'Build the static prefix', '      ');
-  assert.match(build, /if: steps\.cache\.outputs\.cache-hit != 'true'/);
-  assert.match(body, /uses: actions\/upload-artifact@v4\n        with:\n          name: wasmedge-static-prefix/);
-  assert.equal((workflow.match(/name: wasmedge-static-prefix/g) || []).length, 1);
-
-  const download = extractYamlStep(action, 'Download the shared patched prefix', '    ');
-  const restore = extractYamlStep(action, 'Restore WasmEdge', '    ');
-  const exported = extractYamlStep(action, 'Export WASMEDGE_DIR', '    ');
-  assert.match(download, /uses: actions\/download-artifact@v4/);
-  assert.match(download, /name: wasmedge-static-prefix/);
-  assert.match(restore, /run: \.\/scripts\/ci-local\.sh prefix-unpack/);
-  assert.match(exported, /echo "WASMEDGE_DIR=\$GITHUB_WORKSPACE\/\.sdn-wasmedge-static\/prefix" >> "\$GITHUB_ENV"/);
-  assert.match(exported, /echo "SDN_WASM_REQUIRE_PATCHED=1" >> "\$GITHUB_ENV"/);
-  for (const step of [download, restore, exported]) assert.doesNotMatch(step, /^ {6}if:/m);
-  assert.ok(action.indexOf(download) < action.indexOf(restore) && action.indexOf(restore) < action.indexOf(exported));
-  assert.doesNotMatch(workflow + action, /(?:run:|^)[^\n#]*install-wasmedge\.sh/m, 'CI must not install the stock library');
-
-  const needsWasmEdge = ciLocalModesNeedingWasmEdge(script);
-  for (const mode of ['go', 'heavy', 'builds', 'js', 'demo', 'dashboard', 'runtime', 'migrations', 'update-channel']) {
-    assert.ok(needsWasmEdge.has(mode), `must discover the runtime dependency of ${mode}`);
-  }
-  function dependsOn(job, target, visited = new Set()) {
-    if (visited.has(job)) return false;
-    visited.add(job);
-    const line = /^    needs: (?:\[([a-z0-9, -]+)\]|([a-z0-9-]+))$/m.exec(jobs[job] ?? '');
-    const dependencies = line ? (line[1] ?? line[2]).split(',').map((name) => name.trim()) : [];
-    return dependencies.some((name) => name === target || dependsOn(name, target, visited));
-  }
-  let consumers = 0;
-  for (const [job, body] of Object.entries(jobs)) {
-    for (const run of body.matchAll(/^[ \t]+(?:run: )?\.\/scripts\/ci-local\.sh ([a-z-]+)[ \t]*$/gm)) {
-      if (!needsWasmEdge.has(run[1])) continue;
-      consumers++;
-      assert.match(body, /^    container: ubuntu:20\.04$|^    container:\n      image: ubuntu:20\.04$/m, `${job} must test the release C library and linker`);
-      const setup = /^ {6}- uses: \.\/\.github\/actions\/sdn-go-env[ \t]*$/m.exec(body);
-      assert.ok(setup && setup.index < run.index, `${job} must restore the prefix before ${run[1]}`);
-      assert.ok(dependsOn(job, producer), `${job} must wait for the prefix producer`);
-      assert.doesNotMatch(body, /^[ \t]+(?:WASMEDGE_DIR|SDN_WASM_REQUIRE_PATCHED):/m, `${job} must preserve the shared runtime environment`);
-    }
-  }
-  assert.ok(consumers >= 2, 'both lanes of the E2E check must be checked');
 });
 
 test('local Go suites serialize package builds while bypassing the test cache', () => {
@@ -367,7 +268,7 @@ test('every workflow installs the WasmEdge the release cutter and Docker image u
     'the release cutter must use the canonical WasmEdge pin',
   );
 
-  for (const workflow of ['beta-release-artifacts.yml', 'live-dht-cross-platform.yml', 'e2e.yml']) {
+  for (const workflow of ['beta-release-artifacts.yml']) {
     const text = readRepoFile(`.github/workflows/${workflow}`);
     const declared = [...text.matchAll(/^\s*WASMEDGE_VERSION:\s*[\x27\x22]?([0-9.]+)[\x27\x22]?\s*$/gm)].map((m) => m[1]);
     assert.deepEqual(
@@ -1012,7 +913,6 @@ test('nothing invokes an npm script its package.json does not declare', () => {
     'deployment/ipfs/ipfs-deploy.sh',
     'scripts/admin-dev.sh',
     '.github/workflows/beta-release-artifacts.yml',
-    '.github/workflows/security.yml',
   ];
 
   let checked = 0;

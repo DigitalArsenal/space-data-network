@@ -84,7 +84,7 @@ jobs:
         # (patch-package): the kubo devDependency's install script fetches a
         # binary from dist.ipfs.tech that only the e2e tests use, and that host
         # being down failed v1.1.0 run 43640270780 ("Socket closed before the
-        # connection was established"). security.yml builds the same way.
+        # connection was established").
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
           PUPPETEER_SKIP_DOWNLOAD: '1'
