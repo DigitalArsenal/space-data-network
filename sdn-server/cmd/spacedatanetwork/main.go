@@ -3056,13 +3056,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		)
 		localCoreAPI.RegisterLocalLaneReadRoutes(localMux)
 
-		localPublishServer = &http.Server{
-			Handler:           localMux,
-			ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout:       5 * time.Minute,
-			WriteTimeout:      5 * time.Minute,
-			IdleTimeout:       120 * time.Second,
-		}
+		localPublishServer = newLocalPublishServer(localMux)
 		go func() {
 			if err := localPublishServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 				log.Warnf("Local publish lane error: %v", err)
@@ -3445,6 +3439,21 @@ func resumeInterruptedPublicationsWhenReady(ctx context.Context, publications *a
 		}
 	}
 	publications.ResumeInterruptedPublications(ctx)
+}
+
+// newLocalPublishServer is the local publish lane's server. It sets no read
+// or write deadline on a request: the lane is reachable only over loopback,
+// and its one client, a local copy job, sets its own. A write deadline cut
+// off a batch whose store waited on the store lock past it (stack #2888: a
+// 4,000-record page of a catalog index under load answered "socket hang up"
+// after five minutes, and the lane was left with part of a batch). The
+// header read and an idle connection keep their bounds.
+func newLocalPublishServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 }
 
 // defaultAdminWriteTimeout bounds writing one admin response.

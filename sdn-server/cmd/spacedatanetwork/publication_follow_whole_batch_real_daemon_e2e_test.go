@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"reflect"
 	"strings"
@@ -27,9 +28,18 @@ import (
 // producer moves on to w3, waits while w3 is stored whole but not yet stated
 // complete, and makes w3 current once the producer states it complete with
 // 33,119 records (it published it), removing the 300 records only w1 held.
+//
+// The publisher's pages go through its node's local publish lane, which
+// closed a page's connection at a five-minute write deadline while the page
+// waited on the store under load ("socket hang up"), leaving part of a
+// batch: the lane sets no read or write deadline.
 func TestPublicationFollowWholeBatchRealDaemons(t *testing.T) {
 	if os.Getenv("SDN_E2E_PUBLICATION") != "1" {
 		t.Skip("set SDN_E2E_PUBLICATION=1 for real daemons")
+	}
+	if lane := newLocalPublishServer(http.NewServeMux()); lane.WriteTimeout != 0 || lane.ReadTimeout != 0 || lane.ReadHeaderTimeout == 0 {
+		t.Fatalf("the local publish lane's deadlines: write %s, read %s, header %s; want no write or read deadline, a header bound",
+			lane.WriteTimeout, lane.ReadTimeout, lane.ReadHeaderTimeout)
 	}
 	exe := publicationBinary(t)
 	a := newPublicationDaemon(t, exe, "whole-producer", "", "", "keep-all")
@@ -69,12 +79,15 @@ func TestPublicationFollowWholeBatchRealDaemons(t *testing.T) {
 		}
 	}
 
-	// w2's first two pages: 300 new records, then w1's.
+	// w2's first page: 300 new records and 3,700 of w1's. The receiver
+	// holds what the producer has of w2 and keeps w1.
 	mark := len(readFileString(b.logPath))
 	w2 := append(ommFrames(600_000, 300), carried...)
-	sendPages("w2", w2[:2*page], nothing)
-	awaitLogText(t, b, mark, "batch w2 is not current yet: this node holds the ", 3*time.Minute)
+	sendPages("w2", w2[:page], nothing)
+	awaitLogText(t, b, mark, "batch w2 is ", 3*time.Minute)
 	keepsW1()
+	awaitLogText(t, b, mark, "batch w2 is not current yet: this node holds the 4000 records of it the producer lists and the producer states no complete revision of it yet; batch w1 stays current", time.Minute)
+	sendPages("w2", w2[page:2*page], keepsW1)
 
 	// w3 arrives before w2 filled: what only w2 held goes, w1 stays.
 	w3 := append(ommFrames(700_000, 300), carried...)
