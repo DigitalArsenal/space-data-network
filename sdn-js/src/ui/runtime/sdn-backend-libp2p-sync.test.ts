@@ -16,16 +16,56 @@ describe('libp2p FlatSQL sync backend', () => {
   // its own. A test that only checked the constant's own shape would keep
   // passing while the stream ran on upstream's much smaller defaults, so it
   // checks the nesting explicitly.
-  it('advertises a high-throughput yamux receive window for bulk FlatSQL shard streams', () => {
+  it('lets the yamux receive window grow for bulk FlatSQL shard streams from the spec start', () => {
     expect(LIBP2P_FLATSQL_SYNC_YAMUX_OPTIONS).toMatchObject({
       streamOptions: {
-        initialStreamWindowSize: 16 * 1024 * 1024,
         maxStreamWindowSize: 128 * 1024 * 1024,
       },
     });
+    // The start stays at the spec's 256 KiB: see the go-yamux case below.
+    expect(LIBP2P_FLATSQL_SYNC_YAMUX_OPTIONS.streamOptions).not.toHaveProperty('initialStreamWindowSize');
     // Nothing at the top level: anything there is silently dropped by yamux 8.
     expect(Object.keys(LIBP2P_FLATSQL_SYNC_YAMUX_OPTIONS)).toEqual(['streamOptions']);
   });
+
+  // go-yamux, and so every SDN node, starts each stream at the yamux spec's 256 KiB window and learns a larger one only
+  // from a window update. js-yamux sends none for its own initialStreamWindowSize: it counts that window as granted and
+  // waits for half of it to be used. At 16 MiB every SDN answer stopped at its first 256 KiB (a published 44.7 MB shard
+  // timed out at 258,529 bytes). A muxer with the defaults plays the Go side here.
+  it('reads more than 256 KiB from a peer that starts at the spec window, as go-yamux does', async () => {
+    const [{ yamux }, { multiaddrConnectionPair }] = await Promise.all([import('@libp2p/yamux'), import('@libp2p/utils')]);
+    const [outbound, inbound] = multiaddrConnectionPair();
+    const client = yamux(LIBP2P_FLATSQL_SYNC_YAMUX_OPTIONS)().createStreamMuxer(outbound);
+    const server = yamux()().createStreamMuxer(inbound);
+    const body = Uint8Array.from({ length: 1024 * 1024 }, (_, i) => i % 251);
+    server.addEventListener('stream', (evt) => {
+      const stream = evt.detail;
+      stream.send(body);
+      void stream.close().catch(() => {});
+    });
+    const stream = await client.createStream();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const read = new Promise<void>((resolve) => {
+      stream.addEventListener('message', (msg) => {
+        const chunk = msg.data.subarray();
+        chunks.push(chunk);
+        total += chunk.byteLength;
+        if (total >= body.length) resolve();
+      });
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stalled = new Promise<void>((resolve) => { timer = setTimeout(resolve, 5_000); });
+    await Promise.race([read, stalled]);
+    clearTimeout(timer);
+    try {
+      expect(total).toBe(body.length);
+      expect(Buffer.compare(Buffer.concat(chunks), Buffer.from(body))).toBe(0);
+    } finally {
+      stream.abort(new Error('done'));
+      await Promise.allSettled([client.close(), server.close()]);
+    }
+  }, 15_000);
 
   it('raises the outbound protocol stream ceiling for bulk FlatSQL shard ranges', async () => {
     const source = await import('node:fs').then((fs) => fs.readFileSync(new URL('./sdn-backend-libp2p-sync.ts', import.meta.url), 'utf8'));
