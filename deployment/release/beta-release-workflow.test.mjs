@@ -165,8 +165,9 @@ test('CI Go jobs consume one release-compatible patched prefix', () => {
   function dependsOn(job, target, visited = new Set()) {
     if (visited.has(job)) return false;
     visited.add(job);
-    const dependencies = /^    needs: ([a-z-]+)$/m.exec(jobs[job])?.[1];
-    return dependencies === target || (dependencies && dependsOn(dependencies, target, visited));
+    const line = /^    needs: (?:\[([a-z0-9, -]+)\]|([a-z0-9-]+))$/m.exec(jobs[job] ?? '');
+    const dependencies = line ? (line[1] ?? line[2]).split(',').map((name) => name.trim()) : [];
+    return dependencies.some((name) => name === target || dependsOn(name, target, visited));
   }
   let consumers = 0;
   for (const [job, body] of Object.entries(jobs)) {
@@ -188,6 +189,54 @@ test('CI Go jobs consume one release-compatible patched prefix', () => {
   assert.ok(consumers >= 9, 'all runtime consumers must be checked');
   const complete = /^    needs:\n((?:      - [a-z-]+\n)+)/m.exec(jobs['ci-complete'] ?? '')?.[1] ?? '';
   assert.match(complete, /^      - wasmedge-runtime$/m, 'CI complete must need the release-container self-test');
+});
+
+// Each lane runs for its own files (stack #2795): scripts/ci-changes.sh names
+// the lanes a change needs, and each job runs only for its lane.
+test('CI runs each lane only for the files it tests', () => {
+  const workflow = readRepoFile('.github/workflows/ci.yml');
+  const jobs = splitWorkflowJobs(workflow);
+  const lanes = (paths, args = []) => {
+    const result = spawnSync('bash', [join(repoRoot, 'scripts/ci-changes.sh'), ...args], { input: paths.join('\n'), encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return Object.fromEntries(result.stdout.trim().split('\n').map((line) => line.split('=')).map(([k, v]) => [k, v === 'true']));
+  };
+  const running = (paths, args) => Object.entries(lanes(paths, args)).filter(([, run]) => run).map(([lane]) => lane).sort();
+
+  // The script's lanes are the ones the jobs ask for, each job asks for one,
+  // and the jobs that ask for none are the plan itself, preflight and CI complete.
+  const outputs = Object.keys(lanes([]));
+  const asked = new Set();
+  for (const [job, body] of Object.entries(jobs)) {
+    const gate = [...body.matchAll(/^    if: needs\.changes\.outputs\.([a-z]+) == 'true'$/gm)].map((m) => m[1]);
+    if (['changes', 'preflight', 'ci-complete'].includes(job)) { assert.deepEqual(gate, [], `${job} runs every time`); continue; }
+    assert.equal(gate.length, 1, `${job} must run for one lane`);
+    assert.ok(outputs.includes(gate[0]), `${job} asks for ${gate[0]}, which scripts/ci-changes.sh does not print`);
+    assert.match(body, /^    needs: (?:changes|\[changes, [a-z-]+\])$/m, `${job} must wait for the changes job`);
+    asked.add(gate[0]);
+  }
+  for (const lane of outputs) {
+    assert.ok(asked.has(lane), `scripts/ci-changes.sh prints ${lane}, which no job asks for`);
+    assert.match(jobs.changes, new RegExp(`^      ${lane}: \\$\\{\\{ steps\\.lanes\\.outputs\\.${lane} \\}\\}$`, 'm'), `the changes job must output ${lane}`);
+  }
+  const complete = /^    needs:\n((?:      - [a-z0-9-]+\n)+)/m.exec(jobs['ci-complete'])?.[1] ?? '';
+  for (const job of Object.keys(jobs)) {
+    if (job !== 'ci-complete') assert.match(complete, new RegExp(`^      - ${job}$`, 'm'), `CI complete must need ${job}`);
+  }
+
+  // What runs for what.
+  assert.deepEqual(running(['scripts/marketing/sheet.mjs', 'docs/a.md']), []);
+  assert.deepEqual(running(['sdn-js/spaceaware-ui']), []);
+  assert.deepEqual(running(['sdn-server/internal/node/licensing_lifecycle.go']), ['dashboard', 'go', 'prefix']);
+  assert.deepEqual(running(['sdn-server/internal/kubo/gc.go']), ['dashboard', 'go', 'prefix', 'publication']);
+  assert.deepEqual(running(['sdn-server/internal/storage/format4_api.go']), ['dashboard', 'go', 'migrations', 'prefix', 'store']);
+  assert.deepEqual(running(['sdn-server/cmd/spacedatanetwork/update_cli.go']), ['dashboard', 'go', 'prefix', 'update']);
+  assert.deepEqual(running(['sdn-js/src/client.ts']), ['delivery', 'js', 'prefix']);
+  assert.deepEqual(running(['scripts/install.ps1']), ['installer']);
+  const every = outputs.slice().sort();
+  assert.deepEqual(running(['.github/workflows/ci.yml']), every);
+  assert.deepEqual(running(['sdn-server/go.sum']), every);
+  assert.deepEqual(running([], ['all', 'a schedule run']), every);
 });
 
 test('local Go suites serialize package builds while bypassing the test cache', () => {
