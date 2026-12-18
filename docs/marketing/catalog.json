@@ -160,6 +160,7 @@
         "Query-driven groups with per-group graphics",
         "Set sensor volume color, opacity and visibility for a group while keeping individual sensor settings",
         "Color, size, labels, paths, axes, 3D models and covariance, keyframed over time",
+        "Choose a reference frame for each object's axes, such as local velocity, body, or east-north-up. Switching frames keeps the axes centered on the object and leaves the camera and orbit path unchanged.",
         "Select by click, box or lasso; regions by shape, country, H3 hex or lat/lon grid",
         "Spacecraft 3D models delivered over SDN and verified"
       ],
@@ -171,7 +172,7 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/entities/EntitiesMenu.svelte; entities/EntityWizard.svelte; entities/GraphicsPanel.svelte; groups/groupStore.ts; regions/regionModes.ts:39-81; selection/selectionController.svelte.ts; engine/assetModels.ts",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/entities/EntitiesMenu.svelte; entities/EntityWizard.svelte; entities/GraphicsPanel.svelte; entities/graphicsModel.ts; entities/propertyRows.ts; engine/graphicsOverlays.ts; groups/groupStore.ts; regions/regionModes.ts:39-81; selection/selectionController.svelte.ts; engine/assetModels.ts",
       "plan": "free"
     },
     {
