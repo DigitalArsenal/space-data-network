@@ -615,11 +615,21 @@ func bootstrapLicensingModule(mod *modulert.Module, reg *license.PluginRegistry)
 		return nil
 	}
 
-	configFrame, err := buildLicensingRuntimeConfigFrame(mod.NodeContext())
+	if err := configureLicensingRuntime(mod.InvokeMethodFrames, mod.NodeContext()); err != nil {
+		return err
+	}
+	configureLicensingDeliveryAdmission(reg)
+	return publishCatalogAssets(mod, reg, nil)
+}
+
+// configureLicensingRuntime gives a licensing instance its settings
+// (server_configure_runtime), invoking it through invoke.
+func configureLicensingRuntime(invoke modulert.FrameInvoker, nodeCtx *modulert.NodeContext) error {
+	configFrame, err := buildLicensingRuntimeConfigFrame(nodeCtx)
 	if err != nil {
 		return err
 	}
-	configResponse, err := mod.InvokeMethodFrames(context.Background(), "server_configure_runtime", []modulert.InvokeInputFrame{
+	configResponse, err := invoke(licensingInvokeContext(), "server_configure_runtime", []modulert.InvokeInputFrame{
 		{
 			PortID:         "config",
 			SchemaName:     "LCF.fbs",
@@ -634,9 +644,7 @@ func bootstrapLicensingModule(mod *modulert.Module, reg *license.PluginRegistry)
 	if !flatbuffers.BufferHasIdentifier(configResponse, "$LCF") {
 		return fmt.Errorf("configure licensing runtime returned %d bytes without $LCF identifier", len(configResponse))
 	}
-
-	configureLicensingDeliveryAdmission(reg)
-	return publishCatalogAssets(mod, reg, nil)
+	return nil
 }
 
 // licensingDeliveryAdmission is the node's module-delivery admission gate
@@ -774,7 +782,7 @@ func publishCatalogAssets(mod *modulert.Module, reg *license.PluginRegistry, ids
 			continue
 		}
 
-		publishResponse, err := mod.InvokeMethodFrames(context.Background(), "server_publish_module", []modulert.InvokeInputFrame{
+		publishResponse, err := mod.InvokeMethodFrames(licensingInvokeContext(), "server_publish_module", []modulert.InvokeInputFrame{
 			{
 				PortID:         "module_descriptor",
 				SchemaName:     "PLG.fbs",
@@ -798,6 +806,9 @@ func publishCatalogAssets(mod *modulert.Module, reg *license.PluginRegistry, ids
 			fail(fmt.Errorf("publish module %q returned %d bytes without $PLG identifier", asset.ID, len(publishResponse)))
 			continue
 		}
+		// The answer names the version's copy in Kubo, which the version holds
+		// until it is retired.
+		licensingCopies.record(publicationKeyID(asset), publishResponse)
 
 		if err := reg.SetRuntimeStatus(asset.ID, "stopped", "published via licensing runtime"); err != nil {
 			log.Warnf("Unable to update runtime status for plugin %q: %v", asset.ID, err)
@@ -873,8 +884,12 @@ func scheduleSupersededRetirement(mod *modulert.Module, reg *license.PluginRegis
 			licensingRetirementsMu.Lock()
 			delete(licensingRetirements, keyID)
 			licensingRetirementsMu.Unlock()
-			if err := retireSupersededPublication(mod, reg, moduleID, keyID); err != nil {
+			retired, err := retireSupersededPublication(mod, reg, moduleID, keyID)
+			if err != nil {
 				log.Errorf("grant-audit dir=retire module=%s key_id=%s outcome=error cause=%q", moduleID, keyID, err.Error())
+			}
+			if retired {
+				releaseRetiredCopy(moduleID, keyID)
 			}
 		})
 	}
@@ -897,22 +912,23 @@ func moduleContentKeyIDs(contentKeys []any, moduleID string) []string {
 	return ids
 }
 
-// retireSupersededPublication retires one superseded KEY_ID of moduleID.
-func retireSupersededPublication(mod *modulert.Module, reg *license.PluginRegistry, moduleID, keyID string) error {
+// retireSupersededPublication retires one superseded KEY_ID of moduleID. It
+// reports false when the version is current again and was left alone.
+func retireSupersededPublication(mod *modulert.Module, reg *license.PluginRegistry, moduleID, keyID string) (bool, error) {
 	if mod == nil {
-		return fmt.Errorf("licensing module is required")
+		return false, fmt.Errorf("licensing module is required")
 	}
 	licensingContentKeysMu.Lock()
 	defer licensingContentKeysMu.Unlock()
 
 	if reg != nil {
 		if asset, ok := reg.Get(moduleID); ok && publicationKeyID(asset) == keyID {
-			return nil
+			return false, nil
 		}
 	}
 	nodeCtx := mod.NodeContext()
 	if nodeCtx == nil {
-		return fmt.Errorf("licensing module has no node context")
+		return false, fmt.Errorf("licensing module has no node context")
 	}
 	version := strings.TrimPrefix(keyID, moduleID+":")
 
@@ -924,7 +940,7 @@ func retireSupersededPublication(mod *modulert.Module, reg *license.PluginRegist
 	if licensingModuleDeclaresMethod(mod, licensingRetireMethodID) {
 		frame, err := buildPublicationDescriptorFrame(&license.PluginAsset{ID: moduleID, Version: version})
 		if err == nil {
-			_, err = mod.InvokeMethodFrames(context.Background(), licensingRetireMethodID, []modulert.InvokeInputFrame{{
+			_, err = mod.InvokeMethodFrames(licensingInvokeContext(), licensingRetireMethodID, []modulert.InvokeInputFrame{{
 				PortID:         "module_descriptor",
 				SchemaName:     "PLG.fbs",
 				FileIdentifier: "$PLG",
@@ -969,7 +985,23 @@ func retireSupersededPublication(mod *modulert.Module, reg *license.PluginRegist
 
 	log.Infof("grant-audit dir=retire module=%s version=%s outcome=retired key_server=%s host_secret=dropped",
 		moduleID, version, keyServer)
-	return errors.Join(errs...)
+	return true, errors.Join(errs...)
+}
+
+// releaseRetiredCopy unpins the Kubo copy of a retired version. It runs after
+// the retirement has let go of licensingContentKeysMu: while Kubo collects
+// garbage an unpin waits, and a publish must not wait behind it.
+func releaseRetiredCopy(moduleID, keyID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	defer cancel()
+	version := strings.TrimPrefix(keyID, moduleID+":")
+	cid, err := licensingCopies.release(ctx, keyID)
+	switch {
+	case err != nil:
+		log.Warnf("grant-audit dir=retire module=%s version=%s kubo_copy=%s outcome=still-pinned cause=%q", moduleID, version, cid, err.Error())
+	case cid != "":
+		log.Infof("grant-audit dir=retire module=%s version=%s kubo_copy=%s outcome=unpinned", moduleID, version, cid)
+	}
 }
 
 func licensingModuleDeclaresMethod(mod *modulert.Module, methodID string) bool {
