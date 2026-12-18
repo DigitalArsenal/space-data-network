@@ -4,7 +4,7 @@
   "copy": {
     "executive": "SpaceEdge is the government offering: SpaceAware capabilities plus space combat and access to the Unified Data Library (UDL), using the customer’s authorized account. Security, collaboration and deployment are scoped to the program. Each item below retains its delivery status.",
     "operator": "The same tools, named as your mission uses them, with your organization's data and UDL beside the open catalog, shared with the people you work with, and running where your systems are, including disconnected ones.",
-    "integrator": "A Space Data Network node runs as a sidecar beside legacy systems, converting their messages to signed SDS records; modules are WebAssembly that runs in the browser, on WasmEdge on small hosts and offline. Certifications are listed as targets until each is granted."
+    "integrator": "A Space Data Network node runs as a sidecar beside legacy systems, converting their messages to signed SDS records; modules are WebAssembly that runs in the browser, on WasmEdge on small hosts and offline."
   },
   "security": {
     "live": [
@@ -14,15 +14,6 @@
       "Paid modules encrypted to each account",
       "Sign-in by passkey, password, seed phrase or wallet; no email needed",
       "UDL credentials and data kept on the customer's own node"
-    ],
-    "certifications": [
-      { "name": "RMF Authorization to Operate (ATO)", "detail": "Interim authorization to test (IATT) first, then ATO", "status": "Target" },
-      { "name": "DoD Cloud Computing SRG Impact Levels", "detail": "IL4 and IL5; IL6 for classified networks", "status": "Target" },
-      { "name": "FedRAMP", "detail": "Moderate, then High, for hosted deployments", "status": "Target" },
-      { "name": "DISA STIGs", "detail": "Hardened builds with no open CAT I findings", "status": "Target" },
-      { "name": "FIPS 140-3", "detail": "Validated cryptographic modules", "status": "Target" },
-      { "name": "CMMC Level 2", "detail": "NIST SP 800-171 controls for the company", "status": "Target" },
-      { "name": "Secure software attestation", "detail": "NIST SP 800-218 (SSDF) and a software bill of materials with every release", "status": "Target" }
     ]
   },
   "warfighting": [

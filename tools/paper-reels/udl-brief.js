@@ -192,7 +192,7 @@ export async function createReel(base = "") {
     if (t > T_MEAS - 0.05 && t < T_END + 0.1) {
       block([["Accuracy", INK], ["you can show.", AMBER]], "MEASURED AGAINST INDEPENDENT PRECISE ORBITS", T_MEAS + 0.1, T_END - 0.4, t, 88);
     }
-    paperLockup({ eyebrow: "PRODUCER BRIEF", title: ["Bring your data", "to Space Data Network"], byline: "tj@edgesource.com", t0: T_END + 0.3 }, t);
+    paperLockup({ eyebrow: "PRODUCER BRIEF", title: ["Bring your data", "to Space Data Network"], byline: "AdvantEdge@edgesource.com", t0: T_END + 0.3 }, t);
 
     bloom();
     hud(t, frameIndex, T_END + 0.1);

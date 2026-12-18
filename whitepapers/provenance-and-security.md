@@ -4,7 +4,7 @@ Records that name their sources, results anyone can re-run, and screening that c
 
 Anthony "TJ" Koury III and Claude Opus 5.5
 
-Koury: Edgesource, Space Data Network · tj@edgesource.com. Claude: Anthropic.
+Koury: Edgesource, Space Data Network · AdvantEdge@edgesource.com. Claude: Anthropic.
 
 Technical whitepaper 1.1 | 17 October 2026
 
@@ -118,7 +118,7 @@ Edgesource. Orbit accuracy experiments: frozen plans, run manifests, generated r
 
 ### R5
 
-Edgesource. Continuous, distributed, operator-first screening, 2026-10: work units, replication, the local harness and operator-first publication. Modules commit e1e6577acb0e54eb7f68ba909bc109b7b2a7a77d, `analysis/conjunction-assessment/docs/continuous-distributed-screening-2026-10.md`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. Continuous, distributed, operator-first screening, 2026-10: work units, replication, the local harness and operator-first publication. Modules commit e1e6577acb0e54eb7f68ba909bc109b7b2a7a77d, `analysis/conjunction-assessment/docs/continuous-distributed-screening-2026-10.md`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
 
 ### R6
 
@@ -138,4 +138,4 @@ Taufer, M., et al. Homogeneous redundancy: a technique to ensure integrity of mo
 
 ### R10
 
-Edgesource. FFM (Full Force Model): its definition and profile FFM-1. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/FFM.md`, `propagator/ffm/ffm-1.profile.json` (FFM-1 sha256=dd00c23b0d2df99ea1a95f59cd853cdae0d6eb3d2f96fb11b05a58e1073e10ec), checked against the module's code defaults by `propagator/ffm/tests/ffm-profile-check.mjs`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. FFM (Full Force Model): its definition and profile FFM-1. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/FFM.md`, `propagator/ffm/ffm-1.profile.json` (FFM-1 sha256=dd00c23b0d2df99ea1a95f59cd853cdae0d6eb3d2f96fb11b05a58e1073e10ec), checked against the module's code defaults by `propagator/ffm/tests/ffm-profile-check.mjs`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
