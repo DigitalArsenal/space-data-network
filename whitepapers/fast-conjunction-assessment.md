@@ -4,7 +4,7 @@ Screening every catalog object against every other in seconds to minutes, for an
 
 Anthony "TJ" Koury III and Claude Opus 5.5
 
-Koury: Edgesource, Space Data Network · tj@edgesource.com. Claude: Anthropic.
+Koury: Edgesource, Space Data Network · AdvantEdge@edgesource.com. Claude: Anthropic.
 
 Technical whitepaper 2.3 | 25 October 2026
 
@@ -660,7 +660,7 @@ Koury, A. Evidence-Supported ASO Catalog. Space Data Network technical whitepape
 
 ### R2
 
-Edgesource. Conjunction assessment module: all-vs-all screening on a GPU or on CPU threads, time windows, TCA solve, parity and bound tests, and the benchmark procedure. Modules commit e743f2a279ab8754a55b509ccd770e3415aaf3e6; module 0.7.0, `analysis/conjunction-assessment/dist/isomorphic/module.wasm`, SHA-256 ca5b9898007b5067c88e51bb54de82004a5e0a6e114bdba59843677cd2b6c106. Files: `analysis/conjunction-assessment/docs/gpu-all-vs-all.md`, `analysis/conjunction-assessment/docs/benchmark.md`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. Conjunction assessment module: all-vs-all screening on a GPU or on CPU threads, time windows, TCA solve, parity and bound tests, and the benchmark procedure. Modules commit e743f2a279ab8754a55b509ccd770e3415aaf3e6; module 0.7.0, `analysis/conjunction-assessment/dist/isomorphic/module.wasm`, SHA-256 ca5b9898007b5067c88e51bb54de82004a5e0a6e114bdba59843677cd2b6c106. Files: `analysis/conjunction-assessment/docs/gpu-all-vs-all.md`, `analysis/conjunction-assessment/docs/benchmark.md`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
 
 ### R3
 
@@ -684,7 +684,7 @@ CelesTrak. SOCRATES conjunction screening service. [Service](https://celestrak.o
 
 ### R8
 
-Edgesource. Conjunction uncertainty program: reference states, GP prediction-error model, calibration gate, covariance probability on screened events, FFM process noise, orbit-determination covariance, SOCRATES replay and screening evaluation. Modules commit 82a566fd2cafc062a43643c8855cc7fd371155cd. Files: `analysis/reference-states/README.md`, `analysis/gp-error-model/docs/validation-2026-08.md`, `analysis/gp-error-model/docs/calibration-2026-08.md`, `analysis/conjunction-assessment/README.md`, `analysis/conjunction-assessment/docs/socrates-replay-2026-10-02.md`, `analysis/gp-error-model/docs/screening-evaluation-2026-08.md`; commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/README.md`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. Conjunction uncertainty program: reference states, GP prediction-error model, calibration gate, covariance probability on screened events, FFM process noise, orbit-determination covariance, SOCRATES replay and screening evaluation. Modules commit 82a566fd2cafc062a43643c8855cc7fd371155cd. Files: `analysis/reference-states/README.md`, `analysis/gp-error-model/docs/validation-2026-08.md`, `analysis/gp-error-model/docs/calibration-2026-08.md`, `analysis/conjunction-assessment/README.md`, `analysis/conjunction-assessment/docs/socrates-replay-2026-10-02.md`, `analysis/gp-error-model/docs/screening-evaluation-2026-08.md`; commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/README.md`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
 
 ### R9
 
@@ -708,7 +708,7 @@ Damgård, I., Geisler, M. and Krøigaard, M. Efficient and Secure Comparison for
 
 ### R14
 
-Edgesource. Private screening: protocol, SEAL benchmark, leakage and exposure measurements, exchange rules and defenses. Modules commit 22db2691620599403885cd1353677011e08f3d22. Files: `analysis/conjunction-assessment/docs/private-screening.md`, `analysis/conjunction-assessment/bench/private-screening`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. Private screening: protocol, SEAL benchmark, leakage and exposure measurements, exchange rules and defenses. Modules commit 22db2691620599403885cd1353677011e08f3d22. Files: `analysis/conjunction-assessment/docs/private-screening.md`, `analysis/conjunction-assessment/bench/private-screening`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
 
 ### R15
 
@@ -784,7 +784,7 @@ Fehlberg, E. Classical Fifth-, Sixth-, Seventh-, and Eighth-Order Runge-Kutta Fo
 
 ### R33
 
-Edgesource. FFM on the resident path: force model, integrator and export, reentry, equivalence and interpolation tests, catalog cost, the propagation farm, the full-catalog screen (with the conjunction module of [R2](#r2)'s commit) and the FFM covariance calibration. Modules commit e743f2a279ab8754a55b509ccd770e3415aaf3e6: `analysis/conjunction-assessment/docs/gpu-all-vs-all.md`; commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/README.md`, `propagator/ffm/catalog.mjs`, `analysis/conjunction-assessment/docs/ffm-screen-2026-10.md`, `analysis/gp-error-model/docs/ffm-calibration-2026-08.md`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. FFM on the resident path: force model, integrator and export, reentry, equivalence and interpolation tests, catalog cost, the propagation farm, the full-catalog screen (with the conjunction module of [R2](#r2)'s commit) and the FFM covariance calibration. Modules commit e743f2a279ab8754a55b509ccd770e3415aaf3e6: `analysis/conjunction-assessment/docs/gpu-all-vs-all.md`; commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/README.md`, `propagator/ffm/catalog.mjs`, `analysis/conjunction-assessment/docs/ffm-screen-2026-10.md`, `analysis/gp-error-model/docs/ffm-calibration-2026-08.md`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
 
 ### R34
 
@@ -804,4 +804,4 @@ NASA Conjunction Assessment Risk Analysis. CARA_Analysis_Tools. [GitHub](https:/
 
 ### R38
 
-Edgesource. FFM (Full Force Model): its definition and profile FFM-1. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/FFM.md`, `propagator/ffm/ffm-1.profile.json` (FFM-1 sha256=dd00c23b0d2df99ea1a95f59cd853cdae0d6eb3d2f96fb11b05a58e1073e10ec), checked against the module's code defaults by `propagator/ffm/tests/ffm-profile-check.mjs`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. FFM (Full Force Model): its definition and profile FFM-1. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/FFM.md`, `propagator/ffm/ffm-1.profile.json` (FFM-1 sha256=dd00c23b0d2df99ea1a95f59cd853cdae0d6eb3d2f96fb11b05a58e1073e10ec), checked against the module's code defaults by `propagator/ffm/tests/ffm-profile-check.mjs`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).

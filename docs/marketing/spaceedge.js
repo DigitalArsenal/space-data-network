@@ -1,5 +1,5 @@
 /*
- * What SpaceEdge adds, on spacedatanetwork.org/marketing.html: security features and the certifications targeted, the
+ * What SpaceEdge adds, on spacedatanetwork.org/marketing-modules.html: security features, the
  * warfighting functions in academic and military wording, real-time collaboration, legacy integration at the edge and
  * CDAO environments, each with its status. Read from marketing/spaceedge.json; the text follows the page's audience
  * level (plans.js sends plans:level), and the functions' wording follows its own switch.
@@ -19,9 +19,7 @@
   function render() {
     $("[data-se=copy]").textContent = data.copy[level] ?? data.copy.executive;
     $("[data-se=security]").innerHTML = `
-      <div><h4>Security features</h4><ul>${data.security.live.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
-      <div><h4>Certifications</h4><table class="ud-table se-table"><tbody>${data.security.certifications.map((c) =>
-        `<tr><td><b>${esc(c.name)}</b><br><span class="ud-note">${esc(c.detail)}</span></td><td class="ud-t">${status(c.status)}</td></tr>`).join("")}</tbody></table></div>`;
+      <div><h4>Security features</h4><ul>${data.security.live.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
     const cols = wording === "academic" ? ["academic"] : wording === "military" ? ["military"] : ["academic", "military"];
     $("[data-se=warfighting]").innerHTML = `<table class="ud-table se-table"><thead><tr>${cols.map((c) => `<th scope="col">${c === "academic" ? "Academic wording" : "Military wording"}</th>`).join("")}<th scope="col" class="ud-t">Status</th></tr></thead>
       <tbody>${data.warfighting.map((r) => `<tr>${cols.map((c) => `<td>${esc(r[c])}</td>`).join("")}<td class="ud-t">${status(r.status)}</td></tr>`).join("")}</tbody></table>`;

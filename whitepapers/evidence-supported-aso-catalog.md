@@ -475,7 +475,7 @@ Vallado, D. A. Fundamentals of Astrodynamics and Applications, 4th edition. Micr
 
 ### R7
 
-Edgesource. Vimpel epoch conversion, refinement study and 64-object audit. SDN modules repository, commit 49e159d7003cac3d3e65b03170f11909fa86dd2c, `analysis/catalog-composer/docs/`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. Vimpel epoch conversion, refinement study and 64-object audit. SDN modules repository, commit 49e159d7003cac3d3e65b03170f11909fa86dd2c, `analysis/catalog-composer/docs/`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
 
 ### R8
 
@@ -487,7 +487,7 @@ Hoots, F. R., and Roehrich, R. L. Models for Propagation of NORAD Element Sets. 
 
 ### R10
 
-Edgesource. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/README.md` (force model, Orekit suite and its measured agreement, resident path, catalog cost), `propagator/ffm/tests/evidence/orekit/` (the agreement by case, measured on FFM 1.3.0, whose `module.wasm` has SHA-256 9c24bf0ed74f59893282514f08891c414da6db071d4997357a8ebd6c2a8a99e3), `analysis/gp-error-model/docs/ffm-calibration-2026-08.md`, `analysis/conjunction-assessment/docs/ffm-screen-2026-10.md`; commit af637a8f4f4d6194f8aed9b7286a877d16670d9e: `analysis/maneuver-detection/README.md`, `docs/studies/maneuver-detection.md`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/README.md` (force model, Orekit suite and its measured agreement, resident path, catalog cost), `propagator/ffm/tests/evidence/orekit/` (the agreement by case, measured on FFM 1.3.0, whose `module.wasm` has SHA-256 9c24bf0ed74f59893282514f08891c414da6db071d4997357a8ebd6c2a8a99e3), `analysis/gp-error-model/docs/ffm-calibration-2026-08.md`, `analysis/conjunction-assessment/docs/ffm-screen-2026-10.md`; commit af637a8f4f4d6194f8aed9b7286a877d16670d9e: `analysis/maneuver-detection/README.md`, `docs/studies/maneuver-detection.md`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).
 
 ### R11
 
@@ -635,7 +635,7 @@ Julier, S. J., and Uhlmann, J. K. A non-divergent estimation algorithm in the pr
 
 ### R47
 
-Edgesource. VCM adapter (`analysis/vcm-adapter`). SDN modules repository, commit 1879d8c5c17c061e157c100723a8423c59fd98e2. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)). Parity record: [vcm-parity.md](https://github.com/DigitalArsenal/orbit-accuracy-experiments/blob/357d992d6c62daac4ccbb2fd230634ac292192b8/docs/vcm-parity.md)
+Edgesource. VCM adapter (`analysis/vcm-adapter`). SDN modules repository, commit 1879d8c5c17c061e157c100723a8423c59fd98e2. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)). Parity record: [vcm-parity.md](https://github.com/DigitalArsenal/orbit-accuracy-experiments/blob/357d992d6c62daac4ccbb2fd230634ac292192b8/docs/vcm-parity.md)
 
 ### R48
 
@@ -702,4 +702,4 @@ Park, R. S., Folkner, W. M., Williams, J. G., and Boggs, D. H. The JPL Planetary
 
 ### R60
 
-Edgesource. FFM (Full Force Model): its definition and profile FFM-1. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/FFM.md`, `propagator/ffm/ffm-1.profile.json` (FFM-1 sha256=dd00c23b0d2df99ea1a95f59cd853cdae0d6eb3d2f96fb11b05a58e1073e10ec), checked against the module's code defaults by `propagator/ffm/tests/ffm-profile-check.mjs`. Private repository, available on request ([tj@edgesource.com](mailto:tj@edgesource.com)).
+Edgesource. FFM (Full Force Model): its definition and profile FFM-1. SDN modules repository (space-data-network-modules), commit 5cc2d3b68edcc89fcab61ab6168fa83f0ed32b86: `propagator/ffm/FFM.md`, `propagator/ffm/ffm-1.profile.json` (FFM-1 sha256=dd00c23b0d2df99ea1a95f59cd853cdae0d6eb3d2f96fb11b05a58e1073e10ec), checked against the module's code defaults by `propagator/ffm/tests/ffm-profile-check.mjs`. Private repository, available on request ([AdvantEdge@edgesource.com](mailto:AdvantEdge@edgesource.com)).

@@ -123,7 +123,7 @@ chapter titles in sentence case ("Digitally signed at the source").
   default, remembered), and below 900 px a menu button whose menu repeats the
   links. The stack section lists all seven sites; the footer carries the SDN
   mark, the site's links, its license, "© Edgesource Corporation" and
-  tj@edgesource.com. A site without its own light palette sets
+  AdvantEdge@edgesource.com. A site without its own light palette sets
   `data-sdn-light="invert"` on `<html>`.
 - No one-sided borders. A card, tab, panel or row is never marked by a line on
   one edge (an accent stripe across the top, a colored left edge, an underline

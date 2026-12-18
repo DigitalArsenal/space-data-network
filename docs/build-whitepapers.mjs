@@ -378,7 +378,7 @@ function footer(base) {
         <a href="${u('onboarding.html#security-review')}">IT spec sheet</a>
         <a href="https://github.com/DigitalArsenal/space-data-network">GitHub</a>
       </nav>
-      <p class="sdn-footer-legal">MIT License &middot; &copy; Edgesource Corporation &middot; <a href="mailto:tj@edgesource.com">tj@edgesource.com</a></p>
+      <p class="sdn-footer-legal">MIT License &middot; &copy; Edgesource Corporation &middot; <a href="mailto:AdvantEdge@edgesource.com">AdvantEdge@edgesource.com</a></p>
     </div>
   </footer>`;
 }
