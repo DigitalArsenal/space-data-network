@@ -4953,6 +4953,10 @@
   ],
   "notListed": [
     {
+      "key": "module:gfs-0p25-precipitation",
+      "reason": "The Earth weather layer displays rain and snow from NOAA GFS precipitation and wind fields. These fields are included in the layer and have no separate plan."
+    },
+    {
       "key": "module:catalog-release",
       "reason": "Catalog release prepares an index of attributed orbit products for a publisher. It runs privately and has no console interface."
     },
