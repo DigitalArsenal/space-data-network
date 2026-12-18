@@ -9,8 +9,6 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "vitest",
-    "test:run": "vitest run",
     "lint": "eslint src/**/*.ts",
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run build"

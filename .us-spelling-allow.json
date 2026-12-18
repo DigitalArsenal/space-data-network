@@ -29,10 +29,6 @@
       "reason": "paper reel generator belongs to the docs/papers session"
     },
     {
-      "glob": "scripts/check-govulncheck.test.mjs",
-      "reason": "gate script: editing it needs a gate_edit declaration; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "scripts/check-marketing-catalog.mjs",
       "reason": "gate script: editing it needs a gate_edit declaration; swept by us-spelling-final-pass-20261016"
     },
@@ -41,20 +37,8 @@
       "reason": "gate script: editing it needs a gate_edit declaration; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "scripts/check-npm-audit.test.mjs",
-      "reason": "gate script: editing it needs a gate_edit declaration; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "scripts/check-sdn-js-dependency-layering.mjs",
       "reason": "gate script: editing it needs a gate_edit declaration; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "sdn-server/internal/license/grant_audit_test.go",
-      "reason": "pending final pass: held by ffm-rename-console-20261016"
-    },
-    {
-      "glob": "sdn-server/internal/node/licensing_incremental_publish_test.go",
-      "reason": "pending final pass: held by ffm-rename-console-20261016"
     },
     {
       "glob": ".github/workflows/beta-release-artifacts.yml",
@@ -62,14 +46,6 @@
     },
     {
       "glob": "deployment/celestrak/config.yaml",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "deployment/release/beta-release-workflow.test.mjs",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "deployment/release/install-script.test.mjs",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
@@ -85,19 +61,11 @@
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "sdn-js/src/helia.test.ts",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "sdn-js/src/helia.ts",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
       "glob": "sdn-js/src/node.ts",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "sdn-server/cmd/spacedatanetwork/admin_ws_upgrade_test.go",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
@@ -114,14 +82,6 @@
     },
     {
       "glob": "sdn-server/cmd/spacedatanetwork/module_publish_cli.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "sdn-server/cmd/spacedatanetwork/store_migrate_format4_test.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "sdn-server/cmd/spacedatanetwork/store_migrate_test.go",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
@@ -157,10 +117,6 @@
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "sdn-server/internal/api/ratelimit_client_ip_test.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "sdn-server/internal/api/sources.go",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
@@ -169,15 +125,7 @@
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "sdn-server/internal/auth/master_xpub_test.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "sdn-server/internal/auth/root_identity.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "sdn-server/internal/auth/root_identity_test.go",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
@@ -193,19 +141,11 @@
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "sdn-server/internal/epm/sdnpeers_admission_test.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "sdn-server/internal/flatsqlrt/README.md",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
       "glob": "sdn-server/internal/modulert/caps/http.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "sdn-server/internal/modulert/caps/http_egress_test.go",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
@@ -225,23 +165,11 @@
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "sdn-server/internal/node/grant_key_domain_separation_test.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "sdn-server/internal/node/identity_bundle.go",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "sdn-server/internal/node/libp2p_stream_admission_test.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": "sdn-server/internal/node/node.go",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
-      "glob": "sdn-server/internal/peers/identity_test.go",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
@@ -261,20 +189,12 @@
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
     {
-      "glob": "sdn-server/internal/storage/format2/attr_test.go",
-      "reason": "test strings are inputs of recorded golden bytes (licence-g in the hex); regenerate the golden to change them"
-    },
-    {
       "glob": "**/testdata/**",
       "reason": "test data are sha-pinned or recorded inputs; regenerate, do not edit"
     },
     {
       "glob": "**/fixtures/**",
       "reason": "test fixtures are inputs and recorded outputs; regenerate, do not edit"
-    },
-    {
-      "glob": "sdn-server/internal/modulert/publication_signature_vectors_test.go",
-      "reason": "vector names mirror the sha-pinned testdata/statement-domain-vectors.json"
     }
   ],
   "phrases": [

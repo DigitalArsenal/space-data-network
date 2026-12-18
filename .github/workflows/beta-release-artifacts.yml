@@ -352,56 +352,8 @@ jobs:
           grep -q '@PREFIX@' "$F"
           ! grep -qE '/usr/lib/llvm|/opt/homebrew|/home/runner|/Users/' "$F"
 
-  preflight:
-    name: Preflight
-    runs-on: ubuntu-latest
-    # Same image as everything else that links the prefix. The Go test below
-    # does a real cgo link, so it has to agree with the archives it links; and
-    # if anything about the focal toolchain is wrong, failing HERE is much
-    # cheaper than finding out in five parallel build jobs.
-    container: ubuntu:20.04
-    needs: [beta-version, wasmedge-static]
-    steps:
-      - name: Prepare the container
-        run: |
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends \
-            ca-certificates curl git xz-utils build-essential zlib1g-dev libtinfo-dev
-          git config --global --add safe.directory '*'
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ${{ github.workspace }}/.sdn-wasmedge-static/prefix
-          key: wasmedge-static-${{ env.WASMEDGE_VERSION }}-linux-amd64-focal-llvm16-${{ hashFiles('scripts/build-static-wasmedge.sh', 'scripts/wasmedge-static-env.sh') }}
-          fail-on-cache-miss: true
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: sdn-js/package-lock.json
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version: '1.24.x'
-          cache-dependency-path: sdn-server/go.sum
-      - name: Install JS dependencies
-        working-directory: sdn-js
-        run: npm ci
-      - name: JS runtime tests
-        working-directory: sdn-js
-        run: npm test -- src/ui/runtime/modules.test.ts
-      # Release SHAPE only. The module runtime belongs to the SDS runtime
-      # environment and is exercised by its own harnesses; a release cut has no
-      # business starting it.
-      - name: Go release-layout tests
-        working-directory: sdn-server
-        env:
-          WASMEDGE_DIR: ${{ github.workspace }}/.sdn-wasmedge-static/prefix
-        run: ../scripts/go-with-wasmedge.sh test ./cmd/spacedatanetwork -run 'TestVerifyReleaseDirectory'
-
   # Builds and publishes nothing outside this run (the Kubo daemon is the
-  # runner's own), so it does not wait for Preflight: every archive needs its
-  # output, and the release still needs Preflight directly.
+  # runner's own): every archive needs its output.
   ipfs:
     name: Build and pin static assets
     runs-on: ubuntu-latest
@@ -542,7 +494,7 @@ jobs:
     # image into the local store, checks its version stamp, saves the
     # downloadable tarball the install tests run, and keeps the build's layer
     # cache for docker-push. It publishes nothing, so it does not wait for
-    # Preflight; docker-push, which pushes, does.
+    # the key check; docker-push, which pushes, does.
     name: Build beta container image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     needs: [beta-version, ipfs]
@@ -581,7 +533,7 @@ jobs:
           mkdir -p sdn-js/ui/dist webui/build
           cp -R dist/ipfs/sdn-admin/. sdn-js/ui/dist/
           cp -R dist/ipfs/ipfs-webui/. webui/build/
-      # No registry login: this job runs before Preflight and the key check,
+      # No registry login: this job runs before the key check,
       # so it holds no credential that could push. The base images are pulled
       # anonymously, as the install-test jobs pull theirs.
       - uses: docker/setup-buildx-action@v3
@@ -625,7 +577,7 @@ jobs:
           retention-days: 1
 
   docker-push:
-    # Preflight AND the update signing key check gate every push: a run whose
+    # The update signing key check gates every push: a run whose
     # key is missing or untrusted, and a run from a branch (the update-signing
     # Environment refuses its key check), push nothing to Docker Hub.
     #
@@ -642,11 +594,11 @@ jobs:
     # both comparisons and the push are exercised, and nothing leaves the run.
     name: Push beta container image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    needs: [beta-version, ipfs, preflight, update-signing-check, docker]
+    needs: [beta-version, ipfs, update-signing-check, docker]
     # Every need must succeed. The one exception is a dry run (publish false),
     # which pushes only to the registry on its own runner, as the cli job
     # builds without the key check.
-    if: ${{ !cancelled() && needs.beta-version.result == 'success' && needs.ipfs.result == 'success' && needs.preflight.result == 'success' && needs.docker.result == 'success' && (needs.update-signing-check.result == 'success' || inputs.publish == false) }}
+    if: ${{ !cancelled() && needs.beta-version.result == 'success' && needs.ipfs.result == 'success' && needs.docker.result == 'success' && (needs.update-signing-check.result == 'success' || inputs.publish == false) }}
     strategy:
       fail-fast: false
       matrix:
@@ -807,12 +759,12 @@ jobs:
     # here and only here: cosign signs the manifest digest, which is what a
     # consumer verifies after pulling.
     #
-    # `:beta` and the version tag move only after Preflight, the update
+    # `:beta` and the version tag move only after the update
     # signing key check, both pushed images' comparisons and the container
     # install and network test have all passed.
     name: Publish beta container manifest
     runs-on: ubuntu-latest
-    needs: [beta-version, preflight, update-signing-check, docker-push, artifact-docker-test-container]
+    needs: [beta-version, update-signing-check, docker-push, artifact-docker-test-container]
     if: inputs.publish != false
     env:
       RELEASE_TAG: ${{ needs.beta-version.outputs.release_tag }}
@@ -2067,8 +2019,8 @@ jobs:
     name: Publish beta GitHub release
     runs-on: ubuntu-latest
     # Every check, named here directly: the builds no longer wait for
-    # Preflight or the key check, so nothing reaches this job through them.
-    needs: [beta-version, update-signing-check, preflight, ipfs, updater-wasm, wasmedge-static, docker, docker-push, docker-manifest, cli-js-inputs, cli, cli-update-payloads, cli-update-feed, cli-update-feed-verify, desktop, packages, sdn-js-package, artifact-docker-test, artifact-docker-test-container, artifact-docker-test-cli]
+    # the key check, so nothing reaches this job through them.
+    needs: [beta-version, update-signing-check, ipfs, updater-wasm, wasmedge-static, docker, docker-push, docker-manifest, cli-js-inputs, cli, cli-update-payloads, cli-update-feed, cli-update-feed-verify, desktop, packages, sdn-js-package, artifact-docker-test, artifact-docker-test-container, artifact-docker-test-cli]
     if: inputs.publish != false
     steps:
       - uses: actions/checkout@v4

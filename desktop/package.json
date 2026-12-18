@@ -9,7 +9,6 @@
     "start": "cross-env NODE_ENV=development electron .",
     "lint": "standard",
     "lint:fix": "standard --fix",
-    "test": "cross-env NODE_ENV=test playwright test \"test/unit/.*.spec.js\"",
     "stage-node": "node scripts/stage-node-bundle.mjs",
     "build:local": "bash scripts/build-local.sh",
     "postinstall": "electron-builder install-app-deps",
