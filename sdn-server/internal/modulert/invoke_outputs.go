@@ -42,9 +42,11 @@ func (m *Module) InvokeMethodStream(
 	emit func(InvokeOutputFrame) error,
 ) (err error) {
 	started := time.Now()
+	var fault instanceFault
 	defer func() {
 		if m != nil {
 			m.recordInvokeResult(started, err)
+			m.reportInstanceFault(fault)
 		}
 	}()
 
@@ -54,6 +56,7 @@ func (m *Module) InvokeMethodStream(
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer func() { fault, err = m.instanceFaultLocked(err) }()
 	defer m.refreshMemoryStatsLocked()
 
 	if m.mod == nil {

@@ -1,14 +1,23 @@
 package node
 
 import (
+	"context"
 	"fmt"
 	"runtime/debug"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/network"
 	libp2pprotocol "github.com/libp2p/go-libp2p/core/protocol"
 
 	"github.com/spacedatanetwork/sdn-server/internal/license"
+	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 )
+
+// modulePublishGCWait is how long a publish waits for a Kubo garbage
+// collection that runs, or is about to, to end. Collections take minutes, so
+// the wait only smooths over one that is ending; a publish that cannot start
+// answers why while its publisher still listens.
+const modulePublishGCWait = 10 * time.Second
 
 // SetModulePublishAuthorizer sets the wallet-admin lookup used by the libp2p
 // module publish protocol.
@@ -61,6 +70,28 @@ func (n *Node) handleModulePublishStream(stream network.Stream) {
 		return
 	}
 
+	// A publish adds each module's encrypted copy to Kubo, through the
+	// licensing module. While Kubo collects garbage it answers no pinned add,
+	// and a call that waits for one is cut off with what it had allocated still
+	// taken (stack #1989). So a publish keeps garbage collection from starting
+	// until it is done, and does not start while one runs: then nothing is
+	// published, and the answer says why.
+	holdBase := n.ctx
+	if holdBase == nil {
+		holdBase = context.Background()
+	}
+	holdCtx, cancelHold := context.WithTimeout(holdBase, modulePublishGCWait)
+	releaseGC, held := n.kubo.HoldGC(holdCtx)
+	cancelHold()
+	if !held {
+		license.WriteModulePublishResponse(stream, license.ModulePublishResponse{
+			OK:    false,
+			Error: "Kubo is collecting garbage, so nothing was published: publish again once the collection has ended",
+		})
+		return
+	}
+	defer releaseGC()
+
 	response := license.ApplyModulePublishJSON(stream, n.pluginRegistry, n.modulePublishAuthorizer)
 	if !response.OK {
 		log.Warnf("ingress lane=module-publish peer=%s refused: %.1024q", stream.Conn().RemotePeer(), response.Error)
@@ -80,7 +111,19 @@ func (n *Node) handleModulePublishStream(stream network.Stream) {
 		for _, result := range response.Results {
 			changed = append(changed, result.ID)
 		}
-		if err := publishCatalogAssets(n.licensingModule, n.pluginRegistry, changed); err != nil {
+		generation := n.licensingModule.Generation()
+		err := publishCatalogAssets(n.licensingModule, n.pluginRegistry, changed)
+		if err != nil && modulert.IsInstanceFault(err) && n.licensingHealer != nil {
+			// The licensing instance faulted. It is replaced and loaded again
+			// (this publish holds off garbage collection already), and the
+			// publish is made once more on the new instance.
+			if healErr := n.licensingHealer.heal(generation, err); healErr != nil {
+				err = fmt.Errorf("%w; the faulted licensing instance was not replaced: %v", err, healErr)
+			} else {
+				err = publishCatalogAssets(n.licensingModule, n.pluginRegistry, changed)
+			}
+		}
+		if err != nil {
 			response = license.ModulePublishResponse{
 				OK:    false,
 				Error: fmt.Sprintf("catalog updated but licensing runtime publish failed: %v", err),
