@@ -155,6 +155,7 @@
         "Ground sites, sensors, radios and folders",
         "Satellites on an orbit you shape with presets, sliders or 3D handles on the globe, about the Earth, the Moon and other bodies",
         "Query-driven groups with per-group graphics",
+        "Set sensor volume color, opacity and visibility for a group while keeping individual sensor settings",
         "Color, size, labels, paths, axes, 3D models and covariance, keyframed over time",
         "Select by click, box or lasso; regions by shape, country, H3 hex or lat/lon grid",
         "Spacecraft 3D models delivered over SDN and verified"
