@@ -1453,6 +1453,7 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 	capReg := n.buildCapRegistry()
 
 	var errs []error
+	var browserOnly []string
 	// Register dependency-first so a module's dependencies are brought up before
 	// the module that composes with them (WS4.4).
 	for _, pluginID := range catalogRegistrationOrder(reg) {
@@ -1471,6 +1472,16 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 			errMsg := fmt.Errorf("plugin %q decryption failed: %w", pluginID, err)
 			_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
 			errs = append(errs, errMsg)
+			continue
+		}
+
+		// The catalog also delivers what only browsers run: shader bundles and
+		// browser modules. Loading them here failed at every start, and a
+		// browser module was poisoned by the call for a manifest it lacks
+		// (stack #2808); the node leaves them to browsers.
+		if reason := modulert.NonPluginReason(wasmBytes); reason != "" {
+			_ = reg.SetRuntimeStatus(pluginID, "stopped", "browser-only: "+reason+"; the node does not run it")
+			browserOnly = append(browserOnly, pluginID)
 			continue
 		}
 
@@ -1496,6 +1507,10 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 		log.Infof("Registered catalog plugin %q via generic module runner", pluginID)
 	}
 
+	if len(browserOnly) > 0 {
+		log.Infof("Plugin catalog: %d entries are for browsers only (not WASM, or no plugin manifest) and are not run on the node: %s",
+			len(browserOnly), strings.Join(browserOnly, " "))
+	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}

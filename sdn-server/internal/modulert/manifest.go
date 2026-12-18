@@ -122,8 +122,19 @@ var pluginFamilyNames = map[int]string{
 	8: "INFRASTRUCTURE", 9: "FLOW", 10: "BRIDGE",
 }
 
+// ErrNoManifest: the module exports no plugin manifest, so the node cannot run
+// it as a plugin.
+var ErrNoManifest = errors.New("module exports no plugin manifest (plugin_get_manifest_flatbuffer_size, plugin_get_manifest_flatbuffer)")
+
 // ReadManifest reads and parses the FlatBuffer manifest from the WASM module.
+// A module without the manifest exports answers ErrNoManifest and stays
+// usable: calling an export a module lacks is a trap, and a trap poisons the
+// instance (host-01 logged fourteen "module poisoned" errors at every start
+// this way, stack #2808).
 func ReadManifest(mod *wasmrt.Module) (*Manifest, error) {
+	if !mod.HasFunction("plugin_get_manifest_flatbuffer_size") || !mod.HasFunction("plugin_get_manifest_flatbuffer") {
+		return nil, ErrNoManifest
+	}
 	sizeResults, err := mod.Execute("plugin_get_manifest_flatbuffer_size")
 	if err != nil {
 		return nil, fmt.Errorf("plugin_get_manifest_flatbuffer_size: %w", err)
@@ -148,6 +159,72 @@ func ReadManifest(mod *wasmrt.Module) (*Manifest, error) {
 	}
 
 	return parseManifestFlatBuffer(buf)
+}
+
+// NonPluginReason says why wasm cannot be a plugin the node runs, from its
+// header and export section alone, without loading it: "not a WASM module",
+// or "exports no plugin manifest". It answers "" when wasm exports the
+// manifest, and when its export section cannot be read (load it to find out).
+//
+// The license catalog also delivers what only browsers run: shader bundles,
+// which are not WASM, and browser modules, which import browser functions and
+// export no plugin manifest. Loading those on a node fails or traps, so the
+// node leaves them to browsers. The export section comes before the code, so
+// this answers even for code the node's runtime cannot load.
+func NonPluginReason(wasm []byte) string {
+	if len(wasm) < 8 || string(wasm[:4]) != "\x00asm" {
+		return "not a WASM module"
+	}
+	if string(wasm[4:8]) != "\x01\x00\x00\x00" {
+		return "" // not a core module of version 1: load it to find out
+	}
+	exports, ok := wasmFunctionExports(wasm)
+	if !ok {
+		return ""
+	}
+	if exports["plugin_get_manifest_flatbuffer_size"] && exports["plugin_get_manifest_flatbuffer"] {
+		return ""
+	}
+	return "exports no plugin manifest"
+}
+
+// wasmFunctionExports reads the names of the functions a module exports from
+// its export section (id 7). ok is false when the sections cannot be read,
+// for instance past a signature trailer when the module has no export section.
+func wasmFunctionExports(wasm []byte) (names map[string]bool, ok bool) {
+	const exportSection, functionKind = 7, 0x00
+	for offset := 8; offset < len(wasm); {
+		id := wasm[offset]
+		size, start, err := decodeULEB128(wasm, offset+1)
+		if err != nil || size < 0 || size > len(wasm)-start {
+			return nil, false
+		}
+		offset = start + size
+		if id != exportSection {
+			continue
+		}
+		section := wasm[start:offset]
+		count, at, err := decodeULEB128(section, 0)
+		if err != nil {
+			return nil, false
+		}
+		names = map[string]bool{}
+		for i := 0; i < count; i++ {
+			length, nameStart, err := decodeULEB128(section, at)
+			if err != nil || length < 0 || length >= len(section)-nameStart {
+				return nil, false
+			}
+			name, kind := string(section[nameStart:nameStart+length]), section[nameStart+length]
+			if _, at, err = decodeULEB128(section, nameStart+length+1); err != nil {
+				return nil, false
+			}
+			if kind == functionKind {
+				names[name] = true
+			}
+		}
+		return names, true
+	}
+	return map[string]bool{}, true
 }
 
 // parseManifestFlatBuffer parses either the current SDS PLG FlatBuffer
