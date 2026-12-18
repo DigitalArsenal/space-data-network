@@ -24,6 +24,9 @@ import (
 )
 
 const (
+	// The ML-DSA-65 fleet update root since #1629 Hop 2 (public key only).
+	fleetRootKeyID = "77e5c18bb45c"
+	// The legacy Ed25519 demo root (the fleet root before Hop 2).
 	demoRootKeyID = "12cb25de07c0"
 	demoRootSPKI  = "MCowBQYDK2VwAyEAi0cVzY4ICSRzddR7HYHKgEPXmXXFh1uvFizfMb/V5ZM="
 	// The SEC-001 leaked node key as it was shipped: public values only.
@@ -47,25 +50,35 @@ func readRootsFile(t *testing.T, path string) (TrustedRoots, []byte) {
 }
 
 // The compiled-in roots are the fleet roots, byte for byte, and both are
-// exactly the demo root.
+// exactly the ML-DSA-65 fleet root (#1629 Hop 2 rotated the fleet off the
+// Ed25519 demo root, which stays here only as a classical-refusal fixture).
 func TestDefaultUpdateRootsMatchTheFleetRoots(t *testing.T) {
 	fleet, fleetBytes := readRootsFile(t, filepath.Join("..", "..", "..", "deployment", "release", "fleet-trust-roots.json"))
 	compiled, compiledBytes := readRootsFile(t, "default_update_roots.json")
 	if !bytes.Equal(fleetBytes, compiledBytes) {
 		t.Fatalf("sdn-server/internal/update/default_update_roots.json differs from deployment/release/fleet-trust-roots.json:\n%s\nvs\n%s", compiledBytes, fleetBytes)
 	}
-	want := TrustedRoots{demoRootKeyID: demoRootSPKI}
 	for name, roots := range map[string]TrustedRoots{"fleet-trust-roots.json": fleet, "default_update_roots.json": compiled} {
-		if len(roots) != 1 || roots[demoRootKeyID] != demoRootSPKI {
-			t.Fatalf("%s = %v, want exactly %v", name, roots, want)
+		spki, ok := roots[fleetRootKeyID]
+		if len(roots) != 1 || !ok {
+			t.Fatalf("%s = %v, want exactly the ML-DSA-65 root %s", name, roots, fleetRootKeyID)
 		}
 		if _, burned := roots[leakedRootKeyID]; burned {
 			t.Fatalf("%s still trusts the SEC-001 leaked key %s", name, leakedRootKeyID)
 		}
+		if _, legacy := roots[demoRootKeyID]; legacy {
+			t.Fatalf("%s still trusts the Ed25519 demo root %s", name, demoRootKeyID)
+		}
+		key, err := decodeTrustedPublicKey(spki)
+		if err != nil {
+			t.Fatalf("%s: the ML-DSA-65 root does not decode as a verifier: %v", name, err)
+		}
+		if got := RootKeyID(key); got != fleetRootKeyID {
+			t.Fatalf("%s lists the root as %s but its key id is %s", name, fleetRootKeyID, got)
+		}
 	}
-	// #1629: the demo root is an Ed25519 key, so since the post-quantum cut it
-	// verifies nothing — it is refused as classical wherever it is used. Its
-	// id is still its own (the SEC-001 and rotation bookkeeping key on it).
+	// The Ed25519 demo root verifies nothing since the post-quantum cut: it is
+	// refused as classical wherever it is used. Its id is still its own.
 	if _, err := decodeTrustedPublicKey(demoRootSPKI); !errors.Is(err, pqcrypto.ErrClassicalRefused) {
 		t.Fatalf("the Ed25519 demo root decoded as a verifier: %v", err)
 	}
@@ -94,7 +107,7 @@ func writeRoots(t *testing.T, path string, roots any) {
 
 // The compiled-in roots are used ONLY when the bundle's trust file is absent.
 // A present file wins — even one that names other roots, so a rotation can
-// drop the demo root — and a broken present file is an error, not a reason
+// drop the compiled-in root — and a broken present file is an error, not a reason
 // to fall back.
 func TestLoadTrustRootsFallsBackToTheCompiledInRootsOnlyWhenTheFileIsAbsent(t *testing.T) {
 	t.Setenv(TrustRootsEnv, "")
@@ -104,8 +117,8 @@ func TestLoadTrustRootsFallsBackToTheCompiledInRootsOnlyWhenTheFileIsAbsent(t *t
 	if err != nil {
 		t.Fatalf("a bundle with no trust file: %v, want the compiled-in roots", err)
 	}
-	if len(roots) != 1 || roots[demoRootKeyID] != demoRootSPKI {
-		t.Fatalf("a bundle with no trust file loaded %v, want the demo root", roots)
+	if len(roots) != 1 || roots[fleetRootKeyID] == "" {
+		t.Fatalf("a bundle with no trust file loaded %v, want the ML-DSA-65 fleet root %s", roots, fleetRootKeyID)
 	}
 
 	other := newTestSigner(t)
