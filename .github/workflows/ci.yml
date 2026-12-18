@@ -224,7 +224,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -284,7 +284,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     # Above the lane's own go-test budgets (60m for long, 25m for the
     # others), so an overrun surfaces as go test's timeout panic (which names
     # the running test) instead of the job being killed with no diagnostic.
@@ -292,7 +292,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [long, format4a, format4b, format4c, format4d, format4e, format4f, format5, format2, publication, rest]
+        group: [long, format4a, format4b, format4c, format4d, format4e, format4f, format5, format2, publication, follow, rest]
     env:
       SDN_CI_STORAGE_GROUP: ${{ matrix.group }}
     steps:
@@ -366,6 +366,11 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # The release-container self-test. It runs beside the other jobs rather than
+  # before them: waiting for it held every job for about 9 of CI's 59 minutes
+  # (run 50214981560), and every job refuses an unpatched runtime itself
+  # (SDN_WASM_REQUIRE_PATCHED, from .github/actions/sdn-go-env). CI complete
+  # still needs it.
   wasmedge-runtime:
     name: Patched runtime in release container
     runs-on: ubuntu-latest
@@ -399,7 +404,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 120
     steps:
       - name: Prepare the release container
@@ -448,12 +453,12 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        group: [channel, home, fleet, rollout]
+        group: [channel, feed-recovery, home, fleet, rollout]
     env:
       SDN_CI_UPDATE_GROUP: ${{ matrix.group }}
     steps:
@@ -527,7 +532,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -565,7 +570,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 25
     steps:
       - name: Prepare the release container
@@ -591,7 +596,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 30
     # Playwright omits a focal download entry. The Ubuntu 22.04 key selects
     # its Linux x64 Chromium bundle; ci-local.sh installs the bundle's
@@ -645,7 +650,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 30
     steps:
       - name: Prepare the release container
@@ -676,7 +681,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    needs: wasmedge-runtime
+    needs: wasmedge-static
     timeout-minutes: 30
     # Playwright omits a focal download entry. The Ubuntu 22.04 key selects
     # its Linux x64 Chromium bundle; ci-local.sh installs the bundle's

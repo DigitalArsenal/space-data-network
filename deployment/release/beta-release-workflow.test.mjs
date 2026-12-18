@@ -177,11 +177,17 @@ test('CI Go jobs consume one release-compatible patched prefix', () => {
       const setup = /^ {6}- uses: \.\/\.github\/actions\/sdn-go-env[ \t]*$/m.exec(body);
       assert.ok(setup && setup.index < run.index, `${job} must restore the prefix before ${run[1]}`);
       assert.ok(dependsOn(job, producer), `${job} must wait for the prefix producer`);
-      if (run[1] !== 'runtime') assert.ok(dependsOn(job, 'wasmedge-runtime'), `${job} must wait for the release-container self-test`);
+      // The release-container self-test runs beside the other jobs, not before
+      // them: waiting for it held every job for about 9 of CI's 59 minutes
+      // (run 50214981560), and each job already refuses an unpatched runtime
+      // itself (SDN_WASM_REQUIRE_PATCHED, asserted above). CI complete needs it.
+      if (run[1] !== 'runtime') assert.ok(!dependsOn(job, 'wasmedge-runtime'), `${job} must not wait for the release-container self-test`);
       assert.doesNotMatch(body, /^[ \t]+(?:WASMEDGE_DIR|SDN_WASM_REQUIRE_PATCHED):/m, `${job} must preserve the shared runtime environment`);
     }
   }
   assert.ok(consumers >= 9, 'all runtime consumers must be checked');
+  const complete = /^    needs:\n((?:      - [a-z-]+\n)+)/m.exec(jobs['ci-complete'] ?? '')?.[1] ?? '';
+  assert.match(complete, /^      - wasmedge-runtime$/m, 'CI complete must need the release-container self-test');
 });
 
 test('local Go suites serialize package builds while bypassing the test cache', () => {
@@ -1170,17 +1176,28 @@ test('the real update channel runs prebuilt fixtures with only loopback networki
   assert.match(job, /^\s+\.\/scripts\/ci-local\.sh update-channel$/m);
   assert.doesNotMatch(job, /\bsudo\b/);
   assert.match(job, /if: always\(\)/);
-  const lane = extractShellFunction(readRepoFile('scripts/ci-local.sh'), 'run_update_channel_isolated');
-  assert.match(lane, /for build in v1 v2 v3/);
-  assert.match(lane, /sdn_e2e_not_ready/);
-  assert.match(lane, /go-with-wasmedge\.sh test -c/);
+  const script = readRepoFile('scripts/ci-local.sh');
+  const lane = extractShellFunction(script, 'run_update_channel_isolated');
+  const fixture = extractShellFunction(script, 'update_fixture_build');
+  // v1 alone first (it compiles what the others share), then the others side
+  // by side, each one's exit status checked, all of them before the test runs.
+  const others = 'for build in test v2 v3 v6 v7 v8 v11 v15 v16 signer; do';
+  assert.match(lane, /^  update_fixture_build "\$bin" v1 \|\| fail/m);
+  assert.equal(lane.split(others).length - 1, 2, 'the lane starts every other fixture and checks each one');
+  assert.match(lane, /\|\| rc=\$\?; echo "\$rc" > "\$bin\/build-\$build\.rc"/);
+  assert.match(lane, /if \[\[ "\$rc" != 0 \]\]; then/);
+  assert.match(fixture, /sdn_e2e_not_ready/);
+  assert.match(fixture, /go-with-wasmedge\.sh test -c/);
+  assert.match(fixture, /\*\) echo "unknown update fixture: \$build" >&2; return 1 ;;/);
+  const waited = lane.indexOf('\n  wait\n');
+  assert.ok(waited > lane.indexOf(others) && waited < lane.lastIndexOf(others), 'every fixture build ends before the checks');
   assert.match(lane, /SDN_E2E_REAL_DAEMON_BIN_DIR=/);
   assert.match(lane, /unshare --net -- bash -c 'set -e; ip link set lo up;/);
   assert.match(lane, /setpriv --reuid="\$1" --regid="\$2" --init-groups/);
   assert.match(lane, /-- "\$\(id -u "\$user"\)" "\$\(id -g "\$user"\)"/);
   assert.match(lane, /tee "\$logs\/test\.log"/);
   assert.match(lane, /-test\.timeout=50m/);
-  assert.ok(lane.indexOf('go-with-wasmedge.sh test -c') < lane.indexOf('unshare --net'));
+  assert.ok(lane.lastIndexOf(others) < lane.indexOf('unshare --net'));
 });
 
 // The expressions in a workflow value, as the runner finds them: each starts

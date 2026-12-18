@@ -265,7 +265,14 @@ func publicationBinary(t *testing.T) string {
 	t.Helper()
 	// This package's TestMain selects format 1 for legacy tests.
 	t.Setenv("SDN_STORE_FORMAT", "5")
-	t.Setenv("SDN_E2E_PUBLICATION_AOT_CACHE", publicationTemp(t, "aot-cache"))
+	cache := publicationTemp(t, "aot-cache")
+	t.Setenv("SDN_E2E_PUBLICATION_AOT_CACHE", cache)
+	// The test's own cache starts with the compiled FlatSQL engines this host
+	// already has (prewarm-aot; the CI lane prewarms them), so the test's first
+	// daemon does not compile them again: that took about two minutes of every
+	// test on a CI runner. Flows still compile in the test's own cache, and a
+	// host with no compiled engine seeds nothing.
+	seedEngineAOTOnlyForTest(t, filepath.Join(cache, "flatsql-aot"))
 	if binary := os.Getenv("SDN_E2E_PUBLICATION_BINARY"); binary != "" {
 		return binary
 	}
