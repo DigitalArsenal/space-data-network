@@ -188,17 +188,6 @@
         ]
       ],
       "bar": "B11"
-    },
-    {
-      "name": "Accreditation",
-      "asw": "Air Force certified special-perturbations catalog",
-      "status": [
-        [
-          "Missing",
-          ""
-        ]
-      ],
-      "bar": "B12"
     }
   ],
   "say": [
