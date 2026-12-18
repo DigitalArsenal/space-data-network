@@ -31,8 +31,6 @@ const SEARCH_ROOTS = ['scripts', 'deployment', 'tests'];
 export const QUARANTINE = new Map([
   ['deployment/release/docs-parity.test.mjs',
     'asserts install phrases in docs/docs.html that have since changed'],
-  ['deployment/release/sdn-parity-contract.test.mjs',
-    'references desktop/test/unit/static-http-server-identity.spec.js, which no longer exists'],
   ['deployment/release/oss-preflight.test.mjs',
     'its temp-repo fixture never copies scripts/check-sdn-js-dependency-layering.mjs'],
   ['scripts/build-claude-designer-ui-package.test.mjs',
