@@ -2,6 +2,8 @@
  * Local OrbPro module catalog seeding tests.
  *
  * Run: node tests/isomorphic/seed-orbpro-module-catalog.test.mjs
+ * Needs sdn-js's dependencies installed (cd sdn-js && npm ci). Everything else
+ * it reads is fixtured under the OS temp directory: nothing above this repo.
  */
 
 import assert from "node:assert/strict";
@@ -10,16 +12,27 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 // The seeded keys are 96-byte hybrid seeds; only space-data-module-sdk >= 0.15.1
 // (pinned by sdn-js; the repo root still pins 0.12.0) can open what they seal.
-const sdkTransport = await import(
-  pathToFileURL(
-    createRequire(new URL("../../sdn-js/package.json", import.meta.url)).resolve(
-      "space-data-module-sdk/transport",
-    ),
-  ).href
+const sdkTransportPath = createRequire(
+  new URL("../../sdn-js/package.json", import.meta.url),
+).resolve("space-data-module-sdk/transport");
+const sdkTransport = await import(pathToFileURL(sdkTransportPath).href);
+if (typeof sdkTransport.generateX25519Mlkem768Keypair !== "function") {
+  throw new Error(
+    `space-data-module-sdk at ${sdkTransportPath} cannot seal to a hybrid recipient; ` +
+      "install sdn-js's dependencies (cd sdn-js && npm ci).",
+  );
+}
+// The seed script seals with the same SDK this suite opens with. Left to its
+// own candidate list, a tree without sdn-js/node_modules falls through to
+// sibling SDK checkouts above this repo.
+process.env.SPACE_DATA_MODULE_SDK_ROOT = path.resolve(
+  path.dirname(sdkTransportPath),
+  "..",
+  "..",
 );
 const { decryptProtectedBytes, extractPublicationRecordCollection } = sdkTransport;
 
@@ -31,9 +44,6 @@ import {
 
 const PASS = "\x1b[32mPASS\x1b[0m";
 const FAIL = "\x1b[31mFAIL\x1b[0m";
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "..", "..");
-const workspaceRoot = path.resolve(repoRoot, "..", "..", "..");
 
 async function test(name, fn) {
   try {
@@ -160,32 +170,54 @@ await test("seedOrbproModuleCatalog uses the shipped plugin version for built-in
     (entry) => entry.moduleId === "com.orbpro.access",
   );
   assert.ok(builtInModule);
+  assert.equal(builtInModule.version, undefined);
 
-  const summary = await seedOrbproModuleCatalog({
-    pluginRoot,
-    modules: [builtInModule],
-  });
+  // The built-in's artifacts, at the spec's own relative paths, under an
+  // OrbPro root fixtured here rather than a sibling OrbPro checkout.
+  const orbproRoot = path.join(tempRoot, "active-orbpro");
+  const shippedWasmPath = path.join(orbproRoot, builtInModule.wasmPath);
+  const shippedManifestPath = path.join(orbproRoot, builtInModule.manifestPath);
+  await fs.mkdir(path.dirname(shippedWasmPath), { recursive: true });
+  await fs.mkdir(path.dirname(shippedManifestPath), { recursive: true });
+  await fs.writeFile(
+    shippedWasmPath,
+    new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+  );
+  await fs.writeFile(
+    shippedManifestPath,
+    JSON.stringify(createTestManifest("com.orbpro.access", "3.1.4-shipped"), null, 2),
+  );
+
+  const previousOrbproRoot = process.env.ORBPRO_ROOT;
+  process.env.ORBPRO_ROOT = orbproRoot;
+  let summary;
+  try {
+    summary = await seedOrbproModuleCatalog({
+      pluginRoot,
+      modules: [builtInModule],
+    });
+  } finally {
+    if (previousOrbproRoot === undefined) {
+      delete process.env.ORBPRO_ROOT;
+    } else {
+      process.env.ORBPRO_ROOT = previousOrbproRoot;
+    }
+  }
 
   assert.equal(summary.seeded.length, 1);
   assert.equal(summary.seeded[0].moduleId, "com.orbpro.access");
+  assert.equal(summary.seeded[0].wasmPath, shippedWasmPath);
+  assert.equal(summary.seeded[0].manifestPath, shippedManifestPath);
 
   const catalog = JSON.parse(
     await fs.readFile(path.join(pluginRoot, "catalog.json"), "utf8"),
   );
-  const manifest = JSON.parse(
-    await fs.readFile(
-      path.resolve(
-        repoRoot,
-        "..",
-        "OrbPro/packages/space-data-network-modules/analysis/access/plugin-manifest.json",
-      ),
-      "utf8",
-    ),
-  );
+  const manifest = JSON.parse(await fs.readFile(shippedManifestPath, "utf8"));
   const seededEntry = catalog.plugins.find(
     (entry) => entry.id === "com.orbpro.access",
   );
 
+  assert.equal(manifest.version, "3.1.4-shipped");
   assert.equal(seededEntry?.version, manifest.version);
 });
 

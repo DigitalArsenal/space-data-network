@@ -145,7 +145,8 @@ test('docs and encrypted CA capabilities reference direct parity tests', () => {
   const docs = capabilities.get('docs.help_website');
   assert.ok(docs);
   for (const testPath of [
-    'deployment/release/docs-parity.test.mjs'
+    'deployment/release/docs-parity.test.mjs',
+    'desktop/test/unit/app-menu.spec.js'
   ]) {
     assert.ok(docs.tests.includes(testPath), `docs.help_website must reference ${testPath}`);
   }

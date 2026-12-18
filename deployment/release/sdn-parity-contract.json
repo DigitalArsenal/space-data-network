@@ -167,7 +167,8 @@
       ],
       "tests": [
         "sdn-server/internal/auth/handler_test.go",
-        "sdn-server/internal/auth/admin_guard_test.go"
+        "sdn-server/internal/auth/admin_guard_test.go",
+        "sdn-server/cmd/spacedatanetwork/admin_auth_users_loopback_test.go"
       ]
     },
     {
@@ -321,7 +322,8 @@
         "user-facing docs do not require gh for install paths"
       ],
       "tests": [
-        "deployment/release/docs-parity.test.mjs"
+        "deployment/release/docs-parity.test.mjs",
+        "desktop/test/unit/app-menu.spec.js"
       ]
     },
     {

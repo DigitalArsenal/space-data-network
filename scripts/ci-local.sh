@@ -221,11 +221,13 @@ run_preflight() {
     deployment/release/build-self-contained-cli.test.mjs \
     deployment/release/build-update-carrier.test.mjs \
     deployment/release/cli-update-payload-trust.test.mjs \
+    deployment/release/docs-parity.test.mjs \
     deployment/release/extract-release-binary.test.mjs \
     deployment/release/fresh-key-password.test.mjs \
     deployment/release/install-script.test.mjs \
     deployment/release/live-dht-client-smoke.test.mjs \
     deployment/release/live-dht-summary.test.mjs \
+    deployment/release/oss-preflight.test.mjs \
     deployment/release/prepare-beta-release.test.mjs \
     deployment/release/publish-fleet-update.test.mjs \
     deployment/release/published-install-smoke.test.mjs \
@@ -1171,6 +1173,16 @@ run_module_delivery_compat() {
   step "module placement"
   (cd "$ROOT" && npm_config_cache="$ROOT/.npm-cache" node --test scripts/module-placement.test.mjs)
   pass "module placement"
+
+  # Both resolve their dependencies from sdn-js/ (createRequire over
+  # sdn-js/package.json): the libp2p stack for the key exchange, and the
+  # hybrid-capable space-data-module-sdk the catalog seeder seals with. The
+  # root declares neither, and this lane is the one that installed sdn-js.
+  step "module-delivery isomorphic suites"
+  (cd "$ROOT" && node --test \
+    tests/isomorphic/decryption-flow.test.mjs \
+    tests/isomorphic/seed-orbpro-module-catalog.test.mjs)
+  pass "module-delivery isomorphic suites"
 }
 
 run_plugin_demo() {
