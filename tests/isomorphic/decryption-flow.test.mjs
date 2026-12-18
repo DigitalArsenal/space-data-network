@@ -14,18 +14,30 @@
  * before migrating the key-broker WASM module to isomorphic execution.
  *
  * Run: node tests/isomorphic/decryption-flow.test.mjs
+ * Needs sdn-js/node_modules: the libp2p stack is resolved from sdn-js, which
+ * declares it, so the repo root never has to.
  */
 
 import assert from "node:assert/strict";
-import { createLibp2p } from "libp2p";
-import { tcp } from "@libp2p/tcp";
-import { noise } from "@chainsafe/libp2p-noise";
-import { yamux } from "@chainsafe/libp2p-yamux";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import {
   encryptArtifact,
   decryptArtifact,
   generateX25519KeyPair,
 } from "../../packages/module-runner/src/artifact-crypto.js";
+
+// libp2p, @libp2p/tcp, @libp2p/noise and @libp2p/yamux are sdn-js
+// dependencies (sdn-js/package.json); the root package.json declares none of
+// them. noise and yamux were @chainsafe/libp2p-{noise,yamux} until sdn-js
+// moved to libp2p 3 (9ece9c92), which renamed them into the js-libp2p monorepo.
+const requireFromSdnJs = createRequire(new URL("../../sdn-js/package.json", import.meta.url));
+const importFromSdnJs = (specifier) =>
+  import(pathToFileURL(requireFromSdnJs.resolve(specifier)).href);
+const { createLibp2p } = await importFromSdnJs("libp2p");
+const { tcp } = await importFromSdnJs("@libp2p/tcp");
+const { noise } = await importFromSdnJs("@libp2p/noise");
+const { yamux } = await importFromSdnJs("@libp2p/yamux");
 
 const PASS = "\x1b[32mPASS\x1b[0m";
 const FAIL = "\x1b[31mFAIL\x1b[0m";
@@ -63,12 +75,15 @@ async function startKeyServer(contentKey, serverPrivateKey) {
 
   await libp2p.start();
 
-  libp2p.handle(KEY_EXCHANGE_PROTOCOL, async ({ stream }) => {
-    // Read client's ephemeral public key (32 bytes)
+  // libp2p 3: the handler receives (stream, connection), and a stream is
+  // itself the async iterable of received chunks (no .source/.sink).
+  libp2p.handle(KEY_EXCHANGE_PROTOCOL, async (stream) => {
+    // Read client's ephemeral public key (32 bytes); the client half-closes
+    // after sending it, so reading to EOF ends the loop.
     const chunks = [];
-    for await (const chunk of stream.source) {
-      chunks.push(chunk instanceof Uint8Array ? chunk : chunk.subarray());
-      if (chunks.reduce((n, c) => n + c.length, 0) >= 32) break;
+    for await (const chunk of stream) {
+      // Clone: libp2p reuses its receive buffers.
+      chunks.push((chunk instanceof Uint8Array ? chunk : chunk.subarray()).slice());
     }
     const clientPub = new Uint8Array(32);
     let off = 0;
@@ -88,7 +103,9 @@ async function startKeyServer(contentKey, serverPrivateKey) {
     new DataView(response.buffer).setUint32(0, envelopeBytes.length, true);
     response.set(envelopeBytes, 4);
 
-    await stream.sink([response]);
+    if (!stream.send(response)) {
+      await stream.onDrain();
+    }
     await stream.close();
   });
 
@@ -100,14 +117,23 @@ async function requestContentKey(clientLibp2p, serverAddr, clientPrivateKey) {
 
   const stream = await clientLibp2p.dialProtocol(serverAddr, KEY_EXCHANGE_PROTOCOL);
 
-  // Send our ephemeral public key
-  await stream.sink([ephemeralPub]);
+  // Start reading before writing so the reply is never left unconsumed
+  // (the same order sdn-js's exchangeStream uses), then send our ephemeral
+  // public key and half-close so the server reads to EOF and answers.
+  const chunks = [];
+  const draining = (async () => {
+    for await (const chunk of stream) {
+      // Clone: libp2p reuses its receive buffers.
+      chunks.push((chunk instanceof Uint8Array ? chunk : chunk.subarray()).slice());
+    }
+  })();
+  if (!stream.send(ephemeralPub)) {
+    await stream.onDrain();
+  }
+  await stream.close();
+  await draining;
 
   // Read length-prefixed envelope
-  const chunks = [];
-  for await (const chunk of stream.source) {
-    chunks.push(chunk instanceof Uint8Array ? chunk : chunk.subarray());
-  }
   const raw = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
   let pos = 0;
   for (const c of chunks) { raw.set(c, pos); pos += c.length; }

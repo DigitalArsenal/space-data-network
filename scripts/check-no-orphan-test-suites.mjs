@@ -28,24 +28,7 @@ const SEARCH_ROOTS = ['scripts', 'deployment', 'tests'];
  * the list reads as work rather than as permission. Fixing one means deleting
  * its line here and adding it to ci-local.sh.
  */
-export const QUARANTINE = new Map([
-  ['deployment/release/docs-parity.test.mjs',
-    'asserts install phrases in docs/docs.html that have since changed'],
-  ['deployment/release/oss-preflight.test.mjs',
-    'its temp-repo fixture never copies scripts/check-sdn-js-dependency-layering.mjs'],
-  ['scripts/build-claude-designer-ui-package.test.mjs',
-    'the template copy step fails against a temp directory'],
-  ['tests/isomorphic/seed-orbpro-module-catalog.test.mjs',
-    'reads OrbPro/packages/space-data-network-modules/... three directories ABOVE this repo ' +
-    '(workspaceRoot = repoRoot/../../..), so it only runs inside the stack-of-repos layout ' +
-    'and no CI checkout of this repo can ever satisfy it. Fix by moving it to the OrbPro repo ' +
-    'or by fixturing the manifest it reaches for'],
-  ['tests/isomorphic/decryption-flow.test.mjs',
-    'imports libp2p, @libp2p/tcp, @chainsafe/libp2p-noise and @chainsafe/libp2p-yamux, ' +
-    'none of which any root package.json declares — it passes only on a machine carrying ' +
-    'an undeclared install and fails on a fresh clone. Fix by moving it under sdn-js, ' +
-    'which declares libp2p, rather than by pulling the libp2p stack into the root'],
-]);
+export const QUARANTINE = new Map([]);
 
 export function findSuites(root = ROOT) {
   const found = [];
