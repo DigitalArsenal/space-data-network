@@ -36,7 +36,7 @@ mkdir -p "$DIST_DIR/data" "$DIST_DIR/config"
 
 # Run Go tests
 test_go_unit() {
-    log "Running Go unit and integration tests..."
+    log "Running Go integration tests..."
     cd "$PROJECT_DIR"
     go test -v ./... 2>&1 | grep -E "^(=== RUN|--- PASS|--- FAIL|--- SKIP|PASS|FAIL|ok)"
     echo ""
@@ -53,8 +53,6 @@ test_go_host() {
         go build -o "$DIST_DIR/sdn-host" ./cmd/sdn-host
     fi
 
-    # Run host tests via Go test (which is more reliable)
-    go test -v ./internal/host -run TestHostCreation 2>&1 | tail -5
     echo ""
 }
 

@@ -5,10 +5,8 @@
 #   2. the BIP-39 mnemonic scan over the content being pushed
 #      (scripts/check-no-mnemonics.sh in range mode, the same rules the
 #      pre-commit hook applies to the index).
-# SDN_PREPUSH_CI=1 adds the whole local CI gate (scripts/ci-local.sh quick) on
-# top. GitHub Actions runs the Go and VM builds only when Go, server or build
-# files change (paths filters in .github/workflows/ci.yml and
-# linux-vm-bundle.yml), so the cost of the gate is not moved there.
+# SDN_PREPUSH_CI=1 adds the local gate (scripts/ci-local.sh quick: scans,
+# builds and end-to-end suites) on top. GitHub runs no tests (stack #2922).
 # Set SKIP_LOCAL_CI=1 to bypass this hook intentionally.
 
 if [ "${SKIP_LOCAL_CI:-0}" = "1" ]; then

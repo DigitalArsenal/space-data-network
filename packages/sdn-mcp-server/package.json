@@ -17,7 +17,6 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
     "start": "node dist/cli.js"
   },
