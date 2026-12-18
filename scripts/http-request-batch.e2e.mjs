@@ -21,9 +21,10 @@
 //      4200 ms or more at bound 1.
 //   4. One request fails alone. A request that hangs past its TIMEOUT_MS answers STATUS 0 and
 //      "timeout: timed out after <TIMEOUT_MS> ms"; every other request of the batch answers 200.
-//   5. The data_proxy exact-header rule (a9714d12) holds per batch item. Through the ordinary mount, a second batch
-//      presents the validators the first one booked (If-None-Match, then 304). Through the data_proxy mount, no item
-//      ever carries a validator.
+//   5. The exact-header rule holds per batch item, for every mount: a data_proxy (a9714d12) and an ordinary mount alike
+//      (stack #2906: a mounted flow answers one request and keeps no copy of what it fetched). Through either mount, no
+//      item ever carries a validator the module did not set, and the ordinary mount's second batch answers 200 with its
+//      bodies, never a 304 it did not ask for.
 //   6. skydex live. One page of ADF findings, read 5 times, through the real proxy at bounds 8 and 1. The flow is
 //      AOT-compiled first (prewarm-aot, as a release roll does), so its page time is its fetches, not the interpreter.
 //      The node's debug line shows one http.request_batch per page read, at most <bound> in flight (more than one at
@@ -342,16 +343,16 @@ try {
       `[${label}] N=8, step 150 (4200 ms of upstream delay): ${b8.ms} ms at bound ${want}${want === 1 ? " (sequential)" : " (batched)"}`);
 
     if (label === "default") {
-      // 5: exact headers through the data_proxy mount, validators through the ordinary one.
+      // 5: exact headers through both mounts (stack #2906).
       const proxyFirst = await batch(PROXY, "n=4&step=5");
       const plainFirst = await batch(PLAIN, "n=4&step=5");
       const plainSecond = await batch(PLAIN, "n=4&step=5");
       const proxySecond = await batch(PROXY, "n=4&step=5");
       const bare = (b) => b.arrivals.length === 4 && b.arrivals.every((a) => !a.ifNoneMatch && !a.ifModifiedSince);
-      check(bare(plainFirst) && plainSecond.arrivals.every((a) => a.ifNoneMatch === `"e${a.index}"`) && plainSecond.lines.every((l) => l.status === 304),
-        `ordinary mount: the second batch presents the booked validators on all 4 items (If-None-Match "e<i>") and gets 304 each`);
+      check(bare(plainFirst) && bare(plainSecond) && plainSecond.lines.every((l) => l.status === 200 && l.body === `item-${l.index}`),
+        `ordinary mount: no batch item carries If-None-Match or If-Modified-Since, and the second batch answers 200 with its bodies (request-driven exact headers, stack #2906)`);
       check(bare(proxyFirst) && bare(proxySecond) && proxySecond.lines.every((l) => l.status === 200 && l.body === `item-${l.index}`),
-        `data_proxy mount: no batch item carries If-None-Match or If-Modified-Since, before or after the ordinary mount booked them (exact headers, a9714d12)`);
+        `data_proxy mount: no batch item carries If-None-Match or If-Modified-Since, before or after the ordinary mount's batches (exact headers, a9714d12)`);
       // 4: one request fails alone.
       const hung = await batch(PROXY, "n=4&step=0&hang=1&timeout=500");
       const others = hung.lines.filter((l) => l.index !== 1);
