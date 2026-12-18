@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	logging "github.com/ipfs/go-log/v2"
@@ -149,6 +150,15 @@ type Module struct {
 	lastInvokeAt    time.Time
 	timerRunCount   uint64
 	lastTimerStatus string
+
+	// generation is how many times Reinstantiate has replaced this module's
+	// instance. An invocation that ends in an instance fault names the
+	// generation it ran on, so the owner replaces that instance once, however
+	// many calls saw the fault.
+	generation atomic.Uint64
+	// faultHandler hears each invocation that ends in an instance fault
+	// (instanceFaultLocked). Guarded by metadataMu.
+	faultHandler func(generation uint64, err error)
 }
 
 // Context returns the module's lifecycle context. It is set when Start() is called
@@ -692,6 +702,144 @@ func (m *Module) Resume(ctx context.Context) error {
 	return nil
 }
 
+// IsInstanceFault reports whether err means that the instance itself can no
+// longer be trusted, and must be replaced (Reinstantiate):
+//   - it is poisoned: a trap, or an execution thread it lost (wasmrt);
+//   - it could not allocate: its memory is used up or broken;
+//   - a call was cut off at its wall-clock budget: the guest stopped in the
+//     middle of its work, so what that call had allocated, and any state it
+//     was changing, stay behind in the instance. On host-01 eleven licensing
+//     publishes cut off while Kubo collected garbage left the licensing module
+//     without room for a 3 MB module (stack #1989).
+func IsInstanceFault(err error) bool {
+	return errors.Is(err, wasmrt.ErrModulePoisoned) ||
+		errors.Is(err, wasmrt.ErrAllocFailed) ||
+		errors.Is(err, wasmrt.ErrExecutionTimeout)
+}
+
+// instanceFault is an invocation that ended in an instance fault, with the
+// generation of the instance it ran on. The zero value is no fault.
+type instanceFault struct {
+	generation uint64
+	err        error
+}
+
+// instanceFaultLocked names err as a fault of the current instance, or
+// answers the zero instanceFault. A trap that poisoned the instance during
+// this call is a fault too: its error is the trap itself, so it is answered
+// wrapped in wasmrt.ErrModulePoisoned, as the calls after it are. The caller
+// holds mu.
+func (m *Module) instanceFaultLocked(err error) (instanceFault, error) {
+	if err == nil {
+		return instanceFault{}, nil
+	}
+	if m.mod != nil && m.mod.Poisoned() && !errors.Is(err, wasmrt.ErrModulePoisoned) {
+		err = fmt.Errorf("%w: %w", wasmrt.ErrModulePoisoned, err)
+	}
+	if IsInstanceFault(err) {
+		return instanceFault{generation: m.generation.Load(), err: err}, err
+	}
+	return instanceFault{}, err
+}
+
+// reportInstanceFault hands a fault to the module's fault handler on a
+// goroutine of its own, after the invocation has let go of the instance: the
+// handler may replace it, which takes mu.
+func (m *Module) reportInstanceFault(f instanceFault) {
+	if m == nil || f.err == nil {
+		return
+	}
+	m.metadataMu.RLock()
+	handler := m.faultHandler
+	m.metadataMu.RUnlock()
+	if handler != nil {
+		go handler(f.generation, f.err)
+	}
+}
+
+// SetInstanceFaultHandler sets the function that hears each invocation that
+// ends in an instance fault, with the generation of the instance it ran on. It
+// runs on a goroutine of its own once the invocation has let go of the
+// instance, so it may call Reinstantiate. nil removes it.
+func (m *Module) SetInstanceFaultHandler(handler func(generation uint64, err error)) {
+	if m == nil {
+		return
+	}
+	m.metadataMu.Lock()
+	m.faultHandler = handler
+	m.metadataMu.Unlock()
+}
+
+// Generation is how many times Reinstantiate has replaced this module's
+// instance: 0 for the instance it was created with.
+func (m *Module) Generation() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.generation.Load()
+}
+
+// Reinstantiate replaces this module's instance with a new instance of the same
+// artifact, and returns once the new one serves. What the module is to the node
+// stays as it was: its manifest, protocol handlers, timers, configuration and
+// capability approvals (those are keyed on the artifact's content hash). What
+// only the old instance held in its own memory is gone, so the owner gives the
+// new instance what it needs: prepare (nil for nothing) runs as soon as the new
+// instance is in place, before any other call can reach it, and invokes it
+// through invoke, which serves only until prepare returns (the node's licensing
+// self-heal gives the licensing module its settings so). The old instance is
+// released, or kept from being freed beneath a thread that is still inside it
+// (wasmrt Module.Release). An error from prepare is answered with the new
+// instance in place.
+func (m *Module) Reinstantiate(ctx context.Context, prepare func(invoke FrameInvoker) error) error {
+	if m == nil {
+		return errors.New("module is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	wasmBytes := append([]byte(nil), m.wasmBytes...)
+	m.mu.Unlock()
+	if len(wasmBytes) == 0 {
+		return errors.New("module artifact is empty")
+	}
+
+	mod, bridge, manifest, err := m.instantiateWASM(wasmBytes)
+	if err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	old := m.mod
+	m.mod = mod
+	m.bridge = bridge
+	m.metadataMu.Lock()
+	m.manifest = manifest
+	m.metadataMu.Unlock()
+	generation := m.generation.Add(1)
+	var prepareErr error
+	if prepare != nil {
+		prepareErr = prepare(func(ctx context.Context, methodID string, inputFrames []InvokeInputFrame) ([]byte, error) {
+			var fault instanceFault
+			return m.invokeMethodFramesLocked(ctx, methodID, inputFrames, &fault)
+		})
+	}
+	m.refreshMemoryStatsLocked()
+	m.mu.Unlock()
+
+	if old != nil {
+		old.Release()
+	}
+	if prepareErr != nil {
+		return fmt.Errorf("instance %d of module %q is in place, but preparing it failed: %w", generation, manifest.PluginID, prepareErr)
+	}
+	log.Infof("Module %q: instance replaced (generation %d)", manifest.PluginID, generation)
+	return nil
+}
+
 // ApplyRuntimeModuleInputs applies dashboard-saved method input values after a
 // restart. Values are grouped by method and passed through the SDK stream
 // invocation ABI as port frames.
@@ -848,12 +996,25 @@ func (m *Module) InvokeMethod(ctx context.Context, methodID string, payload []by
 // InvokeMethodFrames calls plugin_invoke_stream with an SDK-style multi-port input request.
 func (m *Module) InvokeMethodFrames(ctx context.Context, methodID string, inputFrames []InvokeInputFrame) (payload []byte, err error) {
 	started := time.Now()
+	var fault instanceFault
 	defer func() {
 		m.recordInvokeResult(started, err)
+		m.reportInstanceFault(fault)
 	}()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.invokeMethodFramesLocked(ctx, methodID, inputFrames, &fault)
+}
+
+// FrameInvoker invokes a method of the module's instance with input frames,
+// as InvokeMethodFrames does.
+type FrameInvoker func(ctx context.Context, methodID string, inputFrames []InvokeInputFrame) ([]byte, error)
+
+// invokeMethodFramesLocked is InvokeMethodFrames on the current instance. The
+// caller holds mu; fault is set to the instance fault the call ended in.
+func (m *Module) invokeMethodFramesLocked(ctx context.Context, methodID string, inputFrames []InvokeInputFrame, fault *instanceFault) (payload []byte, err error) {
+	defer func() { *fault, err = m.instanceFaultLocked(err) }()
 	defer m.refreshMemoryStatsLocked()
 
 	if m.mod == nil {

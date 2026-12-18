@@ -247,6 +247,7 @@ type Node struct {
 	entitlements            *license.EntitlementStore
 	computeSvc              *compute.Service
 	licensingModule         *modulert.Module
+	licensingHealer         *licensingHealer // replaces a faulted licensing instance (licensing_lifecycle.go)
 	capabilityPolicy        *modulert.CapabilityPolicyStore
 	moduleSignaturePolicy   *modulert.ModuleSignaturePolicy
 	modulePublishAuthorizer license.ModulePublishAuthorizer
@@ -1252,9 +1253,17 @@ func (n *Node) init() error {
 
 	if licensingModule != nil {
 		if n.pluginRegistry != nil {
+			licensingCopies.use(n.pins, licensingModule.ID())
 			if err := bootstrapLicensingModule(licensingModule, n.pluginRegistry); err != nil {
 				log.Warnf("Licensing module bootstrap completed with errors: %v", err)
+				log.Warnf("licensing module: Kubo copies of old module versions are kept until the whole catalog publishes")
+			} else {
+				// Every published version's copy is in the book: what Kubo
+				// still holds for other versions is let go of.
+				go dropStaleLicensingCopies(n.ctx, n.kubo.HoldGC)
 			}
+			n.licensingHealer = newLicensingHealer(n.ctx, licensingModule, n.pluginRegistry, n.kubo.HoldGC)
+			n.licensingHealer.watch()
 		}
 		if err := n.plugins.Register(licensingModule); err != nil {
 			n.recordModuleLoadFailure("register", licensingModule.ID(), err)

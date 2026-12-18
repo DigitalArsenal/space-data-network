@@ -189,6 +189,26 @@ func (p *Policy) PinLs(ctx context.Context, pinType string) ([]byte, error) {
 	return p.kubo.post(ctx, "/api/v0/pin/ls", query, nil, "")
 }
 
+// Ledgered lists the content this scope has added or pinned, as the node's
+// ledger records it: what Unpin can let go of. Without a ledger it lists
+// nothing.
+func (s Scope) Ledgered() ([]Pin, error) {
+	if s.p == nil || s.p.ledger == nil {
+		return nil, nil
+	}
+	rows, err := s.p.ledger.KuboPins(s.class)
+	if err != nil {
+		return nil, err
+	}
+	held := rows[:0]
+	for _, row := range rows {
+		if row.Feed == s.feed {
+			held = append(held, row)
+		}
+	}
+	return held, nil
+}
+
 // PinnedByFeed counts, per feed of class, the CIDs the policy holds pinned
 // under exactly that feed.
 func (p *Policy) PinnedByFeed(class Class) map[string]uint64 {

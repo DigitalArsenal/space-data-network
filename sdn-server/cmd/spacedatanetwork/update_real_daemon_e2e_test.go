@@ -1953,6 +1953,15 @@ func newPushDaemon(t *testing.T, work string, build realBuild, feed *realE2EFeed
 		t.Fatal(err)
 	}
 	d.env = append(environWithout("INVOCATION_ID", "SDN_CONFIG", "SDN_UPDATE_TRUST_ROOTS", "SDN_UPDATE_FEED_DIR", "HOME", "SSL_CERT_FILE", "SSL_CERT_DIR", config.EnvKeyPassword, config.EnvKeyPasswordFile), "HOME="+filepath.Join(work, "home"), "SSL_CERT_FILE="+feed.certFile, config.EnvKeyPasswordFile+"="+password, "SDN_ALLOW_MULTI_DAEMON=1", "HD_WALLET_WASM_PATH="+filepath.Join(root, "runtime", "modules", "hd-wallet-wasi.wasm"))
+	// The compiled FlatSQL engine is the runner's, as the scenario daemons'
+	// (runRealDaemonUpdateChannel): compiling it again under each throwaway HOME
+	// took about 90s of every push daemon's first start on a CI runner, 11
+	// times in one job of run 50214981560.
+	if os.Getenv("XDG_CACHE_HOME") == "" {
+		if cache, err := os.UserCacheDir(); err == nil {
+			d.env = append(d.env, "XDG_CACHE_HOME="+cache)
+		}
+	}
 	t.Cleanup(func() { d.trackHelper(); d.tracker.stopAll() })
 	return d
 }

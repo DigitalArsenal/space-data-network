@@ -33,8 +33,9 @@ import (
 //     execution_timeout is bounded by the node timeout and releases its
 //     exclusive_group lock for waiting flows.
 func TestDaemonFlowAOTPrewarmAndTimeoutE2E(t *testing.T) {
+	// publicationBinary seeds the test's AOT cache with the compiled engines
+	// only, so the flows below start cold.
 	exe := publicationBinary(t)
-	seedEngineAOTOnlyForTest(t, filepath.Join(os.Getenv("SDN_E2E_PUBLICATION_AOT_CACHE"), "flatsql-aot"))
 
 	wasmPath := filepath.Join("..", "cron-robustness-e2e", "testdata", "retrieval-flow.wasm")
 	flowJSONPath := filepath.Join("..", "cron-robustness-e2e", "testdata", "flow.json")

@@ -1,38 +1,15 @@
 #!/usr/bin/env bash
 # Canonical local CI runner.
-# This script is intentionally aligned with .github/workflows/ci.yml.
 #
-# ONE SCRIPT, TWO CALLERS. A developer runs `quick` (opt-in at pre-push with
-# SDN_PREPUSH_CI=1; the default pre-push hook runs only the secret and
-# mnemonic scans); CI runs the same modes, one per job. Splitting CI into
-# parallel jobs is a job-shape change only — every check still lives here,
-# and no check lives in the workflow file.
-#
-#   .github/workflows/ci.yml job   modes it runs
-#   ----------------------------   ---------------------------
-#   preflight                      preflight, encryption
-#   go-quick (four package groups) go
-#   go-heavy (eleven test groups)  heavy
-#   publication-e2e (ten groups)    publication
-#   go-builds                      builds
-#   js                             js
-#   delivery                       delivery
-#   demo                           demo
-#   wasmedge-static                prefix-pack
-#   wasmedge-runtime               runtime
-#   wasmedge-substrate             migrations
-#   update-channel-e2e (two groups) update-channel
-#   dashboard                      dashboard
-#   kubo-bolt-on                   kubo
-#
-# WHERE THEY DIVERGE, AND WHY. `quick` is all of the above except `heavy` —
-# internal/storage is ~5 minutes on its own and a pre-push gate should not
-# carry it, which is exactly why it is a separate CI job rather than a dropped
-# check. `race` is the other way round: local/`full` only, no CI job, as
-# before. `full` is the union of everything.
+# CI ON GITHUB IS ONE CHECK (owner 2026-12-18): .github/workflows/e2e.yml runs
+# `demo` and `dashboard` on a real node when a change merges to main. Nothing
+# runs on pull requests or on a schedule. Every other mode here runs by hand:
+# `quick` before pushing (opt-in at pre-push with SDN_PREPUSH_CI=1; the
+# default pre-push hook runs only the secret and mnemonic scans), `heavy` for
+# the record store, `full` for everything.
 #
 # Usage:
-#   ./scripts/ci-local.sh quick      # default: everything CI runs except the heavy lane
+#   ./scripts/ci-local.sh quick      # default: every check except the heavy lane
 #   ./scripts/ci-local.sh heavy      # the heavy Go packages (internal/storage) with the budget they need; SDN_CI_STORAGE_GROUP=<group> runs one group
 #   ./scripts/ci-local.sh full       # quick + heavy + race
 #   ./scripts/ci-local.sh preflight  # OSS preflight + gofmt only (no toolchain needed)
@@ -519,7 +496,10 @@ HEAVY_GO_LONG_TEST_TIMEOUT="60m"
 # 20 tests that call onFormat4Engine take 100 to 120s each in the passing run
 # and 165 to 191s in the slow ones. On the slow figures every group below is
 # 480 to 575s, and `long` 101s.
-HEAVY_GO_GROUPS="format4a:^TestFormat4[A-L] format4b:^TestFormat4([M-Q]|Ra) format4c:^TestFormat4R[b-z] format4d:^TestFormat4S format4e:^TestFormat4U format4f:^Test(Format4[V-Z]|Asset) format5:^Test(Format5|Unified) format2:^Test(Format2|Unlimited) publication:^Test(Publication|Sealed)"
+# `follow` holds TestFollowLaneBatchListCancelFreesEngineLanes, 648s of the
+# 1,069s `rest` ran in run 50214981560, which made `rest` CI's longest record
+# store job (27m).
+HEAVY_GO_GROUPS="format4a:^TestFormat4[A-L] format4b:^TestFormat4([M-Q]|Ra) format4c:^TestFormat4R[b-z] format4d:^TestFormat4S format4e:^TestFormat4U format4f:^Test(Format4[V-Z]|Asset) format5:^Test(Format5|Unified) format2:^Test(Format2|Unlimited) publication:^Test(Publication|Sealed) follow:^TestFollowLane"
 HEAVY_GO_PARALLEL=4
 # Unchanged at 30m and NOT measured: -race is local/`full` only, no CI lane
 # runs it, and I have no timing for it. Do not treat this one as sized.
@@ -731,6 +711,13 @@ run_publication() {
     run="^($(publication_group_tests "$group" | tr ' ' '|'))\$"
   fi
   case "$group" in all|publication-6) fetch_v119_binary ;; esac
+  # One daemon build and one engine compile for the lane: the tests run this
+  # binary, and each test's AOT cache starts with the engines compiled here
+  # (publicationBinary seeds it from this host's cache). Building and
+  # compiling again in every test took about two minutes of each test in run
+  # 50214981560.
+  prewarm_engine_aot
+  export SDN_E2E_PUBLICATION_BINARY="${SDN_E2E_PUBLICATION_BINARY:-$ROOT/.ci-artifacts/spacedatanetwork-prewarm}"
   export SDN_E2E_PUBLICATION=1
   export SDN_CI_GO_COVERAGE=1
   go_test_with_timings "publication-${group#publication-}" -v -p=1 -timeout="$budget" -count=1 -run="$run" ./cmd/spacedatanetwork/ \
@@ -783,11 +770,12 @@ run_update_channel() {
     || fail "update channel"
 }
 
-# SDN_CI_UPDATE_GROUP splits TestUpdateChannelRealDaemonE2E into four CI
+# SDN_CI_UPDATE_GROUP splits TestUpdateChannelRealDaemonE2E into five CI
 # jobs: `home` runs its home-read-only-install subtests, `fleet` the published
 # receiver, rollout, fleet view and --config subtests, `rollout` the update
-# status guard, the rollout's signal paths and its races, `channel` all the
-# others; unset runs all of them. Run 44245748601 ran everything in one binary and hit go
+# status guard, the rollout's signal paths and its races, `feed-recovery` the
+# feed recovery cases (20m of `channel`'s 41m in run 50214981560), `channel`
+# all the others; unset runs all of them. Run 44245748601 ran everything in one binary and hit go
 # test's 50m panic (the home subtests alone take about 15m on a runner); run
 # 44379302576's channel group took 42.5m of its 50m, and run 44408129190's
 # fleet group 24.5m of its job.
@@ -799,11 +787,13 @@ update_group_args() {
   local home="${UPDATE_GO_TESTS}/^home-read-only-install\$"
   local fleet="${UPDATE_GO_TESTS}/^(installed-v1.1.9-push|rollout-fleet|config-flag-tls)\$"
   local rollout="${UPDATE_GO_TESTS}/^(fleet-status-guard|rollout-signals|rollout-races)\$"
-  local others="${UPDATE_GO_TESTS}/^(home-read-only-install|installed-v1.1.9-push|rollout-fleet|config-flag-tls|fleet-status-guard|rollout-signals|rollout-races)\$"
+  local recovery="${UPDATE_GO_TESTS}/^feed-recovery\$"
+  local others="${UPDATE_GO_TESTS}/^(home-read-only-install|installed-v1.1.9-push|rollout-fleet|config-flag-tls|fleet-status-guard|rollout-signals|rollout-races|feed-recovery)\$"
   case "${SDN_CI_UPDATE_GROUP:-all}" in
     home) printf '%s\n' "${p}run=${home}" ;;
     fleet) printf '%s\n' "${p}run=${fleet}" ;;
     rollout) printf '%s\n' "${p}run=${rollout}" ;;
+    feed-recovery) printf '%s\n' "${p}run=${recovery}" ;;
     channel) printf '%s\n' "${p}run=${UPDATE_GO_TESTS} ${p}skip=${others}" ;;
     *) printf '%s\n' "${p}run=${UPDATE_GO_TESTS}" ;;
   esac
@@ -811,9 +801,41 @@ update_group_args() {
 
 check_update_group() {
   case "${SDN_CI_UPDATE_GROUP:-all}" in
-    home|fleet|rollout|channel|all) ;;
-    *) fail "unknown SDN_CI_UPDATE_GROUP=${SDN_CI_UPDATE_GROUP} (home, fleet, rollout, channel or unset)" ;;
+    home|fleet|rollout|feed-recovery|channel|all) ;;
+    *) fail "unknown SDN_CI_UPDATE_GROUP=${SDN_CI_UPDATE_GROUP} (home, fleet, rollout, feed-recovery, channel or unset)" ;;
   esac
+}
+
+# update_fixture_build <bin dir> <build> builds one fixture of the update
+# channel E2E into <bin dir>: a daemon build (v1, v2, v3, ...), `signer` (the
+# release workflow's signal signer, built the way that workflow builds it) or
+# `test` (the test binary).
+update_fixture_build() {
+  local bin="$1" build="$2"
+  case "$build" in
+    signer)
+      (cd "$ROOT/sdn-server" && CGO_ENABLED=0 go build -trimpath -o "$bin/sdn-update-signal-signer" ./cmd/sdn-update-signal-signer)
+      return
+      ;;
+    test)
+      (cd "$ROOT/sdn-server" && ../scripts/go-with-wasmedge.sh test -c -o "$bin/update-channel-e2e.test" ./cmd/spacedatanetwork)
+      return
+      ;;
+  esac
+  local build_args=(-o "$bin/spacedatanetwork-$build")
+  case "$build" in
+    v1|v2) ;;
+    v3) build_args+=(-tags sdn_e2e_not_ready) ;;
+    v6) build_args+=(-tags sdn_e2e_hang_before_store) ;;
+    v7) build_args+=(-tags sdn_e2e_hang_before_store,sdn_e2e_no_trial_timer) ;;
+    v8) build_args+=(-tags sdn_e2e_crash_mid_apply) ;;
+    v11) build_args+=(-tags sdn_e2e_crash_at_start) ;;
+    v15) build_args+=(-tags sdn_e2e_crash_mid_pass) ;;
+    v16) build_args+=(-tags sdn_e2e_clock_back) ;;
+    *) echo "unknown update fixture: $build" >&2; return 1 ;;
+  esac
+  (cd "$ROOT/sdn-server" && SDN_GO_LDFLAGS="-X github.com/spacedatanetwork/sdn-server/internal/versioninfo.ReleaseTag=e2e-$build" \
+    ../scripts/go-with-wasmedge.sh build "${build_args[@]}" ./cmd/spacedatanetwork)
 }
 
 # With SDN_E2E_UPDATE_USER (CI, as root on Linux): the fixtures and the test
@@ -828,25 +850,27 @@ run_update_channel_isolated() {
   read -r -a select <<< "$(update_group_args test)"
   step "Update channel fixtures (v1, v2, v3 never ready, v6 and v7 never open their store, v8 killed mid-install, v11 exits at start, v15 killed mid-pass, v16 whose update clock moves back, the release signal signer)"
   mkdir -p "$bin" "$logs"
-  for build in v1 v2 v3 v6 v7 v8 v11 v15 v16; do
-    local build_args=(-o "$bin/spacedatanetwork-$build")
-    case "$build" in
-      v3) build_args+=(-tags sdn_e2e_not_ready) ;;
-      v6) build_args+=(-tags sdn_e2e_hang_before_store) ;;
-      v7) build_args+=(-tags sdn_e2e_hang_before_store,sdn_e2e_no_trial_timer) ;;
-      v8) build_args+=(-tags sdn_e2e_crash_mid_apply) ;;
-      v11) build_args+=(-tags sdn_e2e_crash_at_start) ;;
-      v15) build_args+=(-tags sdn_e2e_crash_mid_pass) ;;
-      v16) build_args+=(-tags sdn_e2e_clock_back) ;;
-    esac
-    (cd "$ROOT/sdn-server" && SDN_GO_LDFLAGS="-X github.com/spacedatanetwork/sdn-server/internal/versioninfo.ReleaseTag=e2e-$build" \
-      ../scripts/go-with-wasmedge.sh build "${build_args[@]}" ./cmd/spacedatanetwork) || fail "build update fixture $build"
+  # v1 first: it compiles every package the others share, so the others only
+  # relink or recompile their tagged packages, four at a time (one at a time
+  # they took 6.2 of the job's first 8 minutes in run 50214981560).
+  update_fixture_build "$bin" v1 || fail "build update fixture v1"
+  local running=0 rc
+  for build in test v2 v3 v6 v7 v8 v11 v15 v16 signer; do
+    if (( running >= 4 )); then
+      wait -n || true
+      running=$((running - 1))
+    fi
+    ( rc=0; update_fixture_build "$bin" "$build" > "$bin/build-$build.log" 2>&1 || rc=$?; echo "$rc" > "$bin/build-$build.rc" ) &
+    running=$((running + 1))
   done
-  # The release workflow's signal signer, built the way that workflow builds it.
-  (cd "$ROOT/sdn-server" && CGO_ENABLED=0 go build -trimpath -o "$bin/sdn-update-signal-signer" ./cmd/sdn-update-signal-signer) \
-    || fail "build the release signal signer"
-  (cd "$ROOT/sdn-server" && ../scripts/go-with-wasmedge.sh test -c -o "$bin/update-channel-e2e.test" ./cmd/spacedatanetwork) \
-    || fail "build the update channel test"
+  wait
+  for build in test v2 v3 v6 v7 v8 v11 v15 v16 signer; do
+    rc="$(cat "$bin/build-$build.rc" 2>/dev/null || echo missing)"
+    if [[ "$rc" != 0 ]]; then
+      cat "$bin/build-$build.log" || true
+      fail "build update fixture $build (exit $rc)"
+    fi
+  done
   pass "update channel fixtures"
 
   step "Update channel E2E (${SDN_CI_UPDATE_GROUP:-all}) as $user, loopback only"
