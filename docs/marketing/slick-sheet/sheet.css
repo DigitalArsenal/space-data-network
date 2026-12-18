@@ -23,6 +23,7 @@ img, svg { display: block; max-width: 100%; }
 .ss-bleed { margin-top: 18px; }
 .ss-bleed img { width: 100%; height: 384px; object-fit: cover; }
 .ss-bleed.ss-hero-rf img { height: 383px; }
+.ss-bleed.ss-hero-sim img { height: 340px; }
 .ss-bleed figcaption { padding-top: 7px; padding-bottom: 12px; font-size: 10.5px; line-height: 1.4; color: var(--muted); }
 .ss-fill { flex: 1; padding-top: 8px; }
 .ss-block { margin-top: 20px; }
@@ -40,6 +41,9 @@ img, svg { display: block; max-width: 100%; }
 .ss-suite svg { width: 100%; height: auto; }
 .ss-suite h3 { margin-top: 6px; }
 .ss-suite p { margin-top: 2px; font-size: 11px; line-height: 1.4; color: var(--text-2); }
+/* Twelve families in four columns */
+.ss-suite.ss-four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; }
+.ss-four img { height: 80px; }
 .ss-ways p, .ss-more .ss-suite p { font-size: 12px; line-height: 1.45; }
 .ss-more { margin-top: 34px; }
 .ss-more .ss-suite img { height: 140px; }
@@ -60,6 +64,15 @@ img, svg { display: block; max-width: 100%; }
 .ss-gap { margin-top: 18px; }
 .ss-rows, .ss-row { display: grid; }
 .ss-row { grid-template-columns: 210px minmax(0, 1fr); gap: 0 24px; margin-top: 15px; }
+.ss-tight .ss-row { margin-top: 9px; }
+.ss-wide .ss-row { grid-template-columns: 236px minmax(0, 1fr); }
+/* What you need, beside a screenshot */
+.ss-need { grid-template-columns: minmax(0, 1fr) 320px; }
+.ss-need p { margin-top: 7px; }
+.ss-need b { color: #1d1d1f; }
+.ss-shot { margin-top: 4px; }
+.ss-shot img { width: 100%; height: auto; }
+.ss-shot figcaption { margin-top: 7px; font-size: 10.5px; line-height: 1.4; color: var(--muted); }
 .ss-row h3 { font-size: 14px; } .ss-row p { margin-top: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .ss-foot { padding-top: 10px; padding-bottom: 18px; font-size: 9px; line-height: 1.4; color: var(--muted); }
 .ss-tools { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; padding: 4px 20px 36px; }
@@ -72,17 +85,17 @@ img, svg { display: block; max-width: 100%; }
   .ss-brand { gap: 8px; } .ss-brand img { width: 26px; height: 26px; } .ss-wordmark { font-size: 15px; }
   .ss-sheet h1 { font-size: 30px; }
   .ss-sheet + .ss-sheet { padding-top: 26px; } .ss-sheet + .ss-sheet .ss-top { display: none; }
-  .ss-bleed img, .ss-bleed.ss-hero-rf img { height: 260px; }
+  .ss-bleed img, .ss-bleed.ss-hero-rf img, .ss-bleed.ss-hero-sim img { height: 260px; }
   .ss-fill { padding-bottom: 28px; }
   .ss-flow { display: none; }
-  .ss-laptops, .ss-suite, .ss-sum, .ss-two { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .ss-laptops, .ss-suite, .ss-suite.ss-four, .ss-sum, .ss-two { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .ss-laptops { margin-top: 18px; }
   .ss-suite img, .ss-more .ss-suite img { height: auto; } .ss-screen img, .ss-sum img { height: 170px; }
   .ss-sum { gap: 8px; } .ss-sum span { line-height: 1; }
   .ss-end { flex-wrap: wrap; } .ss-end > div { flex: 1 1 100%; }
   .ss-sheet h3, .ss-sum b { font-size: 16px; }
   .ss-sub, .ss-block p, .ss-end p, .ss-suite p, .ss-ways p, .ss-sum figcaption, .ss-laptop p { font-size: 14px; line-height: 1.5; }
-  .ss-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .ss-row p { font-size: 14px; }
+  .ss-row, .ss-wide .ss-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .ss-row p { font-size: 14px; }
   .ss-foot, .ss-bleed figcaption { font-size: 12px; }
   .ss-tools { padding-top: 24px; }
 }

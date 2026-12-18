@@ -23,34 +23,9 @@ name: Security Scanning
 # yet, and turning on a gate nobody has read the findings of just trains people
 # to ignore a red lane.
 
+# Manual runs only (owner 2026-12-18: no CI on pull requests, pushes or a
+# schedule). Run it from the Actions tab.
 on:
-  schedule:
-    # Mondays 07:00 UTC. Advisories land against a tree that is not changing;
-    # a push-only trigger would never catch them.
-    - cron: '0 7 * * 1'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'sdn-js/package.json'
-      - 'sdn-js/package-lock.json'
-      - 'sdn-server/go.mod'
-      - 'sdn-server/go.sum'
-      - 'kubo/go.mod'
-      - 'kubo/go.sum'
-      - 'webui/package-lock.json'
-      - 'scripts/check-npm-audit.mjs'
-      - 'scripts/check-govulncheck.mjs'
-      - 'scripts/run-govulncheck.sh'
-      - '.github/workflows/security.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'sdn-js/package.json'
-      - 'sdn-js/package-lock.json'
-      - 'sdn-server/go.mod'
-      - 'sdn-server/go.sum'
-      - 'kubo/go.mod'
-      - 'kubo/go.sum'
   workflow_dispatch:
 
 concurrency:

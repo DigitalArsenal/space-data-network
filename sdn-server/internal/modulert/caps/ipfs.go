@@ -25,6 +25,13 @@ import (
 // has to be logged here or it happens invisibly.
 var log = logging.Logger("modulert-caps")
 
+// IPFSCallTimeout bounds one ipfs.* call a module makes. A caller that gives a
+// module's invocation a budget of its own makes that budget longer than this,
+// so a Kubo that does not answer fails the call inside the guest, which then
+// returns and frees what it holds, instead of the guest being cut off while it
+// waits (stack #1989).
+const IPFSCallTimeout = 30 * time.Second
+
 // NewIPFSCapFactory returns a CapFactory for the "ipfs" capability.
 // It proxies IPFS operations to the Kubo RPC API at apiURL.
 //
@@ -56,7 +63,7 @@ func NewIPFSCapFactory(apiURL string, httpClient *http.Client, pins *pinpolicy.P
 			module: m,
 		}
 		if c.http == nil {
-			c.http = &http.Client{Timeout: 30 * time.Second}
+			c.http = &http.Client{Timeout: IPFSCallTimeout}
 		}
 		return c.handle
 	}
@@ -79,7 +86,7 @@ func (c *ipfsCapClient) assets() pinpolicy.Scope {
 }
 
 func (c *ipfsCapClient) handle(operation string, payload []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), IPFSCallTimeout)
 	defer cancel()
 
 	var p map[string]interface{}

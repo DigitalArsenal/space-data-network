@@ -143,6 +143,78 @@ func TestRegisterCatalogPluginsRegistersPlainModuleWithPluginManager(t *testing.
 	}
 }
 
+// TestRegisterCatalogPluginsLeavesBrowserOnlyEntriesToBrowsers: the license
+// catalog also delivers what only browsers run. Before stack #2808 the node
+// loaded them at every start: shader bundles failed ("magic header not
+// detected"), browser modules failed on their browser imports or were
+// poisoned by the call for a manifest they lack. Now they are not loaded:
+// no error, runtime status "stopped" with the reason.
+func TestRegisterCatalogPluginsLeavesBrowserOnlyEntriesToBrowsers(t *testing.T) {
+	// A browser module: imports env.webgl_draw, exports render, no manifest.
+	browserModule := []byte{
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+		0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // one type: () -> ()
+		0x02, 0x12, 0x01, 0x03, 'e', 'n', 'v', 0x0a, 'w', 'e', 'b', 'g', 'l', '_', 'd', 'r', 'a', 'w', 0x00, 0x00,
+		0x03, 0x02, 0x01, 0x00, // one function of type 0
+		0x07, 0x0a, 0x01, 0x06, 'r', 'e', 'n', 'd', 'e', 'r', 0x00, 0x01, // export render = function 1
+		0x0a, 0x06, 0x01, 0x04, 0x00, 0x10, 0x00, 0x0b, // render calls webgl_draw
+	}
+	want := map[string]string{
+		"org.example.shader-bundle":  "browser-only: not a WASM module",
+		"org.example.browser-module": "browser-only: exports no plugin manifest",
+	}
+	bundles := map[string][]byte{
+		"org.example.shader-bundle":  []byte("#version 300 es\nprecision highp float;\nvoid main() {}\n"),
+		"org.example.browser-module": browserModule,
+	}
+
+	storagePath := filepath.Join(t.TempDir(), "data", "dev")
+	pluginRoot := license.DefaultPluginRoot(storagePath)
+	if err := os.MkdirAll(pluginRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var catalog license.PluginCatalogFile
+	for id, bundle := range bundles {
+		if err := os.WriteFile(filepath.Join(pluginRoot, id+".bin"), bundle, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		catalog.Plugins = append(catalog.Plugins, license.PluginCatalogEntry{
+			ID: id, Version: "local-dev", RequiredScope: "orbpro:base", PlainPath: id + ".bin", ContentType: "application/octet-stream",
+		})
+	}
+	rawCatalog, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginRoot, "catalog.json"), rawCatalog, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	policy, err := modulert.NewCapabilityPolicyStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newCatalogTestNode(t, storagePath, policy)
+	reg, err := n.loadPluginRegistry()
+	if err != nil || reg == nil {
+		t.Fatalf("loadPluginRegistry = %v, %v", reg, err)
+	}
+	n.pluginRegistry = reg
+
+	if err := n.registerCatalogPlugins(reg, plugins.RuntimeContext{}); err != nil {
+		t.Fatalf("browser-only entries were reported as load errors: %v", err)
+	}
+	if entries := n.plugins.Manifest(); len(entries) != 0 {
+		t.Fatalf("browser-only entries were registered as plugins: %+v", entries)
+	}
+	for id, message := range want {
+		status, got, ok := reg.RuntimeStatus(id)
+		if !ok || status != "stopped" || !strings.HasPrefix(got, message) {
+			t.Errorf("%s: runtime status %q %q (ok=%v), want %q starting %q", id, status, got, ok, "stopped", message)
+		}
+	}
+}
+
 // TestRegisterCatalogPluginsSkipsCapabilityDeniedModuleWithoutBlockingBoot
 // proves the fail-closed capability gate is honored per-module and stays
 // non-fatal to boot: with no operator approval the module is denied by

@@ -10,9 +10,8 @@ name: Encryption Tests
 # encryption, in the preflight job — so a regression there is caught per
 # commit. This workflow keeps the parts that need a browser, a docker
 # network or a benchmark baseline, on a weekly cadence.
+# Manual runs only (owner 2026-12-18: no scheduled CI).
 on:
-  schedule:
-    - cron: '43 6 * * 1'
   workflow_dispatch:
     inputs:
       skip_go_tests:

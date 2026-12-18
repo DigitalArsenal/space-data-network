@@ -113,11 +113,17 @@ func (d *publicationDaemon) kuboAdd(t *testing.T, data []byte, pin bool) string 
 }
 
 // startWithKuboGC starts the daemon with a 3-second GCPeriod and a StorageMax
-// its repository is always above, so a collection runs every three seconds.
-// The first start creates the repository; its config then gets the two
-// settings, as an operator sets them (`ipfs config Datastore.GCPeriod 3s`),
-// and the node reads it at its next start.
+// its repository is always above, so a check runs every three seconds.
 func (d *publicationDaemon) startWithKuboGC(t *testing.T) {
+	t.Helper()
+	d.startWithKuboGCSettings(t, "3s", "64KB", 90)
+}
+
+// startWithKuboGCSettings starts the daemon with these Datastore settings. The
+// first start creates the repository; its config then gets them, as an
+// operator sets them (`ipfs config Datastore.GCPeriod 3s`), and the node reads
+// it at its next start.
+func (d *publicationDaemon) startWithKuboGCSettings(t *testing.T, period, storageMax string, watermark int) {
 	t.Helper()
 	d.start(t)
 	d.stop(t)
@@ -134,7 +140,7 @@ func (d *publicationDaemon) startWithKuboGC(t *testing.T) {
 	if !ok {
 		t.Fatal("the Kubo config has no Datastore section")
 	}
-	datastore["GCPeriod"], datastore["StorageMax"], datastore["StorageGCWatermark"] = "3s", "64KB", 90
+	datastore["GCPeriod"], datastore["StorageMax"], datastore["StorageGCWatermark"] = period, storageMax, watermark
 	if raw, err = json.MarshalIndent(kubo, "", "  "); err != nil {
 		t.Fatal(err)
 	}
@@ -295,5 +301,79 @@ func TestPublicationKuboGCRealDaemons(t *testing.T) {
 	t.Logf("follower log: %d collections, %d bytes freed in %d blocks", runs, freed, removed)
 	if runs == 0 || freed == 0 || removed == 0 {
 		t.Fatalf("the follower's log names no collection that freed bytes: %d lines, %d bytes, %d blocks", runs, freed, removed)
+	}
+}
+
+// kuboGCRuns is how many collections the daemon's log names.
+func (d *publicationDaemon) kuboGCRuns() int {
+	return len(kuboGCLine.FindAllString(readFileString(d.logPath), -1))
+}
+
+// TestKuboGCWaitsForGarbageRealDaemon proves a collection that ends above the
+// watermark is not run again until there can be something to free (stack
+// #2706). host-01 kept 59 GB against a watermark of 58.5 GB and collected every
+// hour for 11 to 110 minutes, holding Kubo's collection lock, which every
+// pinned add and pin waits for, so module publishes failed for most of each
+// hour. On a real daemon, with a 3-second GCPeriod and a watermark of 4 MB
+// (50 % of a StorageMax of 8 MB):
+//
+//   - 6 MB pinned keeps the repository above the watermark for good; the first
+//     collection after it frees what it can and says the next one waits;
+//   - for ten periods nothing is collected (before, a collection ran every
+//     three seconds and freed nothing);
+//   - 5 MB unpinned, more than the 4 MB between the watermark and StorageMax,
+//     is collected at the next check, and the pinned file stays whole.
+func TestKuboGCWaitsForGarbageRealDaemon(t *testing.T) {
+	if os.Getenv("SDN_E2E_PUBLICATION") != "1" {
+		t.Skip("set SDN_E2E_PUBLICATION=1 for real daemons")
+	}
+	exe := publicationBinary(t)
+	d := newPublicationDaemon(t, exe, "kubogc-floor", "", "", "keep-all")
+	d.startWithKuboGCSettings(t, "3s", "8MB", 50)
+
+	pinned := make([]byte, 6<<20)
+	rand.Read(pinned)
+	runsBefore := d.kuboGCRuns()
+	pinnedCID := d.kuboAdd(t, pinned, true)
+	pinnedBlocks := d.kuboBlocks(t, pinnedCID)
+
+	// The first collection above the watermark runs, and ends above it.
+	waitFor := func(what string, budget time.Duration, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(budget); !done(); time.Sleep(500 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s within %s; the daemon's log:\n%s", what, budget, tailString(readFileString(d.logPath), 30))
+			}
+		}
+	}
+	waitFor("no collection ran once 6 MB was pinned", time.Minute, func() bool { return d.kuboGCRuns() > runsBefore })
+	waitFor("the next check did not say it waits for garbage", 15*time.Second, func() bool {
+		return strings.Contains(readFileString(d.logPath), "not collected: the last collection left it at")
+	})
+	runs := d.kuboGCRuns()
+	if !strings.Contains(readFileString(d.logPath), "so the next collection waits until the repository is past") {
+		t.Fatalf("the collection that ended above the watermark did not say when the next one runs; the daemon's log:\n%s", tailString(readFileString(d.logPath), 30))
+	}
+
+	// Ten periods with nothing to free: nothing is collected.
+	time.Sleep(30 * time.Second)
+	if extra := d.kuboGCRuns() - runs; extra > 0 {
+		t.Fatalf("%d collections ran in ten periods with nothing to free, each holding Kubo's collection lock; the daemon's log:\n%s", extra, tailString(readFileString(d.logPath), 30))
+	}
+
+	// More garbage than the headroom: the next check collects it.
+	loose := make([]byte, 5<<20)
+	rand.Read(loose)
+	looseCID := d.kuboAdd(t, loose, false)
+	waitFor("the 5 MB unpinned file was not collected", time.Minute, func() bool { return !d.kuboHolds(looseCID) })
+	t.Logf("%d collections: one after the pin, then none for ten periods, then one for the 5 MB of garbage (%d in all)", d.kuboGCRuns()-runsBefore, d.kuboGCRuns())
+
+	for _, block := range pinnedBlocks {
+		if !d.kuboHolds(block) {
+			t.Fatalf("the collection removed block %s of the pinned file %s", block, pinnedCID)
+		}
+	}
+	if got, err := d.kuboTry("cat", url.Values{"arg": {pinnedCID}, "offline": {"true"}}); err != nil || !bytes.Equal(got, pinned) {
+		t.Fatalf("the pinned file no longer reads back from the repository: %v (%d bytes)", err, len(got))
 	}
 }

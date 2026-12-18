@@ -134,7 +134,7 @@ try {
       await screenshot('student-mobile');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
       // The menu reaches the Slick Sheets section; each sheet: opened from there, two fitted Letter pages, every graphic drawn, its PDF, and back.
-      for (const [sheet, images, shot] of [['spaceedge-slick-sheet', 21, 'contractors'], ['slick-sheet/software-partners', 12, 'partners'], ['slick-sheet/modeling-simulation', 16, 'modeling'], ['slick-sheet/starcom-modeling-simulation', 14, 'starcom']]) {
+      for (const [sheet, images, shot] of [['spaceedge-slick-sheet', 21, 'contractors'], ['slick-sheet/software-partners', 12, 'partners'], ['slick-sheet/modeling-simulation', 10, 'modeling'], ['slick-sheet/starcom-modeling-simulation', 9, 'starcom']]) {
         await click('.sdn-header-links a[href="#slick-sheets"]');
         assert.equal(await evaluate('location.hash'), '#slick-sheets');
         await click(`#slick-sheets nav a[href="marketing/${sheet}.html"]`);

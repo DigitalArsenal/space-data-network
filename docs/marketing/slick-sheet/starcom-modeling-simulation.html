@@ -19,18 +19,18 @@
       </header>
       <div class="ss-pad">
         <h1>Train on a space environment that behaves like the real one.</h1>
-        <p class="ss-lede">SpaceEdge brings orbit, sensor and link models, exercise scoring and open simulation links to training and test ranges, in a browser that works from home station.</p>
+        <p class="ss-lede">SpaceEdge puts a simulation back end in every browser. Instructors and crews at different bases train in one scenario on one clock, over built-in peer-to-peer networking, with no range servers to stand up.</p>
       </div>
       <figure class="ss-bleed ss-hero-rf"><img src="hero-ops.webp" alt="A satellite’s beams reaching ground terminals over Europe" width="1632" height="765"><figcaption class="ss-pad">Link coverage from a satellite to ground terminals, computed in the SpaceEdge engine.</figcaption></figure>
     </div>
     <div class="ss-pad ss-block">
       <h2>What Training Ranges Have Asked For</h2>
       <p class="ss-sub">Public reporting describes these needs. Each row says what SpaceEdge brings.</p>
-      <div class="ss-row"><h3>Training from the home station</h3><p>The analysis runs in the user’s browser on their own computer, so there is no range server to scale and no software to install.</p></div>
-      <div class="ss-row"><h3>Realism checked against real systems</h3><p>Models are checked against published references, and every result lists the modules and functions that produced it. Results are identical in a browser and on a server.</p></div>
+      <div class="ss-row"><h3>Training from the home station</h3><p>Each crew member runs SpaceEdge in a browser on their own computer and joins the session over the network. There is no range server to scale and nothing to install.</p></div>
+      <div class="ss-row"><h3>Realism checked against real systems</h3><p>Models are checked against published references, and every result lists the modules and functions that produced it. The same modules run in a browser and on a node.</p></div>
       <div class="ss-row"><h3>Simulators for space domain awareness</h3><p>Simulated radar, optical and passive RF observations, collector tasking and after-action scoring let sensor operators practice without taking live sensors offline.</p></div>
-      <div class="ss-row"><h3>Joining the wider exercise</h3><p>DIS and HLA connections, with Link 16, Cursor on Target and STANAG feeds, let SpaceEdge take part in a distributed exercise.</p></div>
-      <div class="ss-row"><h3>Working at the right classification</h3><p>A node runs on the program’s own network. RMF and DoD Cloud SRG accreditation are targets and have not been granted.</p></div>
+      <div class="ss-row"><h3>Joining the wider exercise</h3><p>SpaceEdge reads and writes DIS v7 and HLA RPR-FOM data, and Link 16, Cursor on Target and STANAG feeds. Live federation connections are set up for each event.</p></div>
+      <div class="ss-row"><h3>Working at the right classification</h3><p>Nodes run on the program’s own network, connected to the internet or not. RMF and DoD Cloud SRG accreditation are targets and have not been granted.</p></div>
     </div>
   </section>
 
@@ -42,24 +42,31 @@
     <div class="ss-pad">
       <h2>How a Training Event Runs</h2>
       <ul class="ss-suite">
-        <li><img src="scene-exercise.webp" alt="Units placed on a desert map" width="720" height="300"><h3>Instructors build the scenario</h3><p>Place satellites, sensors, stations and platforms on one clock and set the objectives.</p></li>
-        <li><img src="scene-radar.webp" alt="Overlapping detection volumes of space surveillance sensors" width="720" height="300"><h3>Events change the situation</h3><p>Timed or conditional events such as a sensor outage, ground station loss, link degradation, weather surge or unplanned maneuver.</p></li>
-        <li><svg viewBox="0 0 232 124" role="img" aria-label="A timeline of events and the operator responses graded against them"><rect width="232" height="124" fill="#0b0b0d"/><text x="10" y="34" font-size="9.5" fill="#d1d1d6" font-family="-apple-system, Helvetica, Arial, sans-serif">Sensor</text><path d="M62 30H222" stroke="#55555c" stroke-width="1.5"/><text x="10" y="66" font-size="9.5" fill="#d1d1d6" font-family="-apple-system, Helvetica, Arial, sans-serif">Link</text><path d="M62 62H222" stroke="#55555c" stroke-width="1.5"/><text x="10" y="98" font-size="9.5" fill="#d1d1d6" font-family="-apple-system, Helvetica, Arial, sans-serif">Operator</text><path d="M62 94H222" stroke="#55555c" stroke-width="1.5"/><circle cx="96" cy="30" r="4" fill="#ff9f43"/><circle cx="150" cy="62" r="4" fill="#ff9f43"/><circle cx="188" cy="30" r="4" fill="#ff9f43"/><circle cx="118" cy="94" r="4" fill="#5cff9d"/><circle cx="166" cy="94" r="4" fill="#5cff9d"/><circle cx="204" cy="94" r="4" fill="#5cff9d"/><g stroke="#f5a524" stroke-width="1.3" fill="none" stroke-dasharray="3 3"><path d="M96 34V90"/><path d="M150 66V90"/><path d="M188 34V92"/></g><g font-size="9" fill="#d1d1d6" font-family="-apple-system, Helvetica, Arial, sans-serif"><text x="62" y="16">event</text><text x="62" y="116">response graded</text></g><rect x="176" y="10" width="46" height="16" rx="4" fill="#f5a524"/><text x="199" y="21.5" font-size="10" font-weight="700" text-anchor="middle" fill="#1d1d1f" font-family="-apple-system, Helvetica, Arial, sans-serif">Score</text></svg><h3>Responses are graded</h3><p>A weighted score and a timeline of events and actions support the after-action review.</p></li>
+        <li><img src="scene-exercise.webp" alt="Units placed on a desert map" width="720" height="300"><h3>Instructors build and share it</h3><p>Place satellites, sensors, stations and platforms on one clock, set the objectives and send crews a signed link to the session.</p></li>
+        <li><img src="scene-radar.webp" alt="Overlapping detection volumes of space surveillance sensors" width="720" height="300"><h3>Crews train together</h3><p>Crews at different bases join from their own browsers on one clock. A sensor outage, ground station loss or unplanned maneuver reaches every station at once.</p></li>
+        <li><svg viewBox="0 0 232 94" role="img" aria-label="A timeline of events and the operator responses graded against them"><rect width="232" height="94" fill="#0b0b0d"/><g font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="9" fill="#d1d1d6"><text x="10" y="35">Sensor</text><text x="10" y="58">Link</text><text x="10" y="81">Operator</text><text x="62" y="15">event</text></g><path d="M62 32H222M62 55H222M62 78H222" stroke="#55555c" stroke-width="1.5"/><g stroke="#f5a524" stroke-width="1.3" fill="none" stroke-dasharray="3 3"><path d="M96 35V75"/><path d="M150 58V75"/><path d="M188 35V75"/></g><g fill="#ff9f43"><circle cx="96" cy="32" r="4"/><circle cx="150" cy="55" r="4"/><circle cx="188" cy="32" r="4"/></g><g fill="#5cff9d"><circle cx="116" cy="78" r="4"/><circle cx="166" cy="78" r="4"/><circle cx="204" cy="78" r="4"/></g><rect x="176" y="5" width="46" height="16" rx="4" fill="#f5a524"/><text x="199" y="16.5" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" text-anchor="middle" fill="#1d1d1f">Score</text></svg><h3>Responses are graded</h3><p>A weighted score, a timeline of events and actions, and a replay support the after-action review.</p></li>
       </ul>
     </div>
     <div class="ss-pad ss-block">
-      <h2>What Operators Can Practice</h2>
-      <ul class="ss-suite">
-        <li><img src="scene-debris.webp" alt="Debris from a collision spreading along its orbits" width="720" height="300"><h3>Conjunction response</h3><p>Screen the catalog, judge the risk and plan an avoidance maneuver.</p></li>
-        <li><img src="scene-rendezvous.webp" alt="One satellite circling another in relative motion" width="720" height="300"><h3>Rendezvous and proximity</h3><p>Approach, hold and retreat in the relative frame with live range and range rate.</p></li>
-        <li><img src="scene-launch.webp" alt="A launch climbing from Florida to orbit" width="720" height="300"><h3>Launch and reentry</h3><p>Launch windows, ascent and reentry paths, replayed on the clock.</p></li>
-        <li><img src="scene-coverage.webp" alt="Coverage of Earth by a large satellite constellation" width="720" height="300"><h3>Sensor tasking and custody</h3><p>Plan collection, watch coverage and keep custody of objects.</p></li>
-        <li><img src="scene-rf.webp" alt="Radio coverage computed street by street among city buildings" width="720" height="300"><h3>Communications and spectrum</h3><p>Link budgets, interference and losses from terrain, buildings and weather.</p></li>
-        <li><img src="scene-radiation.webp" alt="The radiation belts around Earth" width="720" height="300"><h3>Space environment</h3><p>Radiation, space weather and their effects on a spacecraft.</p></li>
-      </ul>
+      <h2>What the Platform Gives a Training Range</h2>
+      <div class="ss-rows ss-tight ss-wide">
+        <div class="ss-row"><h3>Back-end power in the browser</h3><p>Orbits, sensors, links and scoring run as WebAssembly on each crew member’s own computer, and a run too big for a laptop moves to a node.</p></div>
+        <div class="ss-row"><h3>Peer-to-peer networking built in</h3><p>Stations and nodes exchange signed records over the Space Data Network, with no central server to host, scale or keep running.</p></div>
+        <div class="ss-row"><h3>Real-time collaboration</h3><p>Instructors, crews and observers share one session. Every inject, action and change reaches every station as it happens, and observers follow without touching the scenario.</p></div>
+        <div class="ss-row"><h3>Scenario loading and sharing</h3><p>A scenario opens from a signed link or a file and reopens exactly, with its objects, clock, sites and settings. CCSDS, STK and FreeFlyer data load directly.</p></div>
+        <div class="ss-row"><h3>Record, score and replay</h3><p>Every session is kept as signed records, so the after-action review replays what each crew saw and did.</p></div>
+      </div>
     </div>
-    <div class="ss-pad ss-end"><div><h2>Standards and Delivery</h2><p>DIS v7, HLA Evolved, FMI, SysML and CCSDS, with an open plugin standard so other suppliers’ models run beside ours. Available through a prime contractor or under SBIR/STTR and other program vehicles.</p></div><div><h2>Starting With STARCOM</h2><p>Start with one scenario and one unit. We load it, run it with your instructors and compare the scoring with your own.</p><p><a href="mailto:tj@edgesource.com?subject=SpaceEdge%20for%20STARCOM">tj@edgesource.com</a> · <a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p></div><a href="https://spaceaware.io/demo"><img src="demo-qr.svg" alt="QR code for spaceaware.io/demo" width="74" height="74"></a></div>
-    <p class="ss-foot ss-pad">Needs are paraphrased from public reporting: Air Force Times, 28 January 2026, and Breaking Defense, 31 July 2026. STARCOM has not reviewed or endorsed this sheet. Some modules are still being published to the live network. Scenes are rendered in OrbPro from example data; the timeline is an illustration. Imagery: Esri, Maxar, Earthstar Geographics and the GIS User Community. © 2026 Edgesource Corporation.</p>
+    <div class="ss-pad ss-two ss-block ss-need">
+      <div><h2>What a Base Needs</h2>
+        <p><b>A station.</b> A current web browser. Nothing to install.</p>
+        <p><b>A node.</b> One command installs it on Linux or macOS, and a container image is available.</p>
+        <p><b>The network.</b> Browsers reach nodes over WebSockets, WebTransport or WebRTC, and nodes reach each other directly.</p>
+      </div>
+      <figure class="ss-shot"><img src="console-catalog.webp" alt="The SpaceAware console in a browser, with the globe, the scenario clock and the share button" width="1500" height="938"><figcaption>The SpaceAware console, built on SpaceEdge: the scenario, its clock and the share button in one browser window.</figcaption></figure>
+    </div>
+    <div class="ss-pad ss-end"><div><h2>Standards and Delivery</h2><p>DIS v7 and HLA RPR-FOM data, FMI, SysML and CCSDS, with an open plugin standard so other suppliers’ models run beside ours. Available through a prime contractor or under SBIR/STTR and other program vehicles.</p></div><div><h2>Starting With STARCOM</h2><p>Start with one scenario and one unit. We load it, run it with your instructors and compare the scoring with your own.</p><p><a href="mailto:tj@edgesource.com?subject=SpaceEdge%20for%20STARCOM">tj@edgesource.com</a> · <a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p></div><a href="https://spaceaware.io/demo"><img src="demo-qr.svg" alt="QR code for spaceaware.io/demo" width="74" height="74"></a></div>
+    <p class="ss-foot ss-pad">Needs are paraphrased from public reporting: Air Force Times, 28 January 2026, and Breaking Defense, 31 July 2026. STARCOM has not reviewed or endorsed this sheet. Some capabilities described here are still being released, so ask for current availability. Scenes are rendered in OrbPro from example data; the timeline is an illustration. Imagery: Esri, Vantor, Earthstar Geographics and the GIS User Community. © 2026 Edgesource Corporation.</p>
   </section>
   </main>
 
