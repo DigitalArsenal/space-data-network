@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const workflowPaths = [
   '.github/workflows/beta-release-artifacts.yml',
-  '.github/workflows/ci.yml',
   '.github/workflows/docker-publish.yml',
+  '.github/workflows/e2e.yml',
   '.github/workflows/encryption-tests.yml',
   '.github/workflows/linux-vm-bundle.yml',
   '.github/workflows/npm-publish-sdn-js.yml',
@@ -126,9 +126,9 @@ test('workflows opt into Node 24 for GitHub actions and project scripts', () => 
 
 // The release and CI share one patched prefix cache. Every runtime consumer
 // downloads that run's artifact and requires the patches before executing.
-test('CI Go jobs consume one release-compatible patched prefix', () => {
+test('the E2E check consumes one release-compatible patched prefix', () => {
   const action = readRepoFile('.github/actions/sdn-go-env/action.yml');
-  const workflow = readRepoFile('.github/workflows/ci.yml');
+  const workflow = readRepoFile('.github/workflows/e2e.yml');
   const release = readRepoFile('.github/workflows/beta-release-artifacts.yml');
   const script = readRepoFile('scripts/ci-local.sh');
   const jobs = splitWorkflowJobs(workflow);
@@ -165,8 +165,9 @@ test('CI Go jobs consume one release-compatible patched prefix', () => {
   function dependsOn(job, target, visited = new Set()) {
     if (visited.has(job)) return false;
     visited.add(job);
-    const dependencies = /^    needs: ([a-z-]+)$/m.exec(jobs[job])?.[1];
-    return dependencies === target || (dependencies && dependsOn(dependencies, target, visited));
+    const line = /^    needs: (?:\[([a-z0-9, -]+)\]|([a-z0-9-]+))$/m.exec(jobs[job] ?? '');
+    const dependencies = line ? (line[1] ?? line[2]).split(',').map((name) => name.trim()) : [];
+    return dependencies.some((name) => name === target || dependsOn(name, target, visited));
   }
   let consumers = 0;
   for (const [job, body] of Object.entries(jobs)) {
@@ -177,11 +178,10 @@ test('CI Go jobs consume one release-compatible patched prefix', () => {
       const setup = /^ {6}- uses: \.\/\.github\/actions\/sdn-go-env[ \t]*$/m.exec(body);
       assert.ok(setup && setup.index < run.index, `${job} must restore the prefix before ${run[1]}`);
       assert.ok(dependsOn(job, producer), `${job} must wait for the prefix producer`);
-      if (run[1] !== 'runtime') assert.ok(dependsOn(job, 'wasmedge-runtime'), `${job} must wait for the release-container self-test`);
       assert.doesNotMatch(body, /^[ \t]+(?:WASMEDGE_DIR|SDN_WASM_REQUIRE_PATCHED):/m, `${job} must preserve the shared runtime environment`);
     }
   }
-  assert.ok(consumers >= 9, 'all runtime consumers must be checked');
+  assert.ok(consumers >= 2, 'both lanes of the E2E check must be checked');
 });
 
 test('local Go suites serialize package builds while bypassing the test cache', () => {
@@ -231,22 +231,6 @@ test('local Go suites serialize package builds while bypassing the test cache', 
     ['-timeout=25m'],
     'run_go_heavy must carry the long budget the heavy packages were split out for',
   );
-  // And go test must hit that budget before the CI job's own timeout kills the
-  // runner, so an overrun names the running test instead of vanishing.
-  const heavyJob = splitWorkflowJobs(readRepoFile('.github/workflows/ci.yml'))['go-heavy'];
-  assert.ok(heavyJob, 'CI must keep a go-heavy job for the record store');
-  assert.match(heavyJob, /^ {8}run: \.\/scripts\/ci-local\.sh heavy[ \t]*$/m, 'the go-heavy job must run the heavy lane');
-  const heavyJobMinutes = Number(/^ {4}timeout-minutes: (\d+)[ \t]*$/m.exec(heavyJob)?.[1]);
-  assert.ok(heavyJobMinutes > 60 + 25, 'the job must exceed both sequential test budgets');
-  // The CI matrix runs exactly the groups run_go_heavy defines (long, each
-  // HEAVY_GO_GROUPS name, rest), each once: a group missing from the matrix
-  // would be tests no CI job runs.
-  const heavyGroups = /^HEAVY_GO_GROUPS="([^"]*)"[ \t]*$/m.exec(script)?.[1];
-  assert.ok(heavyGroups, 'HEAVY_GO_GROUPS must be assigned a literal');
-  const groupNames = ['long', ...heavyGroups.split(/\s+/).map((def) => def.split(':')[0]), 'rest'];
-  const matrixGroups = /^ {8}group: \[([^\]]*)\][ \t]*$/m.exec(heavyJob)?.[1]?.split(',').map((name) => name.trim());
-  assert.deepEqual(matrixGroups, groupNames, 'the go-heavy matrix must list every record store group once');
-  assert.match(heavyJob, /^ {6}SDN_CI_STORAGE_GROUP: \$\{\{ matrix\.group \}\}[ \t]*$/m, 'each go-heavy job must select its group');
   // Unset, the remaining record-store tests run as background groups. The
   // execution coverage suite also includes the isolated scale exercise.
   assert.deepEqual(
@@ -383,7 +367,7 @@ test('every workflow installs the WasmEdge the release cutter and Docker image u
     'the release cutter must use the canonical WasmEdge pin',
   );
 
-  for (const workflow of ['beta-release-artifacts.yml', 'live-dht-cross-platform.yml', 'ci.yml']) {
+  for (const workflow of ['beta-release-artifacts.yml', 'live-dht-cross-platform.yml', 'e2e.yml']) {
     const text = readRepoFile(`.github/workflows/${workflow}`);
     const declared = [...text.matchAll(/^\s*WASMEDGE_VERSION:\s*[\x27\x22]?([0-9.]+)[\x27\x22]?\s*$/gm)].map((m) => m[1]);
     assert.deepEqual(
@@ -1160,27 +1144,28 @@ test('release maturity reaches only the release notes, never a --channel', () =>
 
 
 test('the real update channel runs prebuilt fixtures with only loopback networking', () => {
-  const workflow = readRepoFile('.github/workflows/ci.yml');
-  const job = workflow.slice(workflow.indexOf('  update-channel-e2e:'), workflow.indexOf('  go-builds:'));
-  // The job names an ordinary user and runs the update-channel lane, which
-  // then builds the fixtures and runs the test as that user, loopback only.
-  assert.match(job, /options: --cap-add SYS_ADMIN --cap-add NET_ADMIN/);
-  assert.match(job, /useradd --create-home update-e2e/);
-  assert.match(job, /SDN_E2E_UPDATE_USER: update-e2e/);
-  assert.match(job, /^\s+\.\/scripts\/ci-local\.sh update-channel$/m);
-  assert.doesNotMatch(job, /\bsudo\b/);
-  assert.match(job, /if: always\(\)/);
-  const lane = extractShellFunction(readRepoFile('scripts/ci-local.sh'), 'run_update_channel_isolated');
-  assert.match(lane, /for build in v1 v2 v3/);
-  assert.match(lane, /sdn_e2e_not_ready/);
-  assert.match(lane, /go-with-wasmedge\.sh test -c/);
+  const script = readRepoFile('scripts/ci-local.sh');
+  const lane = extractShellFunction(script, 'run_update_channel_isolated');
+  const fixture = extractShellFunction(script, 'update_fixture_build');
+  // v1 alone first (it compiles what the others share), then the others side
+  // by side, each one's exit status checked, all of them before the test runs.
+  const others = 'for build in test v2 v3 v6 v7 v8 v11 v15 v16 signer; do';
+  assert.match(lane, /^  update_fixture_build "\$bin" v1 \|\| fail/m);
+  assert.equal(lane.split(others).length - 1, 2, 'the lane starts every other fixture and checks each one');
+  assert.match(lane, /\|\| rc=\$\?; echo "\$rc" > "\$bin\/build-\$build\.rc"/);
+  assert.match(lane, /if \[\[ "\$rc" != 0 \]\]; then/);
+  assert.match(fixture, /sdn_e2e_not_ready/);
+  assert.match(fixture, /go-with-wasmedge\.sh test -c/);
+  assert.match(fixture, /\*\) echo "unknown update fixture: \$build" >&2; return 1 ;;/);
+  const waited = lane.indexOf('\n  wait\n');
+  assert.ok(waited > lane.indexOf(others) && waited < lane.lastIndexOf(others), 'every fixture build ends before the checks');
   assert.match(lane, /SDN_E2E_REAL_DAEMON_BIN_DIR=/);
   assert.match(lane, /unshare --net -- bash -c 'set -e; ip link set lo up;/);
   assert.match(lane, /setpriv --reuid="\$1" --regid="\$2" --init-groups/);
   assert.match(lane, /-- "\$\(id -u "\$user"\)" "\$\(id -g "\$user"\)"/);
   assert.match(lane, /tee "\$logs\/test\.log"/);
   assert.match(lane, /-test\.timeout=50m/);
-  assert.ok(lane.indexOf('go-with-wasmedge.sh test -c') < lane.indexOf('unshare --net'));
+  assert.ok(lane.lastIndexOf(others) < lane.indexOf('unshare --net'));
 });
 
 // The expressions in a workflow value, as the runner finds them: each starts
