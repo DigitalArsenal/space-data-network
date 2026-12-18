@@ -167,6 +167,17 @@ try {
       await click('[data-act=reset]');
       await select('[data-key=plan]', 'free');
       assert(await evaluate('!!document.querySelector(".inv-row[data-id=star-field]")'));
+      await fill('[data-key=q]', 'NOAA cloud profiles');
+      const forecast = '.inv-row[data-id="noaa-cloud-profiles"]';
+      await click(forecast);
+      assert.match(await evaluate('document.querySelector(".inv-row[data-id=noaa-cloud-profiles] + .inv-detail").textContent'), /GFS and HRRR cloud forecasts/);
+      await screenshot('inventory-noaa-cloud-profiles');
+      await click(forecast);
+      assert.equal(await evaluate('document.querySelector(".inv-row[data-id=noaa-cloud-profiles]").getAttribute("aria-expanded")'), 'false');
+      await click('[data-view=sources]');
+      assert.match(await evaluate('document.querySelector(".inv-sources tbody").textContent'), /noaa-cloud-profiles\/records/);
+      await click('[data-view=modules]');
+      assert.deepEqual(await evaluate('[document.querySelector("[data-key=q]").value,document.querySelector("[data-key=plan]").value]'), ['NOAA cloud profiles', 'free']);
       await fill('[data-key=q]', 'no-such-module-xyz');
       assert.match(await evaluate('document.querySelector("[data-inv=view]").textContent'), /No modules match/);
       await click('[data-act=reset]');
