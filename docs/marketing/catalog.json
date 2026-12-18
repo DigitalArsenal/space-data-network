@@ -4906,6 +4906,10 @@
   ],
   "notListed": [
     {
+      "key": "module:gfs-0p25-precipitation",
+      "reason": "Forecast rain and snow in the Earth weather layer use NOAA GFS surface precipitation and wind fields. The publication is in private review under #2784 and has no separate commercial listing."
+    },
+    {
       "key": "CBT",
       "reason": "Not offered in the public catalog"
     },
