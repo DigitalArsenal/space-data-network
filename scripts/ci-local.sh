@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Canonical local CI runner.
 #
-# CI ON GITHUB IS ONE CHECK (owner 2026-12-18): .github/workflows/e2e.yml runs
-# `demo` and `dashboard` on a real node when a change merges to main. Nothing
-# runs on pull requests or on a schedule. Every other mode here runs by hand:
+# NO CI ON GITHUB (owner 2026-12-18): no workflow tests anything on push, on
+# pull requests or on a schedule; GitHub keeps only the npm publish and the
+# release builds. Every mode here runs by hand:
 # `quick` before pushing (opt-in at pre-push with SDN_PREPUSH_CI=1; the
 # default pre-push hook runs only the secret and mnemonic scans), `heavy` for
 # the record store, `full` for everything.
@@ -226,7 +226,6 @@ run_preflight() {
     deployment/release/install-script.test.mjs \
     deployment/release/live-dht-client-smoke.test.mjs \
     deployment/release/live-dht-summary.test.mjs \
-    deployment/release/live-dht-workflow.test.mjs \
     deployment/release/prepare-beta-release.test.mjs \
     deployment/release/publish-fleet-update.test.mjs \
     deployment/release/published-install-smoke.test.mjs \

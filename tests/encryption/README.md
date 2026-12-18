@@ -53,12 +53,7 @@ cd playwright && npm install && npm test
 
 ### CI/CD
 
-Tests are automatically run on:
-- Pull requests to main branch
-- Nightly builds
-- Release tags
-
-See `.github/workflows/encryption-tests.yml` for CI configuration.
+These tests run by hand; no CI workflow runs them (owner 2026-12-18).
 
 ## Test Infrastructure
 

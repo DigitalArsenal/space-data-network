@@ -57,10 +57,6 @@
       "reason": "pending final pass: held by ffm-rename-console-20261016"
     },
     {
-      "glob": ".github/actions/sdn-go-env/action.yml",
-      "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
-    },
-    {
       "glob": ".github/workflows/beta-release-artifacts.yml",
       "reason": "pending final pass: file is edited in another lane's open worktree or is documentation owned by the docs session; swept by us-spelling-final-pass-20261016"
     },
