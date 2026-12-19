@@ -2259,9 +2259,10 @@
       "name": "Compact analytic solar-system ephemeris & NAIF SPK writer/reader ($OEM/$NCD)",
       "category": "flight-dynamics",
       "tagline": "Zero-kernel <150 KiB Meeus/ELP-2000/Standish ephemeris validated against DE440 plus NAIF SPICE DAF/SPK Type 2/9 binary writer and reader",
-      "summary": "Evaluates Sun, Moon, Earth, EMB, SSB and Mercury-Neptune states in a self-contained <150 KiB WASM module with zero external kernel files (validated against NASA/JPL DE440), and writes and reads byte-compliant NAIF SPICE DAF/SPK Type 2 Chebyshev and Type 9 Lagrange binary kernels.",
+      "summary": "Evaluates the Sun, Moon, Earth, Mercury through Neptune, and the Earth-Moon, Pluto system and solar system barycentres. The self-contained WASM module fits within 150 KiB and reads and writes NAIF SPICE Type 2 and Type 9 kernels.",
       "capabilities": [
         "Compact <150 KiB zero-kernel analytic solar-system ephemeris (evaluate_ephemeris): Meeus Ch. 25 Sun with IAU 1976 precession, 60-term ELP-2000/82 Moon and Standish/Schlyter Mercury-Neptune, Earth, EMB and SSB validated against NASA/JPL DE440",
+        "Pluto system barycentre (NAIF 9) from the Standish and Williams 1800–2050 fit, checked against JPL DE440",
         "Byte-compliant NAIF SPICE DAF/SPK binary kernel writer (write_spk) emitting Type 2 Chebyshev and Type 9 Lagrange (with epoch directory) .bsp segments, DAF summary/name linked records, comment area and FTP integrity string from $OEM or built-in analytic states",
         "NAIF SPICE DAF/SPK Type 2 and Type 9 binary kernel reader and multi-hop segment-chain evaluator (read_spk) validated against JPL DE440 .bsp readback and independent SPK readers",
         "Typed SDS binary contracts ($OEM, $NCD framed .bsp containers, MCFG -> $OEM, $NCD, $PCE) with browser === WasmEdge byte parity"
@@ -2276,7 +2277,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (ephemeris/analytic-ephemeris 0.1.0, com.digitalarsenal.ephemeris.analytic-ephemeris; modules 57fb43c36, PR #279, stack #743 / CAP-048, CAP-049; 149.8 KiB loadable WASM); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "Open Apache-2.0 module com.digitalarsenal.ephemeris.analytic-ephemeris. Signed build 0.2.0 in modules PR #459 adds the Pluto system under stack #3100. The module retains its ANONYMOUS access policy. Live availability depends on the signed module catalog.",
       "plan": "free"
     },
     {
@@ -4988,6 +4989,10 @@
     "ANL:DUAL-MODE PROPULSION"
   ],
   "notListed": [
+    {
+      "key": "module:gravity-fields",
+      "reason": "The offline gravity-fields utility converts selected Earth and Moon gravity coefficient files to standard harmonic records for use by dynamics modules. It has no separate console offering."
+    },
     {
       "key": "module:gfs-0p25-precipitation",
       "reason": "The Earth weather layer displays rain and snow from NOAA GFS precipitation and wind fields. These fields are included in the layer and have no separate plan."
