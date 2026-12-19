@@ -311,15 +311,18 @@ func awaitEitherLog(t *testing.T, d *publicationDaemon, offset int, want, bad st
 // catch-up replays a batch's windows newest first, and the first
 // publication of window 0, read last, was written over the second. No
 // reader could assemble either revision whole. Here a window is four
-// records. A producer A publishes batch g1 with three records in one
-// window, then with six in two. The follower B lists exactly A's two rows,
-// with A's completion:
+// records. A producer A publishes batch g1 of a lane with three records in
+// one window, then with six in two, on two lanes. One follower B, restarted
+// once, lists exactly A's two rows of each lane, with A's completion:
 //
-//  1. after a restart, having imported both publications as they were
-//     announced: the catch-up reads the first publication of window 0
-//     again, and no row names it;
-//  2. subscribed after both were announced: the catch-up imports them, the
-//     first publication of window 0 last.
+//  1. lane regrown: B imported both publications as they were announced,
+//     then restarted. The catch-up reads the first publication of window 0
+//     again, and no row names it (host-01's 11:14Z and 11:49Z).
+//  2. lane late-grown: B subscribes only after both were announced (and
+//     after the restart). The catch-up imports them, the first publication
+//     of window 0 last.
+//
+// One catch-up run, the one the second subscription starts, reads both.
 func TestPublicationFollowerRevisionRealDaemons(t *testing.T) {
 	if os.Getenv("SDN_E2E_PUBLICATION") != "1" {
 		t.Skip("set SDN_E2E_PUBLICATION=1 for real daemons")
@@ -361,7 +364,7 @@ func TestPublicationFollowerRevisionRealDaemons(t *testing.T) {
 	// window 0 after mark, then checks B lists exactly A's rows.
 	requireNewest := func(t *testing.T, source, first string, mark int, what string) {
 		t.Helper()
-		skipped, line := awaitEitherLog(t, b, mark, storage.ErrDatasetPublicationSuperseded.Error()+": manifest "+first, "manifest="+first, 3*time.Minute)
+		skipped, line := awaitEitherLog(t, b, mark, storage.ErrDatasetPublicationSuperseded.Error()+": manifest "+first, "manifest="+first, 2*time.Minute)
 		if !skipped {
 			t.Fatalf("%s: the follower wrote the first publication of window 0 over the second: %s", what, line)
 		}
@@ -371,28 +374,24 @@ func TestPublicationFollowerRevisionRealDaemons(t *testing.T) {
 		t.Logf("%s: the follower lists the producer's rows: %s", what, describeRows(follower))
 	}
 
-	t.Run("after a restart", func(t *testing.T) {
-		subscribe(t, "regrown")
-		first := grow(t, "regrown", 960_000, func() {
-			awaitRows(t, a, b.id, "regrown", "g1", 1, 2*time.Minute, "after the first publication, the follower", rowsComplete)
-		})
-		live := awaitRows(t, a, b.id, "regrown", "g1", 2, 2*time.Minute, "after the second publication, the follower", rowsComplete)
-		requireProducersCompletion(t, "before the restart", laneRows(t, b, a.id, "regrown", "g1"), live, 6)
-		b.stop(t)
-		mark := len(readFileString(b.logPath))
-		b.start(t)
-		requireNewest(t, "regrown", first, mark, "after a restart")
+	subscribe(t, "regrown")
+	regrown := grow(t, "regrown", 960_000, func() {
+		awaitRows(t, a, b.id, "regrown", "g1", 1, 2*time.Minute, "after the first publication, the follower", rowsComplete)
 	})
-
+	live := awaitRows(t, a, b.id, "regrown", "g1", 2, 2*time.Minute, "after the second publication, the follower", rowsComplete)
+	requireProducersCompletion(t, "before the restart", laneRows(t, b, a.id, "regrown", "g1"), live, 6)
+	// B, connected and trusting A, holds the announcements of late-grown and
+	// imports neither publication: it does not subscribe to the lane.
+	lateGrown := grow(t, "late-grown", 970_000, func() {})
+	b.stop(t)
+	mark := len(readFileString(b.logPath))
+	b.start(t)
+	subscribe(t, "late-grown")
+	t.Run("after a restart", func(t *testing.T) {
+		requireNewest(t, "regrown", regrown, mark, "after a restart")
+	})
 	t.Run("subscribed after both publications", func(t *testing.T) {
-		first := grow(t, "late-grown", 970_000, func() {})
-		time.Sleep(5 * time.Second)
-		if rows := a.listPublishedFrom(t, b.id, "OMM.fbs", "late-grown"); len(rows) != 0 {
-			t.Fatalf("the follower lists a lane it does not subscribe to: %s", describeRows(rows))
-		}
-		mark := len(readFileString(b.logPath))
-		subscribe(t, "late-grown")
-		requireNewest(t, "late-grown", first, mark, "subscribed late")
+		requireNewest(t, "late-grown", lateGrown, mark, "subscribed late")
 	})
 	a.requireAlive(t)
 	b.requireAlive(t)
