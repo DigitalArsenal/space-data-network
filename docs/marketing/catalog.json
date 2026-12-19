@@ -1574,16 +1574,20 @@
         "6-DOF rigid-body RK4 attitude dynamics with gravity-gradient and magnetic disturbance torques",
         "Basilisk-exact MRP feedback, PD, steering, rate-servo, B-dot detumble and RW momentum-dump controllers",
         "Guidance pointing targets, attitude-gated finite burns and priority mode handling",
-        "Deterministic binary checkpoints for pause/resume and continuation handoffs"
+        "Deterministic binary checkpoints for pause/resume and continuation handoffs",
+        "Earth gravity through J4, atmospheric drag, shadowed solar radiation pressure and third-body acceleration",
+        "Per-step histories of forces expressed as accelerations, body torques and solar position and velocity"
       ],
       "standards": [
-        "SDS GNC"
+        "SDS GNC",
+        "SDS PCF",
+        "SDS PCE"
       ],
       "access": "free",
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (gnc/adcs-controllers 0.1.0, com.digitalarsenal.gnc.adcs-controllers; modules 69c80e47f, PR #265, stack #1372/#1919); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "Open Apache-2.0 module com.digitalarsenal.gnc.adcs-controllers. The signed 0.2.0 build in modules PR #457 adds the force model and telemetry under stack #3040 and #3085. The module retains its ANONYMOUS access policy.",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local 6-DOF ADCS simulation"
@@ -5034,7 +5038,7 @@
     },
     {
       "key": "scene-builder:satellite-test-flight",
-      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
+      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. Mission Hub (#3038) saves multiple spacecraft on the device with a shared UTC clock, Earth settings and fixed integration step. Users can configure initial conditions, compare simulated orbital and attitude histories, and export selected measurements. The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
     },
     {
       "key": "module:spacecraft-products",
