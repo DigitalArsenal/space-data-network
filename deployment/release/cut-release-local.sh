@@ -72,7 +72,7 @@ build_native_darwin_arm64() {
   mkdir -p "$out"
   [[ -d "$HOST_WASMEDGE_DIR/lib" ]] || { echo "host WasmEdge SDK not found at $HOST_WASMEDGE_DIR" >&2; exit 1; }
   log "building darwin/arm64 binary with WasmEdge ${WASMEDGE_VERSION}"
-  (cd "$root/sdn-server" && WASMEDGE_DIR="$HOST_WASMEDGE_DIR" GOOS=darwin GOARCH=arm64 "$root/scripts/go-with-wasmedge.sh" build -ldflags="-s -w -X github.com/spacedatanetwork/sdn-server/internal/versioninfo.ReleaseTag=${tag}" -o "$out/spacedatanetwork" ./cmd/spacedatanetwork)
+  (cd "$root/sdn-server" && WASMEDGE_DIR="$HOST_WASMEDGE_DIR" GOOS=darwin GOARCH=arm64 SDN_GO_LDFLAGS="-s -w -X github.com/spacedatanetwork/sdn-server/internal/versioninfo.ReleaseTag=${tag}" "$root/scripts/go-with-wasmedge.sh" build -o "$out/spacedatanetwork" ./cmd/spacedatanetwork)
   echo "$HOST_WASMEDGE_DIR"
 }
 
