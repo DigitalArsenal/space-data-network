@@ -5034,7 +5034,7 @@
     },
     {
       "key": "scene-builder:satellite-test-flight",
-      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
+      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
     },
     {
       "key": "module:spacecraft-products",
