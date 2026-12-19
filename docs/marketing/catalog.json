@@ -1405,13 +1405,14 @@
     },
     {
       "id": "hardware-model-builder",
-      "name": "Photorealistic 3D hardware models & SDN asset publishing",
+      "name": "Entity model builder & SDN asset publishing",
       "category": "console",
-      "tagline": "Generate PBR 3D observatories, dishes, radars, vehicles and spacecraft in-browser and publish them as owned SDN assets",
-      "summary": "Clean-room Apache-2.0 procedural PBR glTF 2.0 (.glb) model synthesizer (hardware presets and Forma-style declarative pipe scripts) with automatic close-up label hiding, geocoder place takeover, and canonical SDS $VAM + sealed $REC IPFS publishing.",
+      "tagline": "Edit the model on a satellite or ground site and publish it as an owned SDN asset",
+      "summary": "Open the shared 3D workbench from Appearance to inspect an entity's current model, build an assembly or import a mesh. Apply edits to one entity and publish its attached model from Import & export.",
       "capabilities": [
-        "Photorealistic PBR glTF 2.0 (.glb) models with embedded baseColor, ORM and tangent-space normal maps for ground sites, observatories, dishes, radars, vehicles and spacecraft",
-        "Declarative Forma-style pipe script builder in browser and isomorphic WASM (com.digitalarsenal.analysis.hardware-model-builder)",
+        "Pick surfaces and edit materials in the 3D view. Add structures, supports, dishes and array faces with Open CASCADE.",
+        "Aim articulated site models by azimuth and elevation or link them to a sensor.",
+        "Render matching constellation members with native Cesium instancing and retain each member's orbit and identity.",
         "Automatic lens-aware close-up label hide and top geocoder place takeover on selection or proximity",
         "Ground-observatory to celestial-body (Moon, Mars, planets) observation schedules via native analysis/access 1.5.0 WASM",
         "One-click user-owned SDN asset publishing ($VAM + .glb inside sealed $REC pinned on IPFS by CID)"
@@ -1426,7 +1427,7 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/hardware-model-builder 0.2.0, space-data-network-modules PR #241 + stack #1896) + SpaceAware-UI PR #571 + OrbPro PR #264 + closed-modules PR #39; stack #1787",
+      "evidence": "SpaceAware-UI model builder and OrbPro entity-model-instancing gallery (stack #3044, #3051, #3034). SDN asset publishing and site controls (stack #1787, #1883).",
       "plan": "free"
     },
     {
