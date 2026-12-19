@@ -79,12 +79,6 @@ const (
 	// file was retired and why.
 	RetiredInstallDeployLedger = "deploy-ledger.log"
 
-	systemDeployLedger = SystemDeployLedger
-
-	// deployLockPath is the fleet's advisory cutover lock. Read (never taken)
-	// so the ledger line records who held the box at apply time.
-	deployLockPath = "/run/sdn-deploy.lock"
-
 	deployLedgerSchema = "org.spacedatanetwork.deploy.ledger.v1"
 )
 
@@ -136,10 +130,11 @@ func (e *DeployLedgerRefusal) Error() string {
 }
 func (e *DeployLedgerRefusal) Unwrap() error { return e.Err }
 
-// readDeployLockHolder reports who holds the cutover lock. It never takes,
-// creates or removes the lock — this only describes the world for the record.
-func readDeployLockHolder() string {
-	raw, err := os.ReadFile(deployLockPath)
+// readDeployLockHolder reports who holds the cutover lock (Paths.DeployLockPath).
+// It never takes, creates or removes the lock — this only describes the world
+// for the record. The update lane takes the lock itself in deploylock.go.
+func readDeployLockHolder(paths Paths) string {
+	raw, err := os.ReadFile(paths.DeployLockPath())
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "NONE (no /run/sdn-deploy.lock at apply time — this apply was UNLOCKED)"
@@ -169,7 +164,7 @@ func RecordDeployLedgerEntry(paths Paths, entry DeployLedgerEntry) error {
 		entry.RecordedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	entry.BundleRoot = paths.Root
-	entry.LockHolder = readDeployLockHolder()
+	entry.LockHolder = readDeployLockHolder(paths)
 	entry.PID = os.Getpid()
 
 	line, err := json.Marshal(entry)
@@ -190,7 +185,7 @@ func RecordDeployLedgerEntry(paths Paths, entry DeployLedgerEntry) error {
 	// still complete, and a mirror must never be able to block a legitimate
 	// apply. It must also never let a missing record pass unnoticed, which is
 	// why the authoritative copy is the one inside the tree being changed.
-	_ = appendFileSync(systemDeployLedger, mirrorLine(entry))
+	_ = appendFileSync(paths.SystemLedgerPath(), mirrorLine(entry))
 	return nil
 }
 

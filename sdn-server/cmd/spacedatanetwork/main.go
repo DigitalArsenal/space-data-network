@@ -1986,6 +1986,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// The fleet version view: every known SDN node's version and
 			// update state (`spacedatanetwork update fleet`).
 			adminMux.HandleFunc("/api/peers/versions", handleUpdateFleet(n))
+			// The feed check, at once (`spacedatanetwork update check-now`).
+			adminMux.HandleFunc("/api/v1/admin/update/check-now", handleUpdateCheckNow(n))
 			adminMux.HandleFunc("/api/peers/graph", handlePeerGraph(n))
 			adminMux.HandleFunc("/api/peers/graph/schema", handlePeerGraphSchema)
 

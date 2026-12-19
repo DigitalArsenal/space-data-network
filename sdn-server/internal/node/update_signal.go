@@ -49,12 +49,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/adminaddr"
 	"github.com/spacedatanetwork/sdn-server/internal/bundle"
+	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/ops"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
 	"github.com/spacedatanetwork/sdn-server/internal/walletderive"
@@ -146,6 +148,21 @@ type UpdateSignalSubscriberDeps struct {
 	// BundleVersion is the build this daemon runs (update.RunningIdentity). A
 	// UI package installs only when it names it.
 	BundleVersion string
+	// ConfigPath is this node's config file, handed to the new build's
+	// `prewarm-aot -c` (config.SourcePath).
+	ConfigPath string
+	// PrewarmFlows are the flow mounts the new build prewarms with --flow, as
+	// `prewarm-aot -c` covers only the config's timer services.
+	PrewarmFlows []string
+	// PrewarmTimeout bounds the new build's prewarm; zero uses 30 minutes.
+	PrewarmTimeout time.Duration
+	// LockWait bounds the wait for the box's deploy lock; zero uses 15 minutes.
+	// An install that cannot take the lock in that time is retried at the next
+	// check.
+	LockWait time.Duration
+	// Platform and Arch name the build this node takes from the feed; empty
+	// uses this process's own (runtime.GOOS and GOARCH).
+	Platform, Arch string
 	// EnvelopeKey returns this node's key for an encrypted package: its
 	// sealed-transport encryption key, addressed by its fingerprint. Nil means
 	// this node cannot open one.
@@ -214,6 +231,14 @@ type UpdateSignalSubscriber struct {
 	// uiWaiting the one waiting for its turn (0: none). A UI signal at or
 	// below either is dropped before it waits.
 	uiInstalling, uiWaiting int64
+
+	// heldLock is the deploy lock this node took for the roll it handed to the
+	// helper; the helper releases it, this node only if the hand-off fails.
+	heldLock *update.DeployLock
+	// check is the feed check's state (update_check_now.go).
+	check feedCheckState
+	// runCtx is the context Run was started with, for a check-now.
+	runCtx context.Context
 }
 
 // signalCheckSlots is how many delivered signals are checked at once (state
@@ -292,6 +317,20 @@ func (s *UpdateSignalSubscriber) noteVerified(signal *update.Signal) {
 
 // rolloutWindow is the window for signal: its signed rollout_window_seconds
 // when it carries one, else this node's update.rollout_window_seconds.
+func (s *UpdateSignalSubscriber) platform() string {
+	if s.deps.Platform != "" {
+		return s.deps.Platform
+	}
+	return runtime.GOOS
+}
+
+func (s *UpdateSignalSubscriber) arch() string {
+	if s.deps.Arch != "" {
+		return s.deps.Arch
+	}
+	return runtime.GOARCH
+}
+
 func (s *UpdateSignalSubscriber) rolloutWindow(signal *update.Signal) (time.Duration, string) {
 	if signal != nil && signal.RolloutWindowSeconds != nil {
 		return time.Duration(*signal.RolloutWindowSeconds) * time.Second, "signal"
@@ -392,7 +431,7 @@ func (s *UpdateSignalSubscriber) waitForRollout(ctx context.Context, signal *upd
 func (s *UpdateSignalSubscriber) withdrawnFromFeed(ctx context.Context, updateID string) bool {
 	ctx, cancel := context.WithTimeout(ctx, signalFetchTimeout)
 	defer cancel()
-	indexURL, err := update.ProviderFeedIndexURL(s.feed.String(), s.deps.Channel, runtime.GOOS, runtime.GOARCH)
+	indexURL, err := update.ProviderFeedIndexURL(s.feed.String(), s.deps.Channel, s.platform(), s.arch())
 	if err != nil {
 		return false
 	}
@@ -419,8 +458,8 @@ func (s *UpdateSignalSubscriber) withdrawnFromFeed(ctx context.Context, updateID
 func (s *UpdateSignalSubscriber) verifyForThisNode(signal *update.Signal, state *update.State) error {
 	return signal.Verify(update.SignalVerifyOptions{
 		TrustedRoots:    s.deps.TrustedRoots,
-		Platform:        runtime.GOOS,
-		Arch:            runtime.GOARCH,
+		Platform:        s.platform(),
+		Arch:            s.arch(),
 		Kind:            s.deps.Kind,
 		Channel:         s.deps.Channel,
 		CurrentSequence: state.Sequence,
@@ -509,6 +548,9 @@ func NewUpdateSignalSubscriber(deps UpdateSignalSubscriberDeps) (*UpdateSignalSu
 func (s *UpdateSignalSubscriber) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	s.mu.Lock()
+	s.runCtx = ctx
+	s.mu.Unlock()
 	s.restoreFailedAlerts()
 	s.restoreHandoffFailure()
 
@@ -914,6 +956,9 @@ func (s *UpdateSignalSubscriber) upgrade(ctx context.Context, signal *update.Sig
 }
 
 func (s *UpdateSignalSubscriber) upgradeTriggered(ctx context.Context, signal *update.Signal, state *update.State, trigger string) error {
+	// The deploy lock, the prewarm and the hand-off run on the caller's context:
+	// only the downloads are bound by signalFetchTimeout.
+	operationCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, signalFetchTimeout)
 	defer cancel()
 	log.Infof("Update signal accepted: %s version %s sequence %d (installed sequence %d). Fetching and verifying while this daemon keeps serving.",
@@ -990,19 +1035,53 @@ func (s *UpdateSignalSubscriber) upgradeTriggered(ctx context.Context, signal *u
 	log.Infof("Update %s staged and verified (version %s, sequence %d). Installing it; this daemon keeps serving until it restarts for it.",
 		staged.UpdateID, staged.Result.Version, staged.Result.Sequence)
 
+	// THE DEPLOY LOCK (stack #3078): wait for it, hold it through the prewarm
+	// and the swap. The helper releases it after the health gate; this daemon
+	// releases it only when the hand-off does not happen.
+	lockWait := s.deps.LockWait
+	if lockWait <= 0 {
+		lockWait = 15 * time.Minute
+	}
+	lock, err := update.AcquireDeployLock(operationCtx, s.deps.Paths, update.DeployLockRequest{
+		Holder: trigger, UpdateID: staged.UpdateID, Version: staged.Result.Version,
+		Sequence: staged.Result.Sequence, Channel: staged.Result.Channel, Wait: lockWait,
+	})
+	if err != nil {
+		return err
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			lock.Release("the update did not reach its hand-off")
+		}
+	}()
+	// THE PREWARM, before the daemon stops: a failure or a timeout leaves this
+	// node serving the build it has.
+	if err := s.prewarmNewBuild(operationCtx, staged, trigger); err != nil {
+		return err
+	}
+
 	launch, err := s.deps.Launch(s.deps.Paths, update.SelfUpgradeOptions{
-		UpdateID:      staged.UpdateID,
-		AdminURL:      s.deps.AdminURL,
-		HealthTimeout: s.deps.HealthTimeout,
-		Trigger:       trigger,
-		AdminCAFile:   s.deps.AdminCAFile,
-		StoreRoot:     s.deps.StoreRoot,
-		SignalKeyID:   signal.Signing.KeyID,
+		UpdateID:        staged.UpdateID,
+		AdminURL:        s.deps.AdminURL,
+		HealthTimeout:   s.deps.HealthTimeout,
+		Trigger:         trigger,
+		AdminCAFile:     s.deps.AdminCAFile,
+		StoreRoot:       s.deps.StoreRoot,
+		SignalKeyID:     signal.Signing.KeyID,
+		DeployLockToken: lock.Token(),
 		// Never: see the rollback refusal above.
 		AllowRollback: false,
 	})
 	if err != nil {
 		return err
+	}
+	if !s.deps.Paths.IsHome() {
+		// A helper adopts the lock; a home bundle restarts itself with no helper.
+		handedOff = true
+		s.mu.Lock()
+		s.heldLock = lock
+		s.mu.Unlock()
 	}
 	if s.deps.Paths.IsHome() {
 		log.Infof("Update %s installed in %s as a trial (%s). This daemon stops and starts again through the installed path, which runs it; it is rolled back if it does not answer ready within %s.",
@@ -1359,11 +1438,14 @@ func (n *Node) startUpdateSignalSubscriber() {
 		BundleVersion: update.RunningIdentity().BundleVersion,
 		EnvelopeKey:   n.updateEnvelopeKey,
 		Now:           updateSignalClock,
+		ConfigPath:    n.config.SourcePath,
+		PrewarmFlows:  mountedFlows(n.config.Flows.Mounts),
 	})
 	if err != nil {
 		log.Warnf("Update signal lane NOT started: %v", err)
 		return
 	}
+	n.updateSubscriber.Store(subscriber)
 
 	// This node's own update status, on the same topic (update_fleet.go).
 	if n.updateFleet != nil {
@@ -1400,6 +1482,39 @@ func (n *Node) startUpdateSignalSubscriber() {
 			}()
 		}
 	}
+}
+
+// mountedFlows is each distinct flow the config mounts, for the new build's
+// prewarm (`prewarm-aot --flow`).
+func mountedFlows(mounts []config.FlowMount) []string {
+	var flows []string
+	for _, mount := range mounts {
+		ref := strings.TrimSpace(mount.Flow)
+		if ref != "" && !slices.Contains(flows, ref) {
+			flows = append(flows, ref)
+		}
+	}
+	return flows
+}
+
+// UpdateCheckNow runs the node's feed check at once (the admin API's
+// `update check-now`). started is false when a check is already running.
+func (n *Node) UpdateCheckNow() (status FeedCheckStatus, started bool, err error) {
+	s := n.updateSubscriber.Load()
+	if s == nil {
+		return FeedCheckStatus{}, false, errors.New("the update lane is not running on this node (update.enabled is off, or this is not a bundle install)")
+	}
+	status, started = s.CheckNow()
+	return status, started, nil
+}
+
+// UpdateCheckStatus is the state of the node's last feed check.
+func (n *Node) UpdateCheckStatus() (FeedCheckStatus, error) {
+	s := n.updateSubscriber.Load()
+	if s == nil {
+		return FeedCheckStatus{}, errors.New("the update lane is not running on this node (update.enabled is off, or this is not a bundle install)")
+	}
+	return s.FeedCheckStatus(), nil
 }
 
 // absPathOr returns p made absolute (the helper runs from another working
