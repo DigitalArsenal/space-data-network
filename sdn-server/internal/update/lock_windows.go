@@ -24,3 +24,6 @@ func AdoptDaemonLock(bool) {}
 
 // DaemonLockForExec returns env unchanged on Windows.
 func DaemonLockForExec(env []string) []string { return env }
+
+// flockFree: Windows has no flock; nothing holds one.
+func flockFree(string) bool { return true }

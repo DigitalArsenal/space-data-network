@@ -10,7 +10,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -61,7 +60,7 @@ func (s *UpdateSignalSubscriber) runFeedChecks(ctx context.Context, pendingFind 
 		case <-alerts.C:
 			s.restoreFailedAlerts()
 		case <-timer.C:
-			err := s.checkFeed(ctx)
+			err := s.runFeedCheck(ctx)
 			var unavailable *feedReadError
 			if errors.Is(err, errFeedCheckDeferred) || errors.Is(err, errFeedCheckHandedOff) {
 				// Deferral or helper launch provides no evidence of a completed installation.
@@ -104,7 +103,14 @@ func (s *UpdateSignalSubscriber) runFeedChecks(ctx context.Context, pendingFind 
 var errFeedCheckDeferred = errors.New("feed check deferred by an active update")
 var errFeedCheckHandedOff = errors.New("feed check handed installation to the helper")
 
-func (s *UpdateSignalSubscriber) checkFeed(ctx context.Context) (resultErr error) {
+func (s *UpdateSignalSubscriber) checkFeed(ctx context.Context) error {
+	return s.checkFeedWith(ctx, false)
+}
+
+// checkFeedWith is the feed check. immediate (a check-now) skips the rollout
+// wait; everything else, the signature checks, the deploy lock, the prewarm and
+// the helper hand-off, is the same code.
+func (s *UpdateSignalSubscriber) checkFeedWith(ctx context.Context, immediate bool) (resultErr error) {
 	if !s.claimFeed() {
 		return errFeedCheckDeferred
 	}
@@ -131,7 +137,7 @@ func (s *UpdateSignalSubscriber) checkFeed(ctx context.Context) (resultErr error
 	if err != nil {
 		return err
 	}
-	indexURL, err := update.ProviderFeedIndexURL(s.feed.String(), s.deps.Channel, runtime.GOOS, runtime.GOARCH)
+	indexURL, err := update.ProviderFeedIndexURL(s.feed.String(), s.deps.Channel, s.platform(), s.arch())
 	if err != nil {
 		return err
 	}
@@ -153,7 +159,7 @@ func (s *UpdateSignalSubscriber) checkFeed(ctx context.Context) (resultErr error
 			Exclude: func(entry update.ProviderFeedUpdate) bool {
 				return excluded[entry.UpdateID] || update.HasFailedUpdate(s.deps.Paths, entry.UpdateID)
 			},
-			Channel: s.deps.Channel, Platform: runtime.GOOS, Arch: runtime.GOARCH, Kind: s.deps.Kind, CurrentSequence: state.Sequence,
+			Channel: s.deps.Channel, Platform: s.platform(), Arch: s.arch(), Kind: s.deps.Kind, CurrentSequence: state.Sequence,
 		})
 		if errors.Is(err, update.ErrNoCompatibleUpdate) {
 			if attempted == 0 && len(excluded) > 0 {
@@ -195,7 +201,12 @@ func (s *UpdateSignalSubscriber) checkFeed(ctx context.Context) (resultErr error
 			continue
 		}
 		signal := update.SignalFromFeedEntry(*entry, s.feed.String(), s.deps.Now(), false)
-		if !s.waitForRollout(operationCtx, signal, nil, "feed-check") {
+		if immediate {
+			if err := update.ClearPending(s.deps.Paths, ""); err != nil {
+				log.Warnf("Update %s: cannot clear the pending record: %v", entry.UpdateID, err)
+			}
+			s.deps.Fleet.localChanged()
+		} else if !s.waitForRollout(operationCtx, signal, nil, "feed-check") {
 			if err := operationCtx.Err(); err != nil {
 				return err
 			}
@@ -220,6 +231,12 @@ func (s *UpdateSignalSubscriber) checkFeed(ctx context.Context) (resultErr error
 		var refusal *update.StoreFormatRefusal
 		if !errors.As(err, &refusal) {
 			s.release(entry.UpdateID)
+		}
+		if errors.Is(err, update.ErrDeployLockBusy) {
+			// Another deploy holds the box: not a failure. The next check tries again.
+			s.feedDeferredCandidates = nil
+			log.Infof("Update %s waits for the deploy lock: %v. The next feed check tries again.", entry.UpdateID, err)
+			return fmt.Errorf("%w: %v", errFeedCheckDeferred, err)
 		}
 		lastInstallErr = &feedInstallError{id: entry.UpdateID, err: err}
 		if refusal != nil {
@@ -402,6 +419,11 @@ func (s *UpdateSignalSubscriber) handoffTimedOut(ctx context.Context, updateID s
 		log.Warnf("Record failed update handoff: %v", ledgerErr)
 	}
 	s.reportFailure("handoff", updateID, err)
+	s.mu.Lock()
+	held := s.heldLock
+	s.heldLock = nil
+	s.mu.Unlock()
+	held.Release("the helper did not take over")
 	s.deps.Alerts.Raise(ops.KindUpdateFailed, updateID, ops.SeverityError, err.Error())
 	s.release(updateID)
 	s.finishUpgrade(ctx, false, "")

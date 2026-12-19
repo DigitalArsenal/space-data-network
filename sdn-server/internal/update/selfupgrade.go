@@ -92,6 +92,9 @@ type SelfUpgradeOptions struct {
 	AdminCAFile string
 	// StoreRoot is the daemon's record store; see HelperPlanOptions.StoreRoot.
 	StoreRoot string
+	// DeployLockToken names the deploy lock the daemon took for this roll; the
+	// helper adopts it and releases it after the health gate (deploylock.go).
+	DeployLockToken string
 	// UnitPrefix names the transient systemd unit. Defaults to
 	// "sdn-self-upgrade".
 	UnitPrefix string
@@ -231,6 +234,7 @@ func LaunchSelfUpgrade(paths Paths, opts SelfUpgradeOptions) (*SelfUpgradeLaunch
 		SignalKeyID:      opts.SignalKeyID,
 		AdminCAFile:      opts.AdminCAFile,
 		StoreRoot:        opts.StoreRoot,
+		DeployLockToken:  opts.DeployLockToken,
 	})
 	if err != nil {
 		return nil, err

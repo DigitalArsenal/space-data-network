@@ -142,3 +142,18 @@ func DaemonLockForExec(env []string) []string {
 	}
 	return append(out, fmt.Sprintf("%s=%d", DaemonLockEnv, fd))
 }
+
+// flockFree reports whether nobody holds an flock on the file at path: the
+// check an operator makes before clearing a leftover deploy lock.
+func flockFree(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return false
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return true
+}

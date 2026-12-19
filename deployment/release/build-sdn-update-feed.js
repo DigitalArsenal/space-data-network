@@ -47,7 +47,8 @@ function relativeFeedPath (manifest) {
 async function buildFeedFromFiles ({
   generatedAt = new Date().toISOString(),
   outDir,
-  entries
+  entries,
+  baseUrl
 }) {
   if (!outDir) {
     throw new Error('missing output directory')
@@ -87,7 +88,7 @@ async function buildFeedFromFiles ({
 
   const indexPaths = []
   for (const [feedPath, feedManifests] of manifestsByFeedPath.entries()) {
-    const index = buildReleaseIndex({ generatedAt, manifests: feedManifests })
+    const index = buildReleaseIndex({ generatedAt, manifests: feedManifests, baseUrl })
     const indexPath = path.join(outDir, feedPath, 'index.json')
     await writeJson(indexPath, index)
     indexPaths.push(indexPath)
@@ -111,6 +112,8 @@ function parseArgs (argv) {
       config.outDir = argv[++i]
     } else if (arg === '--generated-at') {
       config.generatedAt = argv[++i]
+    } else if (arg === '--base-url') {
+      config.baseUrl = argv[++i]
     } else if (arg === '--entry') {
       const [manifestPath, carrierPath] = String(argv[++i]).split(':')
       config.entries.push({ manifestPath, carrierPath })

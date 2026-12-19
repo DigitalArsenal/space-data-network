@@ -1095,3 +1095,20 @@ func payloadAmputationError(tree string, missing []string) error {
 		"update bundle %s but this install has them: applying it would retire them to the rollback directory and never reinstall them, leaving the install unable to run or update. A full-bundle update must ship every install-critical tree (%s) with its contents; a partial payload must be published as a module-targeted update instead",
 		what, strings.Join(installCriticalPayloadTrees, ", "))
 }
+
+// DaemonBinary is the daemon executable the prepared update would install: the
+// launcher or binary a bundle carries (daemonBinaryPaths, launcher first, so
+// the bundle's own library path applies). It is empty for a module-targeted
+// update that ships no daemon.
+func (p *Prepared) DaemonBinary() string {
+	if p == nil || p.root == "" {
+		return ""
+	}
+	for _, rel := range []string{"bin/spacedatanetwork", "runtime/sdn/spacedatanetwork"} {
+		name := filepath.Join(p.root, filepath.FromSlash(rel))
+		if info, err := os.Stat(name); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return name
+		}
+	}
+	return ""
+}
