@@ -4395,6 +4395,13 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 			return n.follows.reserve(records, bytes)
 		},
 	})
+	if errors.Is(err, storage.ErrDatasetPublicationSuperseded) {
+		// Not a fault: the producer published the window again since, and
+		// this store holds that publication (stack #3101). The in-memory
+		// mark stays, so it is not read again for 24 hours.
+		log.Infof("Not importing publication %s of %s from %s: %v", fileID, schema, from.ShortString(), err)
+		return false, nil
+	}
 	if errors.Is(err, storage.ErrDatasetPublicationLaneNotImported) && deferred {
 		// Left for the stored-$PNM catch-up: no mark, no replay state.
 		n.clearDatasetPNMMaterialized(pnmKey)
@@ -4524,6 +4531,13 @@ func (n *Node) backfillMaterializedDatasetPublication(ctx context.Context, schem
 	if errors.Is(err, storage.ErrDatasetPublicationLaneNotImported) {
 		datasetPNMLaneRefused.Store(pnmKey, true)
 		return false, err
+	}
+	if errors.Is(err, storage.ErrDatasetPublicationSuperseded) {
+		// No row names this publication because a newer publication of its
+		// window replaced it: it is not registered over that one (stack
+		// #3101). The in-memory mark stays.
+		log.Infof("Not registering publication %s of %s from %s: %v", manifestCID, schema, from.ShortString(), err)
+		return false, nil
 	}
 	if err != nil {
 		n.clearDatasetPNMMaterialized(pnmKey)
