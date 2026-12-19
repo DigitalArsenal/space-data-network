@@ -52,6 +52,29 @@ Rules > Cache Rules > Create rule
 - Serve stale content while revalidating: on
 - Serve stale content on origin error (5xx / 521): on
 
+The same node also answers as `sdn.spaceaware.io`, which is in the **`spaceaware.io` zone**. The
+expression above does not match it. Create the same rule in that zone, with these settings and
+this expression (stack #3022):
+
+```
+(http.host eq "sdn.spaceaware.io" and (
+  http.request.uri.path eq "/api/v1/data/catalog/current" or
+  http.request.uri.path eq "/.well-known/sdn/modules.pmm" or
+  http.request.uri.path eq "/api/module-delivery/provider" or
+  http.request.uri.path eq "/api/module-delivery/listings" or
+  http.request.uri.path eq "/api/node/epm/vcard" or
+  http.request.uri.path eq "/api/v1/homepage" or
+  http.request.uri.path eq "/api/v1/address-book" or
+  starts_with(http.request.uri.path, "/ipfs/") or
+  starts_with(http.request.uri.path, "/artifacts/") or
+  starts_with(http.request.uri.path, "/api/v1/terrain/")
+))
+```
+
+On 2026-12-19, `/ipfs/<cid>` answered `cf-cache-status: DYNAMIC` on both `sdn.spaceaware.io` and
+host-01's peer-ID hostname, while `/artifacts/<cid>.bin` went `MISS` then `HIT`. So the rule was
+not in effect in either zone, and every `/ipfs/` request streamed from host-01.
+
 Public routes carry strong `ETag`, `Cache-Control: public, ..., stale-while-revalidate=..., stale-if-error=86400`
 (or `immutable` for `/artifacts/*` and `/ipfs/*`), `Access-Control-Allow-Origin: *`,
 `Cross-Origin-Resource-Policy: cross-origin`, no `Set-Cookie`, and no `Vary: Origin`.
@@ -66,6 +89,7 @@ Public routes carry strong `ETag`, `Cache-Control: public, ..., stale-while-reva
 ## Check
 
 ```sh
+curl -sI 'https://sdn.spaceaware.io/ipfs/<cid>' | grep -i -E 'cf-cache-status|cache-control'   # MISS, then HIT
 curl -sI 'https://kzwfwjn5ji4puttf36jxp1wmfb2ykb2eoz7a7wsloaue7tle1vd2gy971fdaky4.spacedatanetwork.org/artifacts/open-grant/com.orbpro.wasm-engine/<version>.bin' \
   | grep -i -E 'cf-cache-status|etag|cache-control|cross-origin|vary'
 curl -sI 'https://<label>.spacedatanetwork.org/api/v1/data/catalog/current' \
