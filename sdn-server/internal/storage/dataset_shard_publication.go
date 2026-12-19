@@ -308,6 +308,9 @@ func (s *FlatSQLStore) upsertDatasetShardPublication(pub DatasetShardPublication
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.datasetShardPublicationSupersededLocked(pub); err != nil {
+		return err
+	}
 	if err := s.populateDatasetShardPublicationFeedMetadataLocked(&pub); err != nil {
 		return err
 	}
@@ -325,6 +328,58 @@ func (s *FlatSQLStore) upsertDatasetShardPublication(pub DatasetShardPublication
 		return fmt.Errorf("append dataset shard publication metadata: %w", err)
 	}
 	return nil
+}
+
+// ErrDatasetPublicationSuperseded reports a publication of a window whose
+// row this store holds for a newer publication. A window is its lane, batch,
+// query profile, offset and limit, and its row holds the newest publication
+// of it. A producer that publishes a batch again, as a later revision,
+// publishes its windows again. An older publication that reaches the store
+// after the newer one (a follower's stored-$PNM catch-up replays a batch's
+// windows newest first) is not written over it (stack #3101): when it was,
+// the follower listed the first window of the old revision and the rest of
+// the new one, and no reader could assemble either revision whole.
+var ErrDatasetPublicationSuperseded = errors.New("a newer publication of the window is held")
+
+// DatasetShardPublicationSuperseded answers ErrDatasetPublicationSuperseded,
+// naming both publications, when this store holds a newer publication of
+// pub's window than pub. It answers nil when pub may be written.
+func (s *FlatSQLStore) DatasetShardPublicationSuperseded(pub DatasetShardPublication) error {
+	if err := s.recoverDatasetShardEngineIfPoisoned(); err != nil {
+		return fmt.Errorf("check dataset shard publication supersede: %w", err)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.datasetShardPublicationSupersededLocked(normalizeDatasetShardPublication(pub))
+}
+
+// datasetShardPublicationSupersededLocked is DatasetShardPublicationSuperseded
+// with s.mu held. The window matches exactly: an empty batch is the
+// publication of the whole lane, not any batch.
+func (s *FlatSQLStore) datasetShardPublicationSupersededLocked(pub DatasetShardPublication) error {
+	if pub.PublishedAt.IsZero() {
+		return nil
+	}
+	var publishedAt int64
+	var manifestCID string
+	err := s.db.QueryRow(`
+		SELECT published_at, manifest_cid FROM sdn_dataset_shard_publications
+		WHERE schema_name = ? AND provider_id = ? AND source_name = ? AND batch_id = ?
+		  AND query_profile = ? AND window_offset = ? AND window_limit = ?`,
+		pub.SchemaName, pub.ProviderID, pub.SourceName, pub.BatchID, pub.QueryProfile, pub.Offset, pub.Limit,
+	).Scan(&publishedAt, &manifestCID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the publication of window %d+%d: %w", pub.Offset, pub.Limit, err)
+	}
+	if publishedAt <= pub.PublishedAt.Unix() {
+		return nil
+	}
+	return fmt.Errorf("%w: manifest %s of %s %s/%s batch %q, window %d+%d, published %s; the store holds manifest %s, published %s",
+		ErrDatasetPublicationSuperseded, pub.ManifestCID, pub.SchemaName, pub.ProviderID, pub.SourceName, pub.BatchID, pub.Offset, pub.Limit,
+		pub.PublishedAt.UTC().Format(time.RFC3339), manifestCID, time.Unix(publishedAt, 0).UTC().Format(time.RFC3339))
 }
 
 // upsertMarkedDatasetShardPublicationLocked writes the unfinished mark of

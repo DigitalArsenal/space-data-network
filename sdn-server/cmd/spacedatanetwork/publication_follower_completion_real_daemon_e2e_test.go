@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/syncwire"
 )
 
@@ -272,6 +273,125 @@ func TestPublicationFollowerCompletionRealDaemons(t *testing.T) {
 		snapshotRows := awaitRows(t, a, b.id, "late", "", 3, 2*time.Minute, "subscribed after the announcements, the follower's snapshot", rowsComplete)
 		requireProducersCompletion(t, "catch-up, snapshot", laneRows(t, b, a.id, "late", ""), snapshotRows, 6)
 		t.Logf("catch-up: the follower lists the snapshot %s and the batch %s", describeRows(snapshotRows), describeRows(batchRows))
+	})
+	a.requireAlive(t)
+	b.requireAlive(t)
+}
+
+// awaitEitherLog waits for the first line after offset in d's log that
+// holds want or bad, and answers whether it held want, and the line.
+func awaitEitherLog(t *testing.T, d *publicationDaemon, offset int, want, bad string, budget time.Duration) (bool, string) {
+	t.Helper()
+	deadline := time.Now().Add(budget)
+	for time.Now().Before(deadline) {
+		text := readFileString(d.logPath)
+		if offset < len(text) {
+			for _, line := range strings.Split(text[offset:], "\n") {
+				if strings.Contains(line, want) {
+					return true, line
+				}
+				if strings.Contains(line, bad) {
+					return false, line
+				}
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatalf("neither %q nor %q in %s within %s", want, bad, d.logPath, budget)
+	return false, ""
+}
+
+// TestPublicationFollowerRevisionRealDaemons: a follower lists, of a batch
+// its producer published again as a larger revision in more windows, the
+// producer's newest publication of every window (stack issue 3101).
+//
+// host-01 listed, of a batch host-02 published again when it grew from
+// 33,058 to 66,114 records (windows of 50,000), the first publication of
+// window 0 beside the second publication of window 50,000. The stored-$PNM
+// catch-up replays a batch's windows newest first, and the first
+// publication of window 0, read last, was written over the second. No
+// reader could assemble either revision whole. Here a window is four
+// records. A producer A publishes batch g1 of a lane with three records in
+// one window, then with six in two, on two lanes. One follower B, restarted
+// once, lists exactly A's two rows of each lane, with A's completion:
+//
+//  1. lane regrown: B imported both publications as they were announced,
+//     then restarted. The catch-up reads the first publication of window 0
+//     again, and no row names it (host-01's 11:14Z and 11:49Z).
+//  2. lane late-grown: B subscribes only after both were announced (and
+//     after the restart). The catch-up imports them, the first publication
+//     of window 0 last.
+//
+// One catch-up run, the one the second subscription starts, reads both.
+func TestPublicationFollowerRevisionRealDaemons(t *testing.T) {
+	if os.Getenv("SDN_E2E_PUBLICATION") != "1" {
+		t.Skip("set SDN_E2E_PUBLICATION=1 for real daemons")
+	}
+	exe := publicationBinary(t)
+	a := newPublicationDaemon(t, exe, "revision-producer", "", "", "keep-all")
+	a.start(t)
+	b := newPublicationDaemon(t, exe, "revision-follower", a.address, a.id, "keep-all")
+	b.start(t)
+	time.Sleep(3 * time.Second)
+	subscribe := func(t *testing.T, source string) {
+		t.Helper()
+		if out, err := b.cli(t, "sync", "subscribe", "--schema", "OMM", "--provider-id", "publication-e2e",
+			"--source-name", source, "--from", a.id, "--publications", "only"); err != nil {
+			t.Fatalf("subscribe %s: %v\n%s", source, err, out)
+		}
+	}
+	// grow publishes batch g1 of the lane with three records in one window,
+	// runs between, and publishes it with three more in two windows, a
+	// second later (a row keeps its publication's second). It answers the
+	// manifest of the first publication.
+	grow := func(t *testing.T, source string, base int, between func()) string {
+		t.Helper()
+		a.ingestOMMCIDs(t, source, "g1", base, 3)
+		status, first, body := publishWindows(t, a, source, "g1", 4, false)
+		if status != http.StatusAccepted || first.RecordCount != 3 || len(first.Publications) != 1 {
+			t.Fatalf("the first publication of g1: HTTP %d, %d records in %d window(s): %s", status, first.RecordCount, len(first.Publications), body)
+		}
+		between()
+		time.Sleep(1100 * time.Millisecond)
+		a.ingestOMMCIDs(t, source, "g1", base+3, 3)
+		status, second, body := publishWindows(t, a, source, "g1", 4, false)
+		if status != http.StatusAccepted || second.RecordCount != 6 || len(second.Publications) != 2 {
+			t.Fatalf("the second publication of g1: HTTP %d, %d records in %d window(s): %s", status, second.RecordCount, len(second.Publications), body)
+		}
+		return first.Publications[0].ManifestCID
+	}
+	// requireNewest waits for B's outcome for the first publication of
+	// window 0 after mark, then checks B lists exactly A's rows.
+	requireNewest := func(t *testing.T, source, first string, mark int, what string) {
+		t.Helper()
+		skipped, line := awaitEitherLog(t, b, mark, storage.ErrDatasetPublicationSuperseded.Error()+": manifest "+first, "manifest="+first, 2*time.Minute)
+		if !skipped {
+			t.Fatalf("%s: the follower wrote the first publication of window 0 over the second: %s", what, line)
+		}
+		producer := awaitRows(t, b, a.id, source, "g1", 2, time.Minute, "the producer", rowsComplete)
+		follower := awaitRows(t, a, b.id, source, "g1", 2, 2*time.Minute, what+", the follower", rowsComplete)
+		requireProducersCompletion(t, what, producer, follower, 6)
+		t.Logf("%s: the follower lists the producer's rows: %s", what, describeRows(follower))
+	}
+
+	subscribe(t, "regrown")
+	regrown := grow(t, "regrown", 960_000, func() {
+		awaitRows(t, a, b.id, "regrown", "g1", 1, 2*time.Minute, "after the first publication, the follower", rowsComplete)
+	})
+	live := awaitRows(t, a, b.id, "regrown", "g1", 2, 2*time.Minute, "after the second publication, the follower", rowsComplete)
+	requireProducersCompletion(t, "before the restart", laneRows(t, b, a.id, "regrown", "g1"), live, 6)
+	// B, connected and trusting A, holds the announcements of late-grown and
+	// imports neither publication: it does not subscribe to the lane.
+	lateGrown := grow(t, "late-grown", 970_000, func() {})
+	b.stop(t)
+	mark := len(readFileString(b.logPath))
+	b.start(t)
+	subscribe(t, "late-grown")
+	t.Run("after a restart", func(t *testing.T) {
+		requireNewest(t, "regrown", regrown, mark, "after a restart")
+	})
+	t.Run("subscribed after both publications", func(t *testing.T) {
+		requireNewest(t, "late-grown", lateGrown, mark, "subscribed late")
 	})
 	a.requireAlive(t)
 	b.requireAlive(t)
