@@ -5,17 +5,19 @@
 // The test guest (sdn-server/internal/sources/testdata/source-proxy-guest, built artifacts committed) is mounted at
 // /api/v1/source/test-proxy/records and run as a flows.services timer with the same flow reference; a variant that
 // also declares storage_ingest is mounted at /api/v1/source/bad/records. A local fake upstream serves three $OMM
-// records built with the SDS 1.339.0 JS bindings, and "<revision>[ <record count>]". The records route is opened to anonymous
+// records built with the pinned SDS JS bindings, and "<revision>[ <record count>]". The records route is opened to anonymous
 // callers by the flow bundle's own api.routes[].anonymous declarations (no admin.public_paths entry). The guest decodes
 // every request with the SDK's own sdm::proxy::queryFromHttp (the data_proxy request grammar of space-data-module-sdk
 // docs/data-proxy.md: $QRP IDL names SCHEMA_NAME, FROM_EPOCH_MS, TO_EPOCH_MS, LIMIT, CURSOR, FILTERS). The run proves:
-//   0. sdn-js sourceRecordsQuery is byte for byte the SDK 0.18.1 encodeProxyQuery (space-data-module-sdk/proxy, from
-//      SDM_PROXY_JS or `npm pack space-data-module-sdk@0.18.1` into the work dir) over requests with epochs, a
+//   0. sdn-js sourceRecordsQuery is byte for byte the pinned SDK's encodeProxyQuery (space-data-module-sdk/proxy, from
+//      SDM_PROXY_JS or `npm pack` at the sdn-js pin into the work dir) over requests with epochs, a
 //      cursor, UTF-8 and FILTERS (In included);
 //   1. GET records (sdn-js sourceRecordsQuery, SCHEMA_NAME=OMM&LIMIT=3): the $QRP page header plus the upstream records
 //      byte for byte, the module's Cache-Control and the upstream ETag, and the source route class headers (ACAO *, no
-//      Set-Cookie, no Vary: Origin);
-//   2. POST of the equivalent $QRP request (sdn-js encodeSourceRecordsRequest): a byte-identical answer;
+//      Set-Cookie, no Vary: Origin). Every records answer, refusals included, ends in a $SSG stream signature (SDS
+//      1.341.0) that the node's publisher key (GET /api/v1/id) verifies for exactly the request-target sent (stack #2414);
+//   2. POST of the equivalent $QRP request (sdn-js encodeSourceRecordsRequest): signed for its own target, over the
+//      same bytes as the GET;
 //   3. a malformed GET (?bogus=1): 400 with one $QRP Error frame "invalid-query"; the retired lowercase grammar is
 //      invalid-query too, a FILTERS request this source cannot select on is unsupported-filter, another schema not-found;
 //   4. no record landed: the OMM table is empty, and no table but DSR / PNM / DPM gained rows;
@@ -29,12 +31,20 @@
 //   7. the storage_ingest variant is refused at load because it is a data_proxy, not for a missing approval;
 //   8. the node injects no conditional header into a data_proxy's upstream GETs (its URL ledger is for ingest), though
 //      the fake upstream sends ETags and answers a matching If-None-Match with a bodiless 304;
-//   9. after a restart the first $DSR write supersedes the one held from the last run (one left) and is announced.
+//   9. after a restart the first $DSR write supersedes the one held from the last run (one left) and is announced;
+//  10. the stream signature through a caching edge (a loopback CDN) in front of the node (stack #2414). sdn-js
+//      SourceClient, given the node's publisher key, verifies a page. The edge's cached replay of it 1.5 s later still
+//      verifies, with the node's original signing time. One flipped record byte, a stripped trailer and the page cached
+//      for another request-target are refused. Verification is opt-in during the rollout: a SourceClient given no key
+//      reads the same 3 records, unverified, both from this signed node (its trailer dropped) and from the edge with the
+//      trailer stripped, which is byte for byte an unsigned node's answer; a signed error answer still throws its
+//      SourceQueryError. A conditional GET matching the page ETag is a 304: no body, so no trailer, and sdn-js reads it
+//      as not modified. The signature's cross-protocol separation is cmd/stream-signature-e2e.
 //
 // Standalone (builds the node from this checkout when SDN_NODE_BINARY is unset):
 //   node scripts/source-proxy-node.e2e.mjs
 // Explicit binary, SDK proxy encoder and work dir:
-//   SDN_NODE_BINARY=<spacedatanetwork> SDM_PROXY_JS=<space-data-module-sdk 0.18.1>/src/proxy/index.js \
+//   SDN_NODE_BINARY=<spacedatanetwork> SDM_PROXY_JS=<pinned space-data-module-sdk>/src/proxy/index.js \
 //     node scripts/source-proxy-node.e2e.mjs /tmp/source-proxy-e2e/work
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -62,7 +72,9 @@ const PAGE_CACHE = "public, max-age=60, stale-while-revalidate=60, stale-if-erro
 const DSR_CACHE = "public, max-age=1, stale-while-revalidate=1, stale-if-error=86400";
 const STREAM = "application/vnd.sdn.flatbuffers.stream";
 const TICK = "1s";
-const SDK_VERSION = "0.18.1";
+const SDK_VERSION = JSON.parse(readFileSync(path.join(root, "sdn-js/package.json"), "utf8"))
+  .dependencies["space-data-module-sdk"];
+assert.match(SDK_VERSION, /^\d+\.\d+\.\d+$/, "sdn-js must pin an exact SDK release");
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -117,7 +129,7 @@ function resolveOrBuildNodeBinary(workDir) {
   return out;
 }
 
-// ---- SDS 1.339.0 bindings and the sdn-js client (bundled from its TypeScript source) -------------------------------
+// ---- the pinned SDS bindings and the sdn-js client (bundled from its TypeScript source) -------------------------------
 const req = createRequire(path.join(SDS_PIN, "package.json"));
 const fb = await import(pathToFileURL(req.resolve("flatbuffers")).href);
 const lib = async (p) => import(pathToFileURL(path.join(SDS_PIN, "lib/js", p)).href);
@@ -429,6 +441,23 @@ try {
   await poll("the boot-time $ICN connector row", async () => /Connector lane: persisted/.test(nodeLog()), 30_000).catch(() => {});
   const before = await schemaCounts();
 
+  // The node's publisher key, which signs every data_proxy answer (stack #2414): GET /api/v1/id, as a client reads it.
+  const identity = await fetch(`${admin}/api/v1/id`).then((r) => r.json());
+  const publisherKey = String(identity.publisher_key ?? "");
+  const publisherKeyBytes = new Uint8Array(Buffer.from(publisherKey, "hex"));
+  check(identity.publisher_key_algorithm === "ML-DSA-65" && publisherKeyBytes.length === 1952,
+    `GET /api/v1/id: publisher_key ${identity.publisher_key_algorithm} (${publisherKeyBytes.length} B, sha256 ${sha256(publisherKeyBytes).slice(0, 16)})`);
+  // An answer's $SSG trailer, verified for the request-target sent: the covered bytes, or why not.
+  const seal = (body, target) => {
+    try {
+      return client.verifyStreamSignature(body, { target, publicKey: publisherKeyBytes });
+    } catch (error) {
+      return { error, covered: null };
+    }
+  };
+  const iso = (ms) => (ms ? new Date(Number(ms)).toISOString() : String(ms));
+  const sealText = (v) => (v.error ? `refused ${v.error.reason}: ${v.error.message}` : `verified, signed ${iso(v.signedAtMs)}`);
+
   // 0. The sdn-js GET form is the SDK's canonical encoding, byte for byte (FILTERS OP as a qrpFilterOp ordinal, which
   // both take; 7 = In, 4 = Gt, 6 = Contains).
   const grammarCases = [
@@ -477,11 +506,16 @@ try {
   const getPath = `${RECORDS}?${getQuery}`;
   const origin = "https://client.example";
   const got = await fetchBytes(getPath, { headers: { Origin: origin } });
-  const gotFrames = got.status === 200 ? frames(got.body) : [];
+  const gotSeal = seal(got.body, getPath);
+  const gotBody = gotSeal.covered ?? new Uint8Array(0);
+  check(got.status === 200 && gotBody.length > 0,
+    `GET ${getPath}: the answer ends in a $SSG trailer the node's publisher key verifies for this request-target ` +
+      `(${got.body.length - gotBody.length}-byte trailer after ${gotBody.length} B; ${sealText(gotSeal)})`);
+  const gotFrames = gotBody.length ? frames(gotBody) : [];
   const page = gotFrames.length ? QRP.getRootAsQRP(new fb.ByteBuffer(gotFrames[0])).unpack() : null;
   check(got.status === 200 && page?.KIND === qrpKind.Page && page.RECORD_COUNT === 3 && page.SCHEMA_NAME === "OMM",
     `GET ${getPath}: 200, first frame $QRP Page SCHEMA_NAME ${page?.SCHEMA_NAME} RECORD_COUNT ${page?.RECORD_COUNT} (HTTP ${got.status}, ${got.body.length} B)`);
-  const passed = got.body.subarray(4 + u32(got.body, 0));
+  const passed = gotBody.length ? gotBody.subarray(4 + u32(gotBody, 0)) : gotBody;
   check(gotFrames.length === 4 && same(passed, upstreamStream) && gotFrames.slice(1).every((f, i) => same(f, upstreamRoots[i])),
     `the 3 records are the upstream's frames byte for byte (${passed.length} B, sha256 ${sha256(passed).slice(0, 16)})`);
   check(got.headers.get("cache-control") === PAGE_CACHE && got.headers.get("etag") === '"up-1"' && got.headers.get("content-type") === STREAM,
@@ -493,7 +527,7 @@ try {
   check(upstreamLog.includes("GET /records?schema=OMM&limit=3"), `one upstream GET /records?schema=OMM&limit=3 per request (${upstreamCount("GET /records")} so far)`);
   let decoded = null;
   try {
-    decoded = client.decodeSourceRecordsPage(got.status, got.body);
+    decoded = client.decodeSourceRecordsPage(got.status, gotBody);
   } catch (error) {
     decoded = { error };
   }
@@ -504,22 +538,25 @@ try {
   // 2. POST of the equivalent $QRP request, encoded by the sdn-js client.
   const postBody = client.encodeSourceRecordsRequest({ SCHEMA_NAME: "OMM", LIMIT: 3 });
   const posted = await fetchBytes(RECORDS, { method: "POST", headers: { "Content-Type": STREAM, Origin: origin }, body: postBody });
-  check(posted.status === 200 && same(posted.body, got.body) && posted.headers.get("access-control-allow-origin") === "*",
-    `POST ${RECORDS} (sdn-js encodeSourceRecordsRequest, ${postBody.length} B): HTTP ${posted.status}, body byte-identical to the GET (${posted.body.length} B)`);
+  const postedSeal = seal(posted.body, RECORDS);
+  check(posted.status === 200 && postedSeal.covered && same(postedSeal.covered, gotBody) && posted.headers.get("access-control-allow-origin") === "*",
+    `POST ${RECORDS} (sdn-js encodeSourceRecordsRequest, ${postBody.length} B): HTTP ${posted.status}, signed for ${RECORDS} ` +
+      `(${sealText(postedSeal)}), over the same ${postedSeal.covered?.length} B as the GET`);
 
   // 3. A malformed GET.
   const bad = await fetchBytes(`${RECORDS}?bogus=1`);
-  const badFrames = bad.body.length >= 8 ? frames(bad.body) : [];
+  const badSeal = seal(bad.body, `${RECORDS}?bogus=1`);
+  const badFrames = badSeal.covered?.length >= 8 ? frames(badSeal.covered) : [];
   const badQrp = badFrames.length === 1 && QRP.bufferHasIdentifier(new fb.ByteBuffer(badFrames[0])) ? QRP.getRootAsQRP(new fb.ByteBuffer(badFrames[0])).unpack() : null;
   let clientError = null;
   try {
-    client.decodeSourceRecordsPage(bad.status, bad.body);
+    client.decodeSourceRecordsPage(bad.status, badSeal.covered ?? bad.body);
   } catch (error) {
     clientError = error;
   }
   check(bad.status === 400 && badQrp?.KIND === qrpKind.Error && badQrp.ERROR_CODE === "invalid-query" && badQrp.HTTP_STATUS === 400 &&
-      clientError?.code === "invalid-query",
-    `GET ${RECORDS}?bogus=1: HTTP ${bad.status}, one $QRP Error frame ${badQrp?.ERROR_CODE} HTTP_STATUS ${badQrp?.HTTP_STATUS} ("${badQrp?.MESSAGE}"); sdn-js throws ${clientError?.name} ${clientError?.code}`);
+      clientError?.code === "invalid-query" && !!badSeal.covered,
+    `GET ${RECORDS}?bogus=1: HTTP ${bad.status} (${sealText(badSeal)}), one $QRP Error frame ${badQrp?.ERROR_CODE} HTTP_STATUS ${badQrp?.HTTP_STATUS} ("${badQrp?.MESSAGE}"); sdn-js throws ${clientError?.name} ${clientError?.code}`);
   // More refusals in the SDK's codes, none of which reaches the upstream.
   const recordsBeforeRefusals = upstreamCount("GET /records");
   const refusalCases = [
@@ -531,9 +568,14 @@ try {
   const refusals = [];
   for (const [query, status, code] of refusalCases) {
     const answer = await fetchBytes(`${RECORDS}${query}`);
-    const frame = answer.body.length >= 8 ? frames(answer.body) : [];
+    const answerSeal = seal(answer.body, `${RECORDS}${query}`);
+    const frame = answerSeal.covered?.length >= 8 ? frames(answerSeal.covered) : [];
     const qrp = frame.length === 1 && QRP.bufferHasIdentifier(new fb.ByteBuffer(frame[0])) ? QRP.getRootAsQRP(new fb.ByteBuffer(frame[0])).unpack() : null;
-    refusals.push({ query, ok: answer.status === status && qrp?.KIND === qrpKind.Error && qrp.ERROR_CODE === code, got: `${answer.status} ${qrp?.ERROR_CODE}` });
+    refusals.push({
+      query,
+      ok: answer.status === status && qrp?.KIND === qrpKind.Error && qrp.ERROR_CODE === code && !!answerSeal.covered,
+      got: `${answer.status} ${qrp?.ERROR_CODE}${answerSeal.covered ? " (signed)" : ` (${sealText(answerSeal)})`}`,
+    });
   }
   check(refusals.every((r) => r.ok) && upstreamCount("GET /records") === recordsBeforeRefusals,
     `SDK codes: ${refusals.map((r) => `${r.query} -> ${r.got}`).join("; ")}; no upstream request`);
@@ -591,7 +633,7 @@ try {
   // The sdn-js client end to end: SourceClient over HttpTransport, GET and POST records and the $DSR reads.
   let viaClient = null;
   try {
-    const sources = new client.SourceClient(new client.HttpTransport(admin));
+    const sources = new client.SourceClient(new client.HttpTransport(admin), { publisherKey });
     const [viaGet, viaPost, one, list, none] = [
       await sources.querySource("test-proxy", { SCHEMA_NAME: "OMM", LIMIT: 3 }),
       await sources.querySource("test-proxy", { SCHEMA_NAME: "OMM", LIMIT: 3 }, { method: "POST" }),
@@ -603,12 +645,122 @@ try {
   } catch (error) {
     viaClient = { error };
   }
-  check(viaClient.viaGet?.page?.RECORD_COUNT === 3 && viaClient.viaGet.etag === '"up-1"' &&
+  check(viaClient.viaGet?.page?.RECORD_COUNT === 3 && viaClient.viaGet.etag === '"up-1"' && viaClient.viaGet.signedAtMs > 0 && viaClient.viaPost?.signedAtMs > 0 &&
       viaClient.viaGet.records.every((r, i) => same(r, upstreamRoots[i])) && viaClient.viaPost?.records?.every((r, i) => same(r, upstreamRoots[i])) &&
       viaClient.one?.sources?.[0]?.dsr?.SOURCE_ID === "test-proxy" && viaClient.list?.sources?.length === 1 && viaClient.none === null,
-    `sdn-js SourceClient over HttpTransport: querySource GET ${viaClient.viaGet?.page?.RECORD_COUNT} records (ETag ${viaClient.viaGet?.etag}), POST ` +
+    `sdn-js SourceClient over HttpTransport, given the publisher key: querySource GET ${viaClient.viaGet?.page?.RECORD_COUNT} records ` +
+      `(ETag ${viaClient.viaGet?.etag}, verified, signed ${iso(viaClient.viaGet?.signedAtMs)}), POST ` +
       `${viaClient.viaPost?.records?.length}, getSource ${viaClient.one?.sources?.[0]?.dsr?.SOURCE_ID}, getSources ${viaClient.list?.sources?.length}, ` +
       `getSource("nope") ${viaClient.none}${viaClient.error ? ` (${viaClient.error.message})` : ""}`);
+  // 10. The stream signature through an edge (stack #2414). A loopback caching proxy stands in for the CDN in front of
+  // the node. It keeps each 200 by its request-target, so a page it replays later carries the signature the node made
+  // when it first answered. Its modes model what an edge, or anyone on the path, can do to an answer.
+  {
+    const edgeCache = new Map();
+    let edgeMode = "pass";
+    let swapFrom = "";
+    let originReads = 0;
+    const lastFrameAt = (body) => {
+      let at = 0;
+      let last = 0;
+      while (at + 4 <= body.length) {
+        last = at;
+        at += 4 + u32(body, at);
+      }
+      return last;
+    };
+    const edge = http.createServer(async (request, response) => {
+      try {
+        let hit = edgeCache.get(request.url);
+        if (!hit) {
+          originReads += 1;
+          const r = await fetch(`${admin}${request.url}`, { headers: { Accept: STREAM } });
+          hit = { status: r.status, type: r.headers.get("content-type") ?? "", etag: r.headers.get("etag") ?? "", body: Buffer.from(await r.arrayBuffer()) };
+          if (r.status === 200) edgeCache.set(request.url, hit);
+        }
+        let body = hit.body;
+        if (edgeMode === "tamper") {
+          body = Buffer.from(body);
+          body[4 + u32(body, 0) + 12] ^= 0x01; // a byte of the first record
+        } else if (edgeMode === "strip") {
+          body = body.subarray(0, lastFrameAt(body));
+        } else if (edgeMode === "swap") {
+          body = edgeCache.get(swapFrom).body;
+        }
+        response.writeHead(hit.status, { "Content-Type": hit.type, ...(hit.etag ? { ETag: hit.etag } : {}), "Content-Length": body.length });
+        response.end(body);
+      } catch (error) {
+        response.writeHead(502, { "Content-Type": "text/plain" });
+        response.end(String(error));
+      }
+    });
+    await new Promise((ok) => edge.listen(0, "127.0.0.1", ok));
+    const viaEdge = new client.SourceClient(new client.HttpTransport(`http://127.0.0.1:${edge.address().port}`), { publisherKey });
+    const page3 = { SCHEMA_NAME: "OMM", LIMIT: 3 };
+    const attempt = async (fn) => {
+      try {
+        return await fn();
+      } catch (error) {
+        return { error };
+      }
+    };
+    const outcome = (r) => (r.error ? `${r.error.name} ${r.error.reason ?? r.error.code}` : `accepted (${r.page?.RECORD_COUNT} records)`);
+    try {
+      const first = await attempt(() => viaEdge.querySource("test-proxy", page3));
+      const readsAfterFirst = originReads;
+      await sleep(1500);
+      const replay = await attempt(() => viaEdge.querySource("test-proxy", page3));
+      check(first.page?.RECORD_COUNT === 3 && replay.page?.RECORD_COUNT === 3 && originReads === readsAfterFirst &&
+          replay.signedAtMs === first.signedAtMs && Date.now() - Number(replay.signedAtMs) >= 1500,
+        `edge: sdn-js SourceClient verifies the page (${outcome(first)}, signed ${iso(first.signedAtMs)}); the edge's cached replay ` +
+          `1.5 s later still verifies (${outcome(replay)}), with the node's original signing time ${iso(replay.signedAtMs)} ` +
+          `(the node answered ${originReads} edge read(s))`);
+      const through = async (mode, fn) => {
+        edgeMode = mode;
+        try {
+          return outcome(await attempt(fn));
+        } finally {
+          edgeMode = "pass";
+        }
+      };
+      const tampered = await through("tamper", () => viaEdge.querySource("test-proxy", page3));
+      const stripped = await through("strip", () => viaEdge.querySource("test-proxy", page3));
+      // The page cached for LIMIT=2, served to a LIMIT=3 request: a CDN cache-key mix-up, or a replay aimed elsewhere.
+      await attempt(() => viaEdge.querySource("test-proxy", { SCHEMA_NAME: "OMM", LIMIT: 2 }));
+      swapFrom = `${RECORDS}?${client.sourceRecordsQuery({ SCHEMA_NAME: "OMM", LIMIT: 2 })}`;
+      const swapped = await through("swap", () => viaEdge.querySource("test-proxy", page3));
+      check(tampered === "StreamSignatureError signature" && stripped === "StreamSignatureError unsigned" &&
+          swapped === "StreamSignatureError target",
+        `refused, given the publisher key: one flipped record byte (${tampered}), the trailer stripped (${stripped}), the ` +
+          `LIMIT=2 page served for LIMIT=3 (${swapped})`);
+      // No key: verification is opt-in until the rollout requires it. The same records from the signed node, and from
+      // the edge with the trailer stripped (an unsigned node's answer, byte for byte); a signed error is still an error.
+      const keylessNode = new client.SourceClient(new client.HttpTransport(admin));
+      const keylessEdge = new client.SourceClient(new client.HttpTransport(`http://127.0.0.1:${edge.address().port}`));
+      const keylessSigned = await attempt(() => keylessNode.querySource("test-proxy", page3));
+      edgeMode = "strip";
+      const keylessUnsigned = await attempt(() => keylessEdge.querySource("test-proxy", page3));
+      edgeMode = "pass";
+      const keylessError = await attempt(() => keylessNode.querySource("test-proxy", { SCHEMA_NAME: "SPW", LIMIT: 3 }));
+      const sameRecords = (r) => r.records?.length === 3 && r.records.every((rec, i) => same(rec, upstreamRoots[i]));
+      check(keylessSigned.page?.RECORD_COUNT === 3 && sameRecords(keylessSigned) && keylessSigned.signedAtMs === null &&
+          keylessUnsigned.page?.RECORD_COUNT === 3 && sameRecords(keylessUnsigned) && keylessUnsigned.signedAtMs === null &&
+          keylessError.error?.name === "SourceQueryError" && keylessError.error.code === "not-found",
+        `a SourceClient given no publisher key reads unverified: the signed node ${outcome(keylessSigned)}, trailer dropped, ` +
+          `records byte for byte (signedAtMs ${keylessSigned.signedAtMs}); an unsigned answer ${outcome(keylessUnsigned)}, ` +
+          `records byte for byte; another schema ${outcome(keylessError)}`);
+    } finally {
+      await new Promise((ok) => edge.close(ok));
+    }
+    // A conditional GET naming the page's ETag: the guest answers 304, which has no body and so no trailer.
+    const notModified = await fetchBytes(getPath, { headers: { "If-None-Match": '"up-1"' } });
+    const read304 = await attempt(() =>
+      new client.SourceClient(new client.HttpTransport(admin), { publisherKey }).querySource("test-proxy", page3, { ifNoneMatch: '"up-1"' }));
+    check(notModified.status === 304 && notModified.body.length === 0 && read304.notModified === true && read304.page === null,
+      `If-None-Match "up-1": HTTP ${notModified.status}, ${notModified.body.length} B, no trailer; sdn-js querySource reads ` +
+        `${read304.notModified ? "not modified" : outcome(read304)}`);
+  }
+
   const all = await fetchBytes("/api/v1/source");
   const allIds = all.status === 200 ? frames(all.body).map((f) => DSR.getRootAsDSR(new fb.ByteBuffer(f)).SOURCE_ID()) : [];
   check(all.status === 200 && allIds.includes("test-proxy") && all.headers.get("access-control-allow-origin") === "*",

@@ -44,6 +44,10 @@ type ProvisionIdentity struct {
 	// DataProxy provisions the artifact as a data_proxy whatever its family:
 	// the host serves it in the source route class (flowrt.FlowMountDeps).
 	DataProxy bool
+	// RequestDriven provisions the artifact for an HTTP mount (stack #2906):
+	// it answers one request and holds no copy of what it fetches, so its
+	// requests carry exactly the headers it set (HostBridge.ExactHeaders).
+	RequestDriven bool
 }
 
 // DataProxyFamily is the manifest family of a data_proxy artifact (stack
@@ -122,6 +126,7 @@ func ProvisionBridge(bridge *HostBridge, reg *CapabilityRegistry, capabilities [
 		return err
 	}
 	bridge.dataProxy = dataProxy
+	bridge.requestDriven = identity.RequestDriven
 
 	// Producer identity for provenance. Capability handlers that stamp who
 	// produced a record (caps/storage.go) read this off the bridge, so a FLOW

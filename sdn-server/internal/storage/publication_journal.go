@@ -676,6 +676,11 @@ func (s *FlatSQLStore) recoverPublicationJournal() error {
 	}
 	s.publishSourceKeys()
 	s.publicationEnabled.Store(len(s.publicationSources) > 0)
+	for _, e := range s.closingCatalogEntries() {
+		if !e.Published && !e.Generation && e.GenerationFailure.Attempts >= 3 {
+			s.setAsideGenerationLocked(e)
+		}
+	}
 	s.retryCatalogGenerationsLocked()
 	if err := s.reclaimPublicationLocked(); err != nil {
 		log.Warnf("startup publication reclamation deferred: %v", err)

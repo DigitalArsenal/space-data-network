@@ -93,10 +93,11 @@ func NewHTTPCapFactory() modulert.CapFactory {
 func NewHTTPBridgeCapFactory() modulert.BridgeCapFactory {
 	return func(_ *modulert.Module, bridge *modulert.HostBridge) modulert.CapHandler {
 		return func(operation string, payload []byte) ([]byte, error) {
-			// A data_proxy (stack #2365) keeps no record cache: a 304 it did
-			// not ask for leaves it nothing to translate, so its requests go
+			// A data_proxy (stack #2365) and an HTTP-mounted flow (stack
+			// #2906) keep no copy of what they fetch: a 304 they did not ask
+			// for leaves them nothing to answer with, so their requests go
 			// out with exactly the headers the module set.
-			return httpCapHandleContext(bridge.InvocationContext(), operation, payload, bridge.DataProxy())
+			return httpCapHandleContext(bridge.InvocationContext(), operation, payload, bridge.ExactHeaders())
 		}
 	}
 }

@@ -21,9 +21,10 @@
 //      4200 ms or more at bound 1.
 //   4. One request fails alone. A request that hangs past its TIMEOUT_MS answers STATUS 0 and
 //      "timeout: timed out after <TIMEOUT_MS> ms"; every other request of the batch answers 200.
-//   5. The data_proxy exact-header rule (a9714d12) holds per batch item. Through the ordinary mount, a second batch
-//      presents the validators the first one booked (If-None-Match, then 304). Through the data_proxy mount, no item
-//      ever carries a validator.
+//   5. The exact-header rule holds per batch item, for every mount: a data_proxy (a9714d12) and an ordinary mount alike
+//      (stack #2906: a mounted flow answers one request and keeps no copy of what it fetched). Through either mount, no
+//      item ever carries a validator the module did not set, and the ordinary mount's second batch answers 200 with its
+//      bodies, never a 304 it did not ask for.
 //   6. skydex live. One page of ADF findings, read 5 times, through the real proxy at bounds 8 and 1. The flow is
 //      AOT-compiled first (prewarm-aot, as a release roll does), so its page time is its fetches, not the interpreter.
 //      The node's debug line shows one http.request_batch per page read, at most <bound> in flight (more than one at
@@ -137,6 +138,10 @@ function frames(body) {
   }
   return out;
 }
+const fileId = (frame) => Buffer.from(frame.subarray(4, 8)).toString("latin1");
+// A page's data frames: every frame but the node's $SSG stream-signature trailer (stack #2414), which differs per answer.
+const dataFrames = (page) => page.records.filter((frame) => fileId(frame) !== "$SSG");
+const adfCount = (page) => page.records.filter((frame) => fileId(frame) === "$ADF").length;
 
 // ---- the upstream: /item/<i>?delay=<ms> answers item-<i> (ETag "e<i>") after <ms>; /hang/<i> never answers --------
 let arrivals = [];
@@ -338,16 +343,16 @@ try {
       `[${label}] N=8, step 150 (4200 ms of upstream delay): ${b8.ms} ms at bound ${want}${want === 1 ? " (sequential)" : " (batched)"}`);
 
     if (label === "default") {
-      // 5: exact headers through the data_proxy mount, validators through the ordinary one.
+      // 5: exact headers through both mounts (stack #2906).
       const proxyFirst = await batch(PROXY, "n=4&step=5");
       const plainFirst = await batch(PLAIN, "n=4&step=5");
       const plainSecond = await batch(PLAIN, "n=4&step=5");
       const proxySecond = await batch(PROXY, "n=4&step=5");
       const bare = (b) => b.arrivals.length === 4 && b.arrivals.every((a) => !a.ifNoneMatch && !a.ifModifiedSince);
-      check(bare(plainFirst) && plainSecond.arrivals.every((a) => a.ifNoneMatch === `"e${a.index}"`) && plainSecond.lines.every((l) => l.status === 304),
-        `ordinary mount: the second batch presents the booked validators on all 4 items (If-None-Match "e<i>") and gets 304 each`);
+      check(bare(plainFirst) && bare(plainSecond) && plainSecond.lines.every((l) => l.status === 200 && l.body === `item-${l.index}`),
+        `ordinary mount: no batch item carries If-None-Match or If-Modified-Since, and the second batch answers 200 with its bodies (request-driven exact headers, stack #2906)`);
       check(bare(proxyFirst) && bare(proxySecond) && proxySecond.lines.every((l) => l.status === 200 && l.body === `item-${l.index}`),
-        `data_proxy mount: no batch item carries If-None-Match or If-Modified-Since, before or after the ordinary mount booked them (exact headers, a9714d12)`);
+        `data_proxy mount: no batch item carries If-None-Match or If-Modified-Since, before or after the ordinary mount's batches (exact headers, a9714d12)`);
       // 4: one request fails alone.
       const hung = await batch(PROXY, "n=4&step=0&hang=1&timeout=500");
       const others = hung.lines.filter((l) => l.index !== 1);
@@ -365,7 +370,7 @@ try {
       const fetchCalls = page.calls.filter((c) => c.requests > 1);
       const aot = /Flow "com\.digitalarsenal\.flows\.skydex-proxy" loaded lazily at \S+ \(pool \d+, aot true/.test(readFileSync(logPath, "utf8"));
       check(aot && fetchCalls.length >= 5 && fetchCalls.every((c) => c.bound === want && c.most <= want && (want === 1 || c.most > 1)),
-        `[${label}] skydex (AOT ${aot}): ${page.records.length - 1} ADF records per page; ${fetchCalls.length} http.request_batch calls over 5 pages, ` +
+        `[${label}] skydex (AOT ${aot}): ${adfCount(page)} $ADF records per page (${page.records.map(fileId).filter((id, i, all) => all.indexOf(id) === i).join(", ")} frames); ${fetchCalls.length} http.request_batch calls over 5 pages, ` +
         `${fetchCalls.map((c) => `${c.requests} requests ${c.most} in flight ${c.overtaken} overtaken ${c.ms} ms`).join("; ")}; page times ${page.times.join(", ")} ms`);
     }
     await stopNode();
@@ -373,9 +378,9 @@ try {
 
   const fast = results["skydex-default"];
   const slow = results["skydex-bound-1"];
-  const sizes = (p) => p.records.map((r) => r.length).join(",");
-  check(fast.records.length === slow.records.length && sizes(fast) === sizes(slow),
-    `skydex: the same page at bounds 8 and 1 (${fast.records.length - 1} records, frame sizes equal${fast.records.every((r, i) => Buffer.compare(Buffer.from(r), Buffer.from(slow.records[i])) === 0) ? ", bytes equal" : ""})`);
+  const sizes = (p) => dataFrames(p).map((r) => r.length).join(",");
+  check(dataFrames(fast).length === dataFrames(slow).length && sizes(fast) === sizes(slow),
+    `skydex: the same page at bounds 8 and 1 (${adfCount(fast)} $ADF records, data frame sizes equal${dataFrames(fast).every((r, i) => Buffer.compare(Buffer.from(r), Buffer.from(dataFrames(slow)[i])) === 0) ? ", bytes equal" : ""})`);
   check(fast.median < slow.median,
     `skydex page time: median ${fast.median} ms batched (bound 8) vs ${slow.median} ms sequential (bound 1); test flow N=8: ${results.default} ms (8), ${results["bound-4"]} ms (4), ${results["bound-1"]} ms (1)`);
 } finally {

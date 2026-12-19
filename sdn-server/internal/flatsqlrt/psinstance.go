@@ -886,11 +886,46 @@ func (p *PSInstance) shutdown(deadline time.Duration) error {
 			_ = p.doorbell.NotifyAll(p.layout.DoorbellBase + uint32(8*i))
 		}
 	}
-	if !p.mod.Poisoned() {
-		if v, err := p.control(p.cfg.ABI.exports().stop, float64(deadline.Milliseconds())); err == nil && len(v) > 0 {
-			p.stopStatus.Store(wasmrt.ToInt32(v[0]))
-		}
+	stopErr := p.stopGuest(deadline)
+	cleanupErr := p.finishStop(deadline)
+	if stopErr != nil {
+		return errors.Join(stopErr, cleanupErr)
 	}
+	return cleanupErr
+}
+
+// The format-4 caller requires the guest's drain status. A failed or
+// skipped call must not turn into a successful drain when cleanup succeeds.
+// Probe and partition instances use only the thread cleanup result.
+func (p *PSInstance) stopGuest(deadline time.Duration) error {
+	name := p.cfg.ABI.exports().stop
+	var result []interface{}
+	var err error
+	if p.mod.Poisoned() {
+		err = errors.Join(wasmrt.ErrModulePoisoned, p.mod.PoisonCause())
+	} else {
+		result, err = p.control(name, float64(deadline.Milliseconds()))
+	}
+	if p.cfg.ABI != PSABIP4 {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if len(result) != 1 {
+		return fmt.Errorf("%s: expected one i32 status, got %d results", name, len(result))
+	}
+	switch result[0].(type) {
+	case int32, uint32:
+		p.stopStatus.Store(wasmrt.ToInt32(result[0]))
+	default:
+		return fmt.Errorf("%s: expected an i32 status, got %T", name, result[0])
+	}
+	return nil
+}
+
+// Always finish resource cleanup, even when the stop export failed.
+func (p *PSInstance) finishStop(deadline time.Duration) error {
 	if p.mod.Poisoned() && p.cfg.ABI == PSABIP4 {
 		// The format-4 engine's threads leave only through flatsql_stop,
 		// which a poisoned instance never runs: nothing can drain, so a

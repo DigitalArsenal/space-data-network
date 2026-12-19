@@ -78,6 +78,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
 	"github.com/spacedatanetwork/sdn-server/internal/sources"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/streamseal"
 	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -246,6 +247,7 @@ type Node struct {
 	entitlements            *license.EntitlementStore
 	computeSvc              *compute.Service
 	licensingModule         *modulert.Module
+	licensingHealer         *licensingHealer // replaces a faulted licensing instance (licensing_lifecycle.go)
 	capabilityPolicy        *modulert.CapabilityPolicyStore
 	moduleSignaturePolicy   *modulert.ModuleSignaturePolicy
 	modulePublishAuthorizer license.ModulePublishAuthorizer
@@ -300,6 +302,11 @@ type Node struct {
 
 	moduleLoadFailureMu sync.Mutex
 	moduleLoadFailures  []ModuleLoadFailure
+
+	// answerSignerOnce builds answerSigners, the signer of data_proxy answers
+	// (answerSigner, stack #2414).
+	answerSignerOnce sync.Once
+	answerSigners    *streamseal.Signer
 }
 
 const licensingModuleID = "licensing"
@@ -1246,9 +1253,17 @@ func (n *Node) init() error {
 
 	if licensingModule != nil {
 		if n.pluginRegistry != nil {
+			licensingCopies.use(n.pins, licensingModule.ID())
 			if err := bootstrapLicensingModule(licensingModule, n.pluginRegistry); err != nil {
 				log.Warnf("Licensing module bootstrap completed with errors: %v", err)
+				log.Warnf("licensing module: Kubo copies of old module versions are kept until the whole catalog publishes")
+			} else {
+				// Every published version's copy is in the book: what Kubo
+				// still holds for other versions is let go of.
+				go dropStaleLicensingCopies(n.ctx, n.kubo.HoldGC)
 			}
+			n.licensingHealer = newLicensingHealer(n.ctx, licensingModule, n.pluginRegistry, n.kubo.HoldGC)
+			n.licensingHealer.watch()
 		}
 		if err := n.plugins.Register(licensingModule); err != nil {
 			n.recordModuleLoadFailure("register", licensingModule.ID(), err)
@@ -1438,6 +1453,7 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 	capReg := n.buildCapRegistry()
 
 	var errs []error
+	var browserOnly []string
 	// Register dependency-first so a module's dependencies are brought up before
 	// the module that composes with them (WS4.4).
 	for _, pluginID := range catalogRegistrationOrder(reg) {
@@ -1456,6 +1472,16 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 			errMsg := fmt.Errorf("plugin %q decryption failed: %w", pluginID, err)
 			_ = reg.SetRuntimeStatus(pluginID, "error", errMsg.Error())
 			errs = append(errs, errMsg)
+			continue
+		}
+
+		// The catalog also delivers what only browsers run: shader bundles and
+		// browser modules. Loading them here failed at every start, and a
+		// browser module was poisoned by the call for a manifest it lacks
+		// (stack #2808); the node leaves them to browsers.
+		if reason := modulert.NonPluginReason(wasmBytes); reason != "" {
+			_ = reg.SetRuntimeStatus(pluginID, "stopped", "browser-only: "+reason+"; the node does not run it")
+			browserOnly = append(browserOnly, pluginID)
 			continue
 		}
 
@@ -1481,6 +1507,10 @@ func (n *Node) registerCatalogPlugins(reg *license.PluginRegistry, pluginCtx plu
 		log.Infof("Registered catalog plugin %q via generic module runner", pluginID)
 	}
 
+	if len(browserOnly) > 0 {
+		log.Infof("Plugin catalog: %d entries are for browsers only (not WASM, or no plugin manifest) and are not run on the node: %s",
+			len(browserOnly), strings.Join(browserOnly, " "))
+	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
@@ -4289,6 +4319,10 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 		return false, fmt.Errorf("dataset publication PNM from %s not imported: the node is stopping", from.ShortString())
 	}
 	defer releaseGC()
+	// The announcing peer holds the publication: Kubo asks it for the blocks
+	// while they are fetched, also when this node follows no lane from it
+	// (stack #2585: every such fetch ended at the budget).
+	defer n.follows.peerForFetch(from)()
 	// The 2-minute budget bounds the FETCH only. The import runs under the
 	// node context, like the feed-head path's: a 42K-record shard takes
 	// minutes on host-01, and while the budget also bounded the import every
@@ -5599,6 +5633,8 @@ func (n *Node) MountFlows(mux *http.ServeMux) error {
 			return nil
 		},
 	}
+	// A data_proxy mount's answers carry the node's signature (stack #2414).
+	deps.AnswerSigner = n.answerSigner()
 	if n.flowManager != nil {
 		deps.Store = n.flowManager.Store()
 	}
@@ -5783,14 +5819,37 @@ func (n *Node) Store() *storage.FlatSQLStore {
 }
 
 // Sources returns the node's source metadata store (stack #2365, #2426): the
-// $DSR of each source a data_proxy flow serves. Nil without a record store.
+// $DSR of each source a data_proxy flow serves. Nil without a record store or
+// a host.
 func (n *Node) Sources() *sources.Store {
 	n.sourcesOnce.Do(func() {
-		if n.store != nil {
-			n.sources = sources.New(n.store)
+		if n.store != nil && n.host != nil {
+			n.sources = sources.New(n.store, n.host.ID().String())
 		}
 	})
 	return n.sources
+}
+
+// answerSigner is the signer of data_proxy answers (stack #2414): the node's
+// ML-DSA-65 publication key, the publisher_key GET /api/v1/id reports. It is
+// built once per node. Nil when the node has no publication key, and then a
+// data_proxy answers unsigned, which a verifying client refuses.
+func (n *Node) answerSigner() *streamseal.Signer {
+	n.answerSignerOnce.Do(func() {
+		seed := n.PublicationSeed()
+		defer clear(seed)
+		if len(seed) == 0 {
+			log.Warnf("No publication key: data_proxy answers go unsigned (stack #2414)")
+			return
+		}
+		signer, err := streamseal.NewSigner(seed)
+		if err != nil {
+			log.Warnf("data_proxy answer signer: %v", err)
+			return
+		}
+		n.answerSigners = signer
+	})
+	return n.answerSigners
 }
 
 // LogService returns the publication log service.

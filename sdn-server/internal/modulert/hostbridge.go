@@ -184,6 +184,10 @@ type HostBridge struct {
 	// artifact may never make. It only narrows what the grant set allows.
 	dataProxy bool
 
+	// requestDriven marks a bridge provisioned for an HTTP-mounted flow
+	// (stack #2906): set from ProvisionIdentity.RequestDriven.
+	requestDriven bool
+
 	// Response buffer for the sync hostcall protocol.
 	lastStatus  int32
 	responseBuf []byte
@@ -313,6 +317,16 @@ func (hb *HostBridge) HasCapability(cap string) bool {
 // dataProxy field).
 func (hb *HostBridge) DataProxy() bool {
 	return hb != nil && hb.dataProxy
+}
+
+// ExactHeaders reports whether this bridge's http requests go out with
+// exactly the headers the module set: no validators from the node's URL
+// ledger, and no booking of their answers in it. A data_proxy and an
+// HTTP-mounted flow (stack #2906) keep no copy of what they fetch, so a 304
+// they did not ask for leaves them nothing to answer with. Timer-driven
+// flows keep their stored batch, which is what such a 304 keeps.
+func (hb *HostBridge) ExactHeaders() bool {
+	return hb != nil && (hb.dataProxy || hb.requestDriven)
 }
 
 // Dispatch handles a hostcall operation and returns a JSON response.

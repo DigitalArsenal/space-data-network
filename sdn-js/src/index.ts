@@ -575,8 +575,16 @@ export {
   encodeSourceRecordsRequest,
   decodeSourceRecordsPage,
   decodeSourceMetadata,
+  // The node's signature on a records answer (stack #2414).
+  DEFAULT_MAX_SIGNATURE_AGE_MS,
+  STREAM_SIGNATURE_DOMAIN,
+  StreamSignatureError,
+  streamSignatureStatement,
+  verifyStreamSignature,
 } from './transport/sources';
 export type {
+  SourceClientOptions,
+  VerifiedStream,
   SourceTransport,
   SourceRecordsRequest,
   SourceRecordsFilter,

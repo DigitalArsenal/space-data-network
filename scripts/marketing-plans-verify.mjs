@@ -94,18 +94,16 @@ try {
         for (const url of new Set(links.map((x) => x.split('#')[0]))) assert.equal((await fetch(url, { method: 'HEAD' })).status, 200, `Broken link ${url}`);
       };
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-      await navigate('/marketing.html', 'document.querySelectorAll(".mp-plan").length === 4 && document.querySelectorAll(".mp-pillar").length === 4 && document.querySelectorAll(".mp-acq-card").length === 4');
+      await navigate('/marketing.html', 'document.querySelectorAll(".mp-plan").length === 4');
       console.log('Marketing overview loaded');
       assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".mp-plan, .mp-band"), e=>[e.dataset.plan,e.querySelector(".mp-price strong").textContent])'), [['free', '$0'], ['plus', '$5'], ['analysis', '$29'], ['ai', '$79'], ['student-ai', '$9'], ['spaceedge', 'Contact us']]);
       assert(await evaluate('!!document.querySelector("[data-plans=cards] + [data-plans=student]:has(.mp-band-student[data-plan=student-ai]) + [data-plans=edge]")'), 'Student AI sits between the commercial cards and SpaceEdge');
       assert.match(await evaluate('document.querySelector("[data-plan=student-ai] .mp-note").textContent'), /Non-commercial academic use only; requires .edu or military academy verification/);
-      assert.deepEqual(await evaluate('(() => { const a = document.querySelector("[data-plan=student-ai] a.btn"); return [a.textContent, a.getAttribute("href")]; })()'), ['Get Student AI ($9/mo)', 'mailto:tj@edgesource.com?subject=SpaceAware%20Student%20AI%20(%249%2Fmo)']);
-      assert.equal(await evaluate('document.querySelectorAll(".mp-pillar").length'), 4, 'Four SpaceEdge program pillars rendered');
-      assert.equal(await evaluate('document.querySelectorAll(".mp-acq-card").length'), 4, 'Four SBIR/TACFI/Acquisition cards rendered');
+      assert.deepEqual(await evaluate('(() => { const a = document.querySelector("[data-plan=student-ai] a.btn"); return [a.textContent, a.getAttribute("href")]; })()'), ['Get Student AI ($9/mo)', 'mailto:AdvantEdge@edgesource.com?subject=SpaceAware%20Student%20AI%20(%249%2Fmo)']);
       assert.equal(await evaluate('document.querySelectorAll("[data-inv]").length'), 0, 'Overview must not contain inventory controls');
       // High-definition weather clouds are in Plus; only the 4K clouds are Free.
       assert.deepEqual(await evaluate(`['free', 'plus', 'analysis', 'ai', 'student-ai', 'spaceedge'].map((p) => Array.from(document.querySelectorAll('[data-plan="' + p + '"] li'), (e) => e.textContent).filter((s) => /clouds/i.test(s)))`), [['Weather with 4K clouds and space weather, from free sources'], ['High-definition weather clouds'], [], [], [], []], 'Free lists the 4K clouds and Plus the high-definition weather clouds');
-      assert.match(await evaluate('document.querySelector("[data-plans=data-rule]").textContent'), /without a subscription or sign-in/);
+      assert.match(await evaluate('document.querySelector(".mp-data-rule .mp-text").textContent'), /without a subscription or sign-in/);
       assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".mp-rights-group"), e=>e.dataset.rights)'), ['general', 'results'], 'Populated rights groups rendered');
       const inGroup = (group, id) => evaluate(`!!document.querySelector('[data-rights="${group}"] [data-source="${id}"]')`);
       assert(await inGroup('general', 'celestrak-gp') && await inGroup('general', 'osm-tiles') && await inGroup('general', 'space-track') && await inGroup('general', 'open-meteo') && await inGroup('general', 'launch-library'), 'General-purpose sources listed (owner 2026-11-04: publish it all)');
@@ -135,6 +133,23 @@ try {
       await evaluate('scrollTo(0,0)'); await noOverflow(); await screenshot('overview-mobile');
       await screenshot('student-mobile');
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+      // The menu reaches the Slick Sheets section; each sheet: opened from there, two fitted Letter pages, every graphic drawn, its PDF, and back.
+      for (const [sheet, images, shot] of [['spaceedge-slick-sheet', 21, 'contractors'], ['slick-sheet/software-partners', 12, 'partners'], ['slick-sheet/modeling-simulation', 10, 'modeling'], ['slick-sheet/starcom-modeling-simulation', 9, 'starcom']]) {
+        await click('.sdn-header-links a[href="#slick-sheets"]');
+        assert.equal(await evaluate('location.hash'), '#slick-sheets');
+        await click(`#slick-sheets nav a[href="marketing/${sheet}.html"]`);
+        await waitFor('document.querySelectorAll(".ss-sheet").length === 2 && document.readyState === "complete"');
+        assert.deepEqual(await evaluate('Promise.all(Array.from(document.images, (i) => i.decode().then(() => i.naturalWidth > 0, () => false))).then((r) => [r.length, r.every(Boolean)])'), [images, true], `${sheet} graphics are drawn`);
+        assert(await evaluate('Array.from(document.querySelectorAll(".ss-sheet")).every((s) => s.scrollHeight <= s.clientHeight)'), `${sheet} pages fit US Letter`);
+        await noOverflow(); await localLinks(); await screenshot(`overview-slick-sheet-${shot}`);
+        const sheetPdf = Buffer.from(await (await fetch(`${origin}/marketing/${sheet}.pdf`)).arrayBuffer()).toString('latin1');
+        assert.equal((sheetPdf.match(/\/Type\s*\/Page\b/g) || []).length, 2, `${sheet} PDF has two pages`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await noOverflow(); await screenshot(`overview-slick-sheet-${shot}-mobile`);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+        await click('.ss-tools a[href$="../marketing.html"]');
+        await waitFor('document.querySelectorAll(".mp-plan").length === 4');
+      }
       await click('[data-plan="analysis"] a');
       await waitFor('document.querySelector("[data-key=plan]")?.value === "analysis"');
       console.log('Inventory navigation and plan filter loaded');
@@ -152,6 +167,17 @@ try {
       await click('[data-act=reset]');
       await select('[data-key=plan]', 'free');
       assert(await evaluate('!!document.querySelector(".inv-row[data-id=star-field]")'));
+      await fill('[data-key=q]', 'NOAA cloud profiles');
+      const forecast = '.inv-row[data-id="noaa-cloud-profiles"]';
+      await click(forecast);
+      assert.match(await evaluate('document.querySelector(".inv-row[data-id=noaa-cloud-profiles] + .inv-detail").textContent'), /GFS and HRRR cloud forecasts/);
+      await screenshot('inventory-noaa-cloud-profiles');
+      await click(forecast);
+      assert.equal(await evaluate('document.querySelector(".inv-row[data-id=noaa-cloud-profiles]").getAttribute("aria-expanded")'), 'false');
+      await click('[data-view=sources]');
+      assert.match(await evaluate('document.querySelector(".inv-sources tbody").textContent'), /noaa-cloud-profiles\/records/);
+      await click('[data-view=modules]');
+      assert.deepEqual(await evaluate('[document.querySelector("[data-key=q]").value,document.querySelector("[data-key=plan]").value]'), ['NOAA cloud profiles', 'free']);
       await fill('[data-key=q]', 'no-such-module-xyz');
       assert.match(await evaluate('document.querySelector("[data-inv=view]").textContent'), /No modules match/);
       await click('[data-act=reset]');

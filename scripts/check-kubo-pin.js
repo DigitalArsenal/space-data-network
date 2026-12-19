@@ -38,7 +38,6 @@ const KUBO_TOOL_MIRRORS = [
 // Workflows that build bundles. None of them may stage a Kubo any more.
 const BUNDLE_WORKFLOWS = [
   ".github/workflows/beta-release-artifacts.yml",
-  ".github/workflows/live-dht-cross-platform.yml",
   ".github/workflows/release-deploy.yml",
 ];
 

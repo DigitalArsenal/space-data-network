@@ -37,6 +37,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -397,10 +398,19 @@ func (n *Node) producerPublicationList(ctx context.Context, from peer.ID, key Fo
 	if n.host.Network().Connectedness(from) != network.Connected {
 		return nil, fmt.Errorf("producer %s is not connected", from.ShortString())
 	}
+	return n.producerPublicationRows(ctx, from, key, "")
+}
+
+// producerPublicationRows is producerPublicationList limited to the rows of
+// one batch ("" every batch of the lane).
+func (n *Node) producerPublicationRows(ctx context.Context, from peer.ID, key FollowKey, batch string) ([]syncwire.Segment, error) {
+	if n.host.Network().Connectedness(from) != network.Connected {
+		return nil, fmt.Errorf("producer %s is not connected", from.ShortString())
+	}
 	var out []syncwire.Segment
 	cursor := ""
 	for page := 0; page < followCompletionListPages; page++ {
-		segments, next, err := n.producerPublicationPage(ctx, from, key, cursor)
+		segments, next, _, err := n.producerPublicationPage(ctx, from, key, batch, cursor, followCompletionListRows)
 		if err != nil {
 			return nil, err
 		}
@@ -413,32 +423,92 @@ func (n *Node) producerPublicationList(ctx context.Context, from peer.ID, key Fo
 	return nil, fmt.Errorf("producer %s lists more than %d pages of %s %s/%s", from.ShortString(), followCompletionListPages, key.Schema, key.ProviderID, key.SourceName)
 }
 
-func (n *Node) producerPublicationPage(ctx context.Context, from peer.ID, key FollowKey, cursor string) ([]syncwire.Segment, string, error) {
+// producerPublicationPage reads one page of the producer's list-published
+// rows of the lane (of one batch, or every batch when batch is ""), at most
+// limit rows from the node-issued offset cursor. total is how many rows the
+// producer lists in all.
+func (n *Node) producerPublicationPage(ctx context.Context, from peer.ID, key FollowKey, batch, cursor string, limit uint32) ([]syncwire.Segment, string, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, followCompletionAskWait)
 	defer cancel()
 	stream, err := n.host.NewStream(ctx, from, libp2pprotocol.ID(syncwire.ProtocolID(syncwire.OpListPublished)))
 	if err != nil {
-		return nil, "", fmt.Errorf("open list-published stream to %s: %w", from.ShortString(), err)
+		return nil, "", 0, fmt.Errorf("open list-published stream to %s: %w", from.ShortString(), err)
 	}
 	defer stream.Close()
 	stop := context.AfterFunc(ctx, func() { _ = stream.Reset() })
 	defer stop()
 	_ = stream.SetDeadline(time.Now().Add(followCompletionAskWait))
 	if err := syncwire.Request(stream, syncwire.QRPFields{
-		SchemaName: key.Schema, ProviderID: key.ProviderID, SourceName: key.SourceName,
-		Limit: followCompletionListRows, Cursor: cursor,
+		SchemaName: key.Schema, ProviderID: key.ProviderID, SourceName: key.SourceName, BatchID: batch,
+		Limit: limit, Cursor: cursor,
 	}); err != nil {
 		_ = stream.Reset()
-		return nil, "", fmt.Errorf("write list-published request: %w", err)
+		return nil, "", 0, fmt.Errorf("write list-published request: %w", err)
 	}
 	_ = stream.CloseWrite()
 	reply, _, err := syncwire.ReadPage(stream)
 	if err != nil {
-		return nil, "", fmt.Errorf("list-published reply from %s: %w", from.ShortString(), err)
+		return nil, "", 0, fmt.Errorf("list-published reply from %s: %w", from.ShortString(), err)
 	}
 	segments, err := syncwire.Segments(reply)
 	if err != nil {
-		return nil, "", fmt.Errorf("list-published reply from %s: %w", from.ShortString(), err)
+		return nil, "", 0, fmt.Errorf("list-published reply from %s: %w", from.ShortString(), err)
 	}
-	return segments, string(reply.NEXT_CURSOR()), nil
+	return segments, string(reply.NEXT_CURSOR()), int64(min(reply.TOTAL_COUNT(), uint64(1<<62))), nil
+}
+
+// statedComplete reports a list-published row of the lane that the producer
+// states is of a complete revision, with the revision's records.
+func statedComplete(seg syncwire.Segment, key FollowKey) bool {
+	return seg.SchemaName == key.Schema && seg.ProviderID == key.ProviderID && seg.SourceName == key.SourceName &&
+		(seg.QueryProfile == "" || seg.QueryProfile == storage.DatasetPublicationQueryProfile) &&
+		seg.BatchCompletion == "complete" && seg.BatchTotalRecords > 0
+}
+
+// producerBatchTotal is the most records of a revision of batch that the
+// producer states complete (BATCH_COMPLETION complete, BATCH_TOTAL_RECORDS)
+// in its list-published rows of the batch; 0 when it states no complete
+// revision of it. A replace-current lane makes the batch current only once
+// it holds that many of its records (follow.go, holdBatch).
+func (n *Node) producerBatchTotal(ctx context.Context, from peer.ID, key FollowKey, batch string) (int64, error) {
+	segments, err := n.producerPublicationRows(ctx, from, key, batch)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, seg := range segments {
+		if seg.BatchID == batch && statedComplete(seg, key) {
+			total = max(total, seg.BatchTotalRecords)
+		}
+	}
+	return total, nil
+}
+
+// producerStatesCompletions reports whether the producer states a complete
+// revision on any of its newest followCompletionListRows list-published rows
+// of the lane: it publishes the lane's batches with their completions, so a
+// batch it states no completion of is one it has not published whole yet.
+func (n *Node) producerStatesCompletions(ctx context.Context, from peer.ID, key FollowKey) (bool, error) {
+	if n.host.Network().Connectedness(from) != network.Connected {
+		return false, fmt.Errorf("producer %s is not connected", from.ShortString())
+	}
+	// The list runs oldest first: the newest rows are its last page.
+	_, _, total, err := n.producerPublicationPage(ctx, from, key, "", "", 1)
+	if err != nil || total == 0 {
+		return false, err
+	}
+	cursor := ""
+	if total > followCompletionListRows {
+		cursor = strconv.FormatInt(total-followCompletionListRows, 10)
+	}
+	segments, _, _, err := n.producerPublicationPage(ctx, from, key, "", cursor, followCompletionListRows)
+	if err != nil {
+		return false, err
+	}
+	for _, seg := range segments {
+		if statedComplete(seg, key) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

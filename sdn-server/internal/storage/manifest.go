@@ -185,10 +185,9 @@ func misstatedFetch(kind string, err error) error {
 // caller's LaneAllowed refused. Nothing was fetched past the manifest.
 var ErrDatasetPublicationLaneNotImported = errors.New("dataset publication lane is not imported here")
 
-// DatasetManifestLanes lists the lanes (provider, source) a DPM carries, with
-// provider attribution as rebuildUnsignedDatasetManifest has it: the query
-// binding's first PROVIDER_ID, else the provider peer id. A manifest without
-// sources names one lane with an empty source.
+// DatasetManifestLanes lists the lanes (provider, source) a DPM carries. The
+// provider is the query binding's first PROVIDER_ID, else the provider peer
+// id. A manifest without sources names one lane with an empty source.
 func DatasetManifestLanes(manifest *dpm.DPM) (providerID string, sourceNames []string) {
 	if manifest == nil {
 		return "", nil
@@ -1013,9 +1012,8 @@ func upsertMaterializedDatasetShardPublication(store *FlatSQLStore, pnmBytes []b
 // derived record" — that propagation has to survive the hop, or the second
 // publisher strips the license off data it did not originate.
 //
-// DPMSourceBatch carries no provider id of its own, so provider attribution
-// follows the same rule the signature round-trip uses (rebuildUnsignedDataset
-// Manifest): the query binding's first PROVIDER_ID, else the provider peer id.
+// DPMSourceBatch carries no provider id of its own, so the batch is the query
+// binding's first PROVIDER_ID's, else the provider peer's.
 func recordManifestSourceBatchLicenses(store *FlatSQLStore, manifest *dpm.DPM, schemaName string) error {
 	if store == nil || manifest == nil || strings.TrimSpace(schemaName) == "" {
 		return nil
@@ -2060,9 +2058,11 @@ func rebuildUnsignedDatasetManifest(manifest *dpm.DPM) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse DPM publish timestamp: %w", err)
 	}
-	providerIDs := dpmStringVectorValues(query.PROVIDER_IDSLength(), query.PROVIDER_IDS)
-	providerID := string(manifest.PROVIDER_PEER_ID())
-	if len(providerIDs) > 0 {
+	// The provider exactly as signed: a publication of records without source
+	// tags lists none, and naming the provider peer in its place rebuilt other
+	// bytes than were signed, so such a manifest never verified (stack #2585).
+	providerID := ""
+	if providerIDs := dpmStringVectorValues(query.PROVIDER_IDSLength(), query.PROVIDER_IDS); len(providerIDs) > 0 {
 		providerID = providerIDs[0]
 	}
 	sourceBatches := make([]DatasetExportSourceBatch, 0, manifest.SOURCESLength())

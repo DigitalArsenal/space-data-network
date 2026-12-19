@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-14",
+  "updated": "2026-12-18",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -106,6 +106,9 @@
       "capabilities": [
         "Name, catalog number and international designator search",
         "Operator and constellation search",
+        "Ctrl-click or Command-click to select or deselect one object without closing search.",
+        "Shift-click to select a range in result order, including both endpoints. Hold Ctrl or Command while Shift-clicking to add the range to your selection.",
+        "Double-click an object to close search and track it with the camera.",
         "SQL predicates over the catalog",
         "Recent-launch SATCAT SQL filtering and breakup debris family resolution from the authoritative COSPAR breakup registry",
         "Place names and typed coordinates with boundary outlines",
@@ -119,7 +122,7 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/components/SearchPanel.svelte:141-152; search/EntitySearch.ts; search/constellations.ts; geo/geoPlaces.ts; geo/coordinateQuery.ts; geo/moonPlaces.ts; tools/moon-place-search-verify.mjs",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/components/SearchPanel.svelte; search/resultSelection.ts; search/EntitySearch.ts; search/constellations.ts; geo/geoPlaces.ts; geo/coordinateQuery.ts; geo/moonPlaces.ts; tools/moon-place-search-verify.mjs; src/tools/search-selection-verify.mjs",
       "plan": "free"
     },
     {
@@ -153,8 +156,11 @@
       "summary": "Build a scenario from folders, ground sites, sensors, radios, regions and query-driven groups, then style every object and group with graphics you can keyframe over time.",
       "capabilities": [
         "Ground sites, sensors, radios and folders",
+        "Satellites on an orbit you shape with presets, sliders or 3D handles on the globe, about the Earth, the Moon and other bodies",
         "Query-driven groups with per-group graphics",
+        "Set sensor volume color, opacity and visibility for a group while keeping individual sensor settings",
         "Color, size, labels, paths, axes, 3D models and covariance, keyframed over time",
+        "Choose a reference frame for each object's axes, such as local velocity, body, or east-north-up. Switching frames keeps the axes centered on the object and leaves the camera and orbit path unchanged.",
         "Select by click, box or lasso; regions by shape, country, H3 hex or lat/lon grid",
         "Spacecraft 3D models delivered over SDN and verified"
       ],
@@ -166,7 +172,7 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/entities/EntitiesMenu.svelte; entities/EntityWizard.svelte; entities/GraphicsPanel.svelte; groups/groupStore.ts; regions/regionModes.ts:39-81; selection/selectionController.svelte.ts; engine/assetModels.ts",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/entities/EntitiesMenu.svelte; entities/EntityWizard.svelte; entities/GraphicsPanel.svelte; entities/graphicsModel.ts; entities/propertyRows.ts; engine/graphicsOverlays.ts; groups/groupStore.ts; regions/regionModes.ts:39-81; selection/selectionController.svelte.ts; engine/assetModels.ts",
       "plan": "free"
     },
     {
@@ -445,7 +451,11 @@
         "Projected insertion orbit for a scheduled launch",
         "3-DOF ballistic and lifting reentry trajectory analysis (evaluate_reentry -> $REM/$PCE: substep-resolved peak deceleration validated against Allen-Eggers and Vinh, 120 km entry-interface crossing detection and ballistic-coefficient ground dispersion footprints) and dynamic vs frozen-atmosphere multi-model orbital decay baselines (NRLMSISE-00, Jacchia/CIRA-72, exponential)",
         "Upcoming launch notices from a public launch registry",
-        "FAA launch and reentry notices (temporary flight restrictions and the operations plan's launch windows) as airspace volumes"
+        "FAA launch and reentry notices (temporary flight restrictions and the operations plan's launch windows) as airspace volumes",
+        "US Coast Guard launch and reentry hazard areas at sea (the SOLAR chart and every district's Local Notices to Mariners) as navigation warning volumes, each area with its boundary and every period of its notice text in UTC",
+        "Hazard notices linked to the launches they were issued for, with the evidence for each link (named mission, window or backup day, near the pad, on the ascent bearing), its confidence and whether the notice still stands",
+        "Launch trajectory estimated from its hazard notices before liftoff: launch azimuth fitted to the linked areas, insertion orbit with one-sigma uncertainty, ascent and the estimated orbit's ground track, each area marked fitted, checked or unused",
+        "Trajectory estimates for every upcoming launch a node holds, answered on request at /api/v1/launch/estimates from every hazard notice source the node serves, computed when asked and never stored"
       ],
       "standards": [
         "SDS CQR",
@@ -457,6 +467,7 @@
         "SDS ACW",
         "SDS LDM",
         "SDS AVL",
+        "SDS LAM",
         "SDS RDM",
         "SDS REM",
         "SDS PCE",
@@ -466,7 +477,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgrades: analysis/launch-cola 0.3.0 (modules 53d46e374, PR #305, stack #43 / CAP-087: cubic/quintic Hermite $OEM COLA with Brent root refinement and covariance-backed Foster/Chan/Alfano 2D Pc verified on 10/10 published NASA CARA & Alfano 2009 benchmarks, all 13 NASA KSC/45 WS weather LCC rules over $WXF/$PCE -> $ACW, ICAO $AVL NEW/REPLACE/CANCEL NOTAM/NTM supersession and 4-factor Boolean launch-window algebra, ML-DSA-65 signed with 13/13 Chromium===WasmEdge parity; not yet published to live modules.pmm), analysis/launch-ascent 0.2.0 (modules 5a30e0a27, PR #263, stack #1921) and analysis/reentry 0.14.0 (modules fbf18b11d, PR #278, stack #738 / CAP-192: typed binary evaluate_reentry emitting $REM/$PCE with substep peak deceleration validated against Allen-Eggers 1958 and Vinh 1980, 120 km entry-interface crossing detection and ground dispersion footprint polygon; builds on 0.13.0 PR #261; not yet published to live modules.pmm); data-proxy/faa-notam 0.1.1 (modules f87094c7e, PR #374, stack #2409) passes the FAA's temporary flight restrictions and operations plan through as $AVL 1.191.1 at /api/v1/source/faa-notam/records; sdn.spaceaware.io serves it publicly since 2026-12-15 (node 1.2.15); it is not in the live modules.pmm",
+      "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgrades: analysis/launch-cola 0.3.0 (modules 53d46e374, PR #305, stack #43 / CAP-087: cubic/quintic Hermite $OEM COLA with Brent root refinement and covariance-backed Foster/Chan/Alfano 2D Pc verified on 10/10 published NASA CARA & Alfano 2009 benchmarks, all 13 NASA KSC/45 WS weather LCC rules over $WXF/$PCE -> $ACW, ICAO $AVL NEW/REPLACE/CANCEL NOTAM/NTM supersession and 4-factor Boolean launch-window algebra, ML-DSA-65 signed with 13/13 Chromium===WasmEdge parity; not yet published to live modules.pmm), analysis/launch-ascent 0.2.0 (modules 5a30e0a27, PR #263, stack #1921) and analysis/reentry 0.14.0 (modules fbf18b11d, PR #278, stack #738 / CAP-192: typed binary evaluate_reentry emitting $REM/$PCE with substep peak deceleration validated against Allen-Eggers 1958 and Vinh 1980, 120 km entry-interface crossing detection and ground dispersion footprint polygon; builds on 0.13.0 PR #261; not yet published to live modules.pmm); data-proxy/faa-notam 0.1.1 (modules f87094c7e, PR #374, stack #2409) passes the FAA's temporary flight restrictions and operations plan through as $AVL 1.191.1 at /api/v1/source/faa-notam/records; sdn.spaceaware.io serves it publicly since 2026-12-15 (node 1.2.15); it is not in the live modules.pmm; analysis/launch-notices 0.1.0 (modules 420e7ef7e, PR #443, stack #2844: link_notices joins $LDM launches and $AVL notices into $LAM HAZARD_AREAS with match basis, confidence, WGS-84 bearing and distance from the pad and notice state; ML-DSA-65 signed, browser === WasmEdge; not yet published to live modules.pmm); analysis/launch-notices 0.2.0 and analysis/launch-trajectory 0.3.0 (modules 5baf92656, PR #444, stack #2845: links placed per polygon in $LAM 1.100.4, named notices vote first; estimate_from_notices fits the launch azimuth to the linked areas and gives the inclination from the launch-azimuth relation; on 22 held-out flown launches, all forecasts from notices seen before liftoff, 20 estimated with inclination error RMS 1.28 deg, max 2.20 deg, 18/20 within 2 sigma; ML-DSA-65 signed, browser === WasmEdge; not yet published to live modules.pmm); analysis/launch-notices 0.2.1 and analysis/launch-trajectory 0.4.0 (modules 1f791f9c4, PR #446, stack #2897/#2895: estimate_from_notices answers every launch of a request, one $LAM each, estimate or refusal with its reason, choosing a built-in Falcon 9 reference ascent by vehicle; the linker reads the node's size-prefixed $AVL records and links them without operator-name, distant-bearing or standing-notice mislinks; E2E on LL2's upcoming launches and every $AVL source of sdn.spaceaware.io, picking no launch by name; with Coast Guard times taken from the notice text, the holdout re-run gives 20 of 22 estimated, RMS 1.18 deg, max 1.99 deg, 20/20 within 2 sigma, not blind; ML-DSA-65 signed, browser === WasmEdge; not yet published to live modules.pmm); data-proxy/uscg-notices 0.1.0 (modules 5b830dfb8, PR #447, stack #2838: the Coast Guard's SOLAR chart areas and LNM space operations items from navcen.uscg.gov as $AVL 1.191.1 NAVIGATION_WARNING at /api/v1/source/uscg-notices/records, one volume per area, boundaries from the notice positions, every Zulu period of the text, never stored; live E2E against NAVCEN read in the same run, naming no notice; ML-DSA-65 signed, browser === WasmEdge; not yet mounted on sdn.spaceaware.io or published to live modules.pmm)",
       "plan": "analysis",
       "freeCapabilities": [
         "Launch events and public launch data",
@@ -2046,6 +2057,30 @@
         "Open Apache-2.0 browser-local and node-local primal-dual IPM-NLP, NSGA-II Pareto optimization and derivative verification"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "noaa-cloud-profiles",
+      "name": "NOAA cloud profiles",
+      "category": "earth-sky",
+      "tagline": "See how forecast clouds vary with height",
+      "summary": "Request a regional forecast of cloud liquid water and ice from NOAA’s global GFS model or its higher-resolution HRRR models for Alaska and the contiguous United States. GFS also supplies cloud fraction.",
+      "capabilities": [
+        "Request one forecast hour and region as $WXF records at 250 m intervals above the WGS84 ellipsoid",
+        "Distinguish clear air from missing or terrain-masked values",
+        "Inspect the model run, forecast hour, retrieval time and NOAA attribution on each field"
+      ],
+      "standards": [
+        "SDS WXF",
+        "SDS DSR",
+        "SDS QRP",
+        "GRIB2"
+      ],
+      "access": "free",
+      "delivery": "node",
+      "covers": [],
+      "learnMore": "https://nomads.ncep.noaa.gov/",
+      "evidence": "The SDN service in deployment/noaa-cloud-profiles stages the NOAA proxy and inventory probe from data-proxy/noaa-cloud-profiles and its two flows (stack #2405 and #2406). The binary grant policy restricts distribution of the server modules. Forecast and source records are public on nodes running the service.",
+      "plan": "free"
     },
     {
       "id": "orion-wx-source",
@@ -3948,6 +3983,27 @@
       "termsUrl": "https://open-meteo.com/en/license"
     },
     {
+      "id": "noaa-cloud-profiles",
+      "name": "GFS and HRRR cloud forecasts",
+      "provider": "NOAA / NCEP",
+      "url": "https://nomads.ncep.noaa.gov/",
+      "data": "Forecast cloud water and ice mixing ratios and GFS cloud fraction resampled from model pressure levels to heights above the ellipsoid.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/noaa-cloud-profiles/records ($WXF) and /api/v1/source/noaa-cloud-profiles ($DSR)",
+      "via": [
+        "data-proxy/noaa-cloud-profiles",
+        "flows/noaa-cloud-profiles-proxy",
+        "flows/noaa-cloud-profiles-probe"
+      ],
+      "modules": [
+        "noaa-cloud-profiles",
+        "globe-environment"
+      ],
+      "terms": "Modified NOAA/NCEP forecasts via NOMADS and NOAA Open Data. Heights derived using NGA EGM96. No NOAA endorsement implied.",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.weather.gov/disclaimer"
+    },
+    {
       "id": "weathernext",
       "name": "WeatherNext",
       "provider": "Google DeepMind and Google Research",
@@ -4098,6 +4154,26 @@
       "terms": "US Government work, public domain (17 U.S.C. 105); credited to the FAA",
       "licenseClass": "Reproducible",
       "termsUrl": "https://www.faa.gov/web_policies"
+    },
+    {
+      "id": "uscg-notices",
+      "name": "US Coast Guard launch and reentry hazard notices",
+      "provider": "U.S. Coast Guard Navigation Center (NAVCEN)",
+      "url": "https://navcen.uscg.gov/chart",
+      "data": "The SOLAR chart's launch and reentry hazard areas of the Southeast and Southwest Broadcast Notices to Mariners, and every district's Local Notice to Mariners space operations items, as navigation warning volumes with each area's boundary, every period of the notice text and the text itself.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/uscg-notices/records ($AVL); $DSR at /api/v1/source/uscg-notices",
+      "via": [
+        "data-proxy/uscg-notices",
+        "flows/uscg-notices-proxy",
+        "flows/uscg-notices-probe"
+      ],
+      "modules": [
+        "launch-reentry"
+      ],
+      "terms": "US Government work, public domain (17 U.S.C. 105); credited to the U.S. Coast Guard Navigation Center",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.law.cornell.edu/uscode/text/17/105"
     },
     {
       "id": "itu-r",
@@ -4607,6 +4683,7 @@
         "spaceaware-account",
         "solar-system",
         "analytic-ephemeris",
+        "noaa-cloud-profiles",
         "orion-wx-source",
         "nws-alerts-source",
         "weather-voxel-tiler",
@@ -4754,6 +4831,7 @@
         "laser-clearinghouse",
         "debris-flux",
         "optimizer-core",
+        "noaa-cloud-profiles",
         "orion-wx-source",
         "nws-alerts-source",
         "weather-voxel-tiler",
@@ -4904,6 +4982,18 @@
     "ANL:DUAL-MODE PROPULSION"
   ],
   "notListed": [
+    {
+      "key": "module:gfs-0p25-precipitation",
+      "reason": "The Earth weather layer displays rain and snow from NOAA GFS precipitation and wind fields. These fields are included in the layer and have no separate plan."
+    },
+    {
+      "key": "module:catalog-release",
+      "reason": "Catalog release prepares an index of attributed orbit products for a publisher. It runs privately and has no console interface."
+    },
+    {
+      "key": "sdk:sdn-ap",
+      "reason": "The signed catalog reader is a developer API in sdn-js. A successful connection or a cached response alone cannot establish live GP, XP and AP coverage."
+    },
     {
       "key": "CBT",
       "reason": "Not offered in the public catalog"

@@ -53,11 +53,39 @@ func (s *FlatSQLStore) recordGenerationFailure(e publicationEntry, cause error) 
 			s.accountPublicationPending(s.publicationEntries[i], 1)
 			s.updatePublicationQuarantine(s.publicationEntries[i])
 			if f.Attempts >= 3 {
+				s.setAsideGenerationLocked(s.publicationEntries[i])
 				log.Warnf("catalog generation quarantined after three attempts: %v", cause)
 			}
 		}
 	}
 	return nil
+}
+
+// publicationBatchKey names one batch of one source.
+type publicationBatchKey struct {
+	source publicationSourceKey
+	batch  string
+}
+
+func (e publicationEntry) batchKey() publicationBatchKey {
+	return publicationBatchKey{publicationSourceKey{e.Schema, e.Tags.ProviderID, e.Tags.SourceName}, e.Tags.BatchID}
+}
+
+// setAsideGenerationLocked sets the whole batch aside with its closing entry,
+// the only one that is tried. The closing entry's receipt is the durable
+// record; a start derives the others from it. publicationMu is held.
+func (s *FlatSQLStore) setAsideGenerationLocked(closing publicationEntry) {
+	for i, e := range s.publicationEntries {
+		if e.Sequence >= closing.Sequence {
+			return
+		}
+		if e.batchKey() != closing.batchKey() || !e.Applied || e.Aborted || e.Generation || e.Published || e.GenerationFailure.Attempts >= 3 {
+			continue
+		}
+		s.accountPublicationPending(e, -1)
+		s.publicationEntries[i].GenerationFailure = closing.GenerationFailure
+		s.accountPublicationPending(s.publicationEntries[i], 1)
+	}
 }
 
 // RecordPublicationFailure durably sets aside a retained batch after three failed
@@ -241,7 +269,13 @@ func (s *FlatSQLStore) retryQuarantinedPublication(now time.Time) {
 		}
 	}
 	s.publicationMu.Unlock()
+	// A requeue covers every entry of the batch, so one per batch.
+	done := map[publicationBatchKey]bool{}
 	for _, e := range retry {
+		if done[e.batchKey()] {
+			continue
+		}
+		done[e.batchKey()] = true
 		if err := s.ManagePublicationBatch(e.Schema, e.Tags.ProviderID, e.Tags.SourceName, e.Tags.BatchID, "requeue"); err != nil {
 			log.Warnf("publication automatic requeue: %v", err)
 		}

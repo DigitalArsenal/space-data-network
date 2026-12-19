@@ -37,11 +37,18 @@ func (s *FlatSQLStore) LaneCurrentBatch(ctx context.Context, schemaName, provide
 	if err != nil {
 		return "", 0, err
 	}
+	want := f4Lane(providerID, sourceName, "", "", "")
+	current, records := newestLaneBatch(lanes, func(l format4.Lane) bool { return f4LaneMeets(l, want) })
+	return current, records, nil
+}
+
+// newestLaneBatch is the current batch of the lane whose tag instances meet
+// (LaneCurrentBatch) and its records; "" when it holds none.
+func newestLaneBatch(lanes []format4.Lane, meets func(format4.Lane) bool) (string, int64) {
 	type batch struct{ first, maxSeq, records int64 }
 	batches := map[string]*batch{}
-	want := f4Lane(providerID, sourceName, "", "", "")
 	for _, l := range lanes {
-		if l.Records <= 0 || l.Batch == "" || !f4LaneMeets(l, want) {
+		if l.Records <= 0 || l.Batch == "" || !meets(l) {
 			continue
 		}
 		bt := batches[l.Batch]
@@ -63,9 +70,59 @@ func (s *FlatSQLStore) LaneCurrentBatch(ctx context.Context, schemaName, provide
 		}
 	}
 	if cur == nil {
-		return "", 0, nil
+		return "", 0
 	}
-	return current, cur.records, nil
+	return current, cur.records
+}
+
+// CurrentLaneRecords is, for every lane of schemaName this node holds (one
+// naming a provider and a source), the records of its current batch
+// (LaneCurrentBatch), opened, at most limit per lane. It reads the lane
+// counters and those batches only, so it costs the lanes, not the older
+// batches a keep-all lane holds. The engine's reads end when ctx ends.
+func (s *FlatSQLStore) CurrentLaneRecords(ctx context.Context, schemaName string, limit int) ([]*Record, error) {
+	b, ok := s.rb.(format4Backend)
+	if !ok {
+		return nil, ErrFollowLaneUnsupported
+	}
+	typ, err := f4Type(schemaName)
+	if err != nil {
+		return nil, err
+	}
+	lanes, err := b.f4LanesContext(ctx, typ)
+	if err != nil {
+		return nil, err
+	}
+	read, done := b.readContext(ctx)
+	defer done()
+	type lane struct{ provider, source string }
+	seen := map[lane]bool{}
+	var out []*Record
+	for _, l := range lanes {
+		of := lane{l.Provider, l.Source}
+		if seen[of] || of.provider == "" || of.source == "" {
+			continue
+		}
+		seen[of] = true
+		current, _ := newestLaneBatch(lanes, func(l format4.Lane) bool { return l.Provider == of.provider && l.Source == of.source })
+		if current == "" {
+			continue
+		}
+		recs, err := b.d.api().Scan(read, format4.Query{Type: typ, Lane: f4Lane(of.provider, of.source, current, "", ""),
+			Order: format4.OrderSeqAsc, Limit: int64(limit), Hydrate: true})
+		if err != nil {
+			return nil, err
+		}
+		held, err := b.f4Records(schemaName, recs, true)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range held {
+			r.SourceTags.ProviderID, r.SourceTags.SourceName, r.SourceTags.BatchID = of.provider, of.source, current
+		}
+		out = append(out, held...)
+	}
+	return out, nil
 }
 
 // LaneTotals is a lane's records and bytes (batchID "": every batch; else

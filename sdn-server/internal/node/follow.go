@@ -32,9 +32,14 @@ package node
 // that producer that the list no longer names, and applies the lane's rule
 // with the producer's batch as the kept one (replace-current removes what
 // only the producer's other batches hold; another producer's records of the
-// lane stay). A list read and its fetches run at most once per
-// followSyncEvery per lane, and after a failed one under the stream's
-// backoff.
+// lane stay). Under replace-current the list must also be the whole batch,
+// since a producer still storing a batch lists only what it holds of it so
+// far: a producer that states completions of the lane in its list of
+// publications must state the batch complete with no more records than this
+// node holds of it (holdBatch, batchWhole). Until then the batch waits and
+// the batch held before stays current. A list read and its fetches run at
+// most once per followSyncEvery per lane, and after a failed one under the
+// stream's backoff.
 //
 // A publications-only subscription (FollowPublicationsOnly) runs no stream:
 // the lane is imported from the producer's signed $PNM publications alone,
@@ -400,6 +405,15 @@ type followEntry struct {
 	holdBackoff time.Duration
 	// stated is the statement of the latest followed page.
 	stated syncwire.FollowStatement
+	// waiting is the statement of a batch a replace-current lane holds every
+	// listed record of but does not hold whole yet (holdBatch), waitingHeld
+	// the records of it held then, waitingSaid what was last logged of it.
+	// statesCompletion is set once the producer was seen to state a
+	// completion of the lane's batches.
+	waiting          syncwire.FollowStatement
+	waitingHeld      int64
+	waitingSaid      string
+	statesCompletion bool
 	// rule is the lane's rule as last applied to the current batch.
 	rule string
 	// batchHeld is true once the batch the producer states is held as
@@ -500,74 +514,95 @@ type followManager struct {
 	// blocked is why the subscription files are not loaded ("" once they
 	// are): while it is set nothing writes them and no lane runs.
 	blocked string
-	// peered is the producers peerProducer has seen (guarded by mu): true
+	// fetching counts, per producer, the publications being fetched from it
+	// (peerForFetch, guarded by mu).
+	fetching map[peer.ID]int
+	// peerMu serializes changes of Kubo's peering service with peered; taken
+	// before mu.
+	peerMu sync.Mutex
+	// peered is the producers peerProducer has seen (guarded by peerMu): true
 	// for one this node added to Kubo's peering service, false for one that
 	// was peered already (the repository's Peering.Peers), which it never
 	// removes.
 	peered map[peer.ID]bool
 }
 
-// peerProducer keeps a followed lane's producer in Kubo's peering service
-// when this node has no content routing (its DHT off). Bitswap's broadcast
-// control asks only peers that served this node before, LAN peers and
-// peered peers for a block, so without it the node's own fetches by CID
-// (a kept publication's shard) and its gateway's never reach the producer
-// (host-01 and host-02, 2026-11-21). A node with a DHT finds the producer
-// as a provider and needs none of this.
+// peerProducer keeps a producer in Kubo's peering service. Bitswap's
+// broadcast control asks only peers that served this node before, LAN peers
+// and peered peers for a block, so without it the node's own fetches by CID
+// (a publication's manifest, shard and index) and its gateway's never reach a
+// producer it is merely connected to: the fetch waits for a provider record
+// in the DHT, which a node with its DHT off never gets and a producer with its
+// DHT off never writes (host-01 and host-02, 2026-11-21 and, for a producer
+// this node follows no lane from, stack #2585).
 func (m *followManager) peerProducer(pid peer.ID) {
-	if m.n == nil || m.n.kubo == nil || m.n.host == nil || m.n.dhtParticipation() != dhtParticipationOff {
+	if m == nil || m.n == nil || m.n.kubo == nil || m.n.host == nil || pid == m.n.host.ID() {
 		return
 	}
-	m.mu.Lock()
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	// Peered without an address, the producer would stay undialable for every
+	// later caller.
+	addrs := m.n.host.Peerstore().Addrs(pid)
+	if _, seen := m.peered[pid]; seen || len(addrs) == 0 {
+		return
+	}
 	if m.peered == nil {
 		m.peered = map[peer.ID]bool{}
 	}
-	_, seen := m.peered[pid]
-	if !seen {
-		m.peered[pid] = false
-	}
-	m.mu.Unlock()
-	if seen {
-		return
-	}
-	if m.n.kubo.Peer(peer.AddrInfo{ID: pid, Addrs: m.n.host.Peerstore().Addrs(pid)}) {
-		m.mu.Lock()
-		m.peered[pid] = true
-		m.mu.Unlock()
-		log.Infof("Followed producer %s peered in Kubo: this node's DHT is off, and Bitswap asks only peered, LAN and earlier serving peers for a block", pid)
+	m.peered[pid] = m.n.kubo.Peer(peer.AddrInfo{ID: pid, Addrs: addrs})
+	if m.peered[pid] {
+		log.Debugf("Producer %s peered in Kubo: Bitswap asks only peered, LAN and earlier serving peers for a block", pid)
 	}
 }
 
-// unpeerProducers removes from Kubo's peering service each producer in
-// stopped that peerProducer added and no remaining subscription follows.
-func (m *followManager) unpeerProducers(stopped []*followEntry) {
-	if m.n == nil || m.n.kubo == nil {
+// peerForFetch peers pid (peerProducer) while this node fetches a
+// publication pid announced. The returned func ends that; the producer stays
+// peered while a lane is followed from it or another fetch from it runs.
+func (m *followManager) peerForFetch(pid peer.ID) (done func()) {
+	if m == nil {
+		return func() {}
+	}
+	m.mu.Lock()
+	if m.fetching == nil {
+		m.fetching = map[peer.ID]int{}
+	}
+	m.fetching[pid]++
+	m.mu.Unlock()
+	m.peerProducer(pid)
+	return func() {
+		m.mu.Lock()
+		if m.fetching[pid]--; m.fetching[pid] <= 0 {
+			delete(m.fetching, pid)
+		}
+		m.mu.Unlock()
+		m.unpeerIdle(pid)
+	}
+}
+
+// unpeerIdle removes pid from Kubo's peering service when peerProducer added
+// it, no remaining subscription follows it and no fetch from it runs.
+func (m *followManager) unpeerIdle(pid peer.ID) {
+	if m == nil || m.n == nil || m.n.kubo == nil {
 		return
 	}
-	var drop []peer.ID
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	if !m.peered[pid] {
+		return
+	}
 	m.mu.Lock()
-	for _, e := range stopped {
-		pid, err := peer.Decode(e.status.Producer)
-		if err != nil || !m.peered[pid] {
-			continue
-		}
-		still := false
-		for k := range m.subs {
-			if k.Producer == e.status.Producer {
-				still = true
-				break
-			}
-		}
-		if !still {
-			delete(m.peered, pid)
-			drop = append(drop, pid)
-		}
+	busy := m.fetching[pid] > 0
+	for k := range m.subs {
+		busy = busy || k.Producer == pid.String()
 	}
 	m.mu.Unlock()
-	for _, pid := range drop {
-		m.n.kubo.Unpeer(pid)
-		log.Infof("Producer %s removed from Kubo's peering: no lane is followed from it", pid)
+	if busy {
+		return
 	}
+	delete(m.peered, pid)
+	m.n.kubo.Unpeer(pid)
+	log.Debugf("Producer %s removed from Kubo's peering: no lane is followed from it", pid)
 }
 
 // storeDir is where the followed records are stored (storage.path), whose
@@ -1225,7 +1260,11 @@ func (m *followManager) Follow(key FollowKey, on bool) error {
 			m.n.alerts.Clear(kind, subject)
 		}
 	}
-	m.unpeerProducers(stopped)
+	for _, e := range stopped {
+		if pid, err := peer.Decode(e.status.Producer); err == nil {
+			m.unpeerIdle(pid)
+		}
+	}
 	return m.save()
 }
 
@@ -1490,10 +1529,10 @@ func (m *followManager) run(ctx context.Context, e *followEntry) {
 const followPeerWait = 10 * time.Second
 
 // runPublicationsOnly is a lane imported from its publications alone: it
-// opens no stream and asks the producer nothing. A node with its DHT off
-// peers the producer in Kubo's peering service once it knows the producer's
-// addresses (peerProducer), as a followed stream does when it opens, so
-// Bitswap asks the producer for the publications' blocks.
+// opens no stream and asks the producer nothing. It peers the producer in
+// Kubo's peering service once it knows the producer's addresses
+// (peerProducer), as a followed stream does when it opens, so Bitswap asks
+// the producer for the publications' blocks.
 func (m *followManager) runPublicationsOnly(ctx context.Context, e *followEntry) {
 	m.mu.Lock()
 	e.settled = true
@@ -1837,7 +1876,7 @@ func (m *followManager) holdCurrent(ctx context.Context, st FollowStatus, e *fol
 	}
 	e.holdNext = time.Now().Add(followSyncEvery)
 	m.mu.Unlock()
-	err = m.holdBatch(ctx, st, e, remote, stmt)
+	err = m.holdBatch(ctx, st, e, remote, stmt, own)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err == nil {
@@ -1873,12 +1912,37 @@ func followRetryHint(err error) time.Duration {
 }
 
 // holdBatch reads the producer's list of the batch stmt states, holds its
-// records and makes it current (holdCurrent).
-func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *followEntry, remote peer.ID, stmt syncwire.FollowStatement) error {
+// records and makes it current (holdCurrent); own is the records of the
+// batch this node holds from the producer.
+//
+// Under replace-current making a batch current removes every other batch of
+// the lane from the producer, so a batch becomes current only once this node
+// holds it whole (batchWhole): until then it is waiting, its records are
+// held as the producer lists them and nothing is removed, and the batch held
+// as current before stays current with all of its records. A producer
+// fills a batch over minutes (a copy job posts a catalog index 4,000 records
+// at a time), and the list it gives in the meantime is only what it holds of
+// the batch so far (stack #2888: host-01 made the first 4,000 records of a
+// 33,119-record index current and removed the 29,119 records of the one
+// before). A waiting batch whose statement and held records have not changed
+// is not listed again: only whether it is whole is asked.
+func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *followEntry, remote peer.ID, stmt syncwire.FollowStatement, own int64) error {
 	began := time.Now()
 	if stmt.Records > followMaxBatchRecords {
 		return fmt.Errorf("%w: the producer states %d records in batch %s, more than the %d this node holds of a followed batch", errFollowRefused,
 			stmt.Records, stmt.BatchID, followMaxBatchRecords)
+	}
+	rule := m.n.laneRetentionRule(st.Schema, st.ProviderID, st.SourceName)
+	replace := rule == channels.RetentionReplaceCurrent && !m.n.laneProducedHere(st.Schema, st.ProviderID, st.SourceName)
+	m.mu.Lock()
+	unchanged := e.waiting == stmt && e.waitingHeld == own
+	m.mu.Unlock()
+	if replace && unchanged {
+		// Whole now: the list is read once more below, so the batch is made
+		// current from what the producer lists at that time.
+		if whole, err := m.batchWhole(ctx, st, e, remote, stmt, own, own); err != nil || !whole {
+			return err
+		}
 	}
 	list, stmt, err := m.producerBatchList(ctx, remote, st, stmt)
 	if err != nil {
@@ -1899,7 +1963,15 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 		return fmt.Errorf("this node holds %d of the %d records the producer lists in batch %s; the batch is not current",
 			len(list)-len(missing)+got, len(list), stmt.BatchID)
 	}
-	rule := m.n.laneRetentionRule(st.Schema, st.ProviderID, st.SourceName)
+	if replace {
+		counts, err := m.n.store.FollowLaneBatchCounts(st.Schema, st.ProviderID, st.SourceName, remote.String())
+		if err != nil {
+			return err
+		}
+		if whole, err := m.batchWhole(ctx, st, e, remote, stmt, int64(len(list)), counts[stmt.BatchID]); err != nil || !whole {
+			return err
+		}
+	}
 	gone := func(batch string) bool { return batch == stmt.BatchID }
 	if rule == channels.RetentionReplaceCurrent {
 		gone = func(string) bool { return true }
@@ -1909,7 +1981,7 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 		return fmt.Errorf("remove the records batch %s no longer holds: %w", stmt.BatchID, err)
 	}
 	var superseded int64
-	if rule == channels.RetentionReplaceCurrent && !m.n.laneProducedHere(st.Schema, st.ProviderID, st.SourceName) {
+	if replace {
 		m.n.datasetSupersedeMu.Lock()
 		superseded, err = m.n.store.SupersedeFollowLane(st.Schema, st.ProviderID, st.SourceName, remote.String(), stmt.BatchID)
 		m.n.datasetSupersedeMu.Unlock()
@@ -1923,6 +1995,7 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 	}
 	m.mu.Lock()
 	e.current, e.held, e.rule, e.batchHeld = stmt, counts[stmt.BatchID], rule, true
+	e.waiting, e.waitingHeld, e.waitingSaid = syncwire.FollowStatement{}, 0, ""
 	m.settledLocked(e)
 	e.status.RemovedRecords += removed + superseded
 	m.mu.Unlock()
@@ -1931,6 +2004,103 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 		st.Schema, st.ProviderID, st.SourceName, remote, stmt.BatchID, len(list), got-fetched, fetched, removed, superseded, rule,
 		time.Since(began).Round(time.Millisecond))
 	return nil
+}
+
+// batchWhole reports whether this node holds the whole of the batch stmt
+// states: listed is the records of it the producer lists, every one held
+// here; held the records of it this node holds from the producer.
+//
+// The producer states a batch whole in its list of publications: a revision
+// of the batch it published is complete (BATCH_COMPLETION) with its records
+// (BATCH_TOTAL_RECORDS). The batch is whole once the producer lists, and
+// this node holds, at least the most records such a revision states. A
+// batch the producer states no complete revision of is not whole when it
+// states completions of the lane (it has not published the batch whole
+// yet), and whole as listed when it states none: a producer that does not
+// publish the lane, or one from before completions, whose lanes work as
+// before. A producer that refuses the list states none. One that cannot be
+// asked (not connected, busy, a read that failed) leaves the batch waiting
+// with the hold failed, asked again under the stream's backoff.
+//
+// A batch that is not whole is the lane's waiting batch. When a batch is
+// current, the waiting batch before, which the producer moved on from
+// before it was whole, loses the records it alone holds (the records it
+// carried over are tagged to stmt's batch by now): the lane holds its
+// current batch and at most one batch on its way. With no batch current (a
+// new subscription, or the first hold after a start, which knows no current
+// batch) nothing is removed until a batch is whole: the batch held before
+// the start may be the lane's only complete one.
+func (m *followManager) batchWhole(ctx context.Context, st FollowStatus, e *followEntry, remote peer.ID, stmt syncwire.FollowStatement, listed, held int64) (bool, error) {
+	total, err := m.n.producerBatchTotal(ctx, remote, st.FollowKey, stmt.BatchID)
+	states := total > 0
+	if err == nil && !states {
+		m.mu.Lock()
+		states = e.statesCompletion
+		m.mu.Unlock()
+		if !states {
+			states, err = m.n.producerStatesCompletions(ctx, remote, st.FollowKey)
+		}
+	}
+	var refused *syncwire.RemoteError
+	if errors.As(err, &refused) && refused.Code != "busy" {
+		log.Debugf("Followed lane %s %s/%s from %s: the producer states no completion of batch %s: %v", st.Schema, st.ProviderID, st.SourceName, remote, stmt.BatchID, err)
+		total, states, err = 0, false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the producer's completion of batch %s: %w", stmt.BatchID, err)
+	}
+	if !states {
+		return true, nil
+	}
+	if total > 0 && listed >= total {
+		m.mu.Lock()
+		e.statesCompletion = true
+		m.mu.Unlock()
+		return true, nil
+	}
+	m.mu.Lock()
+	e.statesCompletion = true
+	before, current := e.waiting.BatchID, e.current.BatchID
+	e.waiting, e.waitingHeld = stmt, held
+	// Every record the producer lists is held: the lane's publications stay
+	// with the stream (followPublication), which carries the batch's records.
+	e.batchHeld = true
+	m.settledLocked(e)
+	m.mu.Unlock()
+	var dropped int64
+	if current != "" && before != "" && before != stmt.BatchID && before != current {
+		cids, err := m.n.store.FollowLaneBatchCIDs(st.Schema, st.ProviderID, st.SourceName, before, remote.String())
+		if err == nil {
+			dropped, err = m.n.store.RemoveFollowLaneRecords(st.Schema, st.ProviderID, st.SourceName, remote.String(), func(batch string) bool { return batch == before }, cids)
+		}
+		if err != nil {
+			// What is left goes when a batch is made current.
+			log.Warnf("Followed lane %s %s/%s from %s: the records of batch %s, which the producer no longer states, not removed: %v",
+				st.Schema, st.ProviderID, st.SourceName, remote, before, err)
+		}
+	}
+	stated := "the producer states no complete revision of it yet"
+	if total > 0 {
+		stated = fmt.Sprintf("the producer states it complete with %d", total)
+	}
+	stays := "no batch is current yet"
+	if current != "" {
+		stays = "batch " + current + " stays current"
+	}
+	said := fmt.Sprintf("batch %s is not current yet: this node holds the %d records of it the producer lists and %s; %s", stmt.BatchID, listed, stated, stays)
+	m.mu.Lock()
+	first := said != e.waitingSaid
+	e.waitingSaid = said
+	e.status.RemovedRecords += dropped
+	m.mu.Unlock()
+	if dropped > 0 {
+		log.Infof("Followed lane %s %s/%s from %s: batch %s, never current and no longer stated, removed (%d records it alone held)",
+			st.Schema, st.ProviderID, st.SourceName, remote, before, dropped)
+	}
+	if first {
+		log.Infof("Followed lane %s %s/%s from %s: %s (rule %s)", st.Schema, st.ProviderID, st.SourceName, remote, said, channels.RetentionReplaceCurrent)
+	}
+	return false, nil
 }
 
 // applyRules applies each followed lane's rule to the batch it holds as the

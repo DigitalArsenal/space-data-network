@@ -4,6 +4,7 @@ import {
   requestFlatSqlPublishedList,
   requestFlatSqlPublishedShard,
   requestFlatSqlPublishedShardBatch,
+  requestFlatSqlRecordsByCid,
   requestFlatSqlSyncChunk,
   requestFlatSqlSyncDatastores,
   requestFlatSqlSyncManifest,
@@ -49,7 +50,9 @@ import { createUnavailableChannelBackend } from './channel-backend';
 import { flatSqlSourceNameForSchema } from './data-source-routing';
 
 export interface Libp2pFlatSqlSyncClient {
+  readonly peerId?: string;
   readFlatSqlSyncChunk(query: FlatSqlSyncQuery): Promise<FlatSqlSyncChunk>;
+  readFlatSqlRecordsByCid?(query: Parameters<typeof requestFlatSqlRecordsByCid>[1]): Promise<FlatSqlSyncChunk>;
   listFlatSqlSyncDatastores?(query: Pick<FlatSqlSyncQuery, 'targetPeerId' | 'candidateAddrs'>): Promise<FlatSqlSyncDatastoreList>;
   openFlatSqlSyncManifest?(query: FlatSqlSyncQuery): Promise<FlatSqlSyncManifest>;
   listFlatSqlPublished?(query: FlatSqlSyncQuery): Promise<FlatSqlPublishedList>;
@@ -95,9 +98,15 @@ export const DEFAULT_LIBP2P_FLATSQL_SYNC_REQUEST_TIMEOUT_MS = 60_000;
 // equivalents are the read/write buffer bounds on @libp2p/interface's
 // StreamOptions, which is what actually bounds a paused stream's memory, so the
 // 1 MiB frame intent is expressed there instead of being dropped on the floor.
+//
+// No initialStreamWindowSize: every stream starts at the yamux spec's 256 KiB
+// and grows by window updates (up to the read buffer bound). go-yamux, and so
+// every SDN node, assumes 256 KiB until it receives an update, and yamux 8.0.13
+// sends none for a larger starting window: it counts that window as granted
+// and grants more only once half of it is used. At 16 MiB every answer from an
+// SDN node stopped after its first 256 KiB (stack #2245).
 export const LIBP2P_FLATSQL_SYNC_YAMUX_OPTIONS = {
   streamOptions: {
-    initialStreamWindowSize: 16 * 1024 * 1024,
     maxStreamWindowSize: 128 * 1024 * 1024,
     maxReadBufferLength: 4 * 1024 * 1024,
     maxWriteBufferLength: 4 * 1024 * 1024,
@@ -572,8 +581,12 @@ export async function createDefaultLibp2pFlatSqlSyncClient(
   };
 
   return {
+    peerId: libp2p.peerId.toString(),
     readFlatSqlSyncChunk(query) {
       return requestFlatSqlSyncChunk(transport, query);
+    },
+    readFlatSqlRecordsByCid(query) {
+      return requestFlatSqlRecordsByCid(transport, query);
     },
     listFlatSqlSyncDatastores(query) {
       return requestFlatSqlSyncDatastores(transport, query);

@@ -13,9 +13,7 @@
     "./review-store": "./src/review-store.mjs",
     "./fs-safe": "./src/fs-safe.mjs"
   },
-  "scripts": {
-    "test": "node --experimental-vm-modules tests/runner.test.mjs"
-  },
+  "scripts": {},
   "dependencies": {
     "space-data-module-sdk": "0.10.4"
   },

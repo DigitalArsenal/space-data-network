@@ -8,7 +8,7 @@
     },
     {
       "id": "R02.desktop_api_routes",
-      "summary": "Desktop exposes bundled-UI route parity for data APIs, node and peer EPM/vCard, auth user routes, and provider/search routes."
+      "summary": "The node exposes the dashboard's routes for data APIs, node and peer EPM/vCard, auth users, and provider/search, and the Desktop shows that dashboard; the Desktop serves no routes of its own since 2767c2c8."
     },
     {
       "id": "R03.shared_provider_data_search",
@@ -36,7 +36,7 @@
     },
     {
       "id": "R09.signed_update_parity",
-      "summary": "CLI and Desktop use the SDN-owned signed update provider path, stage/apply running-daemon updates in place, and cover rollback/failure behavior."
+      "summary": "The CLI uses the SDN-owned signed update provider path (the Desktop has had no updater since 2767c2c8), stage/apply running-daemon updates in place, and cover rollback/failure behavior."
     },
     {
       "id": "R10.desktop_release_artifacts",
@@ -48,7 +48,7 @@
     },
     {
       "id": "R12.live_dht_cross_platform",
-      "summary": "GitHub Actions/Docker live-DHT tests cover Linux Docker, native macOS, and native Windows on the public IPFS Kademlia DHT after a five-minute registration wait."
+      "summary": "Live-DHT smoke runs, by hand (no CI workflow since 2026-12-18), cover Linux Docker, native macOS, and native Windows on the public IPFS Kademlia DHT after a five-minute registration wait."
     },
     {
       "id": "R13.desktop_ui_smoke",
@@ -99,7 +99,7 @@
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/main_test.go",
-        "desktop/test/unit/static-http-server-identity.spec.js",
+        "desktop/test/unit/node-identity.spec.js",
         "sdn-js/src/ui/runtime/identity.test.ts"
       ]
     },
@@ -110,11 +110,11 @@
       "outputs": ["text", "json", "csv", "flatbuffer", "qrcode"],
       "acceptance": [
         "CLI exports EPM/vCard identity as text, JSON, CSV, FlatBuffer, and QR code",
-        "Desktop/UI serve canonical FlatBuffer-derived EPM, JSON, vCard, and QR artifacts where useful"
+        "the node serves canonical FlatBuffer-derived EPM, JSON, vCard, and QR artifacts to the dashboard the Desktop shows"
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/main_test.go",
-        "desktop/test/unit/static-http-server-identity.spec.js"
+        "sdn-server/cmd/spacedatanetwork/node_admin_contract_test.go"
       ]
     },
     {
@@ -128,7 +128,6 @@
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/identity_wizard_cli_test.go",
-        "desktop/test/unit/static-http-server-identity.spec.js",
         "sdn-js/src/ui/runtime/directory.test.ts"
       ]
     },
@@ -137,30 +136,40 @@
       "requirementIds": ["R02.desktop_api_routes", "R06.identity_epm_vcard"],
       "surfaces": ["desktop", "ui"],
       "acceptance": [
-        "Desktop serves node EPM FlatBuffer and derived vCard/JSON artifacts through loopback-only routes",
-        "Desktop keeps encrypted size-prefixed EPM bytes as the node identity source of truth"
+        "the node serves its EPM FlatBuffer and derived vCard, JSON and QR artifacts (/api/node/epm*) on its loopback admin listener; the Desktop starts the node and shows the dashboard the node serves; it serves no routes of its own (2767c2c8)",
+        "the node keeps encrypted size-prefixed EPM bytes as its identity source of truth"
       ],
-      "tests": ["desktop/test/unit/static-http-server-identity.spec.js"]
+      "tests": [
+        "sdn-server/cmd/spacedatanetwork/node_admin_contract_test.go",
+        "sdn-server/cmd/spacedatanetwork/main_test.go"
+      ]
     },
     {
       "id": "desktop.route.peer_epm",
       "requirementIds": ["R02.desktop_api_routes", "R06.identity_epm_vcard"],
       "surfaces": ["desktop", "ui"],
       "acceptance": [
-        "Desktop serves peer EPM and vCard artifacts from hosted directory records",
+        "the node serves peer EPM and vCard artifacts (/api/peers/export/vcard/) to the dashboard the Desktop shows",
         "peer routes reject unavailable peers with explicit local API errors"
       ],
-      "tests": ["desktop/test/unit/static-http-server-identity.spec.js"]
+      "tests": [
+        "sdn-server/internal/peers/api_vcard_test.go",
+        "sdn-server/internal/peers/api_identity_test.go"
+      ]
     },
     {
       "id": "desktop.route.auth_user_update",
       "requirementIds": ["R02.desktop_api_routes"],
       "surfaces": ["desktop", "ui"],
       "acceptance": [
-        "Desktop implements bundled UI auth user create/update routes",
+        "the node implements the auth user create/update routes (/api/auth/users) used by the dashboard the Desktop shows",
         "admin-auth routes stay loopback-local and do not bypass host-header guardrails"
       ],
-      "tests": ["desktop/test/unit/static-http-server-identity.spec.js"]
+      "tests": [
+        "sdn-server/internal/auth/handler_test.go",
+        "sdn-server/internal/auth/admin_guard_test.go",
+        "sdn-server/cmd/spacedatanetwork/admin_auth_users_loopback_test.go"
+      ]
     },
     {
       "id": "data.search",
@@ -175,7 +184,6 @@
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/search_cli_test.go",
-        "desktop/test/unit/static-http-server-data.spec.js",
         "sdn-js/src/ui/runtime/sdn-backend-desktop.test.ts"
       ]
     },
@@ -191,7 +199,6 @@
       ],
       "tests": [
         "deployment/release/test-release-artifacts-docker.test.mjs",
-        "desktop/test/unit/static-http-server-data.spec.js",
         "sdn-js/src/ui/runtime/sdn-backend-desktop.test.ts"
       ]
     },
@@ -208,7 +215,6 @@
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/search_cli_test.go",
-        "desktop/test/unit/static-http-server-data.spec.js",
         "sdn-js/src/ui/runtime/sdn-backend-desktop.test.ts"
       ]
     },
@@ -239,7 +245,6 @@
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/conjunction_cli_test.go",
-        "sdn-js/src/ui/conjunction-ui-source.test.ts",
         "sdn-js/src/ui/runtime/sdn-backend-desktop.test.ts",
         "sdn-js/src/ui/runtime/sdn-backend-remote.test.ts"
       ]
@@ -256,7 +261,7 @@
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/service_test.go",
-        "desktop/test/unit/tray-service.spec.js"
+        "desktop/test/unit/node-ready.spec.js"
       ]
     },
     {
@@ -277,17 +282,16 @@
     {
       "id": "update.daemon_in_place",
       "requirementIds": ["R09.signed_update_parity"],
-      "surfaces": ["cli", "desktop", "release"],
+      "surfaces": ["cli", "release"],
       "providerServer": "https://sdn.spaceaware.io/updates",
       "acceptance": [
         "CLI check/stage/apply verifies SDN signed update feed metadata",
         "update stages and swaps a running daemon in place",
-        "Desktop updater uses the same SDN signed feed and trust roots",
+        "the Desktop has no updater of its own since 2767c2c8; a Desktop release carries its node bundle",
         "rollback tests cover failed staged apply and daemon health failure"
       ],
       "tests": [
         "sdn-server/cmd/spacedatanetwork/update_cli_test.go",
-        "desktop/test/unit/sdn-updater-staged-install.spec.js",
         "deployment/release/build-cli-update-payload.test.mjs"
       ]
     },
@@ -304,8 +308,7 @@
       ],
       "tests": [
         "deployment/release/beta-release-workflow.test.mjs",
-        "deployment/release/assemble-beta-release-artifacts.test.mjs",
-        "deployment/release/beta-download-links.test.mjs"
+        "deployment/release/assemble-beta-release-artifacts.test.mjs"
       ]
     },
     {
@@ -320,10 +323,7 @@
       ],
       "tests": [
         "deployment/release/docs-parity.test.mjs",
-        "deployment/release/beta-download-links.test.mjs",
-        "desktop/test/unit/app-menu.spec.js",
-        "desktop/test/unit/tray-sdn-links.spec.js",
-        "desktop/test/unit/dashboard.spec.js"
+        "desktop/test/unit/app-menu.spec.js"
       ]
     },
     {
@@ -340,13 +340,12 @@
         "retrieval-query"
       ],
       "acceptance": [
-        "workflow builds current-ref client artifacts",
+        "a run builds current-ref client artifacts",
         "Linux Docker, native macOS, and native Windows clients use live public IPFS Kademlia DHT",
         "clients wait at least five minutes before asserting DHT registration",
         "report proves peer discovery, identity exchange, provider search, data search, and one retrieval/query path"
       ],
       "tests": [
-        "deployment/release/live-dht-workflow.test.mjs",
         "deployment/release/live-dht-client-smoke.test.mjs"
       ]
     },
@@ -355,13 +354,13 @@
       "requirementIds": ["R13.desktop_ui_smoke"],
       "surfaces": ["desktop", "ui"],
       "acceptance": [
-        "Desktop bundled UI route registration is checked by source and unit tests",
-        "Desktop local API routes used by UI screens have smoke coverage",
+        "the Desktop starts the node and shows the dashboard the node serves; it serves no routes of its own (2767c2c8); the node's embedded dashboard is checked end to end against a built node (ci-local.sh dashboard)",
+        "the Desktop's node start-up states (starting, hydrating, ready, failed, stopped) are unit-tested",
         "parity regressions cannot pass through CLI-only tests"
       ],
       "tests": [
-        "desktop/test/unit/dashboard.spec.js",
-        "sdn-js/src/ui/upstream-webui/cutover-contract.test.ts"
+        "desktop/test/unit/node-ready.spec.js",
+        "sdn-js/scripts/dashboard-engine.e2e.mjs"
       ]
     }
   ]

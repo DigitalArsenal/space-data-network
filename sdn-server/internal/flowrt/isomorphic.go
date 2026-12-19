@@ -55,6 +55,10 @@ type IsomorphicMountOptions struct {
 	// is (FlowMountDeps.DataProxy).
 	DataProxy bool
 
+	// RequestDriven provisions every child for an HTTP mount, as its parent
+	// flow is (FlowMountDeps.RequestDriven).
+	RequestDriven bool
+
 	// TrustedPublicKeys are ML-DSA-65 / ML-DSA-87 publisher public keys.
 	// Supplying any key or setting RequireSignature=true enables fail-closed
 	// publication-trailer signature verification on parent and child artifacts.
@@ -497,11 +501,12 @@ func instantiateIsomorphicChild(
 			capPolicy = nodeCtx.CapabilityPolicy
 		}
 		identity := modulert.ProvisionIdentity{
-			ContentHash:  modulert.ContentHashHex(verified.portableBytes),
-			PluginID:     verified.pluginID,
-			Policy:       capPolicy,
-			PluginFamily: modulert.PLGPluginFamily(childManifestBytes),
-			DataProxy:    opts.DataProxy,
+			ContentHash:   modulert.ContentHashHex(verified.portableBytes),
+			PluginID:      verified.pluginID,
+			Policy:        capPolicy,
+			PluginFamily:  modulert.PLGPluginFamily(childManifestBytes),
+			DataProxy:     opts.DataProxy,
+			RequestDriven: opts.RequestDriven,
 		}
 		if provErr := modulert.ProvisionBridge(bridge, capReg, caps, nil, identity); provErr != nil {
 			childMod.Release()

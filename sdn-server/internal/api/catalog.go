@@ -141,7 +141,9 @@ func (h *CatalogHandler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			log.Warnf("Catalog: source metadata unreadable, sources listed empty: %v", err)
 		}
 		for _, source := range held {
-			sourceIDs = append(sourceIDs, source.ID)
+			if source.Own {
+				sourceIDs = append(sourceIDs, source.ID)
+			}
 		}
 	}
 

@@ -11,9 +11,17 @@
 //
 //   - one $DSR per SOURCE_ID: a newer $DSR for a source supersedes the
 //     older ones, which are deleted;
-//   - a changed $DSR is announced (a signed $PNM, through the node's
-//     existing dataset publication service);
+//   - each source is a lane of its own (DSR.fbs, this node's peer ID,
+//     SOURCE_ID), whose one batch is its current $DSR, so another node can
+//     subscribe to it like to any lane (stack #2585);
+//   - a changed $DSR is announced: its lane's publication (a signed $PNM,
+//     through the node's existing dataset publication service);
 //   - reads for the /api/v1/source routes and the catalog.
+//
+// A $DSR imported from another node (a subscribed lane) is served beside this
+// node's own and never in place of one: it is neither superseded by nor
+// compared with this node's probes, and its lane's retention rule decides
+// which older ones stay.
 //
 // A probe stamps its $DSR with when it ran (LAST_CHECKED_AT_MS, and
 // LAST_ERROR_AT_MS for a failed one), so every probe yields new bytes (stack
@@ -32,6 +40,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -105,18 +114,33 @@ type Source struct {
 	// RefreshCadenceS is the $DSR REFRESH_CADENCE_S: seconds between the
 	// proxy's probes of the upstream, 0 = not scheduled.
 	RefreshCadenceS uint32
+	// Own reports a source this node proxies, not one whose $DSR it imported
+	// from another node.
+	Own bool
+}
+
+// Lane is the lane a source's $DSR is published on.
+type Lane struct {
+	// ProviderID is this node's peer ID.
+	ProviderID string
+	// SourceName is the SOURCE_ID.
+	SourceName string
+	// BatchID is the CID of the source's current $DSR.
+	BatchID string
 }
 
 // Store is the source metadata store over the node's record store.
 type Store struct {
 	records *storage.FlatSQLStore
+	nodeID  string // this node's peer ID: the provider of its sources' lanes
 
 	mu      sync.Mutex
 	loaded  bool
 	current map[string]held   // SOURCE_ID -> its stored $DSR
 	latest  map[string][]byte // SOURCE_ID -> a later probe's $DSR that changed only its liveness stamps (memory only)
 
-	announce func(context.Context) error
+	announce func(context.Context, Lane) error
+	changed  map[string]bool // SOURCE_ID of each change not announced yet
 	wake     chan struct{}
 }
 
@@ -127,10 +151,10 @@ type held struct {
 	content [32]byte // contentDigest
 }
 
-// New returns the source store over records. Call Observe from a
-// caps.AddWriteObserver tap.
-func New(records *storage.FlatSQLStore) *Store {
-	s := &Store{records: records, current: map[string]held{}, latest: map[string][]byte{}, wake: make(chan struct{}, 1)}
+// New returns the source store over records of the node nodeID (its peer
+// ID). Call Observe from a caps.AddWriteObserver tap.
+func New(records *storage.FlatSQLStore, nodeID string) *Store {
+	s := &Store{records: records, nodeID: nodeID, current: map[string]held{}, latest: map[string][]byte{}, changed: map[string]bool{}, wake: make(chan struct{}, 1)}
 	if records != nil {
 		if err := s.loadLocked(""); err != nil {
 			log.Warnf("Source metadata store unreadable at start; seeding on the first $DSR write: %v", err)
@@ -139,12 +163,18 @@ func New(records *storage.FlatSQLStore) *Store {
 	return s
 }
 
-// Start runs the announcement worker until ctx ends. announce publishes the
-// $DSR set (a dataset publication of Schema); nil leaves changes
-// unannounced. A burst of changes is announced once.
-func (s *Store) Start(ctx context.Context, announce func(context.Context) error) {
+// Start runs the announcement worker until ctx ends. announce publishes one
+// source's current $DSR (a dataset publication of its lane); nil leaves
+// changes unannounced. A burst of changes of one source is announced once.
+func (s *Store) Start(ctx context.Context, announce func(context.Context, Lane) error) {
 	s.mu.Lock()
 	s.announce = announce
+	if announce != nil && len(s.changed) > 0 { // found at load
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
 	s.mu.Unlock()
 	if announce == nil {
 		return
@@ -156,11 +186,38 @@ func (s *Store) Start(ctx context.Context, announce func(context.Context) error)
 				return
 			case <-s.wake:
 			}
-			if err := announce(ctx); err != nil {
-				log.Warnf("Source metadata changed but its $PNM announcement failed: %v", err)
+			for _, lane := range s.takeChanged() {
+				if err := announce(ctx, lane); err != nil {
+					log.Warnf("Source %q: its $DSR changed but the $PNM announcement failed: %v", lane.SourceName, err)
+				}
 			}
 		}
 	}()
+}
+
+// takeChanged returns the lane of each source changed since the last call,
+// ordered by SOURCE_ID.
+func (s *Store) takeChanged() []Lane {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lanes := make([]Lane, 0, len(s.changed))
+	for id := range s.changed {
+		lanes = append(lanes, Lane{ProviderID: s.nodeID, SourceName: id, BatchID: s.current[id].cid})
+	}
+	clear(s.changed)
+	sort.Slice(lanes, func(i, j int) bool { return lanes[i].SourceName < lanes[j].SourceName })
+	return lanes
+}
+
+// ownLane reports a stored $DSR on this node's lane of source id.
+func (s *Store) ownLane(record *storage.Record, id string) bool {
+	return record.SourceTags.ProviderID == s.nodeID && record.SourceTags.SourceName == id
+}
+
+// own reports a stored $DSR this node's probes wrote. One without a lane is
+// always that: an import carries the lane it came on.
+func (s *Store) own(record *storage.Record) bool {
+	return record.SourceTags.ProviderID == s.nodeID || record.SourceTags.ProviderID == ""
 }
 
 // Observe handles one storage.write. A $DSR keeps its source to one record
@@ -194,24 +251,19 @@ func (s *Store) Observe(obs caps.WriteObservation) {
 		s.latest[id] = append([]byte(nil), root...)
 		return
 	}
-	stored, err := s.records.QueryRecentRecords(Schema, maxSources)
-	if err != nil {
-		log.Warnf("Source %q: cannot read its stored $DSR records: %v", id, err)
+	// Tagged before the older one goes, so the lane's current batch is never
+	// empty in between.
+	if err := s.putOnLane(id, obs.CID); err != nil {
+		log.Warnf("Source %q: $DSR %s not put on its lane, so it is not announced: %v", id, obs.CID, err)
 		return
 	}
-	for _, record := range stored {
-		if record == nil || record.CID == obs.CID {
-			continue
-		}
-		if other, _, ok := parse(record.Data); ok && other == id {
-			if err := s.records.Delete(Schema, record.CID); err != nil {
-				log.Warnf("Source %q: superseded $DSR %s not deleted: %v", id, record.CID, err)
-			}
-		}
+	if known {
+		s.drop(id, previous.cid)
 	}
 	s.current[id] = held{cid: obs.CID, cadence: cadence, content: content}
 	delete(s.latest, id)
 	if s.announce != nil {
+		s.changed[id] = true
 		select {
 		case s.wake <- struct{}{}:
 		default:
@@ -219,30 +271,76 @@ func (s *Store) Observe(obs caps.WriteObservation) {
 	}
 }
 
+// drop deletes a $DSR of this node that a newer one of its source replaced.
+func (s *Store) drop(id, cid string) {
+	if err := s.records.Delete(Schema, cid); err != nil {
+		log.Warnf("Source %q: superseded $DSR %s not deleted: %v", id, cid, err)
+	}
+}
+
 // loadLocked seeds current from the store once, so a restart does not
 // announce a $DSR the node already held. New seeds it before any flow can
 // write; seeded late, from inside Observe, the record just written (written)
 // is not yet current, or the first $DSR after a boot would never be
-// superseded or announced.
+// superseded or announced. Only a $DSR on this node's own lane is current; one
+// another node published is not this node's. It also finishes what a stop
+// interrupted: a superseded $DSR still held is deleted, and one written but
+// not put on its source's lane, which then holds nothing, is put there and
+// announced.
 func (s *Store) loadLocked(written string) error {
 	if s.loaded {
 		return nil
 	}
-	stored, err := s.records.QueryRecentRecords(Schema, maxSources)
+	lanes, err := s.newest()
 	if err != nil {
 		return err
 	}
-	for i := len(stored) - 1; i >= 0; i-- { // oldest first: the newest per source wins
-		record := stored[i]
-		if record == nil || record.CID == written {
-			continue
-		}
-		if id, cadence, ok := parse(record.Data); ok && id != "" {
+	for _, record := range lanes {
+		if id, cadence, ok := parse(record.Data); ok && id != "" && record.CID != written && s.ownLane(record, id) && s.current[id].cid == "" {
 			s.current[id] = held{cid: record.CID, cadence: cadence, content: contentDigest(unprefixed(record.Data))}
 		}
 	}
+	recent, err := s.records.QueryRecentRecords(Schema, maxSources) // newest first, those on a lane before the others
+	if err != nil {
+		return err
+	}
+	for _, record := range recent {
+		if record == nil || record.CID == written || !s.own(record) {
+			continue
+		}
+		id, cadence, ok := parse(record.Data)
+		if !ok || id == "" || s.current[id].cid == record.CID {
+			continue
+		}
+		if s.current[id].cid != "" {
+			s.drop(id, record.CID)
+			continue
+		}
+		if err := s.putOnLane(id, record.CID); err != nil {
+			log.Warnf("Source %q: $DSR %s not put on its lane: %v", id, record.CID, err)
+			continue
+		}
+		s.current[id] = held{cid: record.CID, cadence: cadence, content: contentDigest(unprefixed(record.Data))}
+		s.changed[id] = true
+	}
 	s.loaded = true
 	return nil
+}
+
+// putOnLane makes a stored $DSR of this node the one batch of its source's
+// lane.
+func (s *Store) putOnLane(id, cid string) error {
+	return s.records.UpsertSourceTags(Schema, cid, storage.SourceTags{ProviderID: s.nodeID, SourceName: id, BatchID: cid, ProducerPeerID: s.nodeID})
+}
+
+// newest reads the current $DSR of every lane. A store format that states no
+// lane's batches gives the newest records instead.
+func (s *Store) newest() ([]*storage.Record, error) {
+	records, err := s.records.CurrentLaneRecords(context.Background(), Schema, maxSources)
+	if errors.Is(err, storage.ErrFollowLaneUnsupported) {
+		return s.records.QueryRecentRecords(Schema, maxSources)
+	}
+	return records, err
 }
 
 // CacheSeconds returns the REFRESH_CADENCE_S of a source's current $DSR, 0
@@ -256,7 +354,8 @@ func (s *Store) CacheSeconds(id string) uint32 {
 	return s.current[id].cadence
 }
 
-// List returns the current $DSR of every source, ordered by SOURCE_ID.
+// List returns the current $DSR of every source, ordered by SOURCE_ID: this
+// node's own, and those it imported from other nodes.
 func (s *Store) List() ([]Source, error) {
 	if s == nil || s.records == nil {
 		return nil, nil
@@ -278,10 +377,14 @@ func (s *Store) Get(id string) (Source, bool, error) {
 	return Source{}, false, nil
 }
 
-// list reads the stored $DSR set. Should two records name one source (a
-// write the supersede has not reached yet), the newest stored wins.
+// list reads the current $DSR of every lane. Should two name one source, this
+// node's own wins over an imported one, then the newest stored.
 func (s *Store) list() ([]Source, error) {
-	held, err := s.records.QueryRecentRecords(Schema, maxSources)
+	// Held over the read: a supersede between a lane's batch and its record
+	// would leave the source out.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held, err := s.newest()
 	if err != nil {
 		return nil, err
 	}
@@ -294,20 +397,19 @@ func (s *Store) list() ([]Source, error) {
 		if !ok || id == "" {
 			continue
 		}
-		if existing, seen := byID[id]; seen && !record.Timestamp.After(existing.StoredAt) {
+		own := s.own(record)
+		if existing, seen := byID[id]; seen && (existing.Own && !own || existing.Own == own && !record.Timestamp.After(existing.StoredAt)) {
 			continue
 		}
-		byID[id] = Source{ID: id, CID: record.CID, Record: unprefixed(record.Data), StoredAt: record.Timestamp, RefreshCadenceS: cadence}
+		byID[id] = Source{ID: id, CID: record.CID, Record: unprefixed(record.Data), StoredAt: record.Timestamp, RefreshCadenceS: cadence, Own: own}
 	}
 	out := make([]Source, 0, len(byID))
-	s.mu.Lock()
 	for id, source := range byID {
 		if latest, ok := s.latest[id]; ok && s.current[id].cid == source.CID {
 			source.Record = latest
 		}
 		out = append(out, source)
 	}
-	s.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }

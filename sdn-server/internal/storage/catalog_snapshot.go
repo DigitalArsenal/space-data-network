@@ -408,15 +408,49 @@ func (s *FlatSQLStore) completeCatalogGenerationAtLocked(provider, source string
 	return snap.Cutoff, nil
 }
 
+// retryCatalogGenerationsLocked completes the catalog generations a fault left
+// unfinished. A batch is many journal entries with one batch ID and only its
+// last entry closes it, so a batch gets one try, there. A batch older than its
+// source's newest generation is not tried: that generation replaced it.
+// (stack #2733: a batch cut off after 20,395 entries was tried 20,395 times
+// before the node opened a port.)
 func (s *FlatSQLStore) retryCatalogGenerationsLocked() {
 	v := s.publicationView()
 	defer v.publicationRelease()
-	for _, e := range v.publicationEntries {
-		_, paired := v.catalogSource(e.Schema, e.Tags.ProviderID, e.Tags.SourceName)
-		if paired && e.Applied && !e.Published && !e.Generation && e.GenerationFailure.Attempts < 3 && e.Schema == "CAT.fbs" && strings.HasSuffix(e.Tags.BatchID, ":complete") {
-			if _, err := s.completeCatalogGenerationAtLocked(e.Tags.ProviderID, e.Tags.SourceName, e.Sequence); err != nil {
-				log.Warnf("catalog generation remains incomplete: %v", err)
-			}
+	for _, e := range v.closingCatalogEntries() {
+		if e.Published || e.Generation || e.GenerationFailure.Attempts >= 3 {
+			continue
+		}
+		x, _ := v.catalogSource(e.Schema, e.Tags.ProviderID, e.Tags.SourceName)
+		if e.Sequence < v.latestCatalogGeneration(x) {
+			continue
+		}
+		if _, err := s.completeCatalogGenerationAtLocked(e.Tags.ProviderID, e.Tags.SourceName, e.Sequence); err != nil {
+			log.Warnf("catalog generation remains incomplete: %v", err)
 		}
 	}
+}
+
+// closingCatalogEntries returns the last applied entry of every ":complete"
+// index batch of a paired catalog source, in journal order.
+func (s *FlatSQLStore) closingCatalogEntries() []publicationEntry {
+	last := map[publicationBatchKey]int{}
+	for i, e := range s.publicationEntries {
+		if e.Aborted || !e.Applied || e.Schema != "CAT.fbs" || !strings.HasSuffix(e.Tags.BatchID, ":complete") {
+			continue
+		}
+		if _, paired := s.catalogSource(e.Schema, e.Tags.ProviderID, e.Tags.SourceName); paired {
+			last[e.batchKey()] = i
+		}
+	}
+	at := make([]int, 0, len(last))
+	for _, i := range last {
+		at = append(at, i)
+	}
+	sort.Ints(at)
+	out := make([]publicationEntry, 0, len(at))
+	for _, i := range at {
+		out = append(out, s.publicationEntries[i])
+	}
+	return out
 }

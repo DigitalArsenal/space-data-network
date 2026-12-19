@@ -4243,6 +4243,15 @@ const engineStandardCatalogGraph = `
     SOURCE_DIGEST:string;
     RETRIEVED_AT:string;
   }
+  table SSG {
+    REQUEST_TARGET:string;
+    SIGNED_AT_MS:int64;
+    STREAM_LENGTH:uint64;
+    STREAM_SHA256:[ubyte];
+    SIGNATURE_ALGORITHM:string;
+    SIGNER_KEY_SHA256:[ubyte];
+    SIGNATURE:[ubyte];
+  }
   table SSY {
     ID:string;
     NAME:string;
@@ -4744,6 +4753,10 @@ const engineStandardCatalogGraph = `
     FUZE_TYPE:ubyte;
     RESERVED:[ubyte];
   }
+  table WSH {
+    QUERY:string;
+    RETRIEVED_AT:string;
+  }
   table WTH {
     ID:string;
     ID_SENSOR:string;
@@ -5124,6 +5137,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"SRO.fbs":  {Table: "SRO", FileID: "$SRO"},
 	"SRT.fbs":  {Table: "SRT", FileID: "$SRT"},
 	"SSF.fbs":  {Table: "SSF", FileID: "$SSF"},
+	"SSG.fbs":  {Table: "SSG", FileID: "$SSG"},
 	"SSY.fbs":  {Table: "SSY", FileID: "$SSY"},
 	"STD.fbs":  {Table: "STD", FileID: "$STD"},
 	"STF.fbs":  {Table: "STF", FileID: "$STF"},
@@ -5168,6 +5182,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"WHA.fbs":  {Table: "WHA", FileID: "$WHA"},
 	"WKS.fbs":  {Table: "WKS", FileID: "$WKS"},
 	"WPN.fbs":  {Table: "WPN", FileID: "$WPN"},
+	"WSH.fbs":  {Table: "WSH", FileID: "$WSH"},
 	"WTH.fbs":  {Table: "WTH", FileID: "$WTH"},
 	"WXA.fbs":  {Table: "WXA", FileID: "$WXA"},
 	"WXF.fbs":  {Table: "WXF", FileID: "$WXF"},
