@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -1580,6 +1580,8 @@
         "IGRF13, IGRF14, WMM2020 and WMM2025 magnetic fields for attitude control and disturbance torques",
         "Atmospheric drag with exponential, Harris-Priester or fixed solar-index thermosphere settings, shadowed solar radiation pressure and third-body acceleration",
         "Analytical or signed planetary ephemerides and daily Earth orientation data, with gravity and kernel reuse across simulation steps",
+        "Orbits about the Sun, each planet, Pluto, the Moon, Ceres, Vesta and 20 other natural satellites, with the state, third bodies, Sun direction and eclipse taken relative to the selected body",
+        "The lunar GRGM1200B or GL1500E field as the central field of a lunar orbit, and a named refusal for any model the selected body lacks",
         "Per-step histories of accelerations, body torques, solar position and velocity, eclipse state, atmospheric density and the magnetic field in body axes",
         "Independent physical panels from GLB or STL geometry, with optional exterior sampling and an explicit or estimated mass centre",
         "Attitude-dependent radiation pressure, drag and lift with torques about the mass centre and per-panel pressure histories"
@@ -1597,7 +1599,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "Open Apache-2.0 module com.digitalarsenal.gnc.adcs-controllers. Version 0.4.0 (modules 37232e4d8) combines panel loads with Earth and lunar harmonics, magnetic field models, fixed solar activity studies and planetary kernel support under stack #3040, #3088, #3089 and #3090. The signed module passed Chromium and WasmEdge checks against independent gravity, density and magnetic field values. The module retains its ANONYMOUS access policy.",
+      "evidence": "Open Apache-2.0 module com.digitalarsenal.gnc.adcs-controllers. Version 0.5.0 (modules 5e53a57fc) combines panel loads with Earth and lunar harmonics, magnetic field models, fixed solar activity studies and planetary kernel support under stack #3040, #3088, #3089 and #3090, and propagates about 33 catalog bodies under stack #3116. Reference radii are the IAU values in NAIF pck00011 and satellite gravitational parameters are those of JPL DE440. Drag, magnetic fields and zonal terms remain Earth models, harmonics beyond the point mass exist only for Earth and the Moon, and only the central body casts a shadow. The signed module passed Chromium and WasmEdge checks against independent gravity, density and magnetic field values and against CSPICE two-body and DE440 third-body solutions about the Sun, the Moon, Mars, Phobos, Io and Pluto. The module retains its ANONYMOUS access policy.",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local 6-DOF ADCS simulation"
@@ -5053,7 +5055,7 @@
     },
     {
       "key": "scene-builder:satellite-test-flight",
-      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. Mission Hub (#3038) saves multiple spacecraft on the device with a shared UTC clock, Earth settings and fixed integration step. Users can configure initial conditions, compare simulated orbital and attitude histories, and export selected measurements. Mission Hub also supports shared Earth and lunar gravity models, spacecraft-specific third bodies, magnetic fields, fixed solar activity scenarios and signed planetary ephemerides (#3039). Each spacecraft has an editable visible shape and materials (#3106). The independent perturbation mesh supplies radiation pressure, drag and lift loads and supports panel pressure playback in Orbit View (#3102). The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
+      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. Mission Hub (#3038) saves multiple spacecraft on the device with a shared UTC clock, Earth settings and fixed integration step. Users can configure initial conditions, compare simulated orbital and attitude histories, and export selected measurements. Mission Hub also supports shared Earth and lunar gravity models, spacecraft-specific third bodies, magnetic fields, fixed solar activity scenarios and signed planetary ephemerides (#3039). A mission can orbit another body of the solar-system catalog, using that body’s gravitational parameter and reference radius, with the inertial frame, replay view, OEM export and logs centered on it. Mission Hub lists the models that are unavailable about the selected body (#3116). The panel editor shows the visible shape and the perturbation mesh in one pose, each with its own switch (#3114). Each spacecraft has an editable visible shape and materials (#3106). The independent perturbation mesh supplies radiation pressure, drag and lift loads and supports panel pressure playback in Orbit View (#3102). The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
     },
     {
       "key": "module:spacecraft-products",
