@@ -11,4 +11,4 @@ echo "building the node (the helper) and the fixture daemon..."
 scripts/go-with-wasmedge.sh build -o "$work/sdn" ./cmd/spacedatanetwork
 scripts/go-with-wasmedge.sh build -o "$work/fixture" ./cmd/update-channel-e2e-daemon
 SDN_E2E_UPDATE_CHANNEL=1 SDN_E2E_HELPER_BIN="$work/sdn" SDN_E2E_FIXTURE_BIN="$work/fixture" \
-  scripts/go-with-wasmedge.sh test ./internal/node -run '^TestUpdateChannelE2E$' -count=1 -v -timeout 280s
+  scripts/go-with-wasmedge.sh test ./internal/node -run "${SDN_E2E_RUN:-^TestUpdateChannelE2E$}" -count=1 -v -timeout 280s
