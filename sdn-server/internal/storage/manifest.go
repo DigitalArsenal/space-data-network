@@ -565,6 +565,11 @@ func MaterializeDatasetPublication(ctx context.Context, store *FlatSQLStore, opt
 			AlreadyImported: true,
 		}, nil
 	}
+	// A publication of a window the store holds a newer publication of is
+	// not fetched: its row would not be written (stack #3101).
+	if err := store.DatasetShardPublicationSuperseded(datasetShardPublicationFromMaterialized(opts.PNM, manifest, manifestCID, shardAsset, indexAsset, 0, "", "", nil)); err != nil {
+		return nil, err
+	}
 	// The signed DPM's figures bound the replay: the reservation is made
 	// for them, the shard and index are fetched up to their stated bytes,
 	// and an index listing more records than stated stores none. A
@@ -728,7 +733,9 @@ func materializeDatasetPublicationFromFiles(ctx, fetchCtx context.Context, store
 // upgrade from builds prior to follower listing registration). It reads only
 // content already held in the local IPFS repository and never imports records
 // or hits the network. Returns (nil, nil) when the publication's blocks are
-// not held locally or the publication was already retired.
+// not held locally or the publication was already retired, and
+// ErrDatasetPublicationSuperseded when the store holds a newer publication of
+// its window.
 func RegisterMaterializedDatasetPublication(ctx context.Context, store *FlatSQLStore, opts DatasetPublicationReplayOptions) (*DatasetPublicationReplayResult, error) {
 	if store == nil {
 		return nil, fmt.Errorf("store is required")
