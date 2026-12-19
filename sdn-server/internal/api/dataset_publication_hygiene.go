@@ -217,19 +217,23 @@ func (h *publicationHygiene) policy() (config.PublicationRetentionConfig, []conf
 // another batch. Nil when the lane has no guard, has no earlier series, or the
 // batch is large enough. Refused batches record no series, so the comparison
 // is always against the last batch that WAS published.
-func (s *ConcreteDatasetPublicationService) shortSnapshotRefusal(store *storage.FlatSQLStore, schema string, req DatasetPublicationRequest) error {
+func (s *ConcreteDatasetPublicationService) shortSnapshotRefusal(ctx context.Context, store *storage.FlatSQLStore, schema string, req DatasetPublicationRequest) error {
 	retention, _ := s.hygiene.policy()
 	ratio, minRecords := retention.SnapshotFloorFor(schema, req.ProviderID, req.SourceName)
 	if (ratio <= 0 && minRecords <= 0) || store == nil {
 		return nil
 	}
 	// The batch's size: the journal selection's count when the store keeps
-	// a publication journal for the lane, else the batch's tagged records.
+	// a publication journal for the lane, else the batch's tagged records,
+	// read a page at a time from the batch's newest record down. One window
+	// over the lane walked every batch's rows of its feed file: host-02's
+	// celestrak-gp guard examined 17 million rows for 33,071 records and held
+	// the engine 6 minutes (stack #3148).
 	var count int
 	var err error
 	if s.selection != nil {
 		_, count = s.selection.Fingerprint()
-	} else if _, count, err = store.DatasetPublicationSetFingerprint(schema, req.ProviderID, req.SourceName, req.BatchID); err != nil {
+	} else if _, count, err = store.PagedDatasetPublicationSetFingerprintContext(ctx, schema, req.ProviderID, req.SourceName, req.BatchID); err != nil {
 		log.Warnf("snapshot guard %s %s/%s batch %q: cannot count the batch (%v); guard skipped", schema, req.ProviderID, req.SourceName, req.BatchID, err)
 		return nil
 	}

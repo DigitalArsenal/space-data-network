@@ -524,7 +524,7 @@ func (s *ConcreteDatasetPublicationService) publishSelectedDatasetUpdate(ctx con
 		}
 	}
 	if activeReq.BatchID != "" {
-		if refusal := activeService.shortSnapshotRefusal(activeStore, schema, activeReq); refusal != nil {
+		if refusal := activeService.shortSnapshotRefusal(ctx, activeStore, schema, activeReq); refusal != nil {
 			// The batch stays in the store; only its publication is refused.
 			// Its journal entry is closed like an empty batch's, so the
 			// refusal is not retried, and nothing is retired: the lane keeps
