@@ -190,6 +190,15 @@ func AcquireDeployLock(ctx context.Context, paths Paths, req DeployLockRequest) 
 		if !errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("deploy lock %s: %w", path, err)
 		}
+		if empty, why := leftoverEmptyLock(path); empty {
+			// A released operator lock is left behind as a 0-byte file (the box's
+			// own procedure clears it as stale before the next take): no holder,
+			// no flock, nothing to wait for.
+			if rerr := os.Remove(path); rerr == nil {
+				_ = RecordDeployLedgerEntry(paths, DeployLedgerEntry{Action: "lock-stale-removed", UpdateID: req.UpdateID, Trigger: req.Holder, Reason: why})
+			}
+			continue
+		}
 		if stale, why := staleLaneLock(path); stale {
 			// Take it over by replacing the dead lane's file; two waiters
 			// racing here both remove, and only one O_EXCL create wins.
@@ -213,6 +222,17 @@ func AcquireDeployLock(ctx context.Context, paths Paths, req DeployLockRequest) 
 		case <-time.After(req.Poll):
 		}
 	}
+}
+
+// leftoverEmptyLock reports a 0-byte lock file that no process holds an flock
+// on: what a released lock leaves behind, with the evidence an operator checks
+// (no holder written, flock free) before clearing it.
+func leftoverEmptyLock(path string) (bool, string) {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != 0 || !flockFree(path) {
+		return false, ""
+	}
+	return true, fmt.Sprintf("leftover lock %s: 0 bytes (no holder written), flock free, age %s", path, time.Since(info.ModTime()).Round(time.Second))
 }
 
 // staleLaneLock reports a lock this lane wrote whose process is gone.
