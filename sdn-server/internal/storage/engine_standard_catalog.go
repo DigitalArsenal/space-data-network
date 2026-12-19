@@ -615,6 +615,38 @@ const engineStandardCatalogGraph = `
   table CAQ {
     REQUEST:ubyte;
   }
+  table CAR {
+    ID:string;
+    KIND:byte;
+    CATEGORY:string;
+    PROVIDER:string;
+    OPERATOR:string;
+    COUNTRY:string;
+    MODEL:string;
+    VARIANT:string;
+    STATUS:string;
+    APPLICATION:string;
+    MEASUREMENT:string;
+    DIMENSIONS:string;
+    DIMENSION_BASIS:string;
+    LENGTH_M:double;
+    WINGSPAN_M:double;
+    HEIGHT_M:double;
+    DIAMETER_M:double;
+    DIAMETER_MIN_M:double;
+    DIAMETER_MAX_M:double;
+    MASS:string;
+    PAYLOAD:string;
+    PAYLOAD_LIMIT_KG:double;
+    PAYLOAD_REFERENCE_KG:double;
+    PAYLOAD_BASIS:string;
+    CREW:string;
+    ELECTRICAL:string;
+    ENVIRONMENT:string;
+    MOUNTING:string;
+    CONDITIONS:string;
+    PUBLISHED_UTC:string;
+  }
   table CAT {
     OBJECT_NAME:string;
     OBJECT_ID:string;
@@ -4096,6 +4128,19 @@ const engineStandardCatalogGraph = `
     TMA_INPUT:string;
     TORPEDO_SEEKER:string;
   }
+  table SPC {
+    ID:string;
+    KIND:byte;
+    ROLE:byte;
+    CATEGORY:string;
+    MAKER:string;
+    MODEL:string;
+    VARIANT:string;
+    DESCRIPTION:string;
+    CONDITIONS:string;
+    URL:string;
+    RETRIEVED_UTC:string;
+  }
   table SPP {
     VERSION:ubyte;
     PACKET_TYPE:byte;
@@ -4383,6 +4428,15 @@ const engineStandardCatalogGraph = `
     ENTITLEMENT_ID:string;
     LISTING_ID:string;
     AUTH_KIND:byte;
+  }
+  table SUE {
+    SUPPLIER:string;
+    COUNTRY:string;
+    CATEGORY:string;
+    OFFERING:string;
+    STATUS:string;
+    URL:string;
+    RETRIEVED_UTC:string;
   }
   table SWA {
     PRODUCT_ID:string;
@@ -4888,6 +4942,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"BSP.fbs":  {Table: "BSP", FileID: "$BSP"},
 	"BUS.fbs":  {Table: "BUS", FileID: "$BUS"},
 	"CAQ.fbs":  {Table: "CAQ", FileID: "$CAQ"},
+	"CAR.fbs":  {Table: "CAR", FileID: "$CAR"},
 	"CAT.fbs":  {Table: "CAT", FileID: "$CAT"},
 	"CCT.fbs":  {Table: "CCT", FileID: "$CCT"},
 	"CDM.fbs":  {Table: "CDM", FileID: "$CDM"},
@@ -5129,6 +5184,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"SNW.fbs":  {Table: "SNW", FileID: "$SNW"},
 	"SOI.fbs":  {Table: "SOI", FileID: "$SOI"},
 	"SON.fbs":  {Table: "SON", FileID: "$SON"},
+	"SPC.fbs":  {Table: "SPC", FileID: "$SPC"},
 	"SPP.fbs":  {Table: "SPP", FileID: "$SPP"},
 	"SPW.fbs":  {Table: "SPW", FileID: "$SPW"},
 	"SRG.fbs":  {Table: "SRG", FileID: "$SRG"},
@@ -5146,6 +5202,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"STV.fbs":  {Table: "STV", FileID: "$STV"},
 	"STX.fbs":  {Table: "STX", FileID: "$STX"},
 	"SUB.fbs":  {Table: "SUB", FileID: "$SUB"},
+	"SUE.fbs":  {Table: "SUE", FileID: "$SUE"},
 	"SWA.fbs":  {Table: "SWA", FileID: "$SWA"},
 	"SWR.fbs":  {Table: "SWR", FileID: "$SWR"},
 	"SWS.fbs":  {Table: "SWS", FileID: "$SWS"},
