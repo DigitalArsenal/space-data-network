@@ -207,7 +207,7 @@ its update roots (`trust/update-roots.json` in the bundle).
 
 ```bash
 spacedatanetwork update check      # this build, the feed's newest release, the rollback slots
-spacedatanetwork update install    # fetch, verify, install, restart, health-check
+spacedatanetwork update check-now  # check the signed feed now (admin); the roll method, same code as the timer
 spacedatanetwork update slots      # the builds this node can return to
 spacedatanetwork update fleet      # the version and update state of every SDN node this one knows
 spacedatanetwork update rollback --reason "<why>"   # with the daemon stopped
@@ -228,8 +228,8 @@ spacedatanetwork update rollback --reason "<why>"   # with the daemon stopped
   a node that finds the release by its feed check uses its own. The delays of
   two nodes are independent, so they can be down together: two nodes that
   each restart in five minutes overlap about 31% of the time with the
-  30-minute window. Where two hosts must not be down together, install on
-  one by hand first (`update install`). Nodes of 1.1.9 and earlier act at
+  30-minute window. Where two hosts must not be down together, run
+  `update check-now` on one first and check the fleet status. Nodes of 1.1.9 and earlier act at
   once unless their own `update.max_delay_seconds` is set.
 - **The fleet view.** Each node publishes its own version and update state,
   signed, on its update topic (`update.publish_status: false` turns that

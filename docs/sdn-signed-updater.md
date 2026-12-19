@@ -362,6 +362,51 @@ node deployment/release/build-sdn-update-feed.js \
 `sdn.spaceaware.io/updates` is a release-operations step after artifact
 verification; the tooling intentionally does not claim a live deployment.
 
+### How a roll goes (stack #3078): the channel, never `update install`
+
+Every node takes a release from the signed channel. Nobody installs by hand.
+The roll is: build, prewarm, sign, publish, check-now, verify with fleet status.
+
+1. **Build** the release for every target the fleet runs
+   (`deployment/release/cut-release-local.sh --targets darwin-arm64,linux-amd64`;
+   linux through Docker, never on a host).
+2. **Prewarm** the new build's AOT cache on each host, with the old daemon
+   still running (`prewarm-aot -c <config> --flow <mount>...`, under the deploy
+   lock, with ledger lines). A node of this version also does it itself before
+   it stops: the feed check runs `nice -n 19 <new build> prewarm-aot` for the
+   node's config and mounted flows under a timeout (`prewarm` ledger line with
+   the duration), so the restart is short.
+3. **Sign**: `deployment/release/prepare-update-roll.mjs` cleans each payload
+   (`clean-update-payload.py`), builds the carriers and writes
+   `sign-<version>.sh`. The release-key holder runs it with the key path; it
+   signs each target, builds the feed with all entries, verifies it
+   (`verify-cli-update-feed.mjs --expect-count N`) and merges each
+   platform/arch lane against the live index (`merge-feed-index.mjs`: the live
+   entries must be unchanged and the count one higher).
+4. **Publish** the feed tree to `sdn.spaceaware.io/updates`. A darwin/arm64
+   entry is chosen on a Mac and ignored on linux, because each platform/arch
+   has its own index lane.
+5. **Check-now**: the node checks the feed at its six-hourly timer; to roll now,
+   run `spacedatanetwork update check-now` (admin only; loopback CLI or
+   `POST /api/v1/admin/update/check-now`, `GET` for the status). It runs the
+   same feed-check code as the timer, with no rollout wait. The result is
+   `current`, `installing`, `deferred` (the deploy lock is held), `feed-unreachable`
+   or `failed`, and is kept in `<bundle>/updates/feed-check.json`.
+6. **Verify** with the fleet status:
+   `node deployment/fleet-status/fleet-status.mjs` (stack repo). It reads each
+   node's running version, update enabled or disabled, last feed check and the
+   ledger tail. A good roll shows `ACQUIRE`, `PREWARM`, `APPLY`, `RESTART`,
+   `HEALTH-PASSED` and `RELEASE` with `trigger=feed-check`.
+
+**The deploy lock.** An install by the feed check takes `/run/sdn-deploy.lock`
+(`SDN_DEPLOY_LOCK` where `/run` is not writable, such as a Mac; else
+`<bundle>/updates/deploy.lock`) with the holder `feed-check`. When an operator
+or a deploy holds it, the check waits (15 minutes),
+then defers to the next check; it never breaks an operator's lock. It takes
+over only its own leftover lock (a private sidecar names the dead pid) and a
+released, empty, unheld file. The lock is released when the roll ends; a home
+bundle releases it at the launch of the helper, which holds it from then.
+
 ### Release runbook: put a published release on the update channel
 
 The release workflow (`beta-release-artifacts.yml`) builds, signs and verifies
@@ -759,13 +804,13 @@ production key replaces it through a release that carries `trust_roots`.
   For five-minute restarts that is about 31% with the 30-minute default, 16%
   with 60 minutes, 75% with 10 minutes, and every push with a window of five
   minutes or less. Nodes do not agree a schedule among themselves; where two
-  hosts must not be down together, install on one by hand first (below).
+  hosts must not be down together, run `update check-now` on one first (below).
 - **Pacing a push.** The publisher sets the pace of each release: the
   workflow's `rollout_window_seconds` input (or the signer's flag) is signed
   into the release's signals and replaces every receiving node's setting. A
   wider window keeps nodes apart more often (see above). To take one node
-  first, run `spacedatanetwork update install` on it, check it with
-  `spacedatanetwork update fleet`, then push the signal. Nodes of 1.1.9 and
+  first, run `spacedatanetwork update check-now` on it, check it with
+  `deployment/fleet-status/fleet-status.mjs`, then push the signal. Nodes of 1.1.9 and
   earlier ignore the window and act at once unless their own
   `update.max_delay_seconds` is set before the push.
 - **Update status.** Each node publishes an
@@ -892,8 +937,9 @@ node deployment/release/build-sdn-update-feed.js \
 SDN_UPDATE_FEED_DIR=<published feed folder> \
   spacedatanetwork update signal --from-feed --channel release --version 1.2.3
 
-# On one node by hand instead: fetch, verify, install, restart, health-check.
-spacedatanetwork update install
+# 4. Roll it now instead of waiting for the six-hourly feed check, on the node
+#    itself (admin only); never `update install` as a roll method.
+spacedatanetwork update check-now
 ```
 
 The carrier and manifest helpers are also usable standalone:
