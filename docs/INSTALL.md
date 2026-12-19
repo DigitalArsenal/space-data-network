@@ -473,7 +473,7 @@ the installers unpack). A bundle reads its updates from
 
 ```bash
 spacedatanetwork update check      # this build, the newest release on the feed, the rollback slots
-spacedatanetwork update install    # fetch, verify, install, restart, health-check
+spacedatanetwork update check-now  # check the signed feed now (admin); the roll method, same code as the timer
 spacedatanetwork update slots      # the builds this node can return to (the last five)
 spacedatanetwork update fleet      # the version and update state of this node and every SDN node it knows
 spacedatanetwork update rollback --reason "<why>"   # with the node stopped; --slot <version> for an older one
@@ -503,8 +503,8 @@ window, so two nodes that are each down for D seconds overlap with
 probability 1-(1-D/W)² for a window of W seconds: with five-minute restarts,
 about 31% of the time with the default 30-minute window, about 16% with 60
 minutes, 75% with 10 minutes, and always with five minutes or less. Where two
-hosts must not be down together, run `update install` on one of them by hand
-first (it installs at once) and check `update fleet` before the push. Nodes of 1.1.9 and earlier ignore the window
+hosts must not be down together, run `update check-now` on one of them
+first (it acts at once) and check `update fleet` before the push. Nodes of 1.1.9 and earlier ignore the window
 and act at once, unless their `update.max_delay_seconds` (a random delay
 those releases have) is set.
 
