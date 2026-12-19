@@ -529,8 +529,10 @@ func (r *Runner) ingestGPRows(rows []map[string]string, sourcePeer string, tags 
 			WithCreationDate(deterministicOMMCreationDate(row, parsedEpoch)).
 			WithOriginator(valueOr(getValue(row, "ORIGINATOR"), gpOriginatorForSource(sourcePeer)))
 
+		// The epoch keeps its fraction of a second: SGP4 flies the set from that instant, and a whole-second epoch
+		// moved each object a median 3.2 km along its track (stack #2985).
 		if !parsedEpoch.IsZero() {
-			builder = builder.WithEpoch(parsedEpoch.UTC().Format(time.RFC3339))
+			builder = builder.WithEpoch(parsedEpoch.UTC().Format(time.RFC3339Nano))
 		}
 		if v, ok := parseFloat(getValue(row, "MEAN_MOTION", "N")); ok {
 			builder = builder.WithMeanMotion(v)
@@ -582,9 +584,10 @@ func (r *Runner) ingestGPRows(rows []map[string]string, sourcePeer string, tags 
 		writeNormalizedHashRecord(normalized, "OMM.fbs", ommBytes)
 		countOMM++
 
-		epochUnix := int64(0)
+		epochUnix := 0.0
 		if !parsedEpoch.IsZero() {
-			epochUnix = parsedEpoch.Unix()
+			// As the CelesTrak parser module computes it, so the two write the same bytes.
+			epochUnix = float64(parsedEpoch.Unix()) + float64(parsedEpoch.Nanosecond())*1e-9
 		}
 		mpeBytes := buildMPE(
 			valueOr(getValue(row, "OBJECT_ID", "INTLDES", "INTERNATIONAL_DESIGNATOR"), fmt.Sprintf("NORAD-%d", norad)),
@@ -647,7 +650,7 @@ func deterministicOMMCreationDate(row map[string]string, parsedEpoch time.Time) 
 		return creationDate
 	}
 	if !parsedEpoch.IsZero() {
-		return parsedEpoch.UTC().Format(time.RFC3339)
+		return parsedEpoch.UTC().Format(time.RFC3339Nano)
 	}
 	return ""
 }
@@ -1266,14 +1269,14 @@ func schemaHashes(schemaCounts map[string]int) map[string]string {
 	return hashes
 }
 
-func buildMPE(entityID string, epochUnix int64, meanMotion, ecc, incl, raan, argp, meanAnomaly, bstar float64) []byte {
+func buildMPE(entityID string, epochUnix float64, meanMotion, ecc, incl, raan, argp, meanAnomaly, bstar float64) []byte {
 	builder := flatbuffers.NewBuilder(256)
 	entityIDOffset := builder.CreateString(entityID)
 
 	MPEFB.MPEStart(builder)
 	MPEFB.MPEAddENTITY_ID(builder, entityIDOffset)
 	if epochUnix > 0 {
-		MPEFB.MPEAddEPOCH(builder, float64(epochUnix))
+		MPEFB.MPEAddEPOCH(builder, epochUnix)
 	}
 	if meanMotion != 0 {
 		MPEFB.MPEAddMEAN_MOTION(builder, meanMotion)
