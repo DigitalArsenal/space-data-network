@@ -162,7 +162,8 @@
         "Color, size, labels, paths, axes, 3D models and covariance, keyframed over time",
         "Choose a reference frame for each object's axes, such as local velocity, body, or east-north-up. Switching frames keeps the axes centered on the object and leaves the camera and orbit path unchanged.",
         "Select by click, box or lasso; regions by shape, country, H3 hex or lat/lon grid",
-        "Spacecraft 3D models delivered over SDN and verified"
+        "Spacecraft 3D models delivered over SDN and verified",
+        "Solar arrays on spacecraft 3D models turn to face the Sun, with a switch for each object"
       ],
       "standards": [
         "SDS EGP",
@@ -172,7 +173,7 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/entities/EntitiesMenu.svelte; entities/EntityWizard.svelte; entities/GraphicsPanel.svelte; entities/graphicsModel.ts; entities/propertyRows.ts; engine/graphicsOverlays.ts; groups/groupStore.ts; regions/regionModes.ts:39-81; selection/selectionController.svelte.ts; engine/assetModels.ts",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/entities/EntitiesMenu.svelte; entities/EntityWizard.svelte; entities/GraphicsPanel.svelte; entities/graphicsModel.ts; entities/propertyRows.ts; engine/graphicsOverlays.ts; engine/orbitChannels.ts; groups/groupStore.ts; regions/regionModes.ts:39-81; selection/selectionController.svelte.ts; engine/assetModels.ts",
       "plan": "free"
     },
     {
