@@ -66,11 +66,11 @@ const (
 	// P4EngineSHA256 is the release pin of the threaded engine (store format
 	// 5, the stream engine: per source feed a pure FlatBuffer stream plus a
 	// SQLite index file): the sha256 of the published flatsql.wasm
-	// (flatsql@3.12.25, its package's wasm/integrity.json), which flatsqlrt
+	// (flatsql@3.12.26, its package's wasm/integrity.json), which flatsqlrt
 	// embeds. Empty means no format-5 engine is embedded. flatsqlrt refuses to
 	// start a binary whose embedded bytes are not this engine (empty bytes
 	// with no pin, else bytes with exactly this sha256).
-	P4EngineSHA256 = "dbd1fd7b9a4bacdbef4f3ae0583b0dfd372ca914fda84a23bc4789f107815b80"
+	P4EngineSHA256 = "60a56db92d9481a42401e7d03bebb424354ab1bcb07ad78982e4bd46b2844608"
 
 	// P4StoreFormat is the embedded engine's fsql5/STORE format. Layout
 	// compatibility is stamped separately via MaxStoreLayout.
