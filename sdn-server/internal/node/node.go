@@ -225,6 +225,8 @@ type Node struct {
 
 	// updateFleet holds the update statuses of other nodes (update_fleet.go).
 	updateFleet *updateFleet
+	// updateSubscriber is the update lane's feed check, once started.
+	updateSubscriber atomic.Pointer[UpdateSignalSubscriber]
 	// bootstrapIDs are the peer ids of network.bootstrap (bootstrapPeerIDs).
 	bootstrapIDsOnce sync.Once
 	bootstrapIDs     map[peer.ID]bool

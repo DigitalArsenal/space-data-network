@@ -308,6 +308,7 @@ var (
 	helperApplySignalKeyID     string
 	helperApplyAllowRollback   bool
 	helperApplyStoreRoot       string
+	helperApplyDeployLockToken string
 	updateInstallHealthTimeout time.Duration
 	updateInstallStoreRoot     string
 	updateApplyStoreRoot       string
@@ -354,6 +355,8 @@ var updateHelperApplyCmd = &cobra.Command{
 			Trigger:       helperApplyTrigger,
 			SignalKeyID:   helperApplySignalKeyID,
 			HealthTimeout: healthTimeout,
+			// The deploy lock the daemon took for this roll, if it took one.
+			DeployLockToken: strings.TrimSpace(helperApplyDeployLockToken),
 			// The SAME anchored transport for the shutdown handshake and the
 			// health gate: a probe that cannot verify the daemon's own
 			// certificate reports "unhealthy" for a perfectly healthy daemon
@@ -452,6 +455,7 @@ func init() {
 	updateApplyCmd.Flags().StringVar(&updateApplyStoreRoot, "store-root", "", storeRootFlagUsage)
 	updateInstallCmd.Flags().StringVar(&updateInstallStoreRoot, "store-root", "", storeRootFlagUsage)
 	updateHelperApplyCmd.Flags().StringVar(&helperApplyStoreRoot, "store-root", "", storeRootFlagUsage)
+	updateHelperApplyCmd.Flags().StringVar(&helperApplyDeployLockToken, "deploy-lock-token", "", "the deploy lock the daemon took for this roll; the helper releases it when the roll ends")
 	updateCmd.AddCommand(updateCheckCmd)
 	updateCmd.AddCommand(updateStageCmd)
 	updateCmd.AddCommand(updateInstallCmd)
@@ -813,6 +817,10 @@ type helperApplyOptions struct {
 	SignalKeyID   string
 	HealthTimeout time.Duration
 	Stop          update.StopBounds
+	// DeployLockToken names the deploy lock the daemon took for this roll. The
+	// helper adopts it at the start and releases it, with a RELEASE ledger
+	// line, when the roll ends: gate passed, reverted, or failed.
+	DeployLockToken string
 	// Client reaches the daemon over loopback for the shutdown handshake and
 	// the health gate. Build it while the daemon is still up: see
 	// daemonLoopbackTransport.
@@ -892,6 +900,22 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 		o.HealthTimeout = 60 * time.Second
 	}
 
+	// THE DEPLOY LOCK THE DAEMON TOOK for this roll is this helper's from here
+	// to the end of the roll, however it ends (stack #3078).
+	var lock *update.DeployLock
+	if o.DeployLockToken != "" {
+		var lockErr error
+		lock, lockErr = update.AdoptDeployLock(o.Paths, o.DeployLockToken, update.DeployLedgerEntry{
+			UpdateID: o.UpdateID, Trigger: strings.TrimSpace(o.Trigger),
+		})
+		if lockErr != nil {
+			// Nothing was changed yet: the roll does not run without the lock it
+			// was promised.
+			return lockErr
+		}
+		defer lock.Release("roll ended")
+	}
+
 	// THE STORE-FORMAT GUARD, before the daemon is asked to stop: an update
 	// whose binary cannot open the store on disk is refused while the node
 	// keeps serving.
@@ -913,6 +937,7 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 	}
 	defer prepared.Discard()
 	version := prepared.Candidate.Result.Version
+	lock.SetRoll(version, prepared.Candidate.Result.Sequence, prepared.Candidate.Result.Channel)
 	fmt.Fprintf(o.Out, "prepared_update=%s version=%s\n", o.UpdateID, version)
 
 	daemon, err := o.stopServingDaemon(ctx, version)

@@ -47,6 +47,9 @@ type HelperPlanOptions struct {
 	// helper so its store-format guard checks the store the daemon actually
 	// opens rather than one it re-derives from config.
 	StoreRoot string
+	// DeployLockToken is the deploy lock the daemon took for this roll; the
+	// helper adopts it, and releases it when the roll ends.
+	DeployLockToken string
 }
 
 type HelperPlan struct {
@@ -106,6 +109,9 @@ func PrepareHelperPlan(opts HelperPlanOptions) (*HelperPlan, error) {
 	}
 	if root := strings.TrimSpace(opts.StoreRoot); root != "" {
 		args = append(args, "--store-root", root)
+	}
+	if token := strings.TrimSpace(opts.DeployLockToken); token != "" {
+		args = append(args, "--deploy-lock-token", token)
 	}
 	if len(opts.RestartArgv) == 0 && (strings.TrimSpace(opts.AdminURL) == "" || strings.TrimSpace(opts.Token) == "") {
 		args = append(args, "--no-restart")
