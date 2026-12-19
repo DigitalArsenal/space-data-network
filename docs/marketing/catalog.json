@@ -1576,18 +1576,22 @@
         "Guidance pointing targets, attitude-gated finite burns and priority mode handling",
         "Deterministic binary checkpoints for pause/resume and continuation handoffs",
         "Earth gravity through J4, atmospheric drag, shadowed solar radiation pressure and third-body acceleration",
-        "Per-step histories of forces expressed as accelerations, body torques and solar position and velocity"
+        "Per-step histories of accelerations, body torques, solar position and velocity, eclipse state, atmospheric density and the magnetic field in body axes",
+        "Independent physical panels from GLB or STL geometry, with optional exterior sampling and an explicit or estimated mass centre",
+        "Attitude-dependent radiation pressure, drag and lift with torques about the mass centre and per-panel pressure histories"
       ],
       "standards": [
         "SDS GNC",
         "SDS PCF",
-        "SDS PCE"
+        "SDS PCE",
+        "SDS PNL",
+        "SDS FIL"
       ],
       "access": "free",
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "Open Apache-2.0 module com.digitalarsenal.gnc.adcs-controllers. The signed 0.2.0 build in modules PR #457 adds the force model and telemetry under stack #3040 and #3085. The module retains its ANONYMOUS access policy.",
+      "evidence": "Open Apache-2.0 module com.digitalarsenal.gnc.adcs-controllers. Version 0.3.0 (modules 1a7e2b241) adds panel generation, coupled surface loads and pressure telemetry under stack #3040. The module retains its ANONYMOUS access policy.",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local 6-DOF ADCS simulation"
@@ -5043,7 +5047,7 @@
     },
     {
       "key": "scene-builder:satellite-test-flight",
-      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. Mission Hub (#3038) saves multiple spacecraft on the device with a shared UTC clock, Earth settings and fixed integration step. Users can configure initial conditions, compare simulated orbital and attitude histories, and export selected measurements. The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
+      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. Mission Hub (#3038) saves multiple spacecraft on the device with a shared UTC clock, Earth settings and fixed integration step. Users can configure initial conditions, compare simulated orbital and attitude histories, and export selected measurements. Each spacecraft has an editable visible shape and materials (#3106). The independent perturbation mesh supplies radiation pressure, drag and lift loads and supports panel pressure playback in Orbit View (#3102). The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
     },
     {
       "key": "module:spacecraft-products",
