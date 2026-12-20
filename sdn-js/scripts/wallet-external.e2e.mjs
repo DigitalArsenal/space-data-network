@@ -53,6 +53,11 @@ for (const entry of entries) {
 }
 assert.ok(bareImports > 0, 'the entries import the bare specifier hd-wallet-wasm');
 assert.ok(!fs.existsSync(path.join(dist, 'external-wallet')), 'no duplicate external-wallet output');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+for (const [sub, target] of [['', 'index'], ['/ui', 'ui/index'], ['/status', 'status/index'], ['/ops', 'ops/index'], ['/network-worker', 'workers/sdn-network.worker']]) {
+  assert.equal(manifest.exports[`./external-wallet${sub}`]?.import, `./dist/${target}.mjs`, `./external-wallet${sub} aliases the one build`);
+  assert.ok(fs.existsSync(path.join(dist, `${target}.mjs`)), `${target}.mjs exists`);
+}
 assert.ok(!fs.existsSync(path.join(dist, 'hd-wallet.wasm')), 'no wallet wasm sidecar');
 say(`static: dist clean, ${bareImports} bare hd-wallet-wasm imports across ${entries.length} entries; index.mjs ${fs.statSync(path.join(dist, 'index.mjs')).size} bytes`);
 
