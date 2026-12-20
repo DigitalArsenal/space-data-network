@@ -1801,7 +1801,20 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				cfg.Gateway.Anonymous.Allow,
 				cfg.Gateway.Anonymous.Deny,
 			)
-			publicAPIRequest := anonymousPolicy.Anonymous
+			// A standard this node keeps private (storage.private_schemas)
+			// is never on the anonymous data plane, whatever the public-read
+			// allow-list or a flow's api block says: its "<code>/bulk" read
+			// is behind the auth wall like any admin route (stack #3416).
+			// The data-retrieval flow behind the route holds storage_query
+			// and can read the schema; an anonymous caller must not get it
+			// through the flow. Every other surface already hides private
+			// schemas (index, scan, query, records, catalog, sources).
+			publicAPIRequest := func(method, path string) bool {
+				if code, ok := dataPlaneBulkSchema(path); ok && cfg.Storage.IsPrivateSchema(code) {
+					return false
+				}
+				return anonymousPolicy.Anonymous(method, path)
+			}
 
 			// Gateway API docs (loop G.1): OpenAPI generated FROM the flows
 			// mounted above (their flow.json api extensions) + the Scalar
