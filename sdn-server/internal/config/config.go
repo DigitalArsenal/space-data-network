@@ -955,10 +955,20 @@ type PublishingConfig struct {
 	// OpenPublisher identity. Each listed standard's publish and record-read
 	// routes are opened in the access gate. Empty (the default) opens nothing.
 	OpenSchemas []string `yaml:"open_schemas,omitempty"`
+	// RequireValidSignatureSchemas are open-publish standards whose anonymous
+	// writes MUST carry a valid cryptographic self-signature (Authorization:
+	// SDN-Signed-Self pubkey="<hex>", algorithm="<ml-dsa-65|ml-dsa-87|ed25519>",
+	// signature="<hex>") over the canonical request + body digest, or an
+	// authenticated node session. Unsigned or invalidly signed anonymous
+	// publishes are refused with 401 (#3320).
+	RequireValidSignatureSchemas []string `yaml:"require_valid_signature_schemas,omitempty"`
 	// OpenMaxRecordBytes caps one open record (default 1 MiB, Kubo's block limit).
 	OpenMaxRecordBytes int `yaml:"open_max_record_bytes,omitempty"`
 	// OpenPublishesPerMinute is the node-wide rate of open publishes (default 30).
 	OpenPublishesPerMinute int `yaml:"open_publishes_per_minute,omitempty"`
+	// OpenPublishesPerMinutePerKey caps open publishes per verified signing key
+	// (default 15) so one noisy key cannot exhaust the node-wide open budget (#3320).
+	OpenPublishesPerMinutePerKey int `yaml:"open_publishes_per_minute_per_key,omitempty"`
 
 	// IPFSSchemas are the standards whose published records this node also
 	// puts in its blockstore as CIDv1 raw blocks (the record CID is the block

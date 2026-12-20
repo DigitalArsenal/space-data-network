@@ -195,57 +195,111 @@ func handleKeyslotSign(nodeCtx *modulert.NodeContext, payload []byte) []byte {
 	}
 }
 
-// handleKeyslotUnwrap decrypts a payload that was sealed to a slot's X25519
-// public key, and returns only the decrypted plaintext (e.g. a licensing
-// content key) — never the slot's private key. The wrap scheme is
-// ephemeral-sender ECIES: X25519(slotPrivateKey, ephemeralPublicKey) -> HKDF-SHA256
-// -> AES-256-GCM. Request:
+// handleKeyslotUnwrap decrypts a payload sealed to a slot's encryption public
+// key and returns only the decrypted plaintext — never the slot's private key.
 //
-//	{"slotId":"...", "ephemeralPublicKey":"base64", "nonce":"base64", "ciphertext":"base64"}
+// Supported algorithms (strictly domain-separated by NodeContext.KeySlotAlgorithms):
+//   - "x25519" (default): ephemeral X25519(slotPrivateKey, ephemeralPublicKey) ->
+//     HKDF-SHA256(shared, context) -> AES-256-GCM.
+//   - "x25519-ml-kem-768": hybrid X-Wing Decapsulate(96B seed, 1120B ct) ->
+//     HKDF-SHA256(shared, context) -> AES-256-GCM (#3320). Accepts the 1120B
+//     SDS-order hybrid ciphertext in either "kemCiphertext" or "ephemeralPublicKey"
+//     (and optional detached 16B "tag", optional "aad", optional "context").
+//
+// Request:
+//
+//	{"slotId":"...", "algorithm":"x25519|x25519-ml-kem-768", "ephemeralPublicKey":"base64",
+//	 "kemCiphertext":"base64", "nonce":"base64", "ciphertext":"base64", "tag":"base64",
+//	 "aad":"base64", "context":"..."}
 //
 // Response: {"plaintext":"base64"}.
 func handleKeyslotUnwrap(nodeCtx *modulert.NodeContext, payload []byte) []byte {
 	var request struct {
 		SlotID             string `json:"slotId"`
+		Algorithm          string `json:"algorithm"`
 		EphemeralPublicKey string `json:"ephemeralPublicKey"`
+		KemCiphertext      string `json:"kemCiphertext"`
 		Nonce              string `json:"nonce"`
 		Ciphertext         string `json:"ciphertext"`
+		Tag                string `json:"tag"`
+		AAD                string `json:"aad"`
+		Context            string `json:"context"`
 	}
 	if err := json.Unmarshal(payload, &request); err != nil {
 		return errCapJSON("invalid keyslot.unwrap request payload: " + err.Error())
 	}
 
-	slotKey, err := resolveKeySlot(nodeCtx, request.SlotID, modulert.KeySlotAlgorithmX25519)
-	if err != nil {
-		return errCapJSON(err.Error())
+	algo := strings.TrimSpace(request.Algorithm)
+	if algo == "" {
+		algo = modulert.KeySlotAlgorithmX25519
 	}
-	if len(slotKey) != 32 {
-		return errCapJSON(fmt.Sprintf("keyslot %q is not a 32-byte x25519 private key", request.SlotID))
+	hkdfContext := request.Context
+	if hkdfContext == "" {
+		hkdfContext = keyslotUnwrapHKDFInfo
 	}
 
-	ephemeralPub := decodeBase64Cap(request.EphemeralPublicKey)
 	nonce := decodeBase64Cap(request.Nonce)
 	ciphertext := decodeBase64Cap(request.Ciphertext)
-	if len(ephemeralPub) == 0 || len(ciphertext) == 0 {
-		return errCapJSON("keyslot.unwrap requires ephemeralPublicKey and ciphertext")
+	tag := decodeBase64Cap(request.Tag)
+	aad := decodeBase64Cap(request.AAD)
+	if len(ciphertext) == 0 {
+		return errCapJSON("keyslot.unwrap requires ciphertext")
 	}
 
-	curve := ecdh.X25519()
-	priv, err := curve.NewPrivateKey(slotKey)
-	if err != nil {
-		return errCapJSON("invalid keyslot x25519 key: " + err.Error())
-	}
-	pub, err := curve.NewPublicKey(ephemeralPub)
-	if err != nil {
-		return errCapJSON("invalid ephemeral public key: " + err.Error())
-	}
-	shared, err := priv.ECDH(pub)
-	if err != nil {
-		return errCapJSON("ECDH failed: " + err.Error())
+	var shared []byte
+	switch algo {
+	case modulert.KeySlotAlgorithmX25519:
+		slotKey, err := resolveKeySlot(nodeCtx, request.SlotID, modulert.KeySlotAlgorithmX25519)
+		if err != nil {
+			return errCapJSON(err.Error())
+		}
+		if len(slotKey) != 32 {
+			return errCapJSON(fmt.Sprintf("keyslot %q is not a 32-byte x25519 private key", request.SlotID))
+		}
+		ephemeralPub := decodeBase64Cap(request.EphemeralPublicKey)
+		if len(ephemeralPub) == 0 {
+			return errCapJSON("keyslot.unwrap requires ephemeralPublicKey and ciphertext")
+		}
+		curve := ecdh.X25519()
+		priv, err := curve.NewPrivateKey(slotKey)
+		if err != nil {
+			return errCapJSON("invalid keyslot x25519 key: " + err.Error())
+		}
+		pub, err := curve.NewPublicKey(ephemeralPub)
+		if err != nil {
+			return errCapJSON("invalid ephemeral public key: " + err.Error())
+		}
+		shared, err = priv.ECDH(pub)
+		if err != nil {
+			return errCapJSON("ECDH failed: " + err.Error())
+		}
+
+	case modulert.KeySlotAlgorithmX25519MLKEM768:
+		slotKey, err := resolveKeySlot(nodeCtx, request.SlotID, modulert.KeySlotAlgorithmX25519MLKEM768)
+		if err != nil {
+			return errCapJSON(err.Error())
+		}
+		if len(slotKey) != pqcrypto.HybridSeedSize {
+			return errCapJSON(fmt.Sprintf("keyslot %q is not a %d-byte x25519-ml-kem-768 seed", request.SlotID, pqcrypto.HybridSeedSize))
+		}
+		hybridCT := decodeBase64Cap(request.KemCiphertext)
+		if len(hybridCT) == 0 {
+			hybridCT = decodeBase64Cap(request.EphemeralPublicKey)
+		}
+		if len(hybridCT) != pqcrypto.HybridCiphertextSize {
+			return errCapJSON(fmt.Sprintf("keyslot.unwrap x25519-ml-kem-768 requires %d-byte hybrid ciphertext, got %d", pqcrypto.HybridCiphertextSize, len(hybridCT)))
+		}
+		shared, err = pqcrypto.Decapsulate(slotKey, hybridCT)
+		if err != nil {
+			return errCapJSON("x25519-ml-kem-768 decapsulation failed: " + err.Error())
+		}
+
+	default:
+		return errCapJSON(fmt.Sprintf("unsupported keyslot.unwrap algorithm: %s", algo))
 	}
 
 	aesKey := make([]byte, 32)
-	kdf := hkdf.New(sha256.New, shared, nil, []byte(keyslotUnwrapHKDFInfo))
+	kdf := hkdf.New(sha256.New, shared, nil, []byte(hkdfContext))
 	if _, err := io.ReadFull(kdf, aesKey); err != nil {
 		return errCapJSON("key derivation failed: " + err.Error())
 	}
@@ -262,7 +316,14 @@ func handleKeyslotUnwrap(nodeCtx *modulert.NodeContext, payload []byte) []byte {
 	if len(nonce) != gcm.NonceSize() {
 		return errCapJSON(fmt.Sprintf("invalid nonce: AES-GCM takes a %d-byte nonce, got %d", gcm.NonceSize(), len(nonce)))
 	}
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	sealed := ciphertext
+	if len(tag) > 0 {
+		if len(tag) != gcm.Overhead() {
+			return errCapJSON(fmt.Sprintf("invalid tag: AES-GCM takes a %d-byte tag, got %d", gcm.Overhead(), len(tag)))
+		}
+		sealed = append(append(make([]byte, 0, len(ciphertext)+len(tag)), ciphertext...), tag...)
+	}
+	plaintext, err := gcm.Open(nil, nonce, sealed, aad)
 	if err != nil {
 		return errCapJSON("unwrap failed: " + err.Error())
 	}

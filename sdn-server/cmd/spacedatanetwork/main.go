@@ -2196,6 +2196,10 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					adminScheme, adminAddr, cfg.Admin.RequireAuth)
 			}
 
+			// Shared WebSocket bridge for live /ws <-> GossipSub and HTTP publish fan-out (#3320).
+			wsHandler := api.NewWSHandler(n, n.Validator())
+			n.SetOnSchemaBroadcast(wsHandler.BroadcastSchema)
+
 			// Everything below is the AUTHENTICATED-PROFILE surface, still keyed
 			// to require_auth. It is deliberately NOT part of the admit point:
 			// the authenticated publish routes registered here collide on the
@@ -2215,6 +2219,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					publishAPI := api.NewPublishHandler(n.Store(), n.Validator(), quotas, &cfg.Publishing, authHandler)
 					publishAPI.SetLogService(n.LogService())
 					publishAPI.SetRecordBlockstore(recordBlockstore(cfg, pins))
+					publishAPI.SetOnPublished(n.BroadcastPublishedRecord)
 					publishAPI.RegisterRoutes(adminMux)
 					log.Infof("Publish API available at %s://%s/api/v1/data/publish/", adminScheme, adminAddr)
 				}
@@ -2309,6 +2314,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				publishAPI := api.NewPublishHandler(n.Store(), n.Validator(), quotas, &cfg.Publishing, nil)
 				publishAPI.SetLogService(n.LogService())
 				publishAPI.SetRecordBlockstore(recordBlockstore(cfg, pins))
+				publishAPI.SetOnPublished(n.BroadcastPublishedRecord)
 				publishAPI.RegisterUnauthenticatedRoutes(adminMux, n.PeerID().String())
 				log.Infof("Publish API available without authentication at %s://%s/api/v1/data/publish/", adminScheme, adminAddr)
 			}
@@ -2467,7 +2473,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				// anonymous read access, if ever wanted, must be an
 				// explicit future decision. ws.go's CheckOrigin adds a
 				// second, independent same-origin check on top of this.
-				wsHandler := api.NewWSHandler(n, n.Validator())
 				serveWS := func(w http.ResponseWriter, r *http.Request) {
 					gateHandlerWithTrust(w, r, wsHandler, authHandler, cfg.Admin.RequireAuth, peers.Standard)
 				}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"runtime/debug"
@@ -26,8 +27,10 @@ const (
 	streamReadDeadline = 15 * time.Second
 	// streamWriteDeadline is the max time to send a response.
 	streamWriteDeadline = 10 * time.Second
+	// MaxEPMSize is the max EPM binary size (64 KB).
+	MaxEPMSize = 64 * 1024
 	// maxEPMSize is the max EPM binary size (64 KB).
-	maxEPMSize = 64 * 1024
+	maxEPMSize = MaxEPMSize
 
 	// Status codes
 	statusOK       uint32 = 0
@@ -194,48 +197,66 @@ func (s *Service) RequestPeerEPM(ctx context.Context, h host.Host, target peer.I
 
 	// The bytes are the peer's: prove every offset in them is in range before
 	// any accessor (VerifyEPMSignature walks ~30 of them) reads one.
+	if err := s.VerifyAndStorePeerEPM(target, epmData); err != nil {
+		if errors.Is(err, errMalformedEPMBuffer) {
+			_ = stream.Reset()
+		}
+		log.Debugf("epm-exchange: rejecting EPM from %s: %v", target.ShortString(), err)
+		return nil
+	}
+	return nil
+}
+
+var errMalformedEPMBuffer = errors.New("malformed EPM FlatBuffer")
+
+// VerifyAndStorePeerEPM validates buffer safety, embedded signature, and peer-ID
+// binding for epmData, then upserts the verified profile into the peer registry
+// and notifies onPeerEPMStored. Used by both direct epm-exchange and PubSub PNM
+// CID resolution (#3320).
+func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
+	if len(epmData) == 0 || len(epmData) > MaxEPMSize {
+		return fmt.Errorf("%w: size %d out of bounds", errMalformedEPMBuffer, len(epmData))
+	}
 	if err := VerifyEPMBuffer(epmData); err != nil {
-		_ = stream.Reset()
-		log.Warnf("epm-exchange: rejecting malformed EPM from %s: %v", target.ShortString(), err)
-		return nil
+		return fmt.Errorf("%w: %v", errMalformedEPMBuffer, err)
 	}
-
-	// Never store an unverified identity: the EPM must be self-signed by
-	// keys it carries, and must advertise the peer we asked (the discovery
-	// path already enforces both; the exchange path must match it).
 	if err := VerifyEPMSignature(epmData); err != nil {
-		log.Debugf("epm-exchange: rejecting unverified EPM from %s: %v", target.ShortString(), err)
-		return nil
+		return fmt.Errorf("invalid EPM signature: %w", err)
 	}
-	if epmPeerID, err := PeerIDFromEPM(epmData); err == nil && epmPeerID != "" && epmPeerID != target.String() {
-		log.Debugf("epm-exchange: rejecting EPM from %s advertising different peer %s", target.ShortString(), epmPeerID)
+	epmPeerID, peerIDErr := PeerIDFromEPM(epmData)
+	if target == "" && peerIDErr == nil && epmPeerID != "" {
+		if decoded, err := peer.Decode(epmPeerID); err == nil {
+			target = decoded
+		}
+	}
+	if target == "" {
+		return errors.New("cannot resolve peer ID for EPM")
+	}
+	if peerIDErr == nil && epmPeerID != "" && epmPeerID != target.String() {
+		return fmt.Errorf("EPM advertises peer %s, expected %s", epmPeerID, target.String())
+	}
+	if s.registry == nil {
 		return nil
 	}
 
-	// Store in peer registry
 	tp, err := s.registry.GetPeer(target)
 	if err != nil {
-		// Peer not in registry yet — auto-add with Standard trust
 		tp = &peers.TrustedPeer{
 			ID:         target,
 			TrustLevel: peers.Standard,
 		}
 		if addErr := s.registry.AddPeer(tp); addErr != nil {
-			log.Debugf("epm-exchange: failed to add peer %s: %v", target, addErr)
-			return nil
+			return fmt.Errorf("add peer %s: %w", target, addErr)
 		}
 		tp, _ = s.registry.GetPeer(target)
 	}
 
 	if tp != nil {
 		identityChanged := ApplyEPMIdentityToPeer(tp, epmData)
-		// Identical EPM already held = no-op; a registry persist is not
-		// free under ingest load (sdn-registry-save-lock-starvation).
 		if bytes.Equal(tp.EPMData, epmData) && tp.VCardData != "" && !identityChanged {
 			return nil
 		}
-		tp.EPMData = epmData
-		// Generate vCard from EPM
+		tp.EPMData = append([]byte(nil), epmData...)
 		if vcardStr, err := vcard.EPMToVCard(epmData); err == nil {
 			tp.VCardData = vcardStr
 		}
@@ -243,8 +264,7 @@ func (s *Service) RequestPeerEPM(ctx context.Context, h host.Host, target peer.I
 		if cb := s.peerEPMStoredCallback(); cb != nil {
 			cb(target, append([]byte(nil), epmData...))
 		}
-		log.Infof("epm-exchange: stored EPM for peer %s (%d bytes)", target.ShortString(), len(epmData))
+		log.Infof("epm: stored verified EPM for peer %s (%d bytes)", target.ShortString(), len(epmData))
 	}
-
 	return nil
 }

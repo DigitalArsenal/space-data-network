@@ -201,6 +201,68 @@ type HostBridge struct {
 	bodyRefMu   sync.Mutex
 	bodyRefs    map[uint64][]byte
 	bodyRefNext uint64
+
+	// Flow-bundle PubSub delivery sink (#3320): when a compiled flow bundle
+	// (mod == nil) calls pubsub.subscribe, incoming binary GossipSub frames
+	// are delivered losslessly here without base64/JSON stringification.
+	pubsubMu     sync.RWMutex
+	pubsubSink   PubSubMessageSink
+	pubsubCtx    context.Context
+	pubsubCancel context.CancelFunc
+}
+
+// PubSubMessageSink receives raw binary GossipSub frames for flow bundles
+// that subscribe to topics via pubsub.subscribe (#3320).
+type PubSubMessageSink func(ctx context.Context, topic, from string, data, seqNo []byte)
+
+// SetPubSubSink attaches a binary PubSub frame sink for flow-bundle subscriptions.
+func (hb *HostBridge) SetPubSubSink(sink PubSubMessageSink) {
+	if hb == nil {
+		return
+	}
+	hb.pubsubMu.Lock()
+	hb.pubsubSink = sink
+	hb.pubsubMu.Unlock()
+}
+
+// PubSubSink returns the attached flow-bundle PubSub sink, or nil.
+func (hb *HostBridge) PubSubSink() PubSubMessageSink {
+	if hb == nil {
+		return nil
+	}
+	hb.pubsubMu.RLock()
+	defer hb.pubsubMu.RUnlock()
+	return hb.pubsubSink
+}
+
+// PubSubContext returns a cancellable lifecycle context for flow-bundle
+// pubsub subscription goroutines bound to this HostBridge.
+func (hb *HostBridge) PubSubContext() context.Context {
+	if hb == nil {
+		return context.Background()
+	}
+	hb.pubsubMu.Lock()
+	defer hb.pubsubMu.Unlock()
+	if hb.pubsubCtx == nil {
+		hb.pubsubCtx, hb.pubsubCancel = context.WithCancel(context.Background())
+	}
+	return hb.pubsubCtx
+}
+
+// CancelPubSub cancels any active flow-bundle pubsub subscription goroutines
+// attached to this HostBridge.
+func (hb *HostBridge) CancelPubSub() {
+	if hb == nil {
+		return
+	}
+	hb.pubsubMu.Lock()
+	cancel := hb.pubsubCancel
+	hb.pubsubCancel = nil
+	hb.pubsubCtx = nil
+	hb.pubsubMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // ProducerID returns the artifact identity this bridge serves (module plugin

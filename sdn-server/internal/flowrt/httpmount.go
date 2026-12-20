@@ -257,6 +257,9 @@ func (inst *flowInstance) release() {
 	if inst == nil {
 		return
 	}
+	if inst.bridge != nil {
+		inst.bridge.CancelPubSub()
+	}
 	if inst.isomorphic != nil {
 		_ = inst.isomorphic.Close()
 		inst.isomorphic = nil

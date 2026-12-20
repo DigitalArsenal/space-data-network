@@ -15,20 +15,25 @@ import (
 )
 
 // NewPubSubCapFactory returns a CapFactory for the "pubsub" capability.
-// It allows modules to publish to and subscribe from libp2p GossipSub topics.
-//
-// Supported operations:
-//
-//	pubsub.publish   — {"topic":"...", "data":"utf8 string"}
-//	pubsub.subscribe — {"topic":"..."}  → subscribes; messages are delivered
-//	                    via InvokeMethod("on_pubsub_message", ...) on the module
-//	pubsub.unsubscribe — {"topic":"..."}
-//	pubsub.list_topics — {} → {"topics":["..."]}
+// For flow bundles (mod == nil), prefer NewPubSubBridgeCapFactory so incoming
+// binary frames deliver to bridge.PubSubSink() (#3320).
 func NewPubSubCapFactory(ps *pubsub.PubSub) modulert.CapFactory {
+	bridgeFactory := NewPubSubBridgeCapFactory(ps)
 	return func(mod *modulert.Module) modulert.CapHandler {
+		return bridgeFactory(mod, nil)
+	}
+}
+
+// NewPubSubBridgeCapFactory returns a BridgeCapFactory for the "pubsub"
+// capability. Modules (mod != nil) receive binary-safe JSON envelopes via
+// InvokeMethod("on_pubsub_message", ...); flow bundles (mod == nil) receive
+// raw binary frames via bridge.PubSubSink() (#3320).
+func NewPubSubBridgeCapFactory(ps *pubsub.PubSub) modulert.BridgeCapFactory {
+	return func(mod *modulert.Module, bridge *modulert.HostBridge) modulert.CapHandler {
 		h := &pubsubCapHandler{
 			ps:     ps,
 			mod:    mod,
+			bridge: bridge,
 			topics: make(map[string]*pubsub.Topic),
 			subs:   make(map[string]*pubsub.Subscription),
 		}
@@ -39,6 +44,7 @@ func NewPubSubCapFactory(ps *pubsub.PubSub) modulert.CapFactory {
 type pubsubCapHandler struct {
 	ps     *pubsub.PubSub
 	mod    *modulert.Module
+	bridge *modulert.HostBridge
 	mu     sync.Mutex
 	topics map[string]*pubsub.Topic
 	subs   map[string]*pubsub.Subscription
@@ -93,10 +99,10 @@ func (h *pubsubCapHandler) handle(operation string, payload []byte) ([]byte, err
 			return errCapJSON("missing topic"), nil
 		}
 
-		// Messages are delivered by invoking the module's on_pubsub_message; a flow bundle (mod == nil) has no
-		// module to deliver to, and the drain goroutine dereferenced it.
-		if h.mod == nil {
-			return errCapJSON("pubsub.subscribe is not supported for flow bundles: there is no module to deliver messages to"), nil
+		// Modules deliver via InvokeMethod("on_pubsub_message", ...); flow
+		// bundles (mod == nil) deliver lossless raw bytes via bridge.PubSubSink().
+		if h.mod == nil && (h.bridge == nil || h.bridge.PubSubSink() == nil) {
+			return errCapJSON("pubsub.subscribe requires a module or flow bridge pubsub sink"), nil
 		}
 
 		h.mu.Lock()
@@ -177,7 +183,12 @@ func (h *pubsubCapHandler) joinTopic(name string) (*pubsub.Topic, error) {
 // InvokeMethod("on_pubsub_message", jsonPayload) calls. It stops when
 // the module's lifecycle context is canceled or the subscription is closed.
 func (h *pubsubCapHandler) drainSubscription(topic string, sub *pubsub.Subscription) {
-	ctx := h.mod.Context()
+	ctx := context.Background()
+	if h.mod != nil {
+		ctx = h.mod.Context()
+	} else if h.bridge != nil {
+		ctx = h.bridge.PubSubContext()
+	}
 	for {
 		msg, err := sub.Next(ctx)
 		if err != nil {
@@ -194,12 +205,22 @@ func (h *pubsubCapHandler) deliverMessage(ctx context.Context, topic string, msg
 			log.Errorf("module pubsub delivery from %s on %s dropped: panicked: %v\n%s", msg.ReceivedFrom, topic, recovered, debug.Stack())
 		}
 	}()
-	payload, _ := json.Marshal(map[string]interface{}{
-		"topic":  topic,
-		"from":   msg.ReceivedFrom.String(),
-		"data":   string(msg.Data),
-		"seq_no": msg.Seqno,
-	})
-	// Best-effort: if the module doesn't export on_pubsub_message, ignore.
-	h.mod.InvokeMethod(ctx, "on_pubsub_message", payload) //nolint:errcheck
+	if h.mod == nil {
+		if h.bridge != nil {
+			if sink := h.bridge.PubSubSink(); sink != nil {
+				dataCopy := append([]byte(nil), msg.Data...)
+				seqCopy := append([]byte(nil), msg.Seqno...)
+				sink(ctx, topic, msg.ReceivedFrom.String(), dataCopy, seqCopy)
+			}
+		}
+		return
+	}
+	// Deliver raw binary GossipSub payloads losslessly as typed $PIV multi-port
+	// frames (zero JSON / zero base64 / zero UTF-8 replacement corruption, #3320).
+	h.mod.InvokeMethodFrames(ctx, "on_pubsub_message", []modulert.InvokeInputFrame{
+		{PortID: "topic", Payload: []byte(topic)},
+		{PortID: "from", Payload: []byte(msg.ReceivedFrom.String())},
+		{PortID: "payload", Payload: append([]byte(nil), msg.Data...)},
+		{PortID: "seq_no", Payload: append([]byte(nil), msg.Seqno...)},
+	}) //nolint:errcheck
 }

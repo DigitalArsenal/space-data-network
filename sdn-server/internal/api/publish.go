@@ -81,8 +81,9 @@ type PublishHandler struct {
 	cfg          *config.PublishingConfig
 	authHandler  *auth.Handler
 	logService   *logservice.Service
-	policyEngine auth.PolicyEngine // optional; nil = policies disabled
-	blockstore   RecordBlockstore  // optional; nil = records stay in the record store only
+	policyEngine auth.PolicyEngine              // optional; nil = policies disabled
+	blockstore   RecordBlockstore               // optional; nil = records stay in the record store only
+	onPublished  func(schema string, data []byte) // optional; nil = no live /ws or gossip fan-out hook
 	open         openLane
 }
 
@@ -113,6 +114,12 @@ func (h *PublishHandler) SetPolicyEngine(engine auth.PolicyEngine) {
 // SetLogService sets the publication log service for PLG entry creation.
 func (h *PublishHandler) SetLogService(ls *logservice.Service) {
 	h.logService = ls
+}
+
+// SetOnPublished attaches a schema-agnostic fan-out hook invoked after a
+// record is validated and stored (e.g. local /ws broadcast + GossipSub, #3320).
+func (h *PublishHandler) SetOnPublished(fn func(schema string, data []byte)) {
+	h.onPublished = fn
 }
 
 // RegisterRoutes registers publish API routes.
@@ -384,6 +391,9 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 	}
 	if published := h.publishToIPFS(r.Context(), schema, cid, data); published != nil {
 		response["ipfs"] = published
+	}
+	if h.onPublished != nil {
+		h.onPublished(schema, data)
 	}
 	writeJSON(w, http.StatusCreated, response)
 }

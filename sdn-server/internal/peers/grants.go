@@ -1,75 +1,21 @@
-// This file (grants.go) implements Phase C4 of the trust alignment plan:
-// node-key-signed permission grants as the authenticated edge producer for
+// This file (grants.go) implements canonical SDS $TRE signed trust grants for
 // the web-of-trust graph (internal/trust) that peers.ComputeValidity /
-// Registry.SetTrustGraph consume.
+// Registry.SetTrustGraph consume (#3320, owner ruling 2026-12-20).
 //
-// # Gap being closed
-//
-// Trust/permission assignments (peer X asserts TrustLevel L about peer Y)
-// were previously only ever unsigned local state (Registry.SetTrustLevel):
-// no peer could verify who actually asserted what, and nothing produced
-// edges for the web-of-trust graph wired by Registry.SetTrustGraph (Phase
-// C2, trust.go) — that graph existed but had no live producer. A signed
-// Grant is the natural authenticated edge: it is a portable, independently
-// verifiable claim "I am Granter, and I assert Level about Subject",
-// requiring no trust in whoever relays it.
-//
-// # Canonical encoding (documented choice)
-//
-// Grants are signed and serialized using a fixed-order, length-prefixed
-// binary encoding (canonicalBytes / MarshalBinary) rather than canonical
-// JSON:
-//
-//   - It removes any dependency on encoding/json's behavior (map key
-//     ordering, number formatting, whitespace) ever silently changing the
-//     byte sequence that was signed — a fixed-field-order, length-prefixed
-//     layout is unambiguous by construction and trivially reproducible
-//     byte-for-byte on any platform without a JSON canonicalization
-//     library.
-//   - SignedGrant is a small, fixed-shape record, so there is no ergonomic
-//     loss from the encoding being opaque: it is a signing preimage / wire
-//     format, never something an operator reads directly (an operator-
-//     facing JSON projection can always be layered on top later, as long as
-//     it is never the thing that gets signed).
-//
-// # Why not the LGR FlatBuffers schema?
-//
-// The repo vendors an LGR schema (internal/sds/schemas/LGR.fbs,
-// third_party/spacedatastandards-go/LGR) but it is the "Licensing Grant
-// Record" for MODULE/CAPABILITY licensing (MESSAGE_TYPE, MODULE_ID,
-// REQUESTER_PEER_ID, REQUESTER_XPUB, GRANTED_DOMAIN, CAPABILITY_TOKEN,
-// WRAPPED_CONTENT_KEY_*, GRANT_VERIFIER_PUBKEY, PROVIDER_SIGNATURE, …),
-// already consumed end-to-end by internal/license and
-// internal/node/licensing_bootstrap.go for module-capability licensing. It
-// has no field for "peer X asserts TrustLevel L about peer Y", and
-// repurposing it would mean forcing an existing SDS record type to carry a
-// meaning its schema does not describe. Per the task constraints we also
-// do not invent a new fake SDS schema, so this file uses the canonical
-// encoding above; adding a proper SDS/FlatBuffers record type for
-// web-of-trust grants (so they can be exchanged the same way other SDS
-// records are) is recorded as a follow-up, not done here.
-//
-// # Identity model
-//
-// Granter/Subject are libp2p peer.IDs. A SignedGrant carries no separate
-// public-key field: for Ed25519 libp2p identities, the public key is
-// embedded in — and recoverable from — the peer ID itself, via the
-// "identity" multihash inlining libp2p uses for keys under 42 bytes (see
-// peer.ID.ExtractPublicKey and peer.AdvancedEnableInlining; Ed25519 keys
-// are always small enough to qualify). This keeps a SignedGrant fully
-// self-verifying: no registry lookup or out-of-band key exchange is needed
-// to check one. SignGrant/Verify therefore require the signing (resp.
-// granter) key to be Ed25519 and reject anything else — matching the
-// node's own Ed25519 identity key (internal/node/identity_bundle.go /
-// Node.Identity().SigningPrivKey, exposed via Node.SigningKey()).
+// Grants serialize as canonical size-prefixed SDS $TRE (Trust Edge Record)
+// FlatBuffers and verify against both Secp256k1 (HD-derived SDN node PeerIDs)
+// and Ed25519 libp2p identities.
 package peers
 
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
+	sdstre "github.com/DigitalArsenal/spacedatastandards.org/lib/go/TRE"
+	flatbuffers "github.com/google/flatbuffers/go"
 	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 
@@ -123,10 +69,17 @@ type SignedGrant struct {
 	Signature []byte
 }
 
-// SignGrant signs g with priv, which MUST be an Ed25519 libp2p private key
-// (e.g. crypto.GenerateEd25519Key for tests, or a node's own
-// identity.SigningPrivKey — see internal/node/identity_bundle.go /
-// Node.Identity()).
+func isSupportedGrantPubKey(pub libp2pcrypto.PubKey) bool {
+	switch pub.(type) {
+	case *libp2pcrypto.Ed25519PublicKey, *libp2pcrypto.Secp256k1PublicKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// SignGrant signs g with priv, which MUST be an Ed25519 or Secp256k1 libp2p
+// private key (matching both Ed25519 and HD-derived secp256k1 SDN nodes).
 //
 //   - If g.Granter is unset, it is filled in from priv's own peer ID.
 //   - If g.Granter IS set, it must equal priv's peer ID: a grant cannot be
@@ -140,7 +93,7 @@ func SignGrant(priv libp2pcrypto.PrivKey, g Grant) (SignedGrant, error) {
 		return SignedGrant{}, errors.New("peers: SignGrant: signing key is required")
 	}
 	pub := priv.GetPublic()
-	if _, ok := pub.(*libp2pcrypto.Ed25519PublicKey); !ok {
+	if !isSupportedGrantPubKey(pub) {
 		return SignedGrant{}, fmt.Errorf("%w: signing key type %s", ErrGrantNotEd25519, pub.Type())
 	}
 	granterID, err := peer.IDFromPublicKey(pub)
@@ -156,7 +109,9 @@ func SignGrant(priv libp2pcrypto.PrivKey, g Grant) (SignedGrant, error) {
 		return SignedGrant{}, ErrGrantMissingFields
 	}
 	if g.IssuedAt.IsZero() {
-		g.IssuedAt = time.Now().UTC()
+		g.IssuedAt = time.Now().UTC().Truncate(time.Millisecond)
+	} else {
+		g.IssuedAt = g.IssuedAt.UTC().Truncate(time.Millisecond)
 	}
 
 	sig, err := priv.Sign(g.canonicalBytes())
@@ -196,7 +151,7 @@ func (sg SignedGrant) VerifyAt(now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrGrantNotEd25519, err)
 	}
-	if _, ok := pub.(*libp2pcrypto.Ed25519PublicKey); !ok {
+	if !isSupportedGrantPubKey(pub) {
 		return fmt.Errorf("%w: got %s", ErrGrantNotEd25519, pub.Type())
 	}
 	ok, err := pub.Verify(sg.Grant.canonicalBytes(), sg.Signature)
@@ -212,104 +167,130 @@ func (sg SignedGrant) VerifyAt(now time.Time) error {
 	return nil
 }
 
-// canonicalBytes returns the deterministic signing/wire preimage for g (see
-// the package doc for why this encoding was chosen over canonical JSON).
-// Layout, all integers big-endian, fixed field order:
-//
-//	uint32(len(Granter)) | Granter raw bytes
-//	uint32(len(Subject)) | Subject raw bytes
-//	int64(Level)
-//	int64(IssuedAt.UnixNano())  -- 0 if IssuedAt.IsZero()
-//	int64(ExpiresAt.UnixNano()) -- 0 if ExpiresAt.IsZero() (i.e. "no expiry")
+const treGrantSigningDomain = "SDN-TRE-GRANT-V1\x00"
+
+func (g Grant) treUpdatedAtMs() uint64 {
+	if g.IssuedAt.IsZero() {
+		return 0
+	}
+	ms := g.IssuedAt.UTC().UnixMilli()
+	if ms < 0 {
+		return 0
+	}
+	return uint64(ms)
+}
+
+func (g Grant) treDeleted() bool {
+	return g.Level == Never
+}
+
+// canonicalBytes returns the deterministic signing preimage aligned to the
+// canonical SDS $TRE (Trust Edge Record) fields so a signed $TRE FlatBuffer
+// round-trips and self-verifies across runtimes without any custom binary format.
 func (g Grant) canonicalBytes() []byte {
-	buf := make([]byte, 0, 4+len(g.Granter)+4+len(g.Subject)+24)
-	buf = appendLP(buf, []byte(g.Granter))
-	buf = appendLP(buf, []byte(g.Subject))
-	buf = appendInt64(buf, int64(g.Level))
-	buf = appendInt64(buf, unixNanoOrZero(g.IssuedAt))
-	buf = appendInt64(buf, unixNanoOrZero(g.ExpiresAt))
+	truster := g.Granter.String()
+	trustee := g.Subject.String()
+	weight := g.Level.EdgeWeight()
+	deleted := byte(0)
+	if g.treDeleted() {
+		deleted = 1
+	}
+	buf := make([]byte, 0, len(treGrantSigningDomain)+4+len(truster)+4+len(trustee)+17)
+	buf = append(buf, treGrantSigningDomain...)
+	buf = appendLP(buf, []byte(truster))
+	buf = appendLP(buf, []byte(trustee))
+	buf = appendUint64(buf, math.Float64bits(weight))
+	buf = appendUint64(buf, g.treUpdatedAtMs())
+	buf = append(buf, deleted)
 	return buf
 }
 
-// MarshalBinary serializes sg deterministically as g.canonicalBytes()
-// followed by a length-prefixed Signature. Round-tripping through
-// MarshalBinary -> UnmarshalSignedGrant reproduces byte-identical output
-// (sign -> serialize -> parse -> verify): a receiver can check a grant
-// exactly as received, without needing any other channel or key exchange.
+// MarshalBinary serializes sg as a canonical size-prefixed SDS $TRE FlatBuffer
+// (file_identifier "$TRE"), replacing the legacy custom binary format (#3320).
 func (sg SignedGrant) MarshalBinary() ([]byte, error) {
 	if sg.Granter == "" || sg.Subject == "" {
 		return nil, ErrGrantMissingFields
 	}
-	buf := sg.Grant.canonicalBytes()
-	buf = appendLP(buf, sg.Signature)
-	return buf, nil
+	truster := sg.Granter.String()
+	trustee := sg.Subject.String()
+	edgeID := truster + "->" + trustee
+
+	builder := flatbuffers.NewBuilder(256 + len(sg.Signature))
+	edgeOff := builder.CreateString(edgeID)
+	trusterOff := builder.CreateString(truster)
+	trusteeOff := builder.CreateString(trustee)
+	providerOff := builder.CreateString(truster)
+	var sigOff flatbuffers.UOffsetT
+	if len(sg.Signature) > 0 {
+		sigOff = builder.CreateByteVector(sg.Signature)
+	}
+
+	sdstre.TREStart(builder)
+	sdstre.TREAddEDGE_ID(builder, edgeOff)
+	sdstre.TREAddTRUSTER_ID(builder, trusterOff)
+	sdstre.TREAddTRUSTEE_ID(builder, trusteeOff)
+	sdstre.TREAddWEIGHT(builder, sg.Level.EdgeWeight())
+	sdstre.TREAddUPDATED_AT(builder, sg.treUpdatedAtMs())
+	sdstre.TREAddDELETED(builder, sg.treDeleted())
+	sdstre.TREAddPROVIDER_PEER_ID(builder, providerOff)
+	if sigOff != 0 {
+		sdstre.TREAddPROVIDER_SIGNATURE(builder, sigOff)
+	}
+	sdstre.FinishSizePrefixedTREBuffer(builder, sdstre.TREEnd(builder))
+	return append([]byte(nil), builder.FinishedBytes()...), nil
 }
 
-// UnmarshalSignedGrant parses the encoding produced by
-// SignedGrant.MarshalBinary. It does not itself verify the signature —
-// callers should call Verify/VerifyAt on the result.
+// UnmarshalSignedGrant parses a canonical SDS $TRE FlatBuffer (size-prefixed
+// or unprefixed) produced by SignedGrant.MarshalBinary. Callers should call
+// Verify/VerifyAt on the result.
 func UnmarshalSignedGrant(data []byte) (SignedGrant, error) {
-	granterBytes, rest, err := readLP(data)
-	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: granter: %v", ErrGrantMalformed, err)
-	}
-	subjectBytes, rest, err := readLP(rest)
-	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: subject: %v", ErrGrantMalformed, err)
-	}
-	level, rest, err := readInt64(rest)
-	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: level: %v", ErrGrantMalformed, err)
-	}
-	issuedAtNano, rest, err := readInt64(rest)
-	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: issued_at: %v", ErrGrantMalformed, err)
-	}
-	expiresAtNano, rest, err := readInt64(rest)
-	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: expires_at: %v", ErrGrantMalformed, err)
-	}
-	sig, rest, err := readLP(rest)
-	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: signature: %v", ErrGrantMalformed, err)
-	}
-	if len(rest) != 0 {
-		return SignedGrant{}, fmt.Errorf("%w: trailing bytes", ErrGrantMalformed)
+	var rec *sdstre.TRE
+	switch {
+	case len(data) >= 12 && sdstre.SizePrefixedTREBufferHasIdentifier(data):
+		frameLen := binary.LittleEndian.Uint32(data[:4])
+		if int(frameLen)+4 != len(data) {
+			return SignedGrant{}, fmt.Errorf("%w: size-prefixed $TRE length mismatch", ErrGrantMalformed)
+		}
+		rec = sdstre.GetSizePrefixedRootAsTRE(data, 0)
+	case len(data) >= 8 && sdstre.TREBufferHasIdentifier(data):
+		rec = sdstre.GetRootAsTRE(data, 0)
+	default:
+		return SignedGrant{}, fmt.Errorf("%w: expected canonical SDS $TRE FlatBuffer", ErrGrantMalformed)
 	}
 
-	granter, err := peer.IDFromBytes(granterBytes)
+	granter, err := peer.Decode(string(rec.TRUSTER_ID()))
 	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: granter peer id: %v", ErrGrantMalformed, err)
+		return SignedGrant{}, fmt.Errorf("%w: truster peer id: %v", ErrGrantMalformed, err)
 	}
-	subject, err := peer.IDFromBytes(subjectBytes)
+	subject, err := peer.Decode(string(rec.TRUSTEE_ID()))
 	if err != nil {
-		return SignedGrant{}, fmt.Errorf("%w: subject peer id: %v", ErrGrantMalformed, err)
+		return SignedGrant{}, fmt.Errorf("%w: trustee peer id: %v", ErrGrantMalformed, err)
 	}
 
+	level := Untrusted
+	if rec.DELETED() {
+		level = Never
+	} else if w := rec.WEIGHT(); w >= FullEdgeWeight {
+		level = Trusted
+	} else if w >= MarginalEdgeWeight {
+		level = Limited
+	}
+
+	var issuedAt time.Time
+	if ms := rec.UPDATED_AT(); ms > 0 {
+		issuedAt = time.UnixMilli(int64(ms)).UTC()
+	}
+
+	sig := append([]byte(nil), rec.PROVIDER_SIGNATUREBytes()...)
 	return SignedGrant{
 		Grant: Grant{
-			Granter:   granter,
-			Subject:   subject,
-			Level:     TrustLevel(level),
-			IssuedAt:  zeroOrUnixNano(issuedAtNano),
-			ExpiresAt: zeroOrUnixNano(expiresAtNano),
+			Granter:  granter,
+			Subject:  subject,
+			Level:    level,
+			IssuedAt: issuedAt,
 		},
 		Signature: sig,
 	}, nil
-}
-
-func unixNanoOrZero(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.UnixNano()
-}
-
-func zeroOrUnixNano(nano int64) time.Time {
-	if nano == 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, nano).UTC()
 }
 
 func appendLP(buf, b []byte) []byte {
@@ -320,29 +301,10 @@ func appendLP(buf, b []byte) []byte {
 	return buf
 }
 
-func appendInt64(buf []byte, v int64) []byte {
+func appendUint64(buf []byte, v uint64) []byte {
 	var b [8]byte
-	binary.BigEndian.PutUint64(b[:], uint64(v))
+	binary.BigEndian.PutUint64(b[:], v)
 	return append(buf, b[:]...)
-}
-
-func readLP(data []byte) (field, rest []byte, err error) {
-	if len(data) < 4 {
-		return nil, nil, errors.New("truncated length prefix")
-	}
-	n := binary.BigEndian.Uint32(data[:4])
-	data = data[4:]
-	if uint64(len(data)) < uint64(n) {
-		return nil, nil, errors.New("truncated field")
-	}
-	return data[:n], data[n:], nil
-}
-
-func readInt64(data []byte) (v int64, rest []byte, err error) {
-	if len(data) < 8 {
-		return 0, nil, errors.New("truncated int64")
-	}
-	return int64(binary.BigEndian.Uint64(data[:8])), data[8:], nil
 }
 
 // trustEdgeKey identifies a (granter, subject) pair for de-duplication in

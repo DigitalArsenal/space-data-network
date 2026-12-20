@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/binary"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -13,6 +15,14 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/syncwire"
 )
+
+const maxWSTopicsPerConn = 64
+
+var safeChannelOrOpsTopic = regexp.MustCompile(`^/spacedatanetwork/(channels/[A-Za-z0-9._-]{1,128}/(chat|presence)|ops/[A-Za-z0-9._-]{1,128}/(clock|presence|tracks|sig|orders|belief/[A-Za-z0-9._-]{1,64}))$`)
+
+func isValidWSTopic(raw string) bool {
+	return safeChannelOrOpsTopic.MatchString(strings.TrimSpace(raw))
+}
 
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
@@ -84,8 +94,9 @@ func wsErrorFrame(code, msg string) []byte {
 
 // wsConn wraps a single WebSocket connection.
 type wsConn struct {
-	mu   sync.Mutex
-	conn *websocket.Conn
+	mu     sync.Mutex
+	conn   *websocket.Conn
+	topics map[string]struct{}
 }
 
 func (c *wsConn) send(frame []byte) error {
@@ -110,39 +121,55 @@ func newWSHub(publisher topicPublisher, validator *sds.Validator) *wsHub {
 	}
 }
 
-// subscribe registers conn for the given schema.
-func (h *wsHub) subscribe(schema string, c *wsConn) {
+// subscribe registers conn for the given schema or validated channel/ops topic.
+// Returns false if the connection has already reached maxWSTopicsPerConn.
+func (h *wsHub) subscribe(key string, c *wsConn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.subs[schema] = append(h.subs[schema], c)
+	if c.topics == nil {
+		c.topics = make(map[string]struct{})
+	}
+	if _, exists := c.topics[key]; exists {
+		return true
+	}
+	if len(c.topics) >= maxWSTopicsPerConn {
+		return false
+	}
+	c.topics[key] = struct{}{}
+	h.subs[key] = append(h.subs[key], c)
+	return true
 }
 
-// unsubscribe removes conn from the given schema.
-func (h *wsHub) unsubscribe(schema string, c *wsConn) {
+// unsubscribe removes conn from the given schema or topic.
+func (h *wsHub) unsubscribe(key string, c *wsConn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	existing := h.subs[schema]
+	if c.topics != nil {
+		delete(c.topics, key)
+	}
+	existing := h.subs[key]
 	filtered := existing[:0]
 	for _, x := range existing {
 		if x != c {
 			filtered = append(filtered, x)
 		}
 	}
-	h.subs[schema] = filtered
+	h.subs[key] = filtered
 }
 
-// remove removes conn from all schema subscriptions.
+// remove removes conn from all schema and topic subscriptions.
 func (h *wsHub) remove(c *wsConn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for schema, conns := range h.subs {
+	c.topics = nil
+	for key, conns := range h.subs {
 		filtered := conns[:0]
 		for _, x := range conns {
 			if x != c {
 				filtered = append(filtered, x)
 			}
 		}
-		h.subs[schema] = filtered
+		h.subs[key] = filtered
 	}
 }
 
@@ -169,6 +196,34 @@ type WSHandler struct {
 // frame is refused, since no schema can be resolved.
 func NewWSHandler(publisher topicPublisher, validator *sds.Validator) *WSHandler {
 	return &WSHandler{hub: newWSHub(publisher, validator)}
+}
+
+func ensureSizePrefixedWSFrame(frame []byte) []byte {
+	if frames, err := SplitFrames(frame); err == nil && len(frames) == 1 {
+		return frame
+	}
+	out := make([]byte, 4+len(frame))
+	binary.LittleEndian.PutUint32(out[:4], uint32(len(frame)))
+	copy(out[4:], frame)
+	return out
+}
+
+// BroadcastSchema fans out a validated SDS record frame to every /ws client
+// subscribed to schema (invoked by GossipSub and HTTP PublishHandler, #3320).
+func (wh *WSHandler) BroadcastSchema(schema string, frame []byte) {
+	if wh == nil || wh.hub == nil || len(frame) == 0 {
+		return
+	}
+	wh.hub.broadcast(syncwire.NormalizeSchema(schema), ensureSizePrefixedWSFrame(frame))
+}
+
+// BroadcastTopic fans out a validated SDS frame to every /ws client subscribed
+// to a channel or operational pubsub topic (#3320).
+func (wh *WSHandler) BroadcastTopic(topic string, frame []byte) {
+	if wh == nil || wh.hub == nil || len(frame) == 0 || !isValidWSTopic(topic) {
+		return
+	}
+	wh.hub.broadcast(strings.TrimSpace(topic), ensureSizePrefixedWSFrame(frame))
 }
 
 func (wh *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -209,19 +264,29 @@ func (wh *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			request := DSS.GetSizePrefixedRootAsDSS(frame, 0)
-			schema := syncwire.NormalizeSchema(string(request.SCHEMA_NAME()))
+			rawTarget := strings.TrimSpace(string(request.SCHEMA_NAME()))
 			action := int8(request.REQUESTED_ACTION())
 			if action == dssActionSubscribe || action == dssActionUnsubscribe {
-				if err := sds.ValidateSchemaName(schema); err != nil {
-					_ = c.send(wsErrorFrame("invalid_schema", "invalid schema: "+err.Error()))
-					continue
+				subKey := ""
+				if isValidWSTopic(rawTarget) {
+					subKey = rawTarget
+				} else {
+					schema := syncwire.NormalizeSchema(rawTarget)
+					if err := sds.ValidateSchemaName(schema); err != nil {
+						_ = c.send(wsErrorFrame("invalid_schema", "invalid schema or topic: "+err.Error()))
+						continue
+					}
+					subKey = schema
 				}
 				if action == dssActionSubscribe {
-					wh.hub.subscribe(schema, c)
+					if !wh.hub.subscribe(subKey, c) {
+						_ = c.send(wsErrorFrame("subscription_limit", "maximum topic subscriptions per connection exceeded"))
+						continue
+					}
 				} else {
-					wh.hub.unsubscribe(schema, c)
+					wh.hub.unsubscribe(subKey, c)
 				}
-				_ = c.send(dssAckFrame(schema, action == dssActionSubscribe))
+				_ = c.send(dssAckFrame(subKey, action == dssActionSubscribe))
 				continue
 			}
 		}

@@ -97,6 +97,19 @@ const (
 	RecordTypeExtendedCAR  RecordTypeExtended = 335
 	RecordTypeExtendedSPC  RecordTypeExtended = 336
 	RecordTypeExtendedSUE  RecordTypeExtended = 337
+	RecordTypeExtendedMSR  RecordTypeExtended = 338
+	RecordTypeExtendedPLN  RecordTypeExtended = 339
+	RecordTypeExtendedMLC  RecordTypeExtended = 340
+	RecordTypeExtendedCTE  RecordTypeExtended = 341
+	RecordTypeExtendedSPE  RecordTypeExtended = 342
+	RecordTypeExtendedSSR  RecordTypeExtended = 343
+	RecordTypeExtendedTLN  RecordTypeExtended = 344
+	RecordTypeExtendedCSA  RecordTypeExtended = 345
+	RecordTypeExtendedADJ  RecordTypeExtended = 346
+	RecordTypeExtendedDVA  RecordTypeExtended = 347
+	RecordTypeExtendedOPS  RecordTypeExtended = 348
+	RecordTypeExtendedORD  RecordTypeExtended = 349
+	RecordTypeExtendedWRS  RecordTypeExtended = 350
 )
 
 var EnumNamesRecordTypeExtended = map[RecordTypeExtended]string{
@@ -183,6 +196,19 @@ var EnumNamesRecordTypeExtended = map[RecordTypeExtended]string{
 	RecordTypeExtendedCAR:  "CAR",
 	RecordTypeExtendedSPC:  "SPC",
 	RecordTypeExtendedSUE:  "SUE",
+	RecordTypeExtendedMSR:  "MSR",
+	RecordTypeExtendedPLN:  "PLN",
+	RecordTypeExtendedMLC:  "MLC",
+	RecordTypeExtendedCTE:  "CTE",
+	RecordTypeExtendedSPE:  "SPE",
+	RecordTypeExtendedSSR:  "SSR",
+	RecordTypeExtendedTLN:  "TLN",
+	RecordTypeExtendedCSA:  "CSA",
+	RecordTypeExtendedADJ:  "ADJ",
+	RecordTypeExtendedDVA:  "DVA",
+	RecordTypeExtendedOPS:  "OPS",
+	RecordTypeExtendedORD:  "ORD",
+	RecordTypeExtendedWRS:  "WRS",
 }
 
 var EnumValuesRecordTypeExtended = map[string]RecordTypeExtended{
@@ -269,6 +295,19 @@ var EnumValuesRecordTypeExtended = map[string]RecordTypeExtended{
 	"CAR":  RecordTypeExtendedCAR,
 	"SPC":  RecordTypeExtendedSPC,
 	"SUE":  RecordTypeExtendedSUE,
+	"MSR":  RecordTypeExtendedMSR,
+	"PLN":  RecordTypeExtendedPLN,
+	"MLC":  RecordTypeExtendedMLC,
+	"CTE":  RecordTypeExtendedCTE,
+	"SPE":  RecordTypeExtendedSPE,
+	"SSR":  RecordTypeExtendedSSR,
+	"TLN":  RecordTypeExtendedTLN,
+	"CSA":  RecordTypeExtendedCSA,
+	"ADJ":  RecordTypeExtendedADJ,
+	"DVA":  RecordTypeExtendedDVA,
+	"OPS":  RecordTypeExtendedOPS,
+	"ORD":  RecordTypeExtendedORD,
+	"WRS":  RecordTypeExtendedWRS,
 }
 
 func (v RecordTypeExtended) String() string {

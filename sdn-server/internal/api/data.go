@@ -490,6 +490,7 @@ func (h *DataQueryHandler) handleRawRecord(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("X-SDN-Schema", schemaName)
 	w.Header().Set("X-SDN-Record-ID", record.CID)
 	w.Header().Set("X-SDN-Peer-ID", record.PeerID)
+	w.Header().Set("Access-Control-Expose-Headers", "X-SDN-Schema, X-SDN-Record-ID, X-SDN-Peer-ID")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(record.Data)
