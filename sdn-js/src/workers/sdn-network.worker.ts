@@ -9,6 +9,7 @@
  */
 
 import { SDNNode } from '../node';
+import { configureHDWalletRuntime } from '../crypto/hd-wallet';
 import type { SchemaName } from '../schemas';
 import {
   buildWorkerSDNConfig,
@@ -52,6 +53,7 @@ export function attachSDNNetworkWorker(port: WorkerPortLike): SDNNetworkWorkerRu
             node = null;
           }
           activeConfig = req.config;
+          if (req.config.walletRuntimeUrl) configureHDWalletRuntime({ url: req.config.walletRuntimeUrl });
           const sdnConfig = buildWorkerSDNConfig(req.config);
           node = await SDNNode.create(sdnConfig, {
             onPeerConnected: (peerId: string) => postEvent({ event: 'peer-connect', peerId }),

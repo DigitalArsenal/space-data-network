@@ -232,6 +232,13 @@ the host owns the one instance: `npm install hd-wallet-wasm` in Node or a bundle
 (`"hd-wallet-wasm": "/wallet-wasm/runtime/index.mjs"`) in a page. A build that finds wallet code or its wasm in
 `dist/` fails.
 
+Loading sdn-js never needs the wallet: there is no static wallet import, so a module worker (which has no import map) loads
+it fine. The wallet loads lazily, on the first wallet call, by one rule: `useHDWalletRuntime(ns)` if the host adopted its own
+module namespace; else `configureHDWalletRuntime({ url })` if set (workers: the served runtime URL, i.e. the page's
+`import.meta.resolve('hd-wallet-wasm')`; the network worker takes it as `walletRuntimeUrl` in its `init` config); else the
+bare specifier (pages: the import map, so the page's own module record; Node and bundlers: their copy). The EPM attestation
+functions (`buildEPMSigningContent`, ...) stay synchronous but need the runtime loaded first: `await initHDWallet()`.
+
 ```typescript
 import {
   initHDWallet,

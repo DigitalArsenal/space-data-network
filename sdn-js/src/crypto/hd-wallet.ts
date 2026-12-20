@@ -6,12 +6,87 @@
  * pure ML-DSA-65 signing, and hybrid X25519+ML-KEM-768 encryption.
  */
 
-import type { PqcAPI } from 'hd-wallet-wasm';
-import initHDWalletWasm, {
-  type HDWalletModule,
-  Curve,
-  Language,
-} from 'hd-wallet-wasm';
+import type { PqcAPI, HDWalletModule, Language } from 'hd-wallet-wasm';
+
+/**
+ * The wallet runtime is NEVER bundled into sdn-js (stack #3255): the host owns
+ * the one hd-wallet-wasm. This module therefore has no static wallet import, so
+ * loading sdn-js can never fail because the wallet cannot be resolved (a module
+ * worker has no import map, and the catalog worker never needs a wallet). The
+ * runtime is loaded lazily, by ONE rule:
+ *
+ *   - the host called useHDWalletRuntime(ns)  -> that module namespace;
+ *   - else the host configured a URL          -> import(url)  (workers: the
+ *     host's served copy, the same URL the page's import map resolves to);
+ *   - else                                    -> import('hd-wallet-wasm'), the
+ *     bare specifier (pages: the import map, the page's own module record;
+ *     Node and bundlers: node_modules / the consumer's copy).
+ *
+ * Nothing falls back to anything else.
+ */
+export type HDWalletRuntime = typeof import('hd-wallet-wasm');
+
+let walletRuntime: HDWalletRuntime | null = null;
+let walletRuntimePromise: Promise<HDWalletRuntime> | null = null;
+let walletRuntimeUrl: string | null = null;
+
+/** Set where THIS realm loads the wallet runtime from (a worker's rule; pages and Node use the bare specifier). */
+export function configureHDWalletRuntime(options: { url?: string | null }): void {
+  walletRuntimeUrl = options.url ? String(options.url) : null;
+  walletRuntimePromise = null;
+  // A failed init (no resolvable wallet) must not stay failed once the host says where the wallet is.
+  if (!hdWalletModule) moduleReady = null;
+}
+
+/** The URL this realm is configured to load the wallet runtime from, or null for the bare specifier. */
+export function getHDWalletRuntimeUrl(): string | null {
+  return walletRuntimeUrl;
+}
+
+/** Adopt the host's already-loaded runtime module namespace (the page's own `import * as wallet from 'hd-wallet-wasm'`). */
+export function useHDWalletRuntime(runtime: HDWalletRuntime): void {
+  walletRuntime = runtime;
+  walletRuntimePromise = Promise.resolve(runtime);
+}
+
+/** Load (once) the host's wallet runtime module namespace. */
+export function loadHDWalletRuntime(): Promise<HDWalletRuntime> {
+  if (walletRuntime) return Promise.resolve(walletRuntime);
+  if (!walletRuntimePromise) {
+    const url = walletRuntimeUrl;
+    walletRuntimePromise = (async () => {
+      try {
+        const loaded = (url
+          ? await import(/* @vite-ignore */ /* webpackIgnore: true */ url)
+          : await import('hd-wallet-wasm')) as HDWalletRuntime;
+        walletRuntime = loaded;
+        return loaded;
+      } catch (cause) {
+        walletRuntimePromise = null;
+        throw new Error(
+          url
+            ? `sdn-js could not load the wallet runtime from ${url}.`
+            : 'sdn-js could not resolve the bare specifier hd-wallet-wasm in this realm. A page resolves it through its import map; ' +
+              'a worker has none, so the host must call configureHDWalletRuntime({ url }) with the served runtime URL.',
+          { cause },
+        );
+      }
+    })();
+  }
+  return walletRuntimePromise;
+}
+
+/** The loaded wallet runtime, synchronously. Throws until `await initHDWallet()` / loadHDWalletRuntime() / useHDWalletRuntime(). */
+export function requireHDWalletRuntime(): HDWalletRuntime {
+  if (!walletRuntime) {
+    throw new Error('The wallet runtime is not loaded: await initHDWallet() (or loadHDWalletRuntime()) first.');
+  }
+  return walletRuntime;
+}
+
+// Wire enums of the wallet's ABI (hd-wallet-wasm Curve / Language); the e2e
+// proves they equal the host runtime's own values.
+const Curve = Object.freeze({ SECP256K1: 0, ED25519: 1, P256: 2, P384: 3, X25519: 4 } as const);
 
 import {
   HDWalletOptions,
@@ -90,7 +165,7 @@ export async function initHDWallet(options: HDWalletOptions = {}): Promise<boole
 
   try {
     // The npm package handles WASM loading internally
-    hdWalletModule = await initHDWalletWasm();
+    hdWalletModule = await (await loadHDWalletRuntime()).default();
     resolveReady!();
     return true;
   } catch (err) {

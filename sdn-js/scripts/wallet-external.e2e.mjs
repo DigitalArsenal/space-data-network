@@ -49,7 +49,8 @@ let bareImports = 0;
 for (const entry of entries) {
   const src = fs.readFileSync(path.join(dist, entry), 'utf8');
   assert.ok(!/from\s*["']\.{1,2}\/[^"']*hd-wallet/.test(src), `${entry}: no relative wallet import`);
-  bareImports += (src.match(/(?:from\s*|import\(\s*)["']hd-wallet-wasm["']/g) ?? []).length;
+  assert.ok(!/^\s*(?:import|export)\b[^;'"]*?from\s*["']hd-wallet/m.test(src) && !/^\s*import\s*["']hd-wallet/m.test(src), `${entry}: no STATIC wallet import (a worker without an import map must be able to load it)`);
+  bareImports += (src.match(/import\(\s*["']hd-wallet-wasm["']/g) ?? []).length;
 }
 assert.ok(bareImports > 0, 'the entries import the bare specifier hd-wallet-wasm');
 assert.ok(!fs.existsSync(path.join(dist, 'external-wallet')), 'no duplicate external-wallet output');
@@ -97,9 +98,11 @@ const host = await import('hd-wallet-wasm');
 const out = { version: null, checks: {} };
 out.version = JSON.parse(fs.readFileSync('node_modules/hd-wallet-wasm/package.json', 'utf8')).version;
 out.runtimeModules = [...new Set(loaded.filter((u) => /runtime\\/index\\.mjs$/.test(u)))];
-out.checks.epmFnsAreHostFns = ['buildEPMSigningContent', 'signEPMContent', 'verifyEPMSignature', 'buildAllChainProofs'].every((n) => sdn[n] === host[n]);
+out.checks.notLoadedBeforeInit = (() => { try { sdn.requireHDWalletRuntime(); return false; } catch { return true; } })();
+out.checks.curveAbi = JSON.stringify(host.Curve) === JSON.stringify({ SECP256K1: 0, ED25519: 1, P256: 2, P384: 3, X25519: 4 });
 // 4. work through the host's runtime
 await sdn.initHDWallet();
+out.checks.runtimeIsHostNamespace = (await sdn.loadHDWalletRuntime()) === host && sdn.requireHDWalletRuntime() === host;
 const seed = crypto.randomBytes(64);
 const id = await sdn.deriveIdentity(seed);
 const msg = new TextEncoder().encode('sdn-js against the host wallet');
@@ -120,7 +123,7 @@ for (const [key, file] of Object.entries(JSON.parse(process.env.FIXTURES))) {
   const f = JSON.parse(fs.readFileSync(file, 'utf8'));
   const rec = EPM.getRootAsEPM(new flatbuffers.ByteBuffer(new Uint8Array(Buffer.from(f.record_base64, 'base64')))).unpack();
   let content = null, error = null;
-  try { content = Buffer.from(sdn.buildEPMSigningContent(rec)).toString('utf8'); } catch (e) { error = String(e.message ?? e); }
+  try { content = Buffer.from(sdn.buildEPMSigningContent(rec)).toString('utf8'); if (content !== Buffer.from(host.buildEPMSigningContent(rec)).toString('utf8')) throw new Error('forwarder differs from host'); } catch (e) { error = String(e.message ?? e); }
   const pubKey = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(f.public_key_hex, 'hex').toString('base64url') }, format: 'jwk' });
   out.epm[key] = {
     preimageMatchesFixture: content === f.preimage,
@@ -150,17 +153,18 @@ const own = consumer('own', (to) => fs.cpSync(path.join(root, 'node_modules/hd-w
 linkDeps(own);
 const ownResult = run('own', own);
 assert.equal(ownResult.runtimeModules.length, 1, `exactly one wallet runtime module loaded: ${ownResult.runtimeModules}`);
-assert.ok(ownResult.checks.epmFnsAreHostFns, `sdn-js uses the host module objects (one instance): ${JSON.stringify(ownResult.checks)}`);
+assert.ok(ownResult.checks.runtimeIsHostNamespace, `sdn-js uses the host module objects (one instance): ${JSON.stringify(ownResult.checks)}`);
 for (const [k, v] of Object.entries(ownResult.checks)) assert.ok(v, `own wallet ${ownResult.version}: ${k}`);
-say(`host wallet ${ownResult.version} (repo devDependency): ONE runtime module, the EPM attestation exports are the host module's own functions; ML-DSA-65 round trip + Ed25519 key derivation ok; EPM ${JSON.stringify(ownResult.epm)}`);
+say(`host wallet ${ownResult.version} (repo devDependency): ONE runtime module, sdn-js's runtime IS the host's module namespace, EPM forwarders match the host's; ML-DSA-65 round trip + Ed25519 key derivation ok; EPM ${JSON.stringify(ownResult.epm)}`);
 
 // ---- 4. the site's live staged runtime
+let walletDir = null;
 if (liveUrl) {
   const files = ['aligned.mjs', 'sdn-plugin.mjs', 'sdn-plugin-manifest-source.mjs', 'sdn-typed.mjs', 'input-validation.mjs', 'epm-attestation.mjs', 'index.mjs', 'generated/aligned/hd_wallet_aligned.mjs'];
   const live = consumer('live', (to) => {
     fs.mkdirSync(path.join(to, 'dist/runtime/generated/aligned'), { recursive: true });
   });
-  const walletDir = path.join(live, 'node_modules/hd-wallet-wasm');
+  walletDir = path.join(live, 'node_modules/hd-wallet-wasm');
   const get = async (rel, out) => {
     const res = await fetch(`${liveUrl}/${rel}`, { headers: { 'user-agent': 'sdn-js-wallet-e2e/1' } });
     assert.equal(res.status, 200, `${liveUrl}/${rel}: HTTP ${res.status}`);
@@ -176,11 +180,16 @@ if (liveUrl) {
   const liveResult = run('live', live);
   assert.equal(liveResult.runtimeModules.length, 1, 'live: exactly one wallet runtime module');
   for (const [k, v] of Object.entries(liveResult.checks)) assert.ok(v, `live wallet ${liveResult.version}: ${k}`);
-  say(`site live wallet ${liveResult.version} (${liveUrl}): ONE runtime module; the EPM exports are the host's; ML-DSA-65 round trip + Ed25519 key derivation ok; EPM ${JSON.stringify(liveResult.epm)}`);
+  say(`site live wallet ${liveResult.version} (${liveUrl}): ONE runtime module; runtime is the host's namespace; ML-DSA-65 round trip + Ed25519 key derivation ok; EPM ${JSON.stringify(liveResult.epm)}`);
   assert.ok(liveResult.epm.v12?.preimageMatchesFixture !== false, 'live: the EPM 1.0.12 preimage matches the fixture');
   for (const [k, e] of Object.entries(liveResult.epm)) {
     assert.ok(e.fixtureSignatureVerifies, `live ${k}: the fixture's signature verifies over its preimage`);
   }
 }
+
+// ---- 5. headless Chromium: import map on the page, none in workers
+const { runBrowserLeg } = await import('./wallet-external-browser.mjs');
+await runBrowserLeg({ dist, walletDir: walletDir ?? path.join(root, 'node_modules/hd-wallet-wasm'), say, tmp });
+
 fs.rmSync(tmp, { recursive: true, force: true });
 say('PASS');

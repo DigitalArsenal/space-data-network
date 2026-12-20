@@ -30,6 +30,11 @@ export {
 export {
   // Initialization
   initHDWallet,
+  configureHDWalletRuntime,
+  getHDWalletRuntimeUrl,
+  useHDWalletRuntime,
+  loadHDWalletRuntime,
+  requireHDWalletRuntime,
   isHDWalletAvailable,
   injectEntropy,
   hasEntropy,
