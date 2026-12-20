@@ -429,9 +429,6 @@ export default defineConfig({
       // NODE-owned data runtime: the FlatSQL window over the node's raw
       // FlatBuffer lane (owner ruling 2026-09-03), imported by name.
       { find: 'sdn-node-data-runtime', replacement: path.resolve(__dirname, '../src/ui/runtime/dashboard-data-runtime') },
-      // The wallet module is loaded natively from /wallet-wasm/ and handed to
-      // sdn-js at sign-in; never inline the package's own WASM a second time.
-      { find: /^hd-wallet-wasm$/, replacement: path.resolve(__dirname, '../src/ui/runtime/hd-wallet-served-stub.ts') },
       // NODE-owned sealed admin transport ($RPC): the remote dashboard's session.
       { find: 'sdn-node-sealed-runtime', replacement: path.resolve(__dirname, '../src/ui/runtime/sealed-transport') },
       // The store-only FlatSQL worker, imported as
@@ -465,7 +462,9 @@ export default defineConfig({
   worker: {
     format: 'iife',
     plugins: () => [dashboardDependencyBoundary(), stubSyncWorkerFallback(), flatsqlNodeBuiltinShims({ inert: true }), flatcCspBindings()],
-    rollupOptions: { output: { inlineDynamicImports: true } }
+    // The wallet is never bundled (stack #3255): the bare `hd-wallet-wasm` stays an
+    // external dynamic import, resolved by the page's inline import map.
+    rollupOptions: { external: ['hd-wallet-wasm'], output: { inlineDynamicImports: true } }
   },
   build: {
     target: 'es2022',
@@ -482,6 +481,10 @@ export default defineConfig({
     outDir: path.resolve(__dirname, dashboardApp.outDir),
     emptyOutDir: true,
     rollupOptions: {
+      // The one wallet is the page's, served from /wallet-wasm/ through the inline
+      // import map (build-dashboard.mjs asserts it); sdn-js loads it lazily by the
+      // bare specifier. Never bundled, never stubbed.
+      external: ['hd-wallet-wasm'],
       input: path.resolve(appRoot, 'index.html'),
       output: {
         entryFileNames: 'index.js',

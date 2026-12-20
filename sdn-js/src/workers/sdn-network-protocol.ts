@@ -9,6 +9,12 @@
 import type { SDNConfig } from '../node';
 
 export interface SDNNetworkWorkerInitConfig {
+  /**
+   * URL of the host's served hd-wallet-wasm runtime (the page's
+   * `import.meta.resolve('hd-wallet-wasm')`). A worker has no import map, so the
+   * page hands the URL; sdn-js never bundles the wallet.
+   */
+  walletRuntimeUrl?: string;
   /** Override SDNNode config; enableIdentify defaults to true off-main-thread. */
   edgeRelays?: string[];
   bootstrapPeers?: string[];

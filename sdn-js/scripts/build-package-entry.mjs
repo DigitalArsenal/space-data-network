@@ -29,37 +29,17 @@ function assertPatched(contents, markers, where) {
   return contents;
 }
 
-import {
-  resolvePublishedExternalWalletBuild,
-  resolveWalletBuildMode,
-} from './wallet/external-wallet-build.mjs';
+import { assertNoBundledWallet, WALLET_EXTERNALS } from './wallet/assert-no-bundled-wallet.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const packageRoot = path.resolve(__dirname, '..');
 
-// Wallet runtime mode. Default: hd-wallet-wasm is inlined, which is what the
-// published package ships. `--external-wallet` / SDN_JS_EXTERNAL_WALLET=1
-// substitutes an adapter that obtains the runtime from the host instead, for
-// embedders that already ship a reviewed copy and must not have a second one.
-// See docs/EXTERNAL_WALLET_BUILD.md.
-const walletBuildMode = await resolveWalletBuildMode({
-  packageRoot,
-  argv: process.argv.slice(2),
-});
-console.log(
-  walletBuildMode.external
-    ? `[sdn-js] HD wallet runtime EXTERNALIZED via ${path.relative(packageRoot, walletBuildMode.adapterPath)}`
-    : '[sdn-js] HD wallet runtime inlined (default package build)',
-);
-const hdWalletShims = new Map([
-  ['./sdn-plugin.mjs', path.join(packageRoot, 'ui/shims/hd-wallet-sdn-plugin.mjs')],
-  [
-    './sdn-plugin-manifest-source.mjs',
-    path.join(packageRoot, 'ui/shims/hd-wallet-sdn-plugin-manifest-source.mjs'),
-  ],
-]);
-
+// The wallet runtime is NEVER bundled (owner ruling 2026-12-20, stack #3255):
+// the stack has one hd-wallet-wasm instance and the host supplies it. Every
+// emitted entry keeps the bare `hd-wallet-wasm` specifier, which the host
+// resolves (import map in a page, node_modules in Node). assertNoBundledWallet()
+// fails the build if wallet runtime code or its wasm ever lands in dist/.
 const sharedBuildOptions = {
   absWorkingDir: packageRoot,
   bundle: true,
@@ -74,6 +54,7 @@ const sharedBuildOptions = {
   logLevel: 'info',
   mainFields: ['browser', 'module', 'main'],
   conditions: ['browser', 'import', 'module'],
+  external: [...WALLET_EXTERNALS],
   // REPLACED with the libp2p 3 upgrade: the '@libp2p/crypto', '@libp2p/crypto/keys',
   // '@libp2p/crypto/ciphers', '@libp2p/crypto/webcrypto' and '@libp2p/keychain'
   // aliases, which substituted a 418-line hand-written reimplementation of the
@@ -169,7 +150,7 @@ const sharedBuildOptions = {
         pluginBuild.onResolve({ filter: /^\.\/runtime\/(node|browser)-host\.mjs$/ }, args =>
           args.importer.includes(`${path.sep}flatsql${path.sep}`) ? { path: args.path, external: true } : null);
         pluginBuild.onResolve({ filter: /^(node:.*|module|fs|path|url)$/ }, args =>
-          /[\\/]node_modules[\\/](flatsql|flatc-wasm|hd-wallet-wasm)[\\/]/.test(args.importer)
+          /[\\/]node_modules[\\/](flatsql|flatc-wasm)[\\/]/.test(args.importer)
             ? { path: args.path, external: true } : null);
         // Keep the Node host out of every BROWSER bundler's graph. flatsql picks
         // its host at run time (`process.versions.node`), but a string-literal
@@ -188,43 +169,11 @@ const sharedBuildOptions = {
     },
     {
       // Externalize the two multi-MB Emscripten SINGLE_FILE base64 WASM payloads
-      // (hd-wallet.wasm ~2.6 MiB binary / 3.49 MiB base64, flatc.wasm ~6.2 MiB binary /
-      // 8.25 MiB base64) into sibling .wasm binaries fetched on demand. Cuts
+      // (flatc.wasm ~6.2 MiB binary / 8.25 MiB base64) into sibling .wasm binaries fetched on demand. Cuts
       // dist/index.mjs from ~15.5 MB (~31 MiB UTF-16 in V8/JSC) to ~1.8 MB ASCII
       // and avoids parsing or downloading flatc.wasm unless FlatcRunner.init() runs.
       name: 'externalize-embedded-wasm',
       setup(pluginBuild) {
-        pluginBuild.onLoad(
-          { filter: /node_modules[\\/]hd-wallet-wasm[\\/]dist[\\/]hd-wallet\.js$/ },
-          async (args) => {
-            let contents = await fs.readFile(args.path, 'utf8');
-            const m = contents.match(/wasmBinaryFile\s*=\s*"data:application\/octet-stream;base64,([A-Za-z0-9+/=]+)"/);
-            if (!m) {
-              throw new Error('[sdn-js] expected inline base64 wasm in hd-wallet.js');
-            }
-            extractedWasmBinaries.set('hd-wallet.wasm', Buffer.from(m[1], 'base64'));
-            contents = contents.replace(
-              m[0],
-              'wasmBinaryFile=new URL("./hd-wallet.wasm",import.meta.url).href',
-            );
-            contents = contents.replace(
-              'if(!isDataURI(wasmBinaryFile)){wasmBinaryFile=locateFile(wasmBinaryFile)}',
-              'if(!isDataURI(wasmBinaryFile)&&!/^(?:https?:|file:|blob:|\\/)/.test(wasmBinaryFile)){wasmBinaryFile=locateFile(wasmBinaryFile)}',
-            );
-            contents = contents.replace(
-              'function getBinaryPromise(binaryFile){return Promise.resolve().then(()=>getBinarySync(binaryFile))}',
-              'function getBinaryPromise(binaryFile){if(!isDataURI(binaryFile)){if(typeof binaryFile==="string"&&binaryFile.startsWith("file://")){const url=new URL(binaryFile);if (url.protocol === "file:") {return import("node:fs/promises").then((m)=>m.readFile(url)).then((b)=>new Uint8Array(b));}}if(typeof fetch==="function"){return fetch(binaryFile,{credentials:"same-origin"}).then((r)=>{if(!r.ok)throw new Error("Failed to load hd-wallet.wasm: HTTP "+r.status);return r.arrayBuffer();}).then((b)=>new Uint8Array(b));}}return Promise.resolve().then(()=>getBinarySync(binaryFile))}',
-            );
-            return {
-              contents: assertPatched(
-                contents,
-                ['new URL("./hd-wallet.wasm",import.meta.url).href', 'Failed to load hd-wallet.wasm'],
-                'hd-wallet-wasm/dist/hd-wallet.js',
-              ),
-              loader: 'js',
-            };
-          },
-        );
         pluginBuild.onLoad(
           { filter: /node_modules[\\/]flatc-wasm[\\/]dist[\\/]flatc-wasm\.js$/ },
           async (args) => {
@@ -250,18 +199,6 @@ const sharedBuildOptions = {
               ),
               loader: 'js',
             };
-          },
-        );
-      },
-    },
-    {
-      name: 'hd-wallet-sdn-shims',
-      setup(pluginBuild) {
-        pluginBuild.onResolve(
-          { filter: /^\.\/sdn-plugin(?:-manifest-source)?\.mjs$/ },
-          (args) => {
-            const shimPath = hdWalletShims.get(args.path);
-            return shimPath ? { path: shimPath } : null;
           },
         );
       },
@@ -404,9 +341,6 @@ const sharedBuildOptions = {
         );
       },
     },
-    // The wallet plugins for each build are appended LAST (see
-    // buildPackageEntries) so an embedder's substitutions win over the
-    // in-package shims.
   ],
   loader: {
     '.wasm': 'file',
@@ -469,10 +403,9 @@ async function copyNodeHostWithoutTopLevelAwait(runtimeDir) {
   await fs.writeFile(file, patched);
 }
 
-async function buildPackageEntries({ outdir, walletPlugins }) {
+async function buildPackageEntries({ outdir }) {
   await build({
     ...sharedBuildOptions,
-    plugins: [...sharedBuildOptions.plugins, ...walletPlugins],
     entryPoints: Object.fromEntries(
       [
         ['index', 'src/index.ts'],
@@ -510,7 +443,7 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
   }
 }
 
-await buildPackageEntries({ outdir: 'dist', walletPlugins: walletBuildMode.plugins });
+await buildPackageEntries({ outdir: 'dist' });
 
 // The general Node entry remains self-contained. Only the SDK's SDN-AP
 // transport uses libp2p's declared native runtime dependencies.
@@ -521,8 +454,7 @@ async function buildNodeEntry(input, output, external = []) {
     platform: 'node',
     mainFields: ['module', 'main'],
     conditions: ['node', 'import', 'module'],
-    external: ['node:*', ...external],
-    plugins: [...sharedBuildOptions.plugins, ...walletBuildMode.plugins],
+    external: ['node:*', ...WALLET_EXTERNALS, ...external],
     entryPoints: [path.join(packageRoot, 'src/node', input)],
     splitting: false,
     outfile,
@@ -531,22 +463,6 @@ async function buildNodeEntry(input, output, external = []) {
   await emitReferencedWasmSidecars(path.dirname(outfile), outfile);
 }
 await buildNodeEntry('index.ts', 'node/index.mjs');
-
-// The published `./external-wallet` subpath: the same entries with the HD
-// wallet runtime externalized through the committed adapter, under
-// dist/external-wallet/. Embedders that ship their own reviewed runtime
-// consume this from npm (docs/EXTERNAL_WALLET_BUILD.md).
-const publishedExternalWallet = await resolvePublishedExternalWalletBuild({
-  packageRoot,
-  env: process.env,
-});
-console.log(
-  `[sdn-js] ./external-wallet subpath: HD wallet runtime EXTERNALIZED via ${path.relative(packageRoot, publishedExternalWallet.adapterPath)} into ${publishedExternalWallet.outdir}`,
-);
-await buildPackageEntries({
-  outdir: publishedExternalWallet.outdir,
-  walletPlugins: publishedExternalWallet.plugins,
-});
 
 async function collectScriptFiles(rootDir) {
   const files = [];
@@ -617,9 +533,6 @@ async function stageSdnApBundle() {
   await fs.cp(path.join(packageRoot, 'src/sdn-ap'), sdnApDestRoot, { recursive: true });
   await buildNodeEntry('sdn-ap-relay.ts', 'sdn-ap/relay-node.mjs', [
     'libp2p', '@libp2p/*', '@multiformats/multiaddr',
-    // In Node, load the exact wallet dependency with its own WASM loader.
-    // Retain the host's adapter in an explicit external-wallet build.
-    ...(walletBuildMode.external ? [] : ['hd-wallet-wasm']),
   ]);
   const verifiedCount = await verifySha256Sums(path.join(sdnApDestRoot, 'wasm'));
 
@@ -640,3 +553,5 @@ async function stageSdnApBundle() {
 }
 
 await stageSdnApBundle();
+
+await assertNoBundledWallet({ distDir: path.join(packageRoot, 'dist') });

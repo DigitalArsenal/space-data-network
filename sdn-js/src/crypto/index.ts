@@ -7,7 +7,6 @@
 
 // Re-export types
 export type {
-  HDWalletOptions,
   MnemonicOptions,
   DerivedKey,
   KeyPair,
@@ -30,6 +29,10 @@ export {
 export {
   // Initialization
   initHDWallet,
+  configureHDWalletRuntime,
+  getHDWalletRuntimeUrl,
+  loadHDWalletRuntime,
+  requireHDWalletRuntime,
   isHDWalletAvailable,
   injectEntropy,
   hasEntropy,

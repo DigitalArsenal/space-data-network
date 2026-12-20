@@ -329,6 +329,10 @@ export type {
 export {
   // Initialization
   initHDWallet,
+  configureHDWalletRuntime,
+  getHDWalletRuntimeUrl,
+  loadHDWalletRuntime,
+  requireHDWalletRuntime,
   isHDWalletAvailable,
   injectEntropy,
   hasEntropy,
@@ -382,7 +386,6 @@ export {
   buildEncryptionPath,
 } from './crypto/index';
 export type {
-  HDWalletOptions,
   MnemonicOptions,
   DerivedKey,
   KeyPair,
@@ -437,7 +440,8 @@ export type {
   ChainProof,
 } from './epm-resolver';
 
-// EPM Attestation (content signing + chain binding proofs)
+// EPM Attestation (content signing + chain binding proofs): forwarded to the host's wallet runtime.
+
 export {
   buildCanonicalPayload,
   buildEPMSigningContent,
@@ -449,7 +453,7 @@ export {
   buildAllChainProofs,
   verifyChainProof,
   verifyAllChainProofs,
-} from 'hd-wallet-wasm';
+} from './crypto/epm-attestation';
 
 // Subscription Management
 export {

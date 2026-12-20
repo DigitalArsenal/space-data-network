@@ -227,6 +227,19 @@ await node.stop()                      // Stop the node
 
 BIP-39 mnemonic generation, SLIP-10 key derivation, Ed25519 signing, and X25519 encryption powered by [hd-wallet-wasm](https://www.npmjs.com/package/hd-wallet-wasm).
 
+sdn-js never bundles the wallet. Every build imports the bare specifier `hd-wallet-wasm`, a `peerDependency`, so
+the host owns the one instance: `npm install hd-wallet-wasm` in Node or a bundler, an import map entry
+(`"hd-wallet-wasm": "/wallet-wasm/runtime/index.mjs"`) in a page. A build that finds wallet code or its wasm in
+`dist/` fails.
+
+Loading sdn-js never needs the wallet: there is no static wallet import, so a module worker (which has no import map) loads
+it fine. The wallet loads lazily, on the first wallet call, by one rule: `configureHDWalletRuntime({ url })` if set (workers: the served runtime URL, i.e. the page's
+`import.meta.resolve('hd-wallet-wasm')`; the network worker takes it as `walletRuntimeUrl` in its `init` config); else the
+bare specifier (pages: the import map, so the page's own module record; Node and bundlers: their copy). There is no API to
+hand sdn-js a wallet module or instance: a host that has the wallet has it from the same specifier. The EPM attestation
+functions (`buildEPMSigningContent`, ...) stay synchronous but need the runtime loaded first: `await initHDWallet()` (or
+`loadHDWalletRuntime()`), which always ends with it loaded or returns false with the logged reason.
+
 ```typescript
 import {
   initHDWallet,
@@ -483,8 +496,8 @@ guide, `getDocumentation()`, describes both calls.
 The SDK requests the publisher's `sdn-ap` provider and source on the assigned
 Host-01 relay over authenticated libp2p WebSockets. Browser clients need
 permission to connect to `wss://sdn.spaceaware.io`. When bundling browser
-code, serve the SDK's `dist/ui/hd-wallet.wasm` beside the network entry
-alongside the reader's existing WASM assets. The relay must follow both
+code, resolve `hd-wallet-wasm` to the host's single wallet runtime (the SDK ships no wallet wasm) and serve
+the reader's existing WASM assets beside the network entry. The relay must follow both
 signed lanes and hold complete publication revisions, their original notices
 and the referenced shards. A notice by itself cannot supply an orbit.
 Public delivery of the combined catalog remains unverified. Until those two
