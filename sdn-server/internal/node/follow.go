@@ -407,11 +407,13 @@ type followEntry struct {
 	stated syncwire.FollowStatement
 	// waiting is the statement of a batch a replace-current lane holds every
 	// listed record of but does not hold whole yet (holdBatch), waitingHeld
-	// the records of it held then, waitingSaid what was last logged of it.
-	// statesCompletion is set once the producer was seen to state a
-	// completion of the lane's batches.
+	// the records of it held then, waitingTotal the completion total the
+	// producer stated when the batch was last listed (0 when none was stated
+	// yet), waitingSaid what was last logged of it. statesCompletion is set
+	// once the producer was seen to state a completion of the lane's batches.
 	waiting          syncwire.FollowStatement
 	waitingHeld      int64
+	waitingTotal     int64
 	waitingSaid      string
 	statesCompletion bool
 	// rule is the lane's rule as last applied to the current batch.
@@ -1925,7 +1927,11 @@ func followRetryHint(err error) time.Duration {
 // the batch so far (stack #2888: host-01 made the first 4,000 records of a
 // 33,119-record index current and removed the 29,119 records of the one
 // before). A waiting batch whose statement and held records have not changed
-// is not listed again: only whether it is whole is asked.
+// is not listed again while the producer's completion statement is unchanged
+// (still no completion, or the same stated total already listed against with
+// fewer records held): once a new completion arrives (or the held records
+// reach the stated total), the list is read again so any remaining records
+// are fetched before checking whether the batch is whole.
 func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *followEntry, remote peer.ID, stmt syncwire.FollowStatement, own int64) error {
 	began := time.Now()
 	if stmt.Records > followMaxBatchRecords {
@@ -1936,13 +1942,28 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 	replace := rule == channels.RetentionReplaceCurrent && !m.n.laneProducedHere(st.Schema, st.ProviderID, st.SourceName)
 	m.mu.Lock()
 	unchanged := e.waiting == stmt && e.waitingHeld == own
+	waitingTotal := e.waitingTotal
 	m.mu.Unlock()
 	if replace && unchanged {
-		// Whole now: the list is read once more below, so the batch is made
-		// current from what the producer lists at that time.
-		if whole, err := m.batchWhole(ctx, st, e, remote, stmt, own, own); err != nil || !whole {
+		total, states, err := m.batchCompletion(ctx, st, e, remote, stmt.BatchID)
+		if err != nil {
 			return err
 		}
+		if states && (total == 0 || (own < total && total == waitingTotal)) {
+			m.mu.Lock()
+			e.statesCompletion = true
+			if total != waitingTotal && e.waiting == stmt && e.waitingHeld == own {
+				e.waitingTotal = total
+			}
+			e.batchHeld = true
+			m.settledLocked(e)
+			m.mu.Unlock()
+			return nil
+		}
+		// Whole now (own >= total), a new completion total arrived
+		// (total > 0 && total != waitingTotal), or the producer states no
+		// completions: fall through to read the producer's list and hold any
+		// missing records before deciding whether the batch is whole.
 	}
 	list, stmt, err := m.producerBatchList(ctx, remote, st, stmt)
 	if err != nil {
@@ -1995,7 +2016,7 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 	}
 	m.mu.Lock()
 	e.current, e.held, e.rule, e.batchHeld = stmt, counts[stmt.BatchID], rule, true
-	e.waiting, e.waitingHeld, e.waitingSaid = syncwire.FollowStatement{}, 0, ""
+	e.waiting, e.waitingHeld, e.waitingTotal, e.waitingSaid = syncwire.FollowStatement{}, 0, 0, ""
 	m.settledLocked(e)
 	e.status.RemovedRecords += removed + superseded
 	m.mu.Unlock()
@@ -2004,6 +2025,31 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 		st.Schema, st.ProviderID, st.SourceName, remote, stmt.BatchID, len(list), got-fetched, fetched, removed, superseded, rule,
 		time.Since(began).Round(time.Millisecond))
 	return nil
+}
+
+// batchCompletion reads the producer's stated complete record count for batch
+// (0 when none is stated) and reports whether the producer states completions
+// of the lane. A producer that refuses the list (other than busy) states none.
+func (m *followManager) batchCompletion(ctx context.Context, st FollowStatus, e *followEntry, remote peer.ID, batch string) (total int64, states bool, err error) {
+	total, err = m.n.producerBatchTotal(ctx, remote, st.FollowKey, batch)
+	states = total > 0
+	if err == nil && !states {
+		m.mu.Lock()
+		states = e.statesCompletion
+		m.mu.Unlock()
+		if !states {
+			states, err = m.n.producerStatesCompletions(ctx, remote, st.FollowKey)
+		}
+	}
+	var refused *syncwire.RemoteError
+	if errors.As(err, &refused) && refused.Code != "busy" {
+		log.Debugf("Followed lane %s %s/%s from %s: the producer states no completion of batch %s: %v", st.Schema, st.ProviderID, st.SourceName, remote, batch, err)
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("read the producer's completion of batch %s: %w", batch, err)
+	}
+	return total, states, nil
 }
 
 // batchWhole reports whether this node holds the whole of the batch stmt
@@ -2031,23 +2077,9 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 // batch) nothing is removed until a batch is whole: the batch held before
 // the start may be the lane's only complete one.
 func (m *followManager) batchWhole(ctx context.Context, st FollowStatus, e *followEntry, remote peer.ID, stmt syncwire.FollowStatement, listed, held int64) (bool, error) {
-	total, err := m.n.producerBatchTotal(ctx, remote, st.FollowKey, stmt.BatchID)
-	states := total > 0
-	if err == nil && !states {
-		m.mu.Lock()
-		states = e.statesCompletion
-		m.mu.Unlock()
-		if !states {
-			states, err = m.n.producerStatesCompletions(ctx, remote, st.FollowKey)
-		}
-	}
-	var refused *syncwire.RemoteError
-	if errors.As(err, &refused) && refused.Code != "busy" {
-		log.Debugf("Followed lane %s %s/%s from %s: the producer states no completion of batch %s: %v", st.Schema, st.ProviderID, st.SourceName, remote, stmt.BatchID, err)
-		total, states, err = 0, false, nil
-	}
+	total, states, err := m.batchCompletion(ctx, st, e, remote, stmt.BatchID)
 	if err != nil {
-		return false, fmt.Errorf("read the producer's completion of batch %s: %w", stmt.BatchID, err)
+		return false, err
 	}
 	if !states {
 		return true, nil
@@ -2061,7 +2093,7 @@ func (m *followManager) batchWhole(ctx context.Context, st FollowStatus, e *foll
 	m.mu.Lock()
 	e.statesCompletion = true
 	before, current := e.waiting.BatchID, e.current.BatchID
-	e.waiting, e.waitingHeld = stmt, held
+	e.waiting, e.waitingHeld, e.waitingTotal = stmt, held, total
 	// Every record the producer lists is held: the lane's publications stay
 	// with the stream (followPublication), which carries the batch's records.
 	e.batchHeld = true
@@ -2182,6 +2214,7 @@ func (m *followManager) dropRetracted(st FollowStatus, e *followEntry, remote pe
 	}
 	m.mu.Lock()
 	e.current, e.held = syncwire.FollowStatement{Retracted: true}, 0
+	e.waiting, e.waitingHeld, e.waitingTotal, e.waitingSaid = syncwire.FollowStatement{}, 0, 0, ""
 	e.status.Retracted = true
 	e.status.RemovedRecords += removed
 	e.status.LastError = ""
@@ -2218,6 +2251,7 @@ func sortedDifference(a, b []string) []string {
 // the producer states the same batch with more records, the list goes on
 // under the new count; otherwise it is refused.
 func (m *followManager) producerBatchList(ctx context.Context, remote peer.ID, st FollowStatus, stmt syncwire.FollowStatement) ([]string, syncwire.FollowStatement, error) {
+	orig := stmt
 	bound := min(stmt.Records+syncwire.FollowCIDPageLimit, followMaxBatchRecords)
 	var list []string
 	cursor := ""
@@ -2264,7 +2298,15 @@ func (m *followManager) producerBatchList(ctx context.Context, remote peer.ID, s
 		cursor = next
 	}
 	slices.Sort(list)
-	return slices.Compact(list), stmt, nil
+	list = slices.Compact(list)
+	if stmt != orig && int64(len(list)) < stmt.Records {
+		// The batch grew while it was listed, so records with sequences before
+		// the page cursor or stored after the last page may not be in list.
+		// Keep orig so the next quiet page sees the newer statement and lists
+		// the batch cleanly from sequence 0.
+		stmt = orig
+	}
+	return list, stmt, nil
 }
 
 // holdRecords gives the records of cids batch's tag from remote: those this
