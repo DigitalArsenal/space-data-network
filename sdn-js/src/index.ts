@@ -331,7 +331,6 @@ export {
   initHDWallet,
   configureHDWalletRuntime,
   getHDWalletRuntimeUrl,
-  useHDWalletRuntime,
   loadHDWalletRuntime,
   requireHDWalletRuntime,
   isHDWalletAvailable,
@@ -387,7 +386,6 @@ export {
   buildEncryptionPath,
 } from './crypto/index';
 export type {
-  HDWalletOptions,
   MnemonicOptions,
   DerivedKey,
   KeyPair,

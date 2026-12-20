@@ -3,8 +3,7 @@
  * host's hd-wallet-wasm runtime. sdn-js bundles none of it (stack #3255): each
  * function is a thin SYNCHRONOUS forward to the loaded runtime, so callers that
  * used the old re-export keep their signatures. The runtime must be loaded
- * first (`await initHDWallet()`, `await loadHDWalletRuntime()` or
- * `useHDWalletRuntime(ns)`); until then each call throws a clear error.
+ * first (`await initHDWallet()` or `await loadHDWalletRuntime()`); until then each call throws a clear error.
  */
 import { requireHDWalletRuntime, type HDWalletRuntime } from './hd-wallet';
 

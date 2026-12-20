@@ -101,7 +101,10 @@ out.runtimeModules = [...new Set(loaded.filter((u) => /runtime\\/index\\.mjs$/.t
 out.checks.notLoadedBeforeInit = (() => { try { sdn.requireHDWalletRuntime(); return false; } catch { return true; } })();
 out.checks.curveAbi = JSON.stringify(host.Curve) === JSON.stringify({ SECP256K1: 0, ED25519: 1, P256: 2, P384: 3, X25519: 4 });
 // 4. work through the host's runtime
-await sdn.initHDWallet();
+// No adoption API exists: a host-style call with a module option is ignored and still loads the runtime.
+out.checks.noAdoptionApi = ['useHDWalletModule', 'useHDWalletRuntime', 'useWalletModule'].every((n) => !(n in sdn)) && sdn.initHDWallet.length === 0;
+out.checks.hostStyleInit = (await sdn.initHDWallet({ module: { fake: true } })) === true;
+out.checks.epmWorksAfterInit = (() => { try { return typeof sdn.buildCanonicalPayload === 'function' && sdn.requireHDWalletRuntime() === host; } catch { return false; } })();
 out.checks.runtimeIsHostNamespace = (await sdn.loadHDWalletRuntime()) === host && sdn.requireHDWalletRuntime() === host;
 const seed = crypto.randomBytes(64);
 const id = await sdn.deriveIdentity(seed);

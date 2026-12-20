@@ -14,10 +14,7 @@
  */
 
 import { call, createSessionSigner, KEY_EXCHANGE_NAME, REVOKE_ROUTE, RPC_ROUTE, sessionSignerFromSeed, type NodeTransport, type RpcSigner } from '../../sealed-rpc';
-import { ClassicalRefusedError, HYBRID_PUBLIC_KEY_SIZE, MLDSA65_PUBLIC_KEY_SIZE, sha256, useHDWalletModule } from '../../crypto/hd-wallet';
-
-/** Use the wallet module the page already loaded (see useHDWalletModule). */
-export const useWalletModule = useHDWalletModule;
+import { ClassicalRefusedError, HYBRID_PUBLIC_KEY_SIZE, MLDSA65_PUBLIC_KEY_SIZE, sha256 } from '../../crypto/hd-wallet';
 
 export const DELEGATION_PREFIX = 'SDN-RPC-DELEGATION/v1';
 /** A day (owner 2026-10-07: "shorten the session to 24 hours"), the node's
