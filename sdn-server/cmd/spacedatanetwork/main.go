@@ -1401,6 +1401,11 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				)
 				publicationService.SetChannelRecorder(channelAPI)
 				publicationService.SetPinPolicy(pins)
+				// storage.private_schemas refuses a private schema's
+				// publication before anything is pinned;
+				// storage.public_epm_providers admits organization $EPM
+				// lanes (stack #3271).
+				publicationService.SetPrivacy(cfg.Storage)
 				// Retention of this node's own publications and the
 				// config-gated IPNS pointer to each lane's current DPM
 				// (graph: sdn-publication-hygiene-20260928).
