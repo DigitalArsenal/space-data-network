@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="SDN Identity NFC Tap-to-Share"
+    android:requireDeviceUnlock="true">
+    <aid-group android:category="other" android:description="SDN NDEF Identity">
+        <!-- NFC Forum Type 4 Tag NDEF Application AID + SDN custom AID -->
+        <aid-filter android:name="D2760000850101" />
+        <aid-filter android:name="F053444E494401" />
+    </aid-group>
+</host-apdu-service>

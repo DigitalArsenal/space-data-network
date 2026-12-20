@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-19",
+  "updated": "2026-12-20",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -3215,6 +3215,106 @@
         "Open Apache-2.0 browser-local and node-local 4-phase dual-mode shared-tank (chemical + electric) vs chemical-only propulsion comparison ($PCE/MCFG): 1-year F10.7/Ap Vallado Table 8-4 drag station-keeping, Clohessy-Wiltshire chemical CAM, reserve-constrained minimum-time impulsive/electric/hybrid slot recovery, Vallado Eq. 6-26 & Edelbaum/GVE maximum remaining-propellant plane change, plus ANL:DUAL-MODE PROPULSION console card and WebM video export"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
+    },
+    {
+      "id": "p2p-operations",
+      "name": "Peer-to-peer collaborative space operations ($OPS / $ORD / $CHT / $PRS)",
+      "category": "network",
+      "tagline": "PQ E2EE operational rooms, 4D scenario chat pins, live LWW CRDT scenario edits, <150 ms clock sync, RBAC exercise injects, AAR DVR, and DIS/HLA/CoT LVC interchange",
+      "summary": "Enables real-time peer-to-peer operational collaboration across SpaceAware consoles and SDN nodes over canonical Space Data Standards v1.360.0 FlatBuffers ($OPS, $ORD, $CHT, $PRS, $SRM, $WRS, $COT, $TRK, $SCN) with post-quantum X25519+ML-KEM-768 room encryption, ML-DSA-65 signed LWW CRDT scenario patches, NTP-compensated <150 ms timeline clock synchronization, Instructor/Operator/Observer RBAC, native GanttTimeline AAR DVR replay, OPSEC-gated live GNSS entities, and bi-directional IEEE 1278.1 DIS, IEEE 1516 HLA FOM, and TAK/ATAK CoT XML interchange.",
+      "capabilities": [
+        "Post-quantum X25519+ML-KEM-768 room encryption with KEY_COMMITMENT anti-split-key verification and forward-secret member rotation",
+        "4D scenario chat ($CHT) with @object, @time, @sensor, and @spaceaware shared AI $XRC execution receipt cards pinned on CustomDataSource(\"ops-annotations\")",
+        "Deterministic per-field LWW CRDT live scenario editing ($ORD) with cryptographic Instructor/Operator/Observer RBAC and Git-like $SCN checkpoint lineage",
+        "NTP-compensated <150 ms synchronized simulation clock ($PRS) across play, pause, warp, seek, and late-joiner catch-up plus native GanttTimeline AAR DVR lanes",
+        "Bi-directional IEEE 1278.1 DIS Entity State PDU, IEEE 1516-2010 HLA FOM OMT XML, and TAK/ATAK CoT XML LVC interchange (#2807)"
+      ],
+      "standards": [
+        "SDS OPS",
+        "SDS ORD",
+        "SDS CHT",
+        "SDS PRS",
+        "SDS SRM",
+        "SDS WRS",
+        "SDS COT",
+        "SDS TRK",
+        "SDS SCN",
+        "IEEE 1278.1 DIS",
+        "IEEE 1516 HLA"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:P2P OPS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "SpaceAware-UI PR #831 (b344c8a, stack #3322, Epic #3318): ANL:P2P OPS via p2pOps/{P2POpsCard.svelte,p2pOpsView.svelte.ts,p2pOpsSync.ts,p2pOpsRecords.ts,p2pOpsLayers.ts,tacticalInterchange.ts}; SDN PR #503 (bbcf7a0, #3320) and PR #505 (30a5083, #3321): dedicated sdn-network.worker.ts, SDNOpsSessionClient, and isomorphic packages/sdn-social-flow & packages/sdn-ops-session-flow WASM",
+      "plan": "free"
+    },
+    {
+      "id": "orbital-wargame-referee",
+      "name": "Deterministic PvP orbital wargaming & fog-of-war adjudication ($ADJ / $GSD)",
+      "category": "sda",
+      "tagline": "Mode A White-Cell / Federated Referee per-faction $GSD belief isolation, Mode B Serverless Commit-Reveal Lockstep fraud proofs, and bit-exact WASM orbital combat adjudication",
+      "summary": "Runs deterministic multi-faction PvP orbital wargames over canonical SDS v1.360.0 $OPS/$ORD/$ADJ/$GSD/$SBM/$CSA/$RFL/$DMG/$XRC records. Supports Mode A White-Cell or Federated SDN Referee adjudication with compartmentalized Blue/Red $GSD belief projection, fixed-bucket traffic padding, and post-match full-truth STATE_HASH_SHA256 replay auditing, alongside Mode B Serverless Commit-Reveal Lockstep with SHA-256 commitments and equivocation fraud-proof detection in the F7 CBT War Room console card.",
+      "capabilities": [
+        "Deterministic wasm32-wasip1-threads referee (analysis/sdn-wargame-referee) with -ffp-contract=off, pure-WASM math, and commit-reveal seeded ChaCha20-DRBG",
+        "Mode A White-Cell / Federated Referee fog-of-war isolating per-faction $GSD belief states with post-match full-truth STATE_HASH_SHA256 replay verification",
+        "Mode B Serverless Commit-Reveal Lockstep with SHA-256 $ORD(TURN_COMMIT) verification, equivocation double-commit detection, and forged-reveal rejection",
+        "Orbital combat phenomenology adjudication across RPO, Direct-Ascent ASAT, Kinetic Breakup ($SBM/$CSA), RF Jamming ($RFL -> $GSD outages), and Directed Energy ($DMG) wired into CBT:WAR ROOM"
+      ],
+      "standards": [
+        "SDS OPS",
+        "SDS ORD",
+        "SDS ADJ",
+        "SDS GSD",
+        "SDS SBM",
+        "SDS CSA",
+        "SDS RFL",
+        "SDS DMG",
+        "SDS XRC"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "CBT:WAR ROOM"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "SpaceAware-UI PR #832 (2ed4180, stack #3323, Epic #3318): CBT:WAR ROOM via modes/cbt/{WarRoomCard.svelte,warRoom.svelte.ts,warRoomCard.ts}; deterministic referee module analysis/sdn-wargame-referee (stack #3323)",
+      "plan": "free"
+    },
+    {
+      "id": "mobile-companion-apps",
+      "name": "Apple iOS & Android hardware-backed SDN companion apps ($DVA / $COT)",
+      "category": "network",
+      "tagline": "Shared native C++17 SDNCore (SDNCore.xcframework & libsdncore.so), Secure Enclave & StrongBox $DVA Tier 5 identity delegation, 6-surface zero-server sharing, zero-knowledge push, offline overflight alerts, and OPSEC-gated live GNSS entities",
+      "summary": "Brings hardware-attested post-quantum SDN identity, offline overflight alerting, and OPSEC-gated live tactical positioning to Apple iOS and Android devices using a single shared C++17 core (mobile/core) built directly over canonical SDS v1.360.0 FlatBuffers. Enrolls Secure Enclave + App Attest (iOS) and StrongBox + Key Attestation (Android) subkeys via $DVA without exposing root mnemonics, supports instant single-device revocation, 6-surface zero-server identity sharing (NameDrop/AirDrop, Wallet Pass, NFC NDEF/HCE, QR+SAS, $ABA Contacts, Multipeer/Nearby), zero-knowledge APNs/FCM/UnifiedPush decryption, 100% offline satellite overflight & swath alerting, and fail-closed OPSEC GNSS $COT/$TRK inclusion in SpaceAware.",
+      "capabilities": [
+        "Shared C++17 SDNCore compiled to Apple SDNCore.xcframework (iOS/Simulator/macOS) and Android NDK/JNI libsdncore.so with byte-exact SDS v1.360.0 parity against sdn-js and Go sdn-server",
+        "Hardware-attested $DVA Tier 5 delegation (Apple Secure Enclave + App Attest, Android StrongBox + Key Attestation) vs Tier <= 4 software cap and instant single-device revocation",
+        "6-surface zero-server identity sharing (vCard 3.0 $VCF + $EPM verification chains, NameDrop/AirDrop, Apple/Google Wallet Pass, NFC NDEF/HCE, QR+SAS, $ABA sync, MultipeerConnectivity & Nearby Connections)",
+        "Zero-knowledge background push decryption (UNNotificationServiceExtension, FirebaseMessagingService, UnifiedPush) keeping push relays blind to $CHT/$ORD plaintext",
+        "100% offline on-device satellite pass & $SNR swath overflight alerting plus fail-closed OPSEC-gated GNSS $COT/$TRK entity inclusion (LOCAL_ONLY default, H3_COARSENED, SYNTHETIC_OFFSET, EXACT_E2EE)"
+      ],
+      "standards": [
+        "SDS DVA",
+        "SDS EPM",
+        "SDS VCF",
+        "SDS ABA",
+        "SDS COT",
+        "SDS TRK",
+        "SDS OMM",
+        "SDS SNR",
+        "SDS ENC",
+        "SDS CHT",
+        "SDS ORD"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org",
+      "evidence": "SDN mobile/ (stack #3324, Epic #3318): mobile/core C++17 SDNCore, mobile/ios Swift 6 SDNCompanionKit + Xcode 26.6 SDNCore.xcframework, mobile/android Kotlin + JNI libsdncore.so, verified 3-way parity via sdn-js/scripts/p2p-ops-mobile-parity.e2e.mjs",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -4885,7 +4985,10 @@
         "aeronautical-catalog",
         "sda-operations-scoring",
         "dual-mode-propulsion",
-        "dsn-now"
+        "dsn-now",
+        "p2p-operations",
+        "orbital-wargame-referee",
+        "mobile-companion-apps"
       ],
       "pricing": "request",
       "price": null
@@ -4998,7 +5101,9 @@
     "ANL:GRAPH BUILDER",
     "ANL:OUTPUT WORKSPACE",
     "MNV:LAMBERT PLANNER",
-    "ANL:DUAL-MODE PROPULSION"
+    "ANL:DUAL-MODE PROPULSION",
+    "ANL:P2P OPS",
+    "CBT:WAR ROOM"
   ],
   "notListed": [
     {
