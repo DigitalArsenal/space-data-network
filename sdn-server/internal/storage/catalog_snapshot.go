@@ -107,6 +107,10 @@ func (s *FlatSQLStore) captureCatalogLocked(x PublicationSource, cutoff uint64) 
 	}
 	limit := catalogProductsPerObject * maxPublicationSelectionRecords
 	wanted := map[string]bool{}
+	// The index row that first names each product, so an unresolved reference
+	// says which object and batch it came from (stack #3253).
+	namedBy := map[string]publicationRecordRef{}
+	var named []string
 	for _, r := range index.refs {
 		data, err := r.read()
 		if err != nil {
@@ -121,7 +125,12 @@ func (s *FlatSQLStore) captureCatalogLocked(x PublicationSource, cutoff uint64) 
 			if !cat.PRODUCTS(&product, i) {
 				return nil, &PublicationContentError{Cause: errors.New("invalid catalog product")}
 			}
-			wanted[string(product.RECORD_CID())] = true
+			id := string(product.RECORD_CID())
+			if !wanted[id] {
+				wanted[id] = true
+				namedBy[id] = r
+				named = append(named, id)
+			}
 		}
 		if len(wanted) > limit {
 			return nil, publicationContentError(fmt.Errorf("catalog closure exceeds %d product references (%d per object); partition the source", limit, catalogProductsPerObject))
@@ -154,7 +163,7 @@ func (s *FlatSQLStore) captureCatalogLocked(x PublicationSource, cutoff uint64) 
 		}
 	}
 	if len(wanted) != 0 {
-		return nil, &PublicationContentError{Cause: errors.New("catalog snapshot has an unresolved product reference")}
+		return nil, &PublicationContentError{Cause: unresolvedProductsError(x, wanted, named, namedBy)}
 	}
 	// Pair identities follow this index source's cutoff, never unrelated writes.
 	snap.Cutoff = index.Cutoff
@@ -163,6 +172,43 @@ func (s *FlatSQLStore) captureCatalogLocked(x PublicationSource, cutoff uint64) 
 		products.Cutoff = snap.Cutoff
 	}
 	return snap, nil
+}
+
+// CatalogGenerationError reports index records that were stored durably while
+// the catalog generation they close did not complete. The node retries the
+// generation; the records need not be sent again (stack #3253).
+type CatalogGenerationError struct {
+	Provider, Source, Batch string
+	Cause                   error
+}
+
+func (e *CatalogGenerationError) Error() string {
+	return fmt.Sprintf("records stored; catalog generation of %s/%s batch %q did not complete: %v", e.Provider, e.Source, e.Batch, e.Cause)
+}
+func (e *CatalogGenerationError) Unwrap() error { return e.Cause }
+
+// unresolvedProductsError names what a capture could not resolve: how many
+// products, the first one in the index's order, and the index row that names
+// it (object identity, batch, journal entry). An operator can then take that
+// row down or have the producer send its object again (stack #2770, #3253).
+func unresolvedProductsError(x PublicationSource, wanted map[string]bool, named []string, namedBy map[string]publicationRecordRef) error {
+	for _, id := range named {
+		if !wanted[id] {
+			continue
+		}
+		r := namedBy[id]
+		object := r.Identity()
+		if object == "" {
+			object = "record " + r.CID()
+		}
+		noun := "references"
+		if len(wanted) == 1 {
+			noun = "reference"
+		}
+		return fmt.Errorf("catalog snapshot has %d unresolved product %s: the first, %s, is named by %s in index batch %q (journal entry %s) and held by no product entry of %s/%s",
+			len(wanted), noun, id, object, r.Tags().BatchID, filepath.Base(filepath.Dir(r.Path())), x.Provider, x.ProductSource)
+	}
+	return fmt.Errorf("catalog snapshot has %d unresolved product references", len(wanted))
 }
 
 // CaptureCatalogSnapshot validates all references before returning either set.

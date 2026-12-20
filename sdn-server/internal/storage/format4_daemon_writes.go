@@ -285,11 +285,18 @@ func (b format4Backend) storeOne(schemaName string, data []byte, peerID string, 
 
 func (b format4Backend) storeOneOpt(schemaName string, data []byte, peerID string, signature []byte, tags *SourceTags, opt f4PutOpt) (string, error) {
 	cids, outcomes, err := b.f4Put("store record", schemaName, [][]byte{data}, peerID, signature, tags, opt)
-	if err != nil {
+	// A record that closed a catalog generation which did not complete is
+	// stored: its CID comes back with the generation's error (stack #3253).
+	var incomplete *CatalogGenerationError
+	if err != nil && (!errors.As(err, &incomplete) || len(cids) != 1 || len(outcomes) != 1) {
 		return "", err
 	}
 	typ, _ := f4Type(schemaName)
-	return b.f4HeldCID(typ, cids[0], outcomes[0])
+	cid, heldErr := b.f4HeldCID(typ, cids[0], outcomes[0])
+	if heldErr != nil {
+		return "", heldErr
+	}
+	return cid, err
 }
 
 // StoreWithSourceTags writes the record with its tag in one PUT; the license

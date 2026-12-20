@@ -358,7 +358,8 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// the per-(source,batch) progress aggregates on /api/v1/stats; untagged
 	// publishes keep the legacy path.
 	cid, err := h.storeWithOptionalTags(schema, data, peerID, r)
-	if err != nil {
+	var incomplete *storage.CatalogGenerationError
+	if err != nil && (!errors.As(err, &incomplete) || cid == "") {
 		writeError(w, http.StatusInternalServerError, "failed to store record: "+err.Error())
 		return
 	}
@@ -377,6 +378,9 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 		"stored_at": time.Now().UTC().Format(time.RFC3339),
 		"bytes":     len(data),
 		"envelope":  string(envelope),
+	}
+	if incomplete != nil {
+		response["catalog_generation_errors"] = []string{incomplete.Error()}
 	}
 	if published := h.publishToIPFS(r.Context(), schema, cid, data); published != nil {
 		response["ipfs"] = published
@@ -533,6 +537,11 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 	// refused: records the store refused while it stored the rest of their
 	// schema's batch (store format 2), by CID.
 	refused := make(map[string]error)
+	// A catalog index batch can be stored whole while the generation it closes
+	// does not complete. Its records are not stored again: the node retries the
+	// generation, and the producer is told why (stack #3253).
+	var generation []string
+	batchFailed := make(map[string]error)
 	for groupSchema, records := range groups {
 		var err error
 		if tagged {
@@ -541,12 +550,22 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 			_, err = h.store.StoreBatch(groupSchema, records, peerID, nil)
 		}
 		var some *storage.RefusedRecordsError
+		var incomplete *storage.CatalogGenerationError
 		switch {
 		case errors.As(err, &some):
 			for cid, why := range some.Refused {
 				refused[cid] = why
 			}
+		case errors.As(err, &incomplete):
+			generation = append(generation, incomplete.Error())
+		case err != nil && tagged && h.store.RetainsPublicationSource(groupSchema, tags.ProviderID, tags.SourceName):
+			// A retained source is not split into one journal entry per record:
+			// that turned one failed 33,000-row batch into 46 h of single-record
+			// entries (stack #3253). Every record reports the batch's error.
+			log.Warnf("publish batch %s %s/%s %q (%d records): the batch store failed: %v", groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, len(records), err)
+			batchFailed[groupSchema] = err
 		case err != nil:
+			log.Warnf("publish batch %s (%d records): the batch store failed, storing each record on its own: %v", groupSchema, len(records), err)
 			storeFailed[groupSchema] = true
 		}
 	}
@@ -563,6 +582,13 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 		}
 
 		cid := storage.ComputeCID(f.data)
+		if err := batchFailed[f.schema]; err != nil {
+			results = append(results, map[string]interface{}{
+				"error": "store failed: " + err.Error(),
+				"bytes": len(f.data),
+			})
+			continue
+		}
 		if why, no := refused[cid]; no {
 			results = append(results, map[string]interface{}{
 				"error": "store failed: " + why.Error(),
@@ -577,6 +603,11 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 			// exactly like the single-record path.
 			var err error
 			cid, err = h.storeWithOptionalTags(f.schema, f.data, peerID, r)
+			var incomplete *storage.CatalogGenerationError
+			if err != nil && errors.As(err, &incomplete) && cid != "" {
+				generation = append(generation, incomplete.Error())
+				err = nil
+			}
 			if err != nil {
 				results = append(results, map[string]interface{}{
 					"error": "store failed: " + err.Error(),
@@ -605,12 +636,16 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
+	response := map[string]interface{}{
 		"schema":    schema,
 		"stored_at": time.Now().UTC().Format(time.RFC3339),
 		"results":   results,
 		"count":     len(results),
-	})
+	}
+	if len(generation) > 0 {
+		response["catalog_generation_errors"] = generation
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func (h *PublishHandler) isSchemaAllowed(schema string) bool {

@@ -104,8 +104,9 @@ func (c *Config) validatePublicationSources() error {
 			if schema != "CAT" && !IsCatalogProductSchema(schema) {
 				return fmt.Errorf("retain_for_publication supports only CAT and the catalog product standards (OCM, OMM, MOR)")
 			}
-			if f := strings.ToLower(strings.TrimSpace(os.Getenv("SDN_STORE_FORMAT"))); f != "" && f != "4" && f != "sqlite" {
-				return fmt.Errorf("retain_for_publication requires SDN_STORE_FORMAT=4")
+			// Unset, 4 and sqlite all select format 5 (format4.Requested).
+			if f := strings.ToLower(strings.TrimSpace(os.Getenv("SDN_STORE_FORMAT"))); f != "" && f != "4" && f != "5" && f != "sqlite" {
+				return fmt.Errorf("retain_for_publication requires store format 5 (SDN_STORE_FORMAT unset, 4, 5 or sqlite)")
 			}
 		}
 		if rule.CatalogProductSource != "" {
