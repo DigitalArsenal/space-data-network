@@ -80,6 +80,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/streamseal"
 	"github.com/spacedatanetwork/sdn-server/internal/tlsmgr"
+	"github.com/spacedatanetwork/sdn-server/internal/trust"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
 	"github.com/spacedatanetwork/sdn-server/plugins"
@@ -154,6 +155,9 @@ type Node struct {
 	sources        *sources.Store
 	protocol       *protocol.SDSExchangeHandler
 	plugins        *plugins.Manager
+	onSchemaBroadcastMu sync.RWMutex
+	onSchemaBroadcast   func(schema string, data []byte)
+
 	epmService     *epm.Service
 	directorySvc   *directory.Service
 	logService     *logservice.Service
@@ -691,14 +695,22 @@ func (n *Node) init() error {
 
 	n.peerGater = peers.NewTrustedConnectionGater(n.peerRegistry)
 
-	// Wire the web-of-trust graph (Phase C2) from verified node-key-signed
-	// permission grants (Phase C4, internal/peers/grants.go). No grant
-	// store/transport is wired up yet, so this starts from an empty grant
-	// set — BuildTrustGraph degrades to an empty *trust.Graph, which keeps
-	// EffectiveTrustLevel exactly at pre-C2 direct-assignment-only behavior
-	// (fail-safe). Populating the grant slice from a real source (peer
-	// exchange, persisted grants, …) is a follow-up.
-	trustGraph, _ := peers.BuildTrustGraph(nil)
+	// Hydrate the web-of-trust graph from persisted SDS $TNR/$TRE records in
+	// FlatSQL (#3320), falling back cleanly to an empty graph if storage is not
+	// active or contains no edges yet.
+	var trustGraph *trust.Graph
+	if n.store != nil {
+		if tStore, tErr := trust.NewStoreWithFlatSQL(n.store); tErr == nil {
+			if loaded, lErr := tStore.LoadGraph(); lErr == nil && loaded != nil {
+				trustGraph = loaded
+			} else if lErr != nil {
+				log.Warnf("Could not hydrate trust graph from FlatSQL $TNR/$TRE: %v", lErr)
+			}
+		}
+	}
+	if trustGraph == nil {
+		trustGraph, _ = peers.BuildTrustGraph(nil)
+	}
 	n.peerRegistry.SetTrustGraph(trustGraph)
 
 	// Task D2: auto-subscribe/backfill on promotion to Full trust, and
@@ -1121,6 +1133,11 @@ func (n *Node) init() error {
 	if err := n.epmService.Init(); err != nil {
 		log.Warnf("EPM service initialization failed (non-fatal): %v", err)
 	} else {
+		if apiURL := strings.TrimSpace(n.config.Admin.IPFSAPIURL); apiURL != "" {
+			n.epmService.SetCIDFetcher(func(ctx context.Context, cidStr string) ([]byte, error) {
+				return FetchBlock(ctx, apiURL, cidStr, epm.MaxEPMSize)
+			})
+		}
 		n.epmService.RegisterProtocol(n.host)
 		n.epmService.SetOnPeerEPMStored(func(pid peer.ID, epmBytes []byte) {
 			if n.directorySvc != nil && len(epmBytes) > 0 {
@@ -1641,9 +1658,11 @@ func (n *Node) buildCapRegistry() *modulert.CapabilityRegistry {
 		reg.RegisterFamily(modulert.SecretsCapabilityPrefix, caps.NewSecretsCapFactoryWithAudit(credStore, n.activityRing))
 	}
 
-	// PubSub capability — requires libp2p pubsub to be running
+	// PubSub capability — requires libp2p pubsub to be running. Bridge-aware
+	// so compiled flow bundles (mod == nil) can subscribe and receive lossless
+	// binary GossipSub frames via bridge.PubSubSink() (#3320).
 	if n.pubsub != nil {
-		reg.Register("pubsub", caps.NewPubSubCapFactory(n.pubsub))
+		reg.RegisterBridgeAware("pubsub", caps.NewPubSubBridgeCapFactory(n.pubsub))
 	}
 
 	// Protocol dial capability — requires the node's libp2p host to be running.
@@ -3416,19 +3435,13 @@ func (n *Node) handleSchemaMessage(msg *pubsub.Message, schema string) {
 		log.Warnf("Failed to handle message on %s: %v", schema, err)
 		n.raisePubSubPublicationRejected(from.String(), err)
 	} else if stored {
-		// Activity-ring tap (M2 activity capability, caps/
-		// nodeactivity.go): this is the ACCEPTED/stored record, not every
-		// gossip delivery.
-		//
-		// Read the bool, not the absence of an error. Since record writes
-		// were gated on peer trust (74c82735c) a nil error means HANDLED,
-		// which is no longer the same as STORED: a message from an
-		// untrusted peer is validated and — for a dataset-catalog
-		// announcement — dispatched for metadata discovery, all without
-		// becoming a row. Counting those as stored records would report
-		// ordinary public-topic traffic as ingest.
 		n.activityRing.Append("record_stored", from.String(), schema)
 	}
+
+	if schema == "PNM.fbs" && n.epmService != nil {
+		go n.epmService.HandlePNMEPM(append([]byte(nil), msg.Data...), from.String())
+	}
+	n.emitSchemaBroadcast(schema, msg.Data)
 
 	// The aggregate "PNM.fbs" topic is deliberately skipped by
 	// materializeDatasetPublicationPNM (schema == "PNM.fbs" is a no-op
@@ -5920,6 +5933,39 @@ func (n *Node) PubSub() *pubsub.PubSub {
 // EPMService returns the node's EPM service for identity card management.
 func (n *Node) EPMService() *epm.Service {
 	return n.epmService
+}
+
+// SetOnSchemaBroadcast registers a generic schema-frame listener (e.g. the /ws
+// bridge) invoked whenever a validated SDS frame arrives over GossipSub (#3320).
+func (n *Node) SetOnSchemaBroadcast(fn func(schema string, data []byte)) {
+	if n == nil {
+		return
+	}
+	n.onSchemaBroadcastMu.Lock()
+	n.onSchemaBroadcast = fn
+	n.onSchemaBroadcastMu.Unlock()
+}
+
+func (n *Node) emitSchemaBroadcast(schema string, data []byte) {
+	if n == nil || len(data) == 0 {
+		return
+	}
+	n.onSchemaBroadcastMu.RLock()
+	fn := n.onSchemaBroadcast
+	n.onSchemaBroadcastMu.RUnlock()
+	if fn != nil {
+		fn(schema, data)
+	}
+}
+
+// BroadcastPublishedRecord fans out an HTTP-published canonical SDS frame to
+// local /ws listeners (via SetOnSchemaBroadcast) and the schema GossipSub topic (#3320).
+func (n *Node) BroadcastPublishedRecord(schema string, data []byte) {
+	if n == nil || len(data) == 0 {
+		return
+	}
+	n.emitSchemaBroadcast(schema, data)
+	_ = n.Publish(schema, data)
 }
 
 // DirectoryService returns the node's directory index service.

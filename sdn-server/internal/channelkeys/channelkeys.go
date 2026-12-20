@@ -13,10 +13,15 @@ package channelkeys
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"sort"
+
+	"golang.org/x/crypto/hkdf"
 
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
 )
@@ -130,6 +135,61 @@ func (c *Channel) ContentKey() []byte {
 	return out
 }
 
+// KeyCommitment computes the 32-byte anti-split-key commitment bound into $SRM
+// manifests: SHA-256("SDN-SRM-KEY\0" || roomID || be64(epoch) || contentKey).
+func (c *Channel) KeyCommitment() []byte {
+	h := sha256.New()
+	h.Write([]byte("SDN-SRM-KEY\x00"))
+	h.Write([]byte(c.id))
+	var epochBuf [8]byte
+	binary.BigEndian.PutUint64(epochBuf[:], c.epoch)
+	h.Write(epochBuf[:])
+	h.Write(c.contentKey)
+	return h.Sum(nil)
+}
+
+// CommittedContext returns the ECIES wrapping context bound to this channel's
+// current epoch and KeyCommitment, defeating split-key distribution attacks.
+func (c *Channel) CommittedContext() string {
+	return fmt.Sprintf("%s/epoch/%d/%s", c.context, c.epoch, hex.EncodeToString(c.KeyCommitment()))
+}
+
+// DeriveInviteKey deterministically derives a 32-byte symmetric content key
+// from a URL-fragment invite secret for INVITE_LINK_E2EE rooms (#1775/#3320).
+func DeriveInviteKey(roomID string, linkSecret []byte) ([]byte, error) {
+	if roomID == "" {
+		return nil, errors.New("channelkeys: room id required")
+	}
+	if len(linkSecret) < 16 {
+		return nil, errors.New("channelkeys: invite link secret must be at least 16 bytes")
+	}
+	info := "space-data-network/channel/" + roomID + "/invite/v1"
+	key := make([]byte, contentKeyBytes)
+	r := hkdf.New(sha256.New, linkSecret, nil, []byte(info))
+	if _, err := io.ReadFull(r, key); err != nil {
+		return nil, fmt.Errorf("channelkeys: derive invite key: %w", err)
+	}
+	return key, nil
+}
+
+// PresenceTopic returns the ephemeral pubsub presence topic for a room.
+func PresenceTopic(roomID string) string {
+	return "/spacedatanetwork/channels/" + roomID + "/presence"
+}
+
+// OpsTopic returns a validated ephemeral/operational pubsub topic for an $OPS session.
+func OpsTopic(sessionID, lane string) (string, error) {
+	if sessionID == "" {
+		return "", errors.New("channelkeys: session id required")
+	}
+	switch lane {
+	case "clock", "presence", "tracks", "sig", "orders":
+		return "/spacedatanetwork/ops/" + sessionID + "/" + lane, nil
+	default:
+		return "", fmt.Errorf("channelkeys: unsupported ops lane %q", lane)
+	}
+}
+
 // Members returns the current member set, sorted by id.
 func (c *Channel) Members() []Member {
 	out := make([]Member, 0, len(c.members))
@@ -181,12 +241,23 @@ func (c *Channel) Rekey() error {
 	return nil
 }
 
+// WrapForMembersWithCommitment wraps the current content key using the
+// epoch- and commitment-bound ECIES context (supporting classical X25519,
+// Secp256k1, and post-quantum hybrid X25519_MLKEM768 recipients).
+func (c *Channel) WrapForMembersWithCommitment() ([]MemberEnvelope, error) {
+	return c.wrapWithContext(c.CommittedContext())
+}
+
 // WrapForMembers wraps the current content key one-to-many to every current
 // member, returning one $ENC/$KMF envelope per member (stamped with the member
 // id as RECIPIENT_KEY_ID and the current epoch). Each member independently
 // Unwraps its own envelope with UnwrapForMember. Returns an error if the
 // channel has no members.
 func (c *Channel) WrapForMembers() ([]MemberEnvelope, error) {
+	return c.wrapWithContext(c.context)
+}
+
+func (c *Channel) wrapWithContext(ctx string) ([]MemberEnvelope, error) {
 	members := c.Members()
 	if len(members) == 0 {
 		return nil, errors.New("channelkeys: channel has no members to wrap for")
@@ -199,7 +270,7 @@ func (c *Channel) WrapForMembers() ([]MemberEnvelope, error) {
 			KeyID:       []byte(m.ID),
 		}
 	}
-	envs, err := ecies.WrapForRecipients(c.contentKey, recipients, c.context)
+	envs, err := ecies.WrapForRecipients(c.contentKey, recipients, ctx)
 	if err != nil {
 		return nil, err
 	}

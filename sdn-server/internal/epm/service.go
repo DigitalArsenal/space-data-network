@@ -5,6 +5,7 @@ package epm
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -558,8 +559,31 @@ type Service struct {
 	runtimeSigningPath  string
 	identityAttestation *IdentityAttestation
 	onPeerEPMStored     func(peer.ID, []byte)
+	cidFetcher          func(context.Context, string) ([]byte, error)
 
 	mu sync.RWMutex
+}
+
+// SetCIDFetcher registers a content-addressed block fetcher (e.g. Kubo
+// /api/v0/block/get) used by HandlePNMEPM to resolve EPM CIDs announced over
+// PubSub (#3320).
+func (s *Service) SetCIDFetcher(fn func(context.Context, string) ([]byte, error)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.cidFetcher = fn
+	s.mu.Unlock()
+}
+
+func (s *Service) cidFetcherFunc() func(context.Context, string) ([]byte, error) {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	fn := s.cidFetcher
+	s.mu.RUnlock()
+	return fn
 }
 
 // SetOnPeerEPMStored registers a hook invoked whenever RequestPeerEPM stores or

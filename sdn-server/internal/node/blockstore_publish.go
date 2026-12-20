@@ -78,6 +78,48 @@ func ProvideOnce(ctx context.Context, apiURL, cidValue string) error {
 	return fmt.Errorf("IPFS provide did not queue %s: %s", cidValue, strings.TrimSpace(string(body)))
 }
 
+// FetchBlock retrieves a raw content-addressed block by CID from Kubo's RPC
+// API (/api/v0/block/get), bounded to maxBytes (#3320).
+func FetchBlock(ctx context.Context, apiURL, cidValue string, maxBytes int64) ([]byte, error) {
+	apiURL = strings.TrimSpace(apiURL)
+	cidValue = strings.TrimSpace(cidValue)
+	if apiURL == "" || cidValue == "" {
+		return nil, fmt.Errorf("ipfs api url and cid are required")
+	}
+	if maxBytes <= 0 {
+		maxBytes = 64 * 1024
+	}
+	endpoint, err := url.JoinPath(strings.TrimRight(apiURL, "/"), "/api/v0/block/get")
+	if err != nil {
+		return nil, fmt.Errorf("build IPFS block/get URL: %w", err)
+	}
+	reqURL, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("parse IPFS block/get URL: %w", err)
+	}
+	reqURL.RawQuery = url.Values{"arg": {cidValue}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("create IPFS block/get request: %w", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("post IPFS block/get: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read IPFS block/get response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("IPFS block/get failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, fmt.Errorf("IPFS block %s exceeds %d byte cap", cidValue, maxBytes)
+	}
+	return body, nil
+}
+
 // lastPublishedEPMCID guards the log line, not the work: re-putting an
 // identical block is idempotent in Kubo, so a repeat costs one cheap RPC.
 var lastPublishedEPMCID struct {

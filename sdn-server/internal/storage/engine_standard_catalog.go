@@ -229,6 +229,22 @@ const engineStandardCatalogGraph = `
     OPEN_QUESTIONS:string;
     CORRECTIONS:string;
   }
+  table ADJ {
+    ADJUDICATION_ID:string;
+    SESSION_ID:string;
+    PREV_ADJUDICATION_CID:string;
+    TURN_SEQ:uint64;
+    EPOCH_START_TAI_MS:int64;
+    EPOCH_END_TAI_MS:int64;
+    ADJUDICATED_AT:uint64;
+    ENGINE_MODULE_ID:string;
+    ENGINE_WASM_SHA256:string;
+    EXECUTION_RECEIPT_CID:string;
+    TRUTH_STATE_CID:string;
+    NOTIONAL:bool;
+    COMBINED_RNG_SEED:[ubyte];
+    STATE_HASH_SHA256:[ubyte];
+  }
   table AEM {
     CCSDS_AEM_VERS:string;
     CREATION_DATE:string;
@@ -422,6 +438,10 @@ const engineStandardCatalogGraph = `
     NORMAL_Y:double;
     NORMAL_Z:double;
     RESERVED:[ubyte];
+    ENTITY_ID:string;
+    EPOCH:string;
+    REFERENCE_FRAME:string;
+    FACTION_ID:string;
   }
   table ASG {
     PROBLEM:ubyte;
@@ -611,6 +631,7 @@ const engineStandardCatalogGraph = `
     PAYLOAD_SLOTS:uint;
     HERITAGE_COUNT:uint;
     NOTES:string;
+    MANUFACTURER_ORGANIZATION_ID:string;
   }
   table CAQ {
     REQUEST:ubyte;
@@ -989,12 +1010,26 @@ const engineStandardCatalogGraph = `
     ORIGIN:string;
     DATA_MODE:string;
   }
+  table CSA {
+    ID:string;
+    NOTIONAL:bool;
+    EVENT_KIND:byte;
+  }
   table CSM {
     OBJECT_1:ubyte;
   }
   table CSO {
     ID:string;
     NAME:string;
+  }
+  table CTE {
+    ID:string;
+    PLAN_ID:string;
+    PLAN_CID:string;
+    TASK_ID:string;
+    NOTIONAL:bool;
+    OBJECTIVE:string;
+    DESIRED_EFFECT_TEXT:string;
   }
   table CTR {
     ID:string;
@@ -1152,6 +1187,11 @@ const engineStandardCatalogGraph = `
     CREW_ALIVE:ubyte;
     CREW_WOUNDED:ubyte;
     RESERVED:[ubyte];
+    ENTITY_ID:string;
+    EPOCH:string;
+    REFERENCE_FRAME:string;
+    FACTION_ID:string;
+    ADJUDICATION_CID:string;
   }
   table DOA {
     ID:string;
@@ -1265,6 +1305,30 @@ const engineStandardCatalogGraph = `
     MAX_HEIGHT_M:double;
     PAYLOAD_FORMAT:byte;
     PAYLOAD_FORMAT_VERSION:string;
+  }
+  table DVA {
+    DELEGATION_ID:string;
+    ROOT_PUBKEY:string;
+    ROOT_EPM_CID:string;
+    DEVICE_ID:string;
+    DEVICE_LABEL:string;
+    PLATFORM:byte;
+    ATTESTATION_FORMAT:byte;
+    SIGNING_ALGORITHM:string;
+    ENCRYPTION_ALGORITHM:string;
+    ROOT_SIGNATURE_ALGORITHM:string;
+    MAX_TRUST_TIER:ubyte;
+    NOT_BEFORE_MS:uint64;
+    NOT_AFTER_MS:uint64;
+    REVISION_SEQ:uint32;
+    REVOKED:bool;
+    REVOKED_AT_MS:uint64;
+    REVOCATION_REASON:string;
+    DELEGATED_SIGNING_PUBKEY:[ubyte];
+    DELEGATED_ENCRYPTION_PUBKEY:[ubyte];
+    HARDWARE_P256_PUBKEY:[ubyte];
+    ATTESTATION_BLOB:[ubyte];
+    ATTESTATION_NONCE:[ubyte];
   }
   table EGP {
     GROUP_ID:string;
@@ -1611,6 +1675,12 @@ const engineStandardCatalogGraph = `
     ROUNDS_REMAINING:ushort;
     TEMPERATURE:float;
     RESERVED:[ubyte];
+    ENTITY_ID:string;
+    EPOCH:string;
+    REFERENCE_FRAME:string;
+    FACTION_ID:string;
+    TARGET_ENTITY_ID:string;
+    TIME_TO_INTERCEPT_S:double;
   }
   table FIL {
     PATH:string;
@@ -2408,6 +2478,22 @@ const engineStandardCatalogGraph = `
     LINE1:string;
     LINE2:string;
   }
+  table MLC {
+    MPL_ID:string;
+    OBJECT_ID:string;
+    NORAD_CAT_ID:uint;
+    PLAN_ID:string;
+    TASK_ID:string;
+    START_TIME:string;
+    STOP_TIME:string;
+    PROPELLANT_REMAINING_BEFORE_KG:double;
+    DESIGN_LIFE_S:double;
+    REMAINING_DESIGN_LIFE_S:double;
+    STATION_KEEPING_DELTA_V_M_S_PER_YEAR:double;
+    DRAG_AREA_M2:double;
+    DRAG_COEFFICIENT:double;
+    PPS_ID:string;
+  }
   table MLS {
     ID:string;
     NAME:string;
@@ -2540,6 +2626,17 @@ const engineStandardCatalogGraph = `
     TIME_OF_FLIGHT:float;
     MAX_G:float;
     RESERVED:[ubyte];
+    ENTITY_ID:string;
+    EPOCH:string;
+    REFERENCE_FRAME:string;
+    FACTION_ID:string;
+    TARGET_ENTITY_ID:string;
+    ORDER_ID:string;
+  }
+  table MSR {
+    PLAN_ID:string;
+    TASK_ID:string;
+    VARIANT_ID:string;
   }
   table MST {
     ID:string;
@@ -3030,6 +3127,45 @@ const engineStandardCatalogGraph = `
     BUS_ID:string;
     BUS_FAMILY:string;
   }
+  table OPS {
+    SESSION_ID:string;
+    PREV_SESSION_CID:string;
+    ROOT_ROOM_ID:string;
+    SCENARIO_CID:string;
+    MODE:byte;
+    FOG_MODE:byte;
+    CLOCK_AUTHORITY_PUBKEY:string;
+    TURN_DURATION_S:double;
+    LOOKAHEAD_S:double;
+    REVISION_SEQ:uint64;
+    CREATED_AT:uint64;
+    UPDATED_AT:uint64;
+    RECORDING_ENABLED:bool;
+    CLOSED:bool;
+    NOTIONAL:bool;
+    SIGNER_PUBKEY:string;
+    SIGNATURE_ALGORITHM:string;
+    TITLE:string;
+    DESCRIPTION:string;
+  }
+  table ORD {
+    ORDER_ID:string;
+    SESSION_ID:string;
+    ROOM_ID:string;
+    FACTION_ID:string;
+    ISSUER_PUBKEY:string;
+    ISSUER_EPM_CID:string;
+    KIND:byte;
+    PATCH_SCOPE:byte;
+    ENTITY_ID:string;
+    TURN_SEQ:uint64;
+    LAMPORT_CLOCK:uint64;
+    EFFECTIVE_EPOCH_TAI_MS:int64;
+    CREATED_AT:uint64;
+    KEY_EPOCH:uint64;
+    REF_ORDER_ID:string;
+    SIGNATURE_ALGORITHM:string;
+  }
   table OSM {
     IS_STABLE:bool;
     NUM_OBS:int;
@@ -3145,6 +3281,16 @@ const engineStandardCatalogGraph = `
     LICENSEE_PEER_ID:string;
     LICENSEE_PUBKEY:[ubyte];
     ISSUER_PUBKEY:[ubyte];
+  }
+  table PLN {
+    ID:string;
+    NAME:string;
+    NOTIONAL:bool;
+    OBJECTIVE:string;
+    START_TIME:string;
+    STOP_TIME:string;
+    SCENARIO_ID:string;
+    SCENARIO_CID:string;
   }
   table PLOG {
     SEQUENCE:uint64;
@@ -4141,6 +4287,14 @@ const engineStandardCatalogGraph = `
     URL:string;
     RETRIEVED_UTC:string;
   }
+  table SPE {
+    ID:string;
+    TITLE:string;
+    PLAN_ID:string;
+    PLAN_CID:string;
+    NOTIONAL:bool;
+    PREPARED_AT:string;
+  }
   table SPP {
     VERSION:ubyte;
     PACKET_TYPE:byte;
@@ -4296,6 +4450,17 @@ const engineStandardCatalogGraph = `
     SIGNATURE_ALGORITHM:string;
     SIGNER_KEY_SHA256:[ubyte];
     SIGNATURE:[ubyte];
+  }
+  table SSR {
+    ID:string;
+    PLAN_ID:string;
+    PLAN_CID:string;
+    NOTIONAL:bool;
+    SUBMITTED_AT:string;
+    REQUESTER:string;
+    SUPPORTED_OPERATION:string;
+    CAPABILITY:byte;
+    CAPABILITY_TEXT:string;
   }
   table SSY {
     ID:string;
@@ -4570,6 +4735,14 @@ const engineStandardCatalogGraph = `
     INITIAL_STATE:string;
     TRACK_TO_UPDATE:string;
   }
+  table TLN {
+    ID:string;
+    TITLE:string;
+    PLAN_ID:string;
+    PLAN_CID:string;
+    NOTIONAL:bool;
+    PREPARED_AT:string;
+  }
   table TME {
     COMMAND:string;
     CONVERSION_REQUEST:string;
@@ -4806,6 +4979,22 @@ const engineStandardCatalogGraph = `
     WEAPON_TYPE:ubyte;
     FUZE_TYPE:ubyte;
     RESERVED:[ubyte];
+    ENTITY_ID:string;
+    EPOCH:string;
+    REFERENCE_FRAME:string;
+    FACTION_ID:string;
+    NAME:string;
+  }
+  table WRS {
+    SIGNAL_ID:string;
+    ROOM_ID:string;
+    FROM_PUBKEY:string;
+    TO_PUBKEY:string;
+    KIND:byte;
+    KEY_EPOCH:uint64;
+    TIMESTAMP_MS:uint64;
+    TTL_MS:uint32;
+    SIGNATURE_ALGORITHM:string;
   }
   table WSH {
     QUERY:string;
@@ -4917,6 +5106,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"ACU.fbs":  {Table: "ACU", FileID: "$ACU"},
 	"ACW.fbs":  {Table: "ACW", FileID: "$ACW"},
 	"ADF.fbs":  {Table: "ADF", FileID: "$ADF"},
+	"ADJ.fbs":  {Table: "ADJ", FileID: "$ADJ"},
 	"AEM.fbs":  {Table: "AEM", FileID: "$AEM"},
 	"AGP.fbs":  {Table: "AGP", FileID: "$AGP"},
 	"AGR.fbs":  {Table: "AGR", FileID: "$AGR"},
@@ -4966,8 +5156,10 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"CQR.fbs":  {Table: "CQR", FileID: "$CQR"},
 	"CRD.fbs":  {Table: "CRD", FileID: "$CRD"},
 	"CRM.fbs":  {Table: "CRM", FileID: "$CRM"},
+	"CSA.fbs":  {Table: "CSA", FileID: "$CSA"},
 	"CSM.fbs":  {Table: "CSM", FileID: "$CSM"},
 	"CSO.fbs":  {Table: "CSO", FileID: "$CSO"},
+	"CTE.fbs":  {Table: "CTE", FileID: "$CTE"},
 	"CTR.fbs":  {Table: "CTR", FileID: "$CTR"},
 	"CVG.fbs":  {Table: "CVG", FileID: "$CVG"},
 	"CVP.fbs":  {Table: "CVP", FileID: "$CVP"},
@@ -4985,6 +5177,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"DSR.fbs":  {Table: "DSR", FileID: "$DSR"},
 	"DSS.fbs":  {Table: "DSS", FileID: "$DSS"},
 	"DTT.fbs":  {Table: "DTT", FileID: "$DTT"},
+	"DVA.fbs":  {Table: "DVA", FileID: "$DVA"},
 	"EGP.fbs":  {Table: "EGP", FileID: "$EGP"},
 	"EMC.fbs":  {Table: "EMC", FileID: "$EMC"},
 	"EME.fbs":  {Table: "EME", FileID: "$EME"},
@@ -5064,6 +5257,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"MEM.fbs":  {Table: "MEM", FileID: "$MEM"},
 	"MET.fbs":  {Table: "MET", FileID: "$MET"},
 	"MFE.fbs":  {Table: "MFE", FileID: "$MFE"},
+	"MLC.fbs":  {Table: "MLC", FileID: "$MLC"},
 	"MLS.fbs":  {Table: "MLS", FileID: "$MLS"},
 	"MNF.fbs":  {Table: "MNF", FileID: "$MNF"},
 	"MNV.fbs":  {Table: "MNV", FileID: "$MNV"},
@@ -5072,6 +5266,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"MPL.fbs":  {Table: "MPL", FileID: "$MPL"},
 	"MSC.fbs":  {Table: "MSC", FileID: "$MSC"},
 	"MSL.fbs":  {Table: "MSL", FileID: "$MSL"},
+	"MSR.fbs":  {Table: "MSR", FileID: "$MSR"},
 	"MST.fbs":  {Table: "MST", FileID: "$MST"},
 	"MTI.fbs":  {Table: "MTI", FileID: "$MTI"},
 	"MVW.fbs":  {Table: "MVW", FileID: "$MVW"},
@@ -5099,6 +5294,8 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"OOT.fbs":  {Table: "OOT", FileID: "$OOT"},
 	"OPM.fbs":  {Table: "OPM", FileID: "$OPM"},
 	"OPP.fbs":  {Table: "OPP", FileID: "$OPP"},
+	"OPS.fbs":  {Table: "OPS", FileID: "$OPS"},
+	"ORD.fbs":  {Table: "ORD", FileID: "$ORD"},
 	"OSM.fbs":  {Table: "OSM", FileID: "$OSM"},
 	"PAP.fbs":  {Table: "PAP", FileID: "$PAP"},
 	"PCE.fbs":  {Table: "PCE", FileID: "$PCE"},
@@ -5114,6 +5311,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"PLG.fbs":  {Table: "PLG", FileID: "$PLG"},
 	"PLHD.fbs": {Table: "PLHD", FileID: "PLHD"},
 	"PLK.fbs":  {Table: "PLK", FileID: "$PLK"},
+	"PLN.fbs":  {Table: "PLN", FileID: "$PLN"},
 	"PLOG.fbs": {Table: "PLOG", FileID: "PLOG"},
 	"PMM.fbs":  {Table: "PMM", FileID: "$PMM"},
 	"PNL.fbs":  {Table: "PNL", FileID: "$PNL"},
@@ -5185,6 +5383,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"SOI.fbs":  {Table: "SOI", FileID: "$SOI"},
 	"SON.fbs":  {Table: "SON", FileID: "$SON"},
 	"SPC.fbs":  {Table: "SPC", FileID: "$SPC"},
+	"SPE.fbs":  {Table: "SPE", FileID: "$SPE"},
 	"SPP.fbs":  {Table: "SPP", FileID: "$SPP"},
 	"SPW.fbs":  {Table: "SPW", FileID: "$SPW"},
 	"SRG.fbs":  {Table: "SRG", FileID: "$SRG"},
@@ -5194,6 +5393,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"SRT.fbs":  {Table: "SRT", FileID: "$SRT"},
 	"SSF.fbs":  {Table: "SSF", FileID: "$SSF"},
 	"SSG.fbs":  {Table: "SSG", FileID: "$SSG"},
+	"SSR.fbs":  {Table: "SSR", FileID: "$SSR"},
 	"SSY.fbs":  {Table: "SSY", FileID: "$SSY"},
 	"STD.fbs":  {Table: "STD", FileID: "$STD"},
 	"STF.fbs":  {Table: "STF", FileID: "$STF"},
@@ -5216,6 +5416,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"THP.fbs":  {Table: "THP", FileID: "$THP"},
 	"TIM.fbs":  {Table: "TIM", FileID: "$TIM"},
 	"TKG.fbs":  {Table: "TKG", FileID: "$TKG"},
+	"TLN.fbs":  {Table: "TLN", FileID: "$TLN"},
 	"TME.fbs":  {Table: "TME", FileID: "$TME"},
 	"TMF.fbs":  {Table: "TMF", FileID: "$TMF"},
 	"TMS.fbs":  {Table: "TMS", FileID: "$TMS"},
@@ -5239,6 +5440,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"WHA.fbs":  {Table: "WHA", FileID: "$WHA"},
 	"WKS.fbs":  {Table: "WKS", FileID: "$WKS"},
 	"WPN.fbs":  {Table: "WPN", FileID: "$WPN"},
+	"WRS.fbs":  {Table: "WRS", FileID: "$WRS"},
 	"WSH.fbs":  {Table: "WSH", FileID: "$WSH"},
 	"WTH.fbs":  {Table: "WTH", FileID: "$WTH"},
 	"WXA.fbs":  {Table: "WXA", FileID: "$WXA"},

@@ -10,6 +10,7 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/PNM"
 	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/ipfs/go-cid"
+	"github.com/libp2p/go-libp2p/core/peer"
 	mh "github.com/multiformats/go-multihash"
 
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
@@ -134,10 +135,32 @@ func (s *Service) HandlePNMEPM(pnmData []byte, fromPeer string) {
 
 	log.Debugf("Received EPM PNM from %s (CID: %s)", fromPeer, epmCIDStr)
 
-	// TODO: Fetch the actual EPM data by CID from the network
-	// For now, log the announcement. When IPFS content routing is
-	// integrated, we would: fetch EPM bytes by CID, verify signature,
-	// parse EPM FlatBuffer, store in registry.
+	fetcher := s.cidFetcherFunc()
+	if fetcher == nil {
+		return
+	}
+	fetchCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	epmData, err := fetcher(fetchCtx, epmCIDStr)
+	if err != nil {
+		log.Debugf("EPM PNM CID fetch failed for %s (%s): %v", fromPeer, epmCIDStr, err)
+		return
+	}
+	computedCID, err := ComputeEPMCID(epmData)
+	if err != nil || computedCID != epmCIDStr {
+		log.Warnf("EPM PNM CID mismatch from %s: announced %s, fetched %s", fromPeer, epmCIDStr, computedCID)
+		return
+	}
+	var target peer.ID
+	if fromPeer != "" {
+		if decoded, decErr := peer.Decode(fromPeer); decErr == nil {
+			target = decoded
+		}
+	}
+	if err := s.VerifyAndStorePeerEPM(target, epmData); err != nil {
+		log.Warnf("EPM PNM verification rejected for %s (%s): %v", fromPeer, epmCIDStr, err)
+		return
+	}
 }
 
 // StartAutoPublish runs a background goroutine that publishes the EPM

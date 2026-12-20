@@ -645,6 +645,12 @@ type Registry struct {
 	// SetTrustLevel, or RemovePeer. Phase D: auto-subscribe/auto-pin keys
 	// off promotion to/demotion from Full (see IsFullyTrusted).
 	trustChangeHandlers []TrustChangeHandler
+
+	// deviceAttestations binds verified SDS $DVA certificates (hardware
+	// enclave attestation + single-device revocation) to delegated device
+	// PeerIDs (owner ruling 2026-12-20, #3320).
+	deviceAttestations map[peer.ID]*VerifiedDeviceAttestation
+	deviceRevisions    map[string]uint32
 }
 
 // TrustChangeHandler is invoked when a peer's directly assigned trust level
@@ -1167,11 +1173,20 @@ func (r *Registry) EffectiveTrustLevel(id peer.ID) TrustLevel {
 	if direct == Never {
 		return direct
 	}
+	level := direct
 	valid, _, _ := r.ComputedValidity(id)
-	if valid && Marginal > direct {
-		return Marginal
+	if valid && Marginal > level {
+		level = Marginal
 	}
-	return direct
+	if att, ok := r.DeviceAttestation(id); ok && att != nil {
+		if att.Revoked {
+			return Never
+		}
+		if level > att.EffectiveMaxTier {
+			level = att.EffectiveMaxTier
+		}
+	}
+	return level
 }
 
 // IsValid reports computed ROOTED PGP web-of-trust validity for id,

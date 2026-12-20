@@ -27,19 +27,27 @@ type typedAdapter struct {
 var cryptoAlgorithmNames = map[string]string{
 	"Default": "", "Ed25519": "ed25519", "Secp256k1": "secp256k1", "X25519": "x25519",
 	"Sha256": "sha256", "Sha512": "sha512", "Aes256Gcm": "aes-256-gcm", "HkdfSha256": "hkdf-sha256",
-	"MlDsa65": KeySlotAlgorithmMLDSA65,
+	"MlDsa65": KeySlotAlgorithmMLDSA65, "X25519MlKem768": KeySlotAlgorithmX25519MLKEM768,
 }
 
 // cryptoAlgorithmMlDsa65 is the HostOps cryptoAlgorithm ordinal licensing/core sends for keyslot.sign
 // (space-data-network-modules licensing/core licensing_hostcalls.cpp kCryptoAlgorithmMlDsa65). The SDK's
 // HostOps.fbs enum (0.15.0) still ends at HkdfSha256 = 8, so the generated hostops.Enums cannot name it.
-const cryptoAlgorithmMlDsa65 = 9
+const (
+	cryptoAlgorithmMlDsa65        = 9
+	cryptoAlgorithmX25519MlKem768 = 10
+)
 
 // cryptoAlgorithmEnumName is enumName for cryptoAlgorithm plus the ordinals the generated enum does not name yet.
 // An ordinal neither knows is "?" (never "" = Default), so a caller cannot mistake it for the host default.
 func cryptoAlgorithmEnumName(v any) string {
-	if v != nil && int(num(v)) == cryptoAlgorithmMlDsa65 {
-		return "MlDsa65"
+	if v != nil {
+		switch int(num(v)) {
+		case cryptoAlgorithmMlDsa65:
+			return "MlDsa65"
+		case cryptoAlgorithmX25519MlKem768:
+			return "X25519MlKem768"
+		}
 	}
 	if name := enumName("cryptoAlgorithm", v); name != "" || v == nil || int(num(v)) == 0 {
 		return name
@@ -895,6 +903,13 @@ var typedAdapters = map[string]typedAdapter{
 	}, out: fieldBytes("signature", "data")},
 	"keyslot.unwrap": {in: func(call *typedCall) (map[string]any, error) {
 		request := map[string]any{"slotId": str(call.params["SLOT_ID"])}
+		name, err := cryptoAlgorithm(call)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			request["algorithm"] = name
+		}
 		rawB64(request, "ephemeralPublicKey", call, "ephemeral_public_key")
 		rawB64(request, "nonce", call, "nonce")
 		rawB64(request, "ciphertext", call, "ciphertext")
