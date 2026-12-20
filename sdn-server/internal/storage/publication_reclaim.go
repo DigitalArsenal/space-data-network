@@ -225,7 +225,11 @@ func (s *FlatSQLStore) reclaimPublicationLocked() (result error) {
 		if !e.Aborted && (!exists || !old.Applied || !old.Published) {
 			keep[path] = true
 		}
-		if e.Aborted || e.Schema != "CAT.fbs" || !e.Applied || (!keep[path] && e.Published) {
+		// Every index entry still in the journal keeps the products it names,
+		// whether or not the current selection uses it: a later selection can
+		// return to its rows when a newer batch is discarded or quarantined.
+		// Its products go in a pass after the entry itself (stack #3253).
+		if e.Aborted || e.Discarded || e.Schema != "CAT.fbs" || !e.Applied {
 			continue
 		}
 		if len(e.Refs) == 0 {

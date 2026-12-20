@@ -82,7 +82,14 @@ func (b format4Backend) groupPublicationPut(op, schema string, records [][]byte,
 		s.publicationWriteMu.Unlock()
 		if err == nil && schema == "CAT.fbs" && strings.HasSuffix(tags.BatchID, ":complete") {
 			if _, paired := s.CatalogProductSource(tags.ProviderID, tags.SourceName); paired {
-				_, err = s.completeCatalogGenerationAtLocked(tags.ProviderID, tags.SourceName, cutoff)
+				if _, genErr := s.completeCatalogGenerationAtLocked(tags.ProviderID, tags.SourceName, cutoff); genErr != nil {
+					// The records are durable; only the generation is not. Reporting
+					// it as a failed store made callers store the batch again one
+					// record at a time, each record trying the generation again
+					// (stack #3253: 5 s a row, so every large send timed out).
+					err = &CatalogGenerationError{Provider: tags.ProviderID, Source: tags.SourceName, Batch: tags.BatchID, Cause: genErr}
+					log.Warn(err.Error())
+				}
 			}
 		}
 		offset := 0

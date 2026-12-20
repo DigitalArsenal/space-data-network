@@ -133,6 +133,38 @@ func (s *FlatSQLStore) RecordPublicationFailure(schema, provider, source, batch 
 	return found && attempts >= 3, nil
 }
 
+// catalogProductsNamedLocked refuses a discard of a catalog product entry
+// whose records an index entry still in the journal names. A discard excludes
+// the entry's records, and that index row would then name a product the node
+// does not hold, blocking every later generation (stack #2770, #3253). The
+// index row goes first: discard its batch or exclude it (catalog_exclude_cids).
+func (s *FlatSQLStore) catalogProductsNamedLocked(product publicationEntry) error {
+	if !isCatalogProductSchema(product.Schema) || len(product.Refs) == 0 {
+		return nil
+	}
+	x, ok := s.catalogSource(product.Schema, product.Tags.ProviderID, product.Tags.SourceName)
+	if !ok {
+		return nil
+	}
+	held := make(map[[32]byte]publicationRecordRef, 2*len(product.Refs))
+	for _, r := range product.Refs {
+		held[r.Digest] = r
+		held[r.FramedDigest] = r
+	}
+	for _, e := range s.publicationEntries {
+		if e.Aborted || e.Discarded || !e.Applied || e.Schema != "CAT.fbs" || e.Tags.ProviderID != x.Provider || e.Tags.SourceName != x.Source || len(e.Refs) == 0 {
+			continue
+		}
+		for _, id := range e.Refs[0].file.Products {
+			if r, named := held[id]; named {
+				return fmt.Errorf("refusing to discard %s batch %q of %s/%s: index batch %q (journal entry %d) still names its record %s; discard or exclude that index row first",
+					product.Schema, product.Tags.BatchID, product.Tags.ProviderID, product.Tags.SourceName, e.Tags.BatchID, e.Sequence, r.CID())
+			}
+		}
+	}
+	return nil
+}
+
 // ManagePublicationBatch applies an explicit operator requeue or discard to a
 // unfinished batch or an unreadable applied batch. Discard acknowledges lost
 // publication without deleting live data.
@@ -152,6 +184,9 @@ func (s *FlatSQLStore) ManagePublicationBatch(schema, provider, source, batch, a
 			continue
 		}
 		if action == "discard" {
+			if err := s.catalogProductsNamedLocked(e); err != nil {
+				return err
+			}
 			if err := publicationAtomicFile(filepath.Join(s.publicationEntryDir(e.Sequence), "discarded"), []byte("1\n")); err != nil {
 				return err
 			}
