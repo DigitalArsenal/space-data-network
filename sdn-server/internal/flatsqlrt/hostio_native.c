@@ -129,6 +129,8 @@ typedef struct reg_entry {
 
 #define REG_BUCKETS 4096
 
+struct sdn_hio_tier;
+
 struct sdn_hio_store {
   int rootfd;
   char *root_raw;   // the caller's spelling
@@ -138,6 +140,8 @@ struct sdn_hio_store {
   pthread_cond_t reg_cond;
   reg_entry *buckets[REG_BUCKETS];
   uint64_t registered;
+  // NULL unless a remote tier is attached (set once, before any instance).
+  struct sdn_hio_tier *tier;
 };
 
 static uint32_t hash_str(const char *s) {
@@ -270,8 +274,11 @@ sdn_hio_store *sdn_hio_store_open(const char *root, char *err, int errlen) {
   return st;
 }
 
+static void tier_free(struct sdn_hio_tier *t);
+
 void sdn_hio_store_release(sdn_hio_store *st) {
   if (!st || atomic_fetch_sub(&st->refs, 1) != 1) return;
+  if (st->tier) tier_free(st->tier);
   for (int b = 0; b < REG_BUCKETS; b++) {
     reg_entry *e = st->buckets[b];
     while (e) {
@@ -484,6 +491,718 @@ static int confined_open(sdn_hio_store *st, const char *rel, int oflags) {
   return fd;
 }
 
+// ---- remote tier (stack #3224) ---------------------------------------------------------
+// Per routed file: one state byte per chunk (TC_*), a pin count, a sticky bit
+// and the second of its last use, all under the file's own mutex. The mutex
+// is taken only by calls on routed files: an unrouted file's read, write and
+// sync paths are exactly as before. Lock order: a file's mutex, then the
+// tier's; never the reverse. File entries live until the store is released,
+// so their pointers and ids are stable.
+#define TIER_BUCKETS 512
+
+typedef struct tier_file {
+  char *rel;
+  uint32_t id;
+  struct tier_file *next;
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  uint32_t cap;
+  uint8_t *st;
+  uint8_t *sticky;
+  uint32_t *pins;
+  uint32_t *atime;
+  uint32_t *wtime; // last write (tier seconds; 0: none this run)
+  uint64_t synced, gen, cut_floor, fail_seq;
+  uint32_t truncating, unlinked;
+  uint32_t loaded; // its holes are known (tier_first_open, or a reset)
+} tier_file;
+
+typedef struct sdn_hio_tier {
+  uint64_t chunk, margin;
+  uint32_t wait_ms, hold_s;
+  char *suffix;
+  char **routes;
+  int nroutes;
+  pthread_mutex_t mu; // files, ids, the miss queue
+  pthread_cond_t miss_cv;
+  tier_file *buckets[TIER_BUCKETS];
+  tier_file **files;
+  uint32_t nfiles, files_cap;
+  struct tier_miss {
+    uint32_t id, c;
+  } *q;
+  uint32_t qcap, qhead, qlen;
+  uint64_t t0;
+  _Atomic int booting, closed;
+  _Atomic uint64_t misses, refused, fetched, fetch_failed, evicted, punched, punch_failed, waits_ns, refused_cuts;
+} sdn_hio_tier;
+
+static int tier_routed(const sdn_hio_tier *t, const char *rel) {
+  if (!t) return 0;
+  size_t n = strlen(rel), sl = strlen(t->suffix);
+  if (n < sl || strcmp(rel + n - sl, t->suffix) != 0) return 0;
+  for (int i = 0; i < t->nroutes; i++) {
+    if (strncmp(rel, t->routes[i], strlen(t->routes[i])) == 0) return 1;
+  }
+  return 0;
+}
+
+static uint32_t tier_now_s(const sdn_hio_tier *t) { return (uint32_t)((now_ns() - t->t0) / 1000000000ull) + 1; }
+
+// Returns rel's entry, creating it when asked (NULL: none, or out of memory).
+static tier_file *tier_get(sdn_hio_tier *t, const char *rel, int create) {
+  uint32_t b = hash_str(rel) % TIER_BUCKETS;
+  pthread_mutex_lock(&t->mu);
+  tier_file *f = t->buckets[b];
+  while (f && strcmp(f->rel, rel) != 0) f = f->next;
+  if (!f && create) {
+    if (t->nfiles == t->files_cap) {
+      uint32_t ncap = t->files_cap ? t->files_cap * 2 : 64;
+      tier_file **nf = realloc(t->files, (size_t)ncap * sizeof *nf);
+      if (!nf) goto out;
+      t->files = nf;
+      t->files_cap = ncap;
+    }
+    f = calloc(1, sizeof *f);
+    if (!f || !(f->rel = strdup(rel))) {
+      free(f);
+      f = NULL;
+      goto out;
+    }
+    pthread_mutex_init(&f->mu, NULL);
+    pthread_cond_init(&f->cv, NULL);
+    f->cut_floor = UINT64_MAX;
+    f->id = t->nfiles;
+    t->files[t->nfiles++] = f;
+    f->next = t->buckets[b];
+    t->buckets[b] = f;
+  }
+out:
+  pthread_mutex_unlock(&t->mu);
+  return f;
+}
+
+static tier_file *tier_by_id(sdn_hio_tier *t, uint32_t id) {
+  pthread_mutex_lock(&t->mu);
+  tier_file *f = id < t->nfiles ? t->files[id] : NULL;
+  pthread_mutex_unlock(&t->mu);
+  return f;
+}
+
+// Grows a file's chunk arrays to hold n chunks (new chunks are RESIDENT).
+static int tier_grow_locked(tier_file *f, uint64_t n) {
+  if (n <= f->cap) return 0;
+  if (n > (1u << 30)) return -1;
+  uint32_t ncap = f->cap ? f->cap : 16;
+  while (ncap < n) ncap *= 2;
+  uint8_t *st = realloc(f->st, ncap), *sk = st ? realloc(f->sticky, ncap) : NULL;
+  if (st) f->st = st;
+  if (sk) f->sticky = sk;
+  uint32_t *pn = sk ? realloc(f->pins, (size_t)ncap * 4) : NULL;
+  if (pn) f->pins = pn;
+  uint32_t *at = pn ? realloc(f->atime, (size_t)ncap * 4) : NULL;
+  if (at) f->atime = at;
+  uint32_t *wt = at ? realloc(f->wtime, (size_t)ncap * 4) : NULL;
+  if (!wt) return -1;
+  f->wtime = wt;
+  memset(f->st + f->cap, SDN_HIO_TC_RESIDENT, ncap - f->cap);
+  memset(f->sticky + f->cap, 0, ncap - f->cap);
+  memset(f->pins + f->cap, 0, (size_t)(ncap - f->cap) * 4);
+  memset(f->atime + f->cap, 0, (size_t)(ncap - f->cap) * 4);
+  memset(f->wtime + f->cap, 0, (size_t)(ncap - f->cap) * 4);
+  f->cap = ncap;
+  return 0;
+}
+
+// Waits on the file's condition until deadline (absolute monotonic ns).
+// Returns ETIMEDOUT once it has passed.
+static int tier_wait_locked(sdn_hio_tier *t, tier_file *f, uint64_t deadline) {
+  uint64_t n0 = now_ns();
+  if (n0 >= deadline) return ETIMEDOUT;
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  uint64_t ns = (uint64_t)ts.tv_nsec + (deadline - n0);
+  ts.tv_sec += (time_t)(ns / 1000000000ull);
+  ts.tv_nsec = (long)(ns % 1000000000ull);
+  int rc = pthread_cond_timedwait(&f->cv, &f->mu, &ts);
+  atomic_fetch_add_explicit(&t->waits_ns, now_ns() - n0, memory_order_relaxed);
+  return rc == ETIMEDOUT && now_ns() < deadline ? 0 : rc;
+}
+
+static int tier_enqueue(sdn_hio_tier *t, uint32_t id, uint32_t c) {
+  pthread_mutex_lock(&t->mu);
+  if (t->qlen == t->qcap) {
+    uint32_t ncap = t->qcap ? t->qcap * 2 : 64;
+    struct tier_miss *nq = malloc((size_t)ncap * sizeof *nq);
+    if (!nq) {
+      pthread_mutex_unlock(&t->mu);
+      return -1;
+    }
+    for (uint32_t i = 0; i < t->qlen; i++) nq[i] = t->q[(t->qhead + i) % t->qcap];
+    free(t->q);
+    t->q = nq;
+    t->qcap = ncap;
+    t->qhead = 0;
+  }
+  t->q[(t->qhead + t->qlen) % t->qcap] = (struct tier_miss){id, c};
+  t->qlen++;
+  pthread_cond_signal(&t->miss_cv);
+  pthread_mutex_unlock(&t->mu);
+  return 0;
+}
+
+// Makes chunk c RESIDENT, asking the host to fetch it when it is EVICTED and
+// waiting while it is in transition. Returns 0, or SDN_IO_ERR_IO when the
+// fetch failed or the deadline passed (the refusal: never zeros).
+static int tier_resident_locked(sdn_hio_tier *t, tier_file *f, uint32_t c, uint64_t deadline) {
+  for (;;) {
+    uint8_t s = f->st[c];
+    if (s == SDN_HIO_TC_RESIDENT) return 0;
+    if (atomic_load(&t->closed)) break;
+    if (s == SDN_HIO_TC_EVICTED) {
+      f->st[c] = SDN_HIO_TC_FETCHING;
+      atomic_fetch_add(&t->misses, 1);
+      if (tier_enqueue(t, f->id, c) != 0) {
+        f->st[c] = SDN_HIO_TC_EVICTED;
+        break;
+      }
+    }
+    uint64_t fails = f->fail_seq;
+    if (tier_wait_locked(t, f, deadline) == ETIMEDOUT) break;
+    if (f->st[c] == SDN_HIO_TC_EVICTED && f->fail_seq != fails) break;
+  }
+  atomic_fetch_add(&t->refused, 1);
+  return SDN_IO_ERR_IO;
+}
+
+// Pins every chunk [off, off+len) touches, resident. Returns 0 or a status.
+static int32_t tier_pin(sdn_hio_tier *t, tier_file *f, uint64_t off, uint64_t len, int write) {
+  if (len == 0) return 0;
+  uint64_t a = off / t->chunk, b = (off + len - 1) / t->chunk;
+  uint64_t deadline = now_ns() + (uint64_t)t->wait_ms * 1000000ull;
+  pthread_mutex_lock(&f->mu);
+  if (tier_grow_locked(f, b + 1) != 0) {
+    pthread_mutex_unlock(&f->mu);
+    return SDN_IO_ERR_GENERIC;
+  }
+  uint32_t now = tier_now_s(t);
+  int booting = atomic_load_explicit(&t->booting, memory_order_relaxed);
+  for (uint64_t c = a; c <= b; c++) {
+    int rc = tier_resident_locked(t, f, (uint32_t)c, deadline);
+    if (rc != 0) {
+      for (uint64_t u = a; u < c; u++) f->pins[u]--;
+      pthread_cond_broadcast(&f->cv);
+      pthread_mutex_unlock(&f->mu);
+      return rc;
+    }
+    f->pins[c]++;
+    f->atime[c] = now;
+    if (write) f->wtime[c] = now;
+    if (booting) f->sticky[c] = 1;
+  }
+  pthread_mutex_unlock(&f->mu);
+  return 0;
+}
+
+static void tier_unpin(sdn_hio_tier *t, tier_file *f, uint64_t off, uint64_t len) {
+  if (len == 0) return;
+  uint64_t a = off / t->chunk, b = (off + len - 1) / t->chunk;
+  pthread_mutex_lock(&f->mu);
+  int wake = 0;
+  for (uint64_t c = a; c <= b; c++) {
+    if (--f->pins[c] == 0) wake = 1;
+  }
+  if (wake && f->truncating) pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mu);
+}
+
+// Before a truncate to size. A truncate that would discard any byte of a
+// chunk that is not local is refused: those bytes exist only in the remote
+// store, and the engine cuts a stream where a read failed (format-5 recovery
+// truncates its tail at the first frame it cannot read), so a refused read
+// must never turn into a cut. Chunks in transition are waited out first.
+static int32_t tier_truncate_begin(sdn_hio_tier *t, tier_file *f, uint64_t size) {
+  uint64_t deadline = now_ns() + (uint64_t)t->wait_ms * 1000000ull;
+  pthread_mutex_lock(&f->mu);
+  while (f->truncating) {
+    if (tier_wait_locked(t, f, deadline) == ETIMEDOUT) {
+      pthread_mutex_unlock(&f->mu);
+      return SDN_IO_ERR_IO;
+    }
+  }
+  f->truncating = 1;
+  for (uint64_t c = size / t->chunk; c < f->cap; c++) {
+    while (f->st[c] == SDN_HIO_TC_FETCHING || f->st[c] == SDN_HIO_TC_EVICTING) {
+      if (tier_wait_locked(t, f, deadline) == ETIMEDOUT) goto refuse;
+    }
+    if (f->st[c] != SDN_HIO_TC_RESIDENT) goto refuse;
+  }
+  for (uint64_t c = (size + t->chunk - 1) / t->chunk; c < f->cap; c++) {
+    f->sticky[c] = 0;
+    f->wtime[c] = 0;
+  }
+  pthread_mutex_unlock(&f->mu);
+  return 0;
+refuse:
+  f->truncating = 0;
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mu);
+  atomic_fetch_add(&t->refused_cuts, 1);
+  return SDN_IO_ERR_IO;
+}
+
+static void tier_truncate_end(tier_file *f, uint64_t size, int ok) {
+  pthread_mutex_lock(&f->mu);
+  if (ok) {
+    if (f->synced > size) f->synced = size;
+    if (f->cut_floor > size) f->cut_floor = size;
+    f->gen++;
+  }
+  f->truncating = 0;
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mu);
+}
+
+// A truncating open or an unlink: nothing of the old bytes remains.
+static void tier_reset(tier_file *f, int unlinked) {
+  pthread_mutex_lock(&f->mu);
+  for (uint32_t c = 0; c < f->cap; c++) {
+    if (f->st[c] == SDN_HIO_TC_EVICTED) f->st[c] = SDN_HIO_TC_RESIDENT;
+    f->sticky[c] = 0;
+  }
+  f->synced = 0;
+  f->cut_floor = 0;
+  f->gen++;
+  f->unlinked = (uint32_t)unlinked;
+  f->loaded = 1;
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mu);
+}
+
+static uint64_t tier_gen(tier_file *f) {
+  pthread_mutex_lock(&f->mu);
+  uint64_t g = f->gen;
+  pthread_mutex_unlock(&f->mu);
+  return g;
+}
+
+// After a good sync that began when the file was `size` bytes long at gen g.
+static void tier_synced(tier_file *f, uint64_t size, uint64_t g) {
+  pthread_mutex_lock(&f->mu);
+  if (f->gen == g && size > f->synced) f->synced = size;
+  pthread_mutex_unlock(&f->mu);
+}
+
+static void tier_free(sdn_hio_tier *t) {
+  for (uint32_t i = 0; i < t->nfiles; i++) {
+    tier_file *f = t->files[i];
+    pthread_mutex_destroy(&f->mu);
+    pthread_cond_destroy(&f->cv);
+    free(f->rel);
+    free(f->st);
+    free(f->sticky);
+    free(f->pins);
+    free(f->atime);
+    free(f->wtime);
+    free(f);
+  }
+  for (int i = 0; i < t->nroutes; i++) free(t->routes[i]);
+  free(t->routes);
+  free(t->suffix);
+  free(t->files);
+  free(t->q);
+  pthread_mutex_destroy(&t->mu);
+  pthread_cond_destroy(&t->miss_cv);
+  free(t);
+}
+
+int sdn_hio_tier_attach(sdn_hio_store *st, uint64_t chunk, uint64_t margin, uint32_t wait_ms, uint32_t hold_s,
+                        const char *suffix, const char *const *routes, int nroutes) {
+  if (!st || st->tier || chunk < (64u << 10) || chunk % (64u << 10) != 0 || !suffix || nroutes <= 0 || wait_ms == 0) return -1;
+  sdn_hio_tier *t = calloc(1, sizeof *t);
+  if (!t) return -1;
+  t->chunk = chunk;
+  t->margin = margin;
+  t->wait_ms = wait_ms;
+  t->hold_s = hold_s;
+  t->suffix = strdup(suffix);
+  t->routes = calloc((size_t)nroutes, sizeof *t->routes);
+  if (!t->suffix || !t->routes) {
+    free(t->suffix);
+    free(t->routes);
+    free(t);
+    return -1;
+  }
+  for (int i = 0; i < nroutes; i++) {
+    if (!(t->routes[i] = strdup(routes[i]))) {
+      for (int j = 0; j < i; j++) free(t->routes[j]);
+      free(t->routes);
+      free(t->suffix);
+      free(t);
+      return -1;
+    }
+  }
+  t->nroutes = nroutes;
+  pthread_mutex_init(&t->mu, NULL);
+  pthread_cond_init(&t->miss_cv, NULL);
+  t->t0 = now_ns();
+  st->tier = t;
+  return 0;
+}
+
+int sdn_hio_tier_attached(sdn_hio_store *st) { return st && st->tier ? 1 : 0; }
+
+int sdn_hio_tier_routed(sdn_hio_store *st, const char *rel) { return st ? tier_routed(st->tier, rel) : 0; }
+
+int32_t sdn_hio_tier_file(sdn_hio_store *st, const char *rel, int create) {
+  if (!st || !st->tier || !tier_routed(st->tier, rel)) return -1;
+  tier_file *f = tier_get(st->tier, rel, create);
+  return f ? (int32_t)f->id : -1;
+}
+
+uint32_t sdn_hio_tier_count(sdn_hio_store *st) {
+  if (!st || !st->tier) return 0;
+  pthread_mutex_lock(&st->tier->mu);
+  uint32_t n = st->tier->nfiles;
+  pthread_mutex_unlock(&st->tier->mu);
+  return n;
+}
+
+int sdn_hio_tier_info_get(sdn_hio_store *st, uint32_t id, sdn_hio_tier_info *out, char *rel, int relcap, int take_cut) {
+  tier_file *f = st && st->tier ? tier_by_id(st->tier, id) : NULL;
+  if (!f) return -1;
+  pthread_mutex_lock(&f->mu);
+  out->synced = f->synced;
+  out->gen = f->gen;
+  out->cut_floor = f->cut_floor;
+  out->fail_seq = f->fail_seq;
+  out->unlinked = f->unlinked;
+  out->cap = f->cap;
+  if (take_cut) f->cut_floor = UINT64_MAX;
+  pthread_mutex_unlock(&f->mu);
+  if (rel && relcap > 0) snprintf(rel, (size_t)relcap, "%s", f->rel);
+  return 0;
+}
+
+uint32_t sdn_hio_tier_chunks(sdn_hio_store *st, uint32_t id, uint8_t *state, uint8_t *sticky, uint32_t *atime, uint32_t n) {
+  tier_file *f = st && st->tier ? tier_by_id(st->tier, id) : NULL;
+  if (!f) return 0;
+  pthread_mutex_lock(&f->mu);
+  uint32_t m = f->cap < n ? f->cap : n;
+  if (m) {
+    memcpy(state, f->st, m);
+    memcpy(sticky, f->sticky, m);
+    memcpy(atime, f->atime, (size_t)m * 4);
+  }
+  uint32_t cap = f->cap;
+  pthread_mutex_unlock(&f->mu);
+  return cap;
+}
+
+static int tier_first_open(sdn_hio_tier *t, tier_file *f, int fd);
+static int tier_open(sdn_hio_store *st, const char *rel, int oflags);
+
+int32_t sdn_hio_tier_adopt(sdn_hio_store *st, const char *rel) {
+  if (!st || !st->tier || !tier_routed(st->tier, rel)) return SDN_IO_ERR_ACCESS;
+  int fd = tier_open(st, rel, O_RDONLY);
+  if (fd < 0) return fd;
+  tier_file *f = tier_get(st->tier, rel, 1);
+  int rc = f ? tier_first_open(st->tier, f, fd) : SDN_IO_ERR_GENERIC;
+  close(fd);
+  return rc < 0 ? rc : (int32_t)f->id;
+}
+
+int sdn_hio_tier_evict_begin(sdn_hio_store *st, uint32_t id, uint32_t c, uint64_t expect_gen) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  tier_file *f = t ? tier_by_id(t, id) : NULL;
+  if (!f) return -1;
+  pthread_mutex_lock(&f->mu);
+  int rc = -2;
+  if (tier_grow_locked(f, (uint64_t)c + 1) != 0) rc = -1;
+  else if (f->gen != expect_gen || f->truncating || f->unlinked) rc = -3;
+  else if (f->st[c] != SDN_HIO_TC_RESIDENT || f->pins[c] != 0) rc = -4;
+  else if (f->sticky[c]) rc = -5;
+  else if (((uint64_t)c + 1) * t->chunk + t->margin > f->synced) rc = -6;
+  else if (f->wtime[c] && tier_now_s(t) - f->wtime[c] < t->hold_s) rc = -7;
+  else {
+    f->st[c] = SDN_HIO_TC_EVICTING;
+    rc = 0;
+  }
+  pthread_mutex_unlock(&f->mu);
+  return rc;
+}
+
+void sdn_hio_tier_evict_end(sdn_hio_store *st, uint32_t id, uint32_t c, int ok) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  tier_file *f = t ? tier_by_id(t, id) : NULL;
+  if (!f) return;
+  pthread_mutex_lock(&f->mu);
+  if (c < f->cap && f->st[c] == SDN_HIO_TC_EVICTING) {
+    f->st[c] = ok ? SDN_HIO_TC_EVICTED : SDN_HIO_TC_RESIDENT;
+    if (ok) atomic_fetch_add(&t->evicted, 1);
+  }
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mu);
+}
+
+int sdn_hio_tier_next_miss(sdn_hio_store *st, uint32_t timeout_ms, uint32_t *id, uint32_t *c) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  if (!t) return -1;
+  uint64_t deadline = now_ns() + (uint64_t)timeout_ms * 1000000ull;
+  pthread_mutex_lock(&t->mu);
+  for (;;) {
+    if (atomic_load(&t->closed)) {
+      pthread_mutex_unlock(&t->mu);
+      return -1;
+    }
+    if (t->qlen) {
+      struct tier_miss m = t->q[t->qhead];
+      t->qhead = (t->qhead + 1) % t->qcap;
+      t->qlen--;
+      pthread_mutex_unlock(&t->mu);
+      *id = m.id;
+      *c = m.c;
+      return 1;
+    }
+    uint64_t n0 = now_ns();
+    if (n0 >= deadline) break;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    uint64_t ns = (uint64_t)ts.tv_nsec + (deadline - n0);
+    ts.tv_sec += (time_t)(ns / 1000000000ull);
+    ts.tv_nsec = (long)(ns % 1000000000ull);
+    pthread_cond_timedwait(&t->miss_cv, &t->mu, &ts);
+  }
+  pthread_mutex_unlock(&t->mu);
+  return 0;
+}
+
+void sdn_hio_tier_miss_done(sdn_hio_store *st, uint32_t id, uint32_t c, int ok) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  tier_file *f = t ? tier_by_id(t, id) : NULL;
+  if (!f) return;
+  pthread_mutex_lock(&f->mu);
+  if (c < f->cap && f->st[c] == SDN_HIO_TC_FETCHING) {
+    if (ok) {
+      f->st[c] = SDN_HIO_TC_RESIDENT;
+      atomic_fetch_add(&t->fetched, 1);
+    } else {
+      f->st[c] = SDN_HIO_TC_EVICTED;
+      f->fail_seq++;
+      atomic_fetch_add(&t->fetch_failed, 1);
+    }
+  }
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mu);
+}
+
+int sdn_hio_tier_set_sticky(sdn_hio_store *st, uint32_t id, uint32_t c) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  tier_file *f = t ? tier_by_id(t, id) : NULL;
+  if (!f) return -1;
+  pthread_mutex_lock(&f->mu);
+  int rc = tier_grow_locked(f, (uint64_t)c + 1);
+  if (rc == 0 && !f->sticky[c]) f->sticky[c] = 2; // carried: 1 marks a read of this boot
+  pthread_mutex_unlock(&f->mu);
+  return rc;
+}
+
+int sdn_hio_tier_fault(sdn_hio_store *st, uint32_t id, uint32_t c, uint32_t wait_ms) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  tier_file *f = t ? tier_by_id(t, id) : NULL;
+  if (!f) return SDN_IO_ERR_GENERIC;
+  uint64_t deadline = now_ns() + (uint64_t)wait_ms * 1000000ull;
+  pthread_mutex_lock(&f->mu);
+  int rc = c < f->cap ? tier_resident_locked(t, f, c, deadline) : 0;
+  pthread_mutex_unlock(&f->mu);
+  return rc;
+}
+
+void sdn_hio_tier_set_booting(sdn_hio_store *st, int on) {
+  if (st && st->tier) atomic_store(&st->tier->booting, on ? 1 : 0);
+}
+
+// Closing wakes the host's miss waiters (-1) and refuses every later miss.
+void sdn_hio_tier_close(sdn_hio_store *st) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  if (!t) return;
+  atomic_store(&t->closed, 1);
+  pthread_mutex_lock(&t->mu);
+  pthread_cond_broadcast(&t->miss_cv);
+  uint32_t n = t->nfiles;
+  tier_file **files = t->files;
+  pthread_mutex_unlock(&t->mu);
+  for (uint32_t i = 0; i < n; i++) {
+    pthread_mutex_lock(&files[i]->mu);
+    for (uint32_t c = 0; c < files[i]->cap; c++) {
+      if (files[i]->st[c] == SDN_HIO_TC_FETCHING) files[i]->st[c] = SDN_HIO_TC_EVICTED;
+    }
+    files[i]->fail_seq++;
+    pthread_cond_broadcast(&files[i]->cv);
+    pthread_mutex_unlock(&files[i]->mu);
+  }
+}
+
+void sdn_hio_tier_get_stats(sdn_hio_store *st, sdn_hio_tier_stats *o) {
+  memset(o, 0, sizeof *o);
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  if (!t) return;
+  o->misses = atomic_load(&t->misses);
+  o->refused = atomic_load(&t->refused);
+  o->fetched = atomic_load(&t->fetched);
+  o->fetch_failed = atomic_load(&t->fetch_failed);
+  o->evicted = atomic_load(&t->evicted);
+  o->punched = atomic_load(&t->punched);
+  o->punch_failed = atomic_load(&t->punch_failed);
+  o->waits_ns = atomic_load(&t->waits_ns);
+  o->refused_cuts = atomic_load(&t->refused_cuts);
+}
+
+// The host's own file access: a confined open per call (chunk-sized work).
+static int tier_open(sdn_hio_store *st, const char *rel, int oflags) {
+  if (!st || !rel) return SDN_IO_ERR_ACCESS;
+  char norm[MAX_PATH_BYTES + 1];
+  int rc = normalize(st, rel, (int32_t)strlen(rel), norm, sizeof norm);
+  if (rc < 0) return rc;
+  int fd = confined_open(st, norm, oflags);
+  return fd < 0 ? status_for(-fd) : fd;
+}
+
+int64_t sdn_hio_tier_pread(sdn_hio_store *st, const char *rel, void *dst, int64_t len, int64_t off) {
+  int fd = tier_open(st, rel, O_RDONLY);
+  if (fd < 0) return fd;
+  int64_t got = 0;
+  while (got < len) {
+    ssize_t n = pread(fd, (char *)dst + got, (size_t)(len - got), (off_t)(off + got));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      int e = errno;
+      close(fd);
+      return status_for(e);
+    }
+    if (n == 0) break;
+    got += n;
+  }
+  close(fd);
+  return got;
+}
+
+int sdn_hio_tier_fill(sdn_hio_store *st, const char *rel, const void *src, int64_t len, int64_t off) {
+  int fd = tier_open(st, rel, O_RDWR);
+  if (fd < 0) return fd;
+  int64_t done = 0;
+  int e = 0;
+  while (done < len) {
+    ssize_t n = pwrite(fd, (const char *)src + done, (size_t)(len - done), (off_t)(off + done));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      e = n < 0 ? errno : EIO;
+      break;
+    }
+    done += n;
+  }
+  if (!e) {
+#if defined(__APPLE__)
+    if (fcntl(fd, F_FULLFSYNC) != 0 && fsync(fd) != 0) e = errno;
+#elif defined(__linux__)
+    if (fdatasync(fd) != 0) e = errno;
+#else
+    if (fsync(fd) != 0) e = errno;
+#endif
+  }
+  close(fd);
+  return e ? status_for(e) : 0;
+}
+
+int sdn_hio_tier_punch(sdn_hio_store *st, const char *rel, int64_t off, int64_t len) {
+  sdn_hio_tier *t = st ? st->tier : NULL;
+  int fd = tier_open(st, rel, O_RDWR);
+  if (fd < 0) return fd;
+  int r = -1;
+#if defined(__linux__)
+  r = fallocate(fd, 0x02 /* FALLOC_FL_PUNCH_HOLE */ | 0x01 /* FALLOC_FL_KEEP_SIZE */, (off_t)off, (off_t)len);
+#elif defined(__APPLE__) && defined(F_PUNCHHOLE)
+  struct fpunchhole ph = {0, 0, (off_t)off, (off_t)len};
+  r = fcntl(fd, F_PUNCHHOLE, &ph);
+#else
+  errno = ENOTSUP;
+#endif
+  int e = r == 0 ? 0 : errno;
+  if (!e) {
+#if defined(__APPLE__)
+    if (fcntl(fd, F_FULLFSYNC) != 0) (void)fsync(fd);
+#else
+    (void)fsync(fd);
+#endif
+  }
+  close(fd);
+  if (t) atomic_fetch_add(e ? &t->punch_failed : &t->punched, 1);
+  return e ? status_for(e) : 0;
+}
+
+// Which chunks of the open file are holes or part holes (1) and which hold
+// data (0), by SEEK_DATA/SEEK_HOLE. A chunk the tier punched is a hole; a
+// chunk a crash left half filled is part hole; both must be fetched again.
+// The engine never writes a hole. Returns the file size or a status.
+static int64_t tier_scan_fd(int fd, uint64_t chunk, uint8_t *holes, uint32_t n) {
+  struct stat sb;
+  if (fstat(fd, &sb) != 0) return status_for(errno);
+  uint64_t size = (uint64_t)sb.st_size, chunks = (size + chunk - 1) / chunk;
+  for (uint64_t c = 0; c < chunks && c < n; c++) {
+    off_t s = (off_t)(c * chunk), e = (off_t)((c + 1) * chunk < size ? (c + 1) * chunk : size);
+    off_t d = lseek(fd, s, SEEK_DATA);
+    if (d < 0 && errno != ENXIO) return status_for(errno);
+    if (d < 0 || d >= e || d > s) {
+      holes[c] = 1; // a hole at the start of the chunk, or the whole chunk
+      continue;
+    }
+    off_t h = lseek(fd, s, SEEK_HOLE);
+    holes[c] = (h >= 0 && h < e) ? 1 : 0; // data, then a hole inside the chunk
+  }
+  return (int64_t)size;
+}
+
+int64_t sdn_hio_tier_scan(sdn_hio_store *st, const char *rel, uint64_t chunk, uint8_t *holes, uint32_t n) {
+  if (chunk == 0) return SDN_IO_ERR_GENERIC;
+  int fd = tier_open(st, rel, O_RDONLY);
+  if (fd < 0) return fd;
+  int64_t r = tier_scan_fd(fd, chunk, holes, n);
+  close(fd);
+  return r;
+}
+
+// The first open of a routed file in this process: its holes are EVICTED
+// chunks and its bytes on disk count as synced (they survived the last run).
+// Done here as well as at load, so no routed file is ever served before its
+// holes are known.
+static int tier_first_open(sdn_hio_tier *t, tier_file *f, int fd) {
+  pthread_mutex_lock(&f->mu);
+  if (f->loaded) {
+    pthread_mutex_unlock(&f->mu);
+    return 0;
+  }
+  struct stat sb;
+  int rc = fstat(fd, &sb) == 0 ? 0 : status_for(errno);
+  uint64_t size = rc == 0 ? (uint64_t)sb.st_size : 0, chunks = (size + t->chunk - 1) / t->chunk;
+  uint8_t *holes = chunks ? calloc((size_t)chunks, 1) : NULL;
+  if (rc == 0 && chunks && !holes) rc = SDN_IO_ERR_GENERIC;
+  if (rc == 0 && chunks) {
+    int64_t r = tier_scan_fd(fd, t->chunk, holes, (uint32_t)chunks);
+    if (r < 0) rc = (int)r;
+  }
+  if (rc == 0 && tier_grow_locked(f, chunks) != 0) rc = SDN_IO_ERR_GENERIC;
+  if (rc == 0) {
+    for (uint64_t c = 0; c < chunks; c++) {
+      if (holes[c]) f->st[c] = SDN_HIO_TC_EVICTED;
+    }
+    f->synced = size;
+    f->loaded = 1;
+  }
+  free(holes);
+  pthread_mutex_unlock(&f->mu);
+  return rc;
+}
+
 // ---- instance --------------------------------------------------------------------------
 typedef struct {
   _Atomic uint32_t state;
@@ -495,6 +1214,7 @@ typedef struct {
   int32_t oflags; // reopen flags (no CREAT/TRUNC/EXCL)
   uint32_t gflags;
   uint32_t next_free;
+  tier_file *tf; // set when the store's tier routes this path (stack #3224)
 } __attribute__((aligned(CACHELINE))) slot_t;
 
 typedef struct {
@@ -781,6 +1501,7 @@ static void free_slot(sdn_hio_inst *in, uint32_t idx) {
   ilock_lock(&in->lock, in->cls);
   free(s->rel);
   s->rel = NULL;
+  s->tf = NULL;
   uint32_t g = (atomic_load(&s->gen) + 1) & 0xffu;
   atomic_store(&s->gen, g ? g : 1);
   atomic_store(&s->state, S_FREE);
@@ -804,6 +1525,10 @@ static int32_t do_unlink(sdn_hio_inst *in, const char *rel, int if_unused) {
   }
   rc = unlinkat(dirfd, leaf, 0) == 0 ? SDN_IO_OK : status_for(errno);
   close(dirfd);
+  if (rc == SDN_IO_OK && tier_routed(in->store->tier, rel)) {
+    tier_file *tf = tier_get(in->store->tier, rel, 0);
+    if (tf) tier_reset(tf, 1);
+  }
   reg_end_unlink(in->store, claim, in->cls);
   return rc;
 }
@@ -889,8 +1614,31 @@ int32_t sdn_hio_open(sdn_hio_inst *in, const char *path, int32_t len, int32_t fl
     rc = status_for(-fd);
     goto out;
   }
+  tier_file *tf = NULL;
+  if (tier_routed(in->store->tier, rel)) {
+    tf = tier_get(in->store->tier, rel, 1);
+    int trc = tf ? 0 : SDN_IO_ERR_GENERIC;
+    if (tf && (flags & SDN_IO_TRUNC)) {
+      tier_reset(tf, 0);
+    } else if (tf && (trc = tier_first_open(in->store->tier, tf, fd)) == 0) {
+      pthread_mutex_lock(&tf->mu);
+      tf->unlinked = 0;
+      pthread_mutex_unlock(&tf->mu);
+    }
+    if (trc != 0) {
+      close(fd);
+      ilock_lock(&in->lock, in->cls);
+      in->slots[idx].next_free = in->free_head;
+      in->free_head = idx + 1;
+      ilock_unlock(&in->lock);
+      reg_release(in->store, rel, in->cls);
+      rc = trc;
+      goto out;
+    }
+  }
 
   slot_t *s = &in->slots[idx];
+  s->tf = tf;
   s->rel = strdup(rel);
   s->oflags = reopen_flags;
   s->gflags = (uint32_t)flags;
@@ -933,11 +1681,22 @@ int32_t sdn_hio_read(sdn_hio_inst *in, int32_t h, void *dst, int32_t len, double
     leave(sp, 0);
     return fd;
   }
+  tier_file *tf = s->tf;
+  if (tf) {
+    int trc = tier_pin(in->store->tier, tf, (uint64_t)off, (uint64_t)len, 0);
+    if (trc != 0) {
+      release_fd(in, s);
+      atomic_fetch_add_explicit(&sp->errors, 1, memory_order_relaxed);
+      leave(sp, 0);
+      return trc;
+    }
+  }
   ssize_t n;
   do {
     n = pread(fd, dst, (size_t)len, (off_t)off);
   } while (n < 0 && errno == EINTR);
   int e = errno;
+  if (tf) tier_unpin(in->store->tier, tf, (uint64_t)off, (uint64_t)len);
   release_fd(in, s);
   if (n < 0) {
     atomic_fetch_add_explicit(&sp->errors, 1, memory_order_relaxed);
@@ -961,6 +1720,16 @@ int32_t sdn_hio_write(sdn_hio_inst *in, int32_t h, const void *src, int32_t len,
     leave(sp, 1);
     return fd;
   }
+  tier_file *tf = s->tf;
+  if (tf) {
+    int trc = tier_pin(in->store->tier, tf, (uint64_t)off, (uint64_t)len, 1);
+    if (trc != 0) {
+      release_fd(in, s);
+      atomic_fetch_add_explicit(&sp->errors, 1, memory_order_relaxed);
+      leave(sp, 1);
+      return trc;
+    }
+  }
   uint32_t delay = atomic_load_explicit(&in->fault_write_us, memory_order_relaxed);
   if (delay) wait_or_release(in, delay);
   size_t done = 0;
@@ -974,6 +1743,7 @@ int32_t sdn_hio_write(sdn_hio_inst *in, int32_t h, const void *src, int32_t len,
     }
     done += (size_t)n;
   }
+  if (tf) tier_unpin(in->store->tier, tf, (uint64_t)off, (uint64_t)len);
   release_fd(in, s);
   if (e && done == 0) {
     atomic_fetch_add_explicit(&sp->errors, 1, memory_order_relaxed);
@@ -998,11 +1768,22 @@ int32_t sdn_hio_truncate(sdn_hio_inst *in, int32_t h, double size) {
     leave(sp, 1);
     return fd;
   }
+  tier_file *tf = s->tf;
+  if (tf) {
+    int trc = tier_truncate_begin(in->store->tier, tf, (uint64_t)size);
+    if (trc != 0) {
+      release_fd(in, s);
+      atomic_fetch_add_explicit(&sp->errors, 1, memory_order_relaxed);
+      leave(sp, 1);
+      return trc;
+    }
+  }
   int r;
   do {
     r = ftruncate(fd, (off_t)size);
   } while (r != 0 && errno == EINTR);
   int e = errno;
+  if (tf) tier_truncate_end(tf, (uint64_t)size, r == 0);
   release_fd(in, s);
   atomic_fetch_add_explicit(&sp->truncates, 1, memory_order_relaxed);
   leave(sp, 1);
@@ -1028,6 +1809,19 @@ int32_t sdn_hio_sync(sdn_hio_inst *in, int32_t h) {
     while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
     }
   }
+  // A routed file: the bytes the sync covers are the file's size when it
+  // starts, unless a truncate (a new gen) runs before it returns.
+  tier_file *tf = s->tf;
+  uint64_t tier_g = 0, tier_size = 0;
+  int tier_sized = 0;
+  if (tf) {
+    struct stat tsb;
+    tier_g = tier_gen(tf);
+    if (fstat(fd, &tsb) == 0) {
+      tier_size = (uint64_t)tsb.st_size;
+      tier_sized = 1;
+    }
+  }
   int r;
 #if defined(__APPLE__)
   r = fcntl(fd, F_FULLFSYNC);
@@ -1038,6 +1832,7 @@ int32_t sdn_hio_sync(sdn_hio_inst *in, int32_t h) {
   r = fsync(fd);
 #endif
   int e = errno;
+  if (tf && tier_sized && r == 0) tier_synced(tf, tier_size, tier_g);
   release_fd(in, s);
   atomic_fetch_add_explicit(&sp->syncs, 1, memory_order_relaxed);
   if (r != 0) atomic_fetch_add_explicit(&sp->errors, 1, memory_order_relaxed);
@@ -1519,5 +2314,35 @@ int sdn_hio_set_nofile(uint64_t s) { (void)s; return -1; }
 int sdn_hio_count_open_fds(void) { return -1; }
 int sdn_hio_bench_raw(const char *d, int t, int o, int s, int f, uint64_t *h) { (void)d; (void)t; (void)o; (void)s; (void)f; (void)h; return -1; }
 int sdn_hio_supported(void) { return 0; }
+int sdn_hio_tier_attach(sdn_hio_store *st, uint64_t c, uint64_t m, uint32_t w, uint32_t hs, const char *s, const char *const *r, int n) {
+  (void)st; (void)c; (void)m; (void)w; (void)hs; (void)s; (void)r; (void)n;
+  return -1;
+}
+int sdn_hio_tier_attached(sdn_hio_store *st) { (void)st; return 0; }
+int sdn_hio_tier_routed(sdn_hio_store *st, const char *rel) { (void)st; (void)rel; return 0; }
+int32_t sdn_hio_tier_file(sdn_hio_store *st, const char *rel, int c) { (void)st; (void)rel; (void)c; return -1; }
+uint32_t sdn_hio_tier_count(sdn_hio_store *st) { (void)st; return 0; }
+int sdn_hio_tier_info_get(sdn_hio_store *st, uint32_t id, sdn_hio_tier_info *o, char *r, int rc, int t) { (void)st; (void)id; (void)o; (void)r; (void)rc; (void)t; return -1; }
+uint32_t sdn_hio_tier_chunks(sdn_hio_store *st, uint32_t id, uint8_t *s, uint8_t *k, uint32_t *a, uint32_t n) { (void)st; (void)id; (void)s; (void)k; (void)a; (void)n; return 0; }
+int32_t sdn_hio_tier_adopt(sdn_hio_store *st, const char *rel) { (void)st; (void)rel; return SDN_IO_ERR_ACCESS; }
+int sdn_hio_tier_evict_begin(sdn_hio_store *st, uint32_t id, uint32_t c, uint64_t g) { (void)st; (void)id; (void)c; (void)g; return -1; }
+void sdn_hio_tier_evict_end(sdn_hio_store *st, uint32_t id, uint32_t c, int ok) { (void)st; (void)id; (void)c; (void)ok; }
+int sdn_hio_tier_next_miss(sdn_hio_store *st, uint32_t t, uint32_t *id, uint32_t *c) { (void)st; (void)t; (void)id; (void)c; return -1; }
+void sdn_hio_tier_miss_done(sdn_hio_store *st, uint32_t id, uint32_t c, int ok) { (void)st; (void)id; (void)c; (void)ok; }
+void sdn_hio_tier_set_booting(sdn_hio_store *st, int on) { (void)st; (void)on; }
+int sdn_hio_tier_fault(sdn_hio_store *st, uint32_t id, uint32_t c, uint32_t w) {
+  (void)st; (void)id; (void)c; (void)w;
+  return SDN_IO_ERR_ACCESS;
+}
+int sdn_hio_tier_set_sticky(sdn_hio_store *st, uint32_t id, uint32_t c) {
+  (void)st; (void)id; (void)c;
+  return -1;
+}
+void sdn_hio_tier_close(sdn_hio_store *st) { (void)st; }
+void sdn_hio_tier_get_stats(sdn_hio_store *st, sdn_hio_tier_stats *o) { (void)st; (void)o; }
+int64_t sdn_hio_tier_pread(sdn_hio_store *st, const char *r, void *d, int64_t l, int64_t o) { (void)st; (void)r; (void)d; (void)l; (void)o; return SDN_IO_ERR_ACCESS; }
+int sdn_hio_tier_fill(sdn_hio_store *st, const char *r, const void *s, int64_t l, int64_t o) { (void)st; (void)r; (void)s; (void)l; (void)o; return SDN_IO_ERR_ACCESS; }
+int sdn_hio_tier_punch(sdn_hio_store *st, const char *r, int64_t o, int64_t l) { (void)st; (void)r; (void)o; (void)l; return SDN_IO_ERR_ACCESS; }
+int64_t sdn_hio_tier_scan(sdn_hio_store *st, const char *r, uint64_t c, uint8_t *h, uint32_t n) { (void)st; (void)r; (void)c; (void)h; (void)n; return SDN_IO_ERR_ACCESS; }
 
 #endif

@@ -1787,6 +1787,69 @@ type StorageConfig struct {
 	// private as before. Account, node, peer and signup EPMs are never
 	// published by this setting. Empty (the default): no exemption.
 	PublicEPMProviders []string `yaml:"public_epm_providers,omitempty"`
+
+	// Remote keeps the chunks of routed record-stream files in an
+	// S3-compatible object store (Cloudflare R2) so the local disk holds only
+	// a bounded cache of them (stack #3224). Absent: nothing changes.
+	Remote *RemoteStorageConfig `yaml:"remote,omitempty"`
+}
+
+// RemoteStorageConfig is storage.remote (stack #3224). The local files stay
+// authoritative; the object store trails them (write-behind) and gives back
+// chunks the local cache dropped. Indexes, WAL and SHM files stay local.
+type RemoteStorageConfig struct {
+	Endpoint string `yaml:"endpoint"`         // https://<account>.r2.cloudflarestorage.com
+	Region   string `yaml:"region,omitempty"` // "auto" (R2) when empty
+	Bucket   string `yaml:"bucket"`
+	Prefix   string `yaml:"prefix,omitempty"` // this node's key prefix in the bucket
+	// CredentialLane names the node credential store lane holding the access
+	// key (username) and secret key (secret). Credentials are read from the
+	// credential store only, never from a file or this config.
+	CredentialLane string `yaml:"credential_lane"`
+	// Lanes are store-relative path prefixes (e.g. "fsql5/P/OMM/") whose
+	// record-stream files are routed; every other file stays wholly local.
+	Lanes                []string `yaml:"lanes"`
+	CacheBytes           int64    `yaml:"cache_bytes,omitempty"`            // routed bytes kept local (2 GiB when 0)
+	ChunkBytes           uint64   `yaml:"chunk_bytes,omitempty"`            // 8 MiB when 0; a multiple of 64 KiB
+	MaxUnreplicatedBytes int64    `yaml:"max_unreplicated_bytes,omitempty"` // health warns past it (1 GiB when 0)
+	FetchWait            string   `yaml:"fetch_wait,omitempty"`             // a read waits this long for a chunk (10s)
+	UploadEvery          string   `yaml:"upload_every,omitempty"`           // write-behind cadence (2s)
+	WriteHold            string   `yaml:"write_hold,omitempty"`             // recently written chunks stay local (10m)
+}
+
+func (r *RemoteStorageConfig) validate() error {
+	if r == nil {
+		return nil
+	}
+	if strings.TrimSpace(r.Endpoint) == "" || strings.TrimSpace(r.Bucket) == "" {
+		return fmt.Errorf("endpoint and bucket are required")
+	}
+	if u, err := url.Parse(r.Endpoint); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return fmt.Errorf("endpoint must be an http(s) URL")
+	}
+	if strings.TrimSpace(r.CredentialLane) == "" {
+		return fmt.Errorf("credential_lane is required")
+	}
+	if len(r.Lanes) == 0 {
+		return fmt.Errorf("lanes must name at least one store-relative path prefix")
+	}
+	for _, l := range r.Lanes {
+		if l == "" || strings.HasPrefix(l, "/") || strings.Contains(l, "..") {
+			return fmt.Errorf("lane %q is not a store-relative path prefix", l)
+		}
+	}
+	if r.ChunkBytes != 0 && r.ChunkBytes%(64<<10) != 0 {
+		return fmt.Errorf("chunk_bytes must be a multiple of 64 KiB")
+	}
+	for name, v := range map[string]string{"fetch_wait": r.FetchWait, "upload_every": r.UploadEvery, "write_hold": r.WriteHold} {
+		if v == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			return fmt.Errorf("%s must be a positive duration", name)
+		}
+	}
+	return nil
 }
 
 // publicEPMSchema is the one private schema public_epm_providers can open.
@@ -2740,6 +2803,9 @@ func (c *Config) validate() error {
 	}
 	if _, err := resolveGCInterval(c.Storage.GCInterval); err != nil {
 		return fmt.Errorf("storage.gc_interval: %w", err)
+	}
+	if err := c.Storage.Remote.validate(); err != nil {
+		return fmt.Errorf("storage.remote: %w", err)
 	}
 	return nil
 }

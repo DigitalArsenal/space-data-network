@@ -595,6 +595,13 @@ func (n *Node) init() error {
 		if maxBytes, qerr := n.config.Storage.ResolveMaxSizeBytes(n.config.Storage.Path); qerr == nil && maxBytes > 0 {
 			storeOpts = append(storeOpts, storage.WithQuotaBytes(maxBytes))
 		}
+		if rc := n.config.Storage.Remote; rc != nil {
+			tier, terr := n.openRemoteTier(rc, privKey)
+			if terr != nil {
+				return fmt.Errorf("storage.remote: %w", terr)
+			}
+			storeOpts = append(storeOpts, storage.WithRemoteTier(tier))
+		}
 		n.store, err = storage.NewFlatSQLStore(n.config.Storage.Path, n.validator, storeOpts...)
 		if err != nil {
 			return fmt.Errorf("failed to create storage: %w", err)

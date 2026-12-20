@@ -18,6 +18,10 @@ func (s *FlatSQLStore) SetQuotaBytes(bytes int64) error {
 		return fmt.Errorf("storage quota must not be negative")
 	}
 	if s.f4 != nil {
+		if s.f4.tier != nil {
+			s.f4.quotaBase.Store(bytes)
+			return s.f4.applyQuota()
+		}
 		return s.f4.api().SetQuota(bytes)
 	}
 	return nil

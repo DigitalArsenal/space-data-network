@@ -42,6 +42,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqldrv"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/keys"
+	"github.com/spacedatanetwork/sdn-server/internal/remotepages"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format2"
 )
@@ -418,6 +419,15 @@ type storeConfig struct {
 	// format pins the store format (withStoreFormat); 0 decides it by
 	// storeFormatFor.
 	format int
+	// remoteTier routes the configured lanes' stream files to an object
+	// store (storage.remote, stack #3224); nil keeps every file local.
+	remoteTier *remotepages.Manager
+}
+
+// WithRemoteTier routes the stream files of m's lanes through m (store
+// format 5 only). The store closes m when it closes.
+func WithRemoteTier(m *remotepages.Manager) StoreOption {
+	return func(c *storeConfig) { c.remoteTier = m }
 }
 
 // WithRowCacheBytes sets the stream engine's shared cache; zero uses its default.
@@ -526,6 +536,12 @@ func NewFlatSQLStore(basePath string, validator *sds.Validator, opts ...StoreOpt
 			store.setPrivateSchemas(cfg.privateSchemas)
 		}
 		return store, err
+	}
+	if cfg.remoteTier != nil {
+		cfg.remoteTier.Close()
+		return nil, fmt.Errorf("storage.remote needs store format 5; this store is format %d", format)
+	}
+	switch format {
 	case 2:
 		store, err := newFormat2Store(basePath, validator, cfg)
 		if err == nil {

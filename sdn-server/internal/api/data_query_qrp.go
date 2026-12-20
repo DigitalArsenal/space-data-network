@@ -42,6 +42,7 @@ import (
 	flatbuffers "github.com/google/flatbuffers/go"
 
 	"github.com/spacedatanetwork/sdn-server/internal/datasync"
+	"github.com/spacedatanetwork/sdn-server/internal/remotepages"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
@@ -120,9 +121,10 @@ func (h *DataQueryHandler) handleDataQuery(w http.ResponseWriter, r *http.Reques
 	}
 	defer closeStore()
 
+	refusedBefore := store.RemoteTierRefusals()
 	page, err := runDataQuery(r.Context(), store, q)
 	if err != nil {
-		writeDataReadError(w, err)
+		writeDataReadError(w, store.RemoteTierError(err, refusedBefore))
 		return
 	}
 	writeQueryRuns(w, store, q, page)
@@ -214,6 +216,8 @@ func runRawLanePage(store *storage.FlatSQLStore, q dataQuery) (queryPage, error)
 // writeDataReadError maps a store read failure onto one $QRP Error frame.
 func writeDataReadError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, remotepages.ErrColdReadRefused):
+		writeStatusFrame(w, http.StatusServiceUnavailable, QRPStatusCold, RemoteTierUnavailableCode, err.Error(), 30*time.Second)
 	case errors.Is(err, storage.ErrEngineRebuilding):
 		writeStatusFrame(w, http.StatusServiceUnavailable, QRPStatusBusy, "engine_rebuilding", "The record engine is rebuilding; retry shortly.", 30*time.Second)
 	case errors.Is(err, storage.ErrSearchIndexBuilding):
