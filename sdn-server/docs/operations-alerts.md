@@ -104,11 +104,11 @@ alike, when it marks the lane retracted: a retracted lane is never published
 again.
 
 A batch the snapshot guard refused (step `snapshot guard`) is refused again
-by a publication of it whole while it is under the guard's floor, so its
+by a publication of it whole while it is outside the guard's bounds, so its
 alert says what clears it instead: the batch holding no records any more (a
 newer batch supersedes it on a replace-current lane), or a publication of
 the whole batch once the guard no longer refuses it (`min_record_ratio` /
-`min_records` lowered or removed for the lane).
+`max_record_ratio` / `min_records` adjusted or removed for the lane).
 
 Every other failed scope clears when the same operation on the same scope
 completes after it, having read the lane after the failed one did:
