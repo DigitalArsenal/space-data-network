@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.3.7",
+  "version": "4.4.0",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -37,26 +37,6 @@
       "types": "./dist/node/index.d.ts",
       "import": "./dist/node/index.mjs"
     },
-    "./external-wallet": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/external-wallet/index.mjs"
-    },
-    "./external-wallet/ui": {
-      "types": "./dist/ui/index.d.ts",
-      "import": "./dist/external-wallet/ui/index.mjs"
-    },
-    "./external-wallet/status": {
-      "types": "./dist/status/index.d.ts",
-      "import": "./dist/external-wallet/status/index.mjs"
-    },
-    "./external-wallet/ops": {
-      "types": "./dist/ops/index.d.ts",
-      "import": "./dist/external-wallet/ops/index.mjs"
-    },
-    "./external-wallet/network-worker": {
-      "types": "./dist/workers/sdn-network.worker.d.ts",
-      "import": "./dist/external-wallet/workers/sdn-network.worker.mjs"
-    },
     "./sdn-ap": {
       "browser": "./dist/sdn-ap/browser.mjs",
       "node": "./dist/sdn-ap/node.mjs",
@@ -83,7 +63,6 @@
     "build": "npm run build:core",
     "build:package": "npm run build:core",
     "build:core": "rm -rf dist && tsc --project tsconfig.build.json --emitDeclarationOnly && node scripts/build-package-entry.mjs",
-    "build:browser-external-wallet": "SDN_JS_EXTERNAL_WALLET=1 npm run build:core",
     "build:dashboard": "node dashboard/build-dashboard.mjs",
     "dev:dashboard": "vite --config dashboard/vite.config.mjs",
     "build:docs-network-ecosystem": "vite build --config docs-network-ecosystem.config.mts",
@@ -154,8 +133,6 @@
     "flatbuffers": "^25.9.23",
     "flatc-wasm": "26.2.0",
     "flatsql": "3.12.26",
-    "hd-wallet-ui": "2.4.0",
-    "hd-wallet-wasm": "2.4.0",
     "helia": "7.1.12",
     "idb": "^8.0.0",
     "libp2p": "^3.3.11",
@@ -168,6 +145,9 @@
     "uint8arrays": "^6.1.1",
     "vcard-cryptoperson": "^1.1.10"
   },
+  "peerDependencies": {
+    "hd-wallet-wasm": ">=2.4.0 <3.0.0"
+  },
   "devDependencies": {
     "@ipshipyard/libp2p-auto-tls": "file:stubs/libp2p-auto-tls",
     "@playwright/test": "^1.59.1",
@@ -175,6 +155,8 @@
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@types/node": "^20.10.0",
     "eslint": "^8.55.0",
+    "hd-wallet-ui": "2.5.0",
+    "hd-wallet-wasm": "2.5.0",
     "katex": "^0.18.9",
     "onnxruntime-web": "^1.22.0",
     "react-native-webrtc": "file:stubs/react-native-webrtc",
@@ -189,7 +171,7 @@
   "overrides": {
     "dompurify": "3.5.1",
     "picomatch": "^4.0.4",
-    "hd-wallet-wasm": "2.4.0",
+    "hd-wallet-wasm": "$hd-wallet-wasm",
     "flatsql": "$flatsql",
     "spacedatastandards.org": "$spacedatastandards.org",
     "react-native-webrtc": "$react-native-webrtc",

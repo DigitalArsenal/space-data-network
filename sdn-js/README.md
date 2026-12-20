@@ -227,6 +227,11 @@ await node.stop()                      // Stop the node
 
 BIP-39 mnemonic generation, SLIP-10 key derivation, Ed25519 signing, and X25519 encryption powered by [hd-wallet-wasm](https://www.npmjs.com/package/hd-wallet-wasm).
 
+sdn-js never bundles the wallet. Every build imports the bare specifier `hd-wallet-wasm`, a `peerDependency`, so
+the host owns the one instance: `npm install hd-wallet-wasm` in Node or a bundler, an import map entry
+(`"hd-wallet-wasm": "/wallet-wasm/runtime/index.mjs"`) in a page. A build that finds wallet code or its wasm in
+`dist/` fails.
+
 ```typescript
 import {
   initHDWallet,
@@ -483,8 +488,8 @@ guide, `getDocumentation()`, describes both calls.
 The SDK requests the publisher's `sdn-ap` provider and source on the assigned
 Host-01 relay over authenticated libp2p WebSockets. Browser clients need
 permission to connect to `wss://sdn.spaceaware.io`. When bundling browser
-code, serve the SDK's `dist/ui/hd-wallet.wasm` beside the network entry
-alongside the reader's existing WASM assets. The relay must follow both
+code, resolve `hd-wallet-wasm` to the host's single wallet runtime (the SDK ships no wallet wasm) and serve
+the reader's existing WASM assets beside the network entry. The relay must follow both
 signed lanes and hold complete publication revisions, their original notices
 and the referenced shards. A notice by itself cannot supply an orbit.
 Public delivery of the combined catalog remains unverified. Until those two
