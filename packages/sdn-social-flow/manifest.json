@@ -1,0 +1,197 @@
+{
+  "pluginId": "org.spacedatanetwork.social-flow",
+  "name": "SDN Social & Scenario Chat Flow",
+  "version": "0.1.0",
+  "pluginFamily": "analysis",
+  "description": "Isomorphic wasm32-wasip1-threads Stage-1/Stage-2 validator and deterministic FlatSQL stream projector for $SRM rooms, $CHT scenario chat, and $PRS presence/clock frames.",
+  "runtimeTargets": [
+    "browser",
+    "wasmedge"
+  ],
+  "threadModel": "wasi-sequential",
+  "sequentialJustification": {
+    "kind": "inherently-sequential-algorithm",
+    "detail": "Stage-1/Stage-2 validation, MESSAGE_ID deduplication, Lamport ordering, and monotonic per-room CLOCK_SEQ filtering carry ordered state across frames in each batch."
+  },
+  "abiVersion": 1,
+  "invokeSurfaces": [
+    "direct"
+  ],
+  "capabilities": [],
+  "externalInterfaces": [],
+  "schemasUsed": [
+    {
+      "schemaName": "SRM.fbs",
+      "fileIdentifier": "$SRM",
+      "rootTypeName": "SRM",
+      "wireFormat": "flatbuffer"
+    },
+    {
+      "schemaName": "CHT.fbs",
+      "fileIdentifier": "$CHT",
+      "rootTypeName": "CHT",
+      "wireFormat": "flatbuffer"
+    },
+    {
+      "schemaName": "PRS.fbs",
+      "fileIdentifier": "$PRS",
+      "rootTypeName": "PRS",
+      "wireFormat": "flatbuffer"
+    }
+  ],
+  "methods": [
+    {
+      "methodId": "validate_room",
+      "displayName": "Validate Social Room Manifest ($SRM)",
+      "description": "Performs Stage-1/Stage-2 structural and invariant validation on $SRM room records.",
+      "inputPorts": [
+        {
+          "portId": "rooms",
+          "required": true,
+          "minStreams": 1,
+          "maxStreams": 64,
+          "description": "Candidate $SRM room manifest frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "social.srm-in",
+              "allowedTypes": [
+                {
+                  "schemaName": "SRM.fbs",
+                  "fileIdentifier": "$SRM",
+                  "rootTypeName": "SRM",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "portId": "validated_rooms",
+          "required": false,
+          "minStreams": 0,
+          "maxStreams": 64,
+          "description": "Validated $SRM room manifest frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "social.srm-out",
+              "allowedTypes": [
+                {
+                  "schemaName": "SRM.fbs",
+                  "fileIdentifier": "$SRM",
+                  "rootTypeName": "SRM",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "maxBatch": 64,
+      "drainPolicy": "single-shot"
+    },
+    {
+      "methodId": "project_chat_stream",
+      "displayName": "Project Deduplicated Chat Stream ($CHT)",
+      "description": "Validates, deduplicates by MESSAGE_ID, and canonically orders $CHT frames by (LAMPORT_CLOCK, CREATED_AT, MESSAGE_ID) for FlatSQL ingestion.",
+      "inputPorts": [
+        {
+          "portId": "messages",
+          "required": true,
+          "minStreams": 1,
+          "maxStreams": 512,
+          "description": "Candidate $CHT chat and 4D annotation frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "social.cht-in",
+              "allowedTypes": [
+                {
+                  "schemaName": "CHT.fbs",
+                  "fileIdentifier": "$CHT",
+                  "rootTypeName": "CHT",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "portId": "projected_messages",
+          "required": false,
+          "minStreams": 0,
+          "maxStreams": 512,
+          "description": "Validated, deduplicated, deterministically ordered $CHT stream.",
+          "acceptedTypeSets": [
+            {
+              "setId": "social.cht-out",
+              "allowedTypes": [
+                {
+                  "schemaName": "CHT.fbs",
+                  "fileIdentifier": "$CHT",
+                  "rootTypeName": "CHT",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "maxBatch": 512,
+      "drainPolicy": "single-shot"
+    },
+    {
+      "methodId": "filter_presence",
+      "displayName": "Filter Monotonic Presence & Clock Frames ($PRS)",
+      "description": "Validates $PRS presence/clock frames and drops regressive authority CLOCK_SEQ values per room.",
+      "inputPorts": [
+        {
+          "portId": "presence",
+          "required": true,
+          "minStreams": 1,
+          "maxStreams": 256,
+          "description": "Candidate $PRS presence and synchronized clock frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "social.prs-in",
+              "allowedTypes": [
+                {
+                  "schemaName": "PRS.fbs",
+                  "fileIdentifier": "$PRS",
+                  "rootTypeName": "PRS",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "portId": "accepted_presence",
+          "required": false,
+          "minStreams": 0,
+          "maxStreams": 256,
+          "description": "Accepted monotonic $PRS frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "social.prs-out",
+              "allowedTypes": [
+                {
+                  "schemaName": "PRS.fbs",
+                  "fileIdentifier": "$PRS",
+                  "rootTypeName": "PRS",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "maxBatch": 256,
+      "drainPolicy": "single-shot"
+    }
+  ]
+}

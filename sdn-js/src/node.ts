@@ -180,6 +180,13 @@ export interface SDNConfig {
   edgeRelays?: string[];
   bootstrapPeers?: string[];
   includeIPFSBootstrap?: boolean;
+  /**
+   * Zero-internet / air-gapped LAN bootstrap mode (#2806 / #3321).
+   * When true, suppresses all public internet SDN/IPFS bootstrapper lists,
+   * skips external relay probing unless explicitly enabled, and permits
+   * private/loopback multiaddr dials so isolated LAN relays connect cleanly.
+   */
+  offlineMode?: boolean;
   /** Enable libp2p Identify service. Disabled by default for lean browser module delivery. */
   enableIdentify?: boolean;
   /**
@@ -331,15 +338,20 @@ export class SDNNode {
   private async init(): Promise<void> {
     const explicitRelays = normalizeConfiguredRelays(this.config.edgeRelays);
     const hasExplicitRelays = explicitRelays.length > 0;
+    const offlineMode = this.config.offlineMode === true;
 
-    // Build bootstrap list from SDN relays and IPFS public bootstrappers.
-    const rawRelays = hasExplicitRelays
+    // Build bootstrap list from SDN relays and IPFS public bootstrappers
+    // (suppressed in offlineMode for zero-internet / air-gapped deployments #2806).
+    const rawRelays = hasExplicitRelays || offlineMode
       ? explicitRelays
       : await getBootstrapRelays();
 
     // Create discovery instance for load-balanced relay selection
     this.discovery = new EdgeDiscovery(rawRelays);
-    if (shouldProbeRelays(this.config, hasExplicitRelays)) {
+    const probeRelays = offlineMode
+      ? this.config.enableRelayProbing === true && rawRelays.length > 0
+      : shouldProbeRelays(this.config, hasExplicitRelays);
+    if (probeRelays) {
       try {
         await this.discovery.probeAllRelays();
       } catch {
@@ -348,13 +360,16 @@ export class SDNNode {
       this.discovery.startProbing(this.config.relayProbeIntervalMs ?? 30_000);
     }
 
-    const relays = shouldProbeRelays(this.config, hasExplicitRelays)
+    const relays = probeRelays
       ? this.discovery.getBestRelays(rawRelays.length)
       : rawRelays;
+    const effectiveConfig = offlineMode
+      ? { ...this.config, includeIPFSBootstrap: false }
+      : this.config;
     const bootstrapList = resolveBootstrapList(
       relays,
-      this.config,
-      hasExplicitRelays,
+      effectiveConfig,
+      hasExplicitRelays || offlineMode,
     );
 
     // Build libp2p options
@@ -413,7 +428,7 @@ export class SDNNode {
       ],
       connectionEncrypters: [noise()],
       streamMuxers: [yamux()],
-      peerDiscovery: [bootstrap({ list: bootstrapList })],
+      peerDiscovery: bootstrapList.length > 0 ? [bootstrap({ list: bootstrapList })] : [],
       // A heartbeat that misses its deadline tears down the connection AND
       // every stream on it. libp2p's stock floor is 5000 ms (2000 ms on the
       // 1.x this package used to build on); a browser that is compiling wasm
@@ -430,7 +445,7 @@ export class SDNNode {
     // created with it still refused every loopback dial with
     // "connection gater denied all addresses". Only `denyDialMultiaddr` is
     // replaced — every other gate keeps libp2p's default.
-    if (this.config.allowPrivateAddressDial === true) {
+    if (this.config.allowPrivateAddressDial === true || offlineMode) {
       libp2pOpts.connectionGater = {
         ...(libp2pOpts.connectionGater ?? {}),
         denyDialMultiaddr: async () => false,
@@ -510,6 +525,72 @@ export class SDNNode {
    */
   get peers(): string[] {
     return this.libp2p?.getPeers().map((p) => p.toString()) ?? [];
+  }
+
+  /**
+   * Publish raw binary bytes directly to an exact full SDN GossipSub topic
+   * (e.g. `/spacedatanetwork/channels/<id>/chat` or `/spacedatanetwork/ops/<id>/orders`).
+   */
+  async publishTopic(topic: string, data: Uint8Array): Promise<void> {
+    if (!this.libp2p) {
+      throw new Error("Node not initialized");
+    }
+    assertAllowedFullTopic(topic);
+    const pubsub = this.libp2p.services.pubsub as GossipSub;
+    await pubsub.publish(topic, data);
+  }
+
+  /**
+   * Subscribe to an exact full SDN GossipSub topic (e.g. channel or ops session
+   * topics) and deliver raw binary frames losslessly (#3321).
+   */
+  async subscribeTopic(
+    topic: string,
+    handler: (bytes: Uint8Array, from: string) => void,
+  ): Promise<void> {
+    if (!this.libp2p) {
+      throw new Error("Node not initialized");
+    }
+    assertAllowedFullTopic(topic);
+    const pubsub = this.libp2p.services.pubsub as GossipSub;
+    pubsub.subscribe(topic);
+
+    const key = `topic:${topic}`;
+    const prior = this.subscriptions.get(key);
+    if (prior) prior.abort();
+    const controller = new AbortController();
+    this.subscriptions.set(key, controller);
+
+    pubsub.addEventListener(
+      "message",
+      (evt: CustomEvent) => {
+        if (evt.detail.topic !== topic) return;
+        const msgData = evt.detail.data as Uint8Array;
+        if (!msgData || msgData.length === 0) return;
+        handler(msgData, evt.detail.from.toString());
+      },
+      { signal: controller.signal },
+    );
+  }
+
+  /** Unsubscribe from an exact full SDN GossipSub topic. */
+  async unsubscribeTopic(topic: string): Promise<void> {
+    if (!this.libp2p) return;
+    const key = `topic:${topic}`;
+    const controller = this.subscriptions.get(key);
+    if (controller) {
+      controller.abort();
+      this.subscriptions.delete(key);
+    }
+    const pubsub = this.libp2p.services.pubsub as GossipSub;
+    pubsub.unsubscribe(topic);
+  }
+
+  /** Return all currently subscribed GossipSub topics. */
+  listSubscribedTopics(): string[] {
+    if (!this.libp2p) return [];
+    const pubsub = this.libp2p.services.pubsub as GossipSub;
+    return pubsub.getTopics();
   }
 
   /**
@@ -1362,6 +1443,18 @@ export function marshalSecp256k1PublicKey(rawKey: Uint8Array): Uint8Array {
   buf[3] = 0x21; // length = 33
   buf.set(rawKey, 4);
   return buf;
+}
+
+function assertAllowedFullTopic(topic: string): void {
+  if (
+    !topic ||
+    !topic.startsWith('/spacedatanetwork/') ||
+    topic.includes('..') ||
+    topic.includes('\0') ||
+    /\s/.test(topic)
+  ) {
+    throw new Error(`Invalid SDN GossipSub topic: ${topic}`);
+  }
 }
 
 function concatBytes(chunks: Uint8Array[]): Uint8Array {

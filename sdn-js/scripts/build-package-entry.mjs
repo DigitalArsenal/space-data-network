@@ -479,6 +479,8 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
       path.join(packageRoot, 'src/ui/index.ts'),
       path.join(packageRoot, 'src/status/index.ts'),
       path.join(packageRoot, 'src/storefront/index.ts'),
+      path.join(packageRoot, 'src/ops/index.ts'),
+      path.join(packageRoot, 'src/workers/sdn-network.worker.ts'),
     ],
     outdir: path.join(packageRoot, outdir),
     outbase: path.join(packageRoot, 'src'),
@@ -494,6 +496,8 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
     ['ui', 'index.mjs'],
     ['status', 'index.mjs'],
     ['storefront', 'index.mjs'],
+    ['ops', 'index.mjs'],
+    ['workers', 'sdn-network.worker.mjs'],
   ]) {
     const target = path.join(packageRoot, outdir, entryDir);
     await escapeNonAsciiCodeUnits(path.join(target, fileName));

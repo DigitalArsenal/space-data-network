@@ -1,0 +1,217 @@
+{
+  "pluginId": "org.spacedatanetwork.ops-session-flow",
+  "name": "SDN Operational Session & CRDT Compaction Flow",
+  "version": "0.1.0",
+  "pluginFamily": "analysis",
+  "description": "Isomorphic wasm32-wasip1-threads Stage-1/Stage-2 validator, RBAC enforcer, and deterministic per-field LWW CRDT scenario patch compactor for $OPS, $ORD, and $ADJ records.",
+  "runtimeTargets": [
+    "browser",
+    "wasmedge"
+  ],
+  "threadModel": "wasi-sequential",
+  "sequentialJustification": {
+    "kind": "inherently-sequential-algorithm",
+    "detail": "Deterministic RBAC verification and per-field Last-Writer-Wins CRDT scenario patch compaction reduce ordered $ORD batches into a canonical state map."
+  },
+  "abiVersion": 1,
+  "invokeSurfaces": [
+    "direct"
+  ],
+  "capabilities": [],
+  "externalInterfaces": [],
+  "schemasUsed": [
+    {
+      "schemaName": "OPS.fbs",
+      "fileIdentifier": "$OPS",
+      "rootTypeName": "OPS",
+      "wireFormat": "flatbuffer"
+    },
+    {
+      "schemaName": "ORD.fbs",
+      "fileIdentifier": "$ORD",
+      "rootTypeName": "ORD",
+      "wireFormat": "flatbuffer"
+    },
+    {
+      "schemaName": "ADJ.fbs",
+      "fileIdentifier": "$ADJ",
+      "rootTypeName": "ADJ",
+      "wireFormat": "flatbuffer"
+    }
+  ],
+  "methods": [
+    {
+      "methodId": "validate_session",
+      "displayName": "Validate Operational Session ($OPS)",
+      "description": "Validates $OPS operational/wargaming session governance manifests.",
+      "inputPorts": [
+        {
+          "portId": "sessions",
+          "required": true,
+          "minStreams": 1,
+          "maxStreams": 32,
+          "description": "Candidate $OPS session governance frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "ops.session-in",
+              "allowedTypes": [
+                {
+                  "schemaName": "OPS.fbs",
+                  "fileIdentifier": "$OPS",
+                  "rootTypeName": "OPS",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "portId": "validated_sessions",
+          "required": false,
+          "minStreams": 0,
+          "maxStreams": 32,
+          "description": "Validated $OPS session frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "ops.session-out",
+              "allowedTypes": [
+                {
+                  "schemaName": "OPS.fbs",
+                  "fileIdentifier": "$OPS",
+                  "rootTypeName": "OPS",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "maxBatch": 32,
+      "drainPolicy": "single-shot"
+    },
+    {
+      "methodId": "compact_scenario_patches",
+      "displayName": "Compact Live Scenario Patches ($ORD LWW CRDT)",
+      "description": "Validates $ORD scenario patches, enforces optional $OPS RBAC roles (rejecting OBSERVER mutations), and performs deterministic per-field LWW CRDT compaction by (LAMPORT_CLOCK, CREATED_AT, ISSUER_PUBKEY, ORDER_ID).",
+      "inputPorts": [
+        {
+          "portId": "session",
+          "required": false,
+          "minStreams": 0,
+          "maxStreams": 1,
+          "description": "Optional $OPS governance manifest supplying member RBAC roles.",
+          "acceptedTypeSets": [
+            {
+              "setId": "ops.session-rbac-in",
+              "allowedTypes": [
+                {
+                  "schemaName": "OPS.fbs",
+                  "fileIdentifier": "$OPS",
+                  "rootTypeName": "OPS",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "portId": "orders",
+          "required": true,
+          "minStreams": 1,
+          "maxStreams": 512,
+          "description": "Candidate $ORD order and live CRDT scenario patch frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "ops.ord-in",
+              "allowedTypes": [
+                {
+                  "schemaName": "ORD.fbs",
+                  "fileIdentifier": "$ORD",
+                  "rootTypeName": "ORD",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "portId": "compacted_orders",
+          "required": false,
+          "minStreams": 0,
+          "maxStreams": 512,
+          "description": "Canonically ordered, LWW-compacted $ORD frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "ops.ord-out",
+              "allowedTypes": [
+                {
+                  "schemaName": "ORD.fbs",
+                  "fileIdentifier": "$ORD",
+                  "rootTypeName": "ORD",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "maxBatch": 512,
+      "drainPolicy": "single-shot"
+    },
+    {
+      "methodId": "validate_adjudication",
+      "displayName": "Validate Wargame Adjudication ($ADJ)",
+      "description": "Validates $ADJ deterministic adjudication records (32-byte STATE_HASH_SHA256, 64-hex ENGINE_WASM_SHA256, required identifiers).",
+      "inputPorts": [
+        {
+          "portId": "adjudications",
+          "required": true,
+          "minStreams": 1,
+          "maxStreams": 64,
+          "description": "Candidate $ADJ adjudication frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "ops.adj-in",
+              "allowedTypes": [
+                {
+                  "schemaName": "ADJ.fbs",
+                  "fileIdentifier": "$ADJ",
+                  "rootTypeName": "ADJ",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "outputPorts": [
+        {
+          "portId": "validated_adjudications",
+          "required": false,
+          "minStreams": 0,
+          "maxStreams": 64,
+          "description": "Validated $ADJ adjudication frames.",
+          "acceptedTypeSets": [
+            {
+              "setId": "ops.adj-out",
+              "allowedTypes": [
+                {
+                  "schemaName": "ADJ.fbs",
+                  "fileIdentifier": "$ADJ",
+                  "rootTypeName": "ADJ",
+                  "wireFormat": "flatbuffer"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "maxBatch": 64,
+      "drainPolicy": "single-shot"
+    }
+  ]
+}

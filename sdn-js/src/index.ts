@@ -655,3 +655,11 @@ export type {
   IdentityStore,
   LoadOrCreateIdentityOptions,
 } from './node-identity';
+
+// Peer-to-Peer Operations, Network Web Worker & Social SDK (#3321)
+export {
+  channelPresenceTopic,
+  opsTopic,
+  deriveInviteKey,
+} from './channel-keys';
+export * from './ops/index';

@@ -21,6 +21,8 @@ import {
 import {
   initHDWallet,
   randomBytes,
+  sha256,
+  hkdfSha256,
   ed25519Sign,
   ed25519Verify,
   ed25519PublicKey,
@@ -35,6 +37,16 @@ const SIG_BYTES = 64;
 // published SymmetricAlgo enum only names AES_256_CTR=0).
 const SYMMETRIC_ALGO_AES_256_GCM = 1;
 const MESSAGE_SIG_PREFIX = new TextEncoder().encode('SDN-CHN-MSG\x00');
+const KEY_COMMIT_DOMAIN = new TextEncoder().encode('SDN-KEY-COMMIT-V1\x00');
+const TEXT_ENCODER = new TextEncoder();
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
 
 /** One channel participant's encryption identity. */
 export interface ChannelMember {
@@ -145,6 +157,49 @@ export class ChannelKeys {
   rekey(): void {
     this.contentKey = randomBytes(CONTENT_KEY_BYTES);
     this._epoch += 1;
+  }
+
+  /**
+   * Deterministic 32-byte key commitment SHA-256("SDN-KEY-COMMIT-V1\0" || contentKey),
+   * byte-identical to Go internal/channelkeys.KeyCommitment (#3320 / #3321).
+   */
+  async keyCommitment(): Promise<Uint8Array> {
+    await initHDWallet();
+    return sha256(concatBytes(KEY_COMMIT_DOMAIN, this.contentKey));
+  }
+
+  /**
+   * Context bound to the current content key commitment so a malicious sender
+   * cannot distribute different keys to different room members without
+   * immediate verification failure (split-key defense).
+   */
+  async committedContext(): Promise<string> {
+    const commit = await this.keyCommitment();
+    return `${this.context}#commit=${bytesToHex(commit.subarray(0, 16))}`;
+  }
+
+  /**
+   * Wrap the current content key one-to-many to every current member, binding
+   * the ECIES context to keyCommitment() (mirrors Go WrapForMembersWithCommitment).
+   */
+  async wrapForMembersWithCommitment(): Promise<ChannelMemberEnvelope[]> {
+    const members = this.getMembers();
+    if (members.length === 0) {
+      throw new Error('channelkeys: channel has no members to wrap for');
+    }
+    const ctx = await this.committedContext();
+    const recipients: EciesRecipient[] = members.map((m) => ({
+      publicKey: m.publicKey,
+      keyExchange: m.keyExchange,
+      keyId: TEXT_ENCODER.encode(m.id),
+    }));
+    const envs = await eciesWrapForRecipients(this.contentKey, recipients, ctx);
+    return envs.map((e, i) => ({
+      memberId: members[i].id,
+      epoch: this._epoch,
+      encBytes: e.encBytes,
+      kmfBytes: e.kmfBytes,
+    }));
   }
 
   /**
@@ -360,5 +415,49 @@ export async function decryptChannelMessage(
  * channelkeys.ChatTopic and the CHANNEL_TOPIC_PREFIX convention.
  */
 export function channelChatTopic(channelId: string): string {
+  assertSafeTopicSegment(channelId, 'channelId');
   return `/spacedatanetwork/channels/${channelId}/chat`;
+}
+
+/** Gossipsub topic for a channel's presence & synchronized clock heartbeats ($PRS). */
+export function channelPresenceTopic(channelId: string): string {
+  assertSafeTopicSegment(channelId, 'channelId');
+  return `/spacedatanetwork/channels/${channelId}/presence`;
+}
+
+/**
+ * Gossipsub topic for an operational/wargaming session subtopic
+ * (e.g. "orders", "clock", "adjudication", "signal", "cot"), matching Go
+ * internal/channelkeys.OpsTopic (#3320 / #3321).
+ */
+export function opsTopic(sessionId: string, subtopic: string): string {
+  assertSafeTopicSegment(sessionId, 'sessionId');
+  assertSafeTopicSegment(subtopic, 'subtopic');
+  return `/spacedatanetwork/ops/${sessionId}/${subtopic}`;
+}
+
+/**
+ * Derive a 32-byte out-of-band invite key from a room ID and 32-byte secret
+ * via HKDF-SHA256, byte-identical to Go internal/channelkeys.DeriveInviteKey.
+ */
+export async function deriveInviteKey(roomId: string, inviteSecret: Uint8Array): Promise<Uint8Array> {
+  if (!roomId) {
+    throw new Error('channelkeys: room id required');
+  }
+  if (!inviteSecret || inviteSecret.length < 16) {
+    throw new Error('channelkeys: invite secret must be at least 16 bytes');
+  }
+  await initHDWallet();
+  return hkdfSha256(
+    inviteSecret,
+    new Uint8Array(0),
+    TEXT_ENCODER.encode(`space-data-network/invite/${roomId}/v1`),
+    CONTENT_KEY_BYTES,
+  );
+}
+
+function assertSafeTopicSegment(segment: string, label: string): void {
+  if (!segment || segment.includes('/') || segment.includes('..') || segment.includes('\0') || /\s/.test(segment)) {
+    throw new Error(`channelkeys: invalid topic segment ${label}`);
+  }
 }
