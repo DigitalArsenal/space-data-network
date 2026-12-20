@@ -473,19 +473,21 @@ async function buildPackageEntries({ outdir, walletPlugins }) {
   await build({
     ...sharedBuildOptions,
     plugins: [...sharedBuildOptions.plugins, ...walletPlugins],
-    entryPoints: [
-      path.join(packageRoot, 'src/index.ts'),
-      path.join(packageRoot, 'src/transport/http.ts'),
-      path.join(packageRoot, 'src/ui/index.ts'),
-      path.join(packageRoot, 'src/status/index.ts'),
-      path.join(packageRoot, 'src/storefront/index.ts'),
-      path.join(packageRoot, 'src/ops/index.ts'),
-      path.join(packageRoot, 'src/workers/sdn-network.worker.ts'),
-    ],
+    entryPoints: Object.fromEntries(
+      [
+        ['index', 'src/index.ts'],
+        ['transport/http', 'src/transport/http.ts'],
+        ['ui/index', 'src/ui/index.ts'],
+        ['status/index', 'src/status/index.ts'],
+        ['storefront/index', 'src/storefront/index.ts'],
+        ['ops/index', 'src/ops/index.ts'],
+        // #3335: the self-binding worker entry; the library module has no side effect.
+        ['workers/sdn-network.worker', 'src/workers/sdn-network-worker-entry.ts'],
+      ].map(([out, src]) => [out, path.join(packageRoot, src)]),
+    ),
     outdir: path.join(packageRoot, outdir),
     outbase: path.join(packageRoot, 'src'),
     splitting: false,
-    entryNames: '[dir]/[name]',
     outExtension: {
       '.js': '.mjs',
     },
