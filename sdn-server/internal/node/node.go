@@ -1039,6 +1039,10 @@ func (n *Node) init() error {
 	epm.RegisterPeerDirectory(n.host, n.peerRegistry).SetAdvertisementSource(n.SDNAdvertisementFlagsByPeer, n.SDNAdvertisementAddrsByPeer)
 	if n.store != nil {
 		n.flatsqlSync = protocol.NewFlatSQLSyncHandler(n.store).SetPrivateReadAuthorizer(n.mayReadPrivate).SetFollowTrust(n.followTrusted)
+		if n.config != nil {
+			storageConfig := n.config.Storage
+			n.flatsqlSync.SetPrivatePublicationLanes(storageConfig.IsPrivatePublicationLane)
+		}
 		n.flatsqlSync.Register(n.host)
 		n.follows = newFollowManager(n, filepath.Dir(n.store.ArchiveOutputDir()))
 	}

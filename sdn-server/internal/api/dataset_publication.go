@@ -18,6 +18,7 @@ import (
 	"time"
 
 	channelmodel "github.com/spacedatanetwork/sdn-server/internal/channels"
+	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/datasync"
 	"github.com/spacedatanetwork/sdn-server/internal/ops"
 	"github.com/spacedatanetwork/sdn-server/internal/pinpolicy"
@@ -355,6 +356,13 @@ type ConcreteDatasetPublicationService struct {
 	// by the per-request copies.
 	runs   *publicationRuns
 	alerts *ops.Registry
+	// privacy is storage.private_schemas and storage.public_epm_providers
+	// (dataset_publication_privacy.go). Nil: no privacy refusal here.
+	privacy *config.StorageConfig
+	// organizationEPMOnly marks a per-request copy publishing the
+	// public_epm_providers exemption: Organization $EPM records only, and
+	// announced on PNM.fbs alone.
+	organizationEPMOnly bool
 }
 
 // NewConcreteDatasetPublicationService creates the production publication service.
@@ -448,6 +456,13 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdateRun(ctx context.
 	if err := sds.ValidateSchemaName(schema); err != nil {
 		return nil, fmt.Errorf("invalid schema: %w", err)
 	}
+	// storage.private_schemas, before anything is selected, exported or
+	// pinned (dataset_publication_privacy.go).
+	organizationOnly, err := activeService.admitPublicationLane(schema, activeReq)
+	if err != nil {
+		return nil, atPublicationStep("check private schema", err)
+	}
+	activeService.organizationEPMOnly = organizationOnly
 	if activeReq.AnnounceExisting {
 		ctx, cancel := context.WithTimeout(ctx, storage.DatasetPublicationDeadline)
 		defer cancel()
@@ -513,6 +528,12 @@ func (s *ConcreteDatasetPublicationService) publishSelectedDatasetUpdate(ctx con
 		defer activeService.selection.Close()
 		if err != nil {
 			return nil, atPublicationStep("select", err)
+		}
+	}
+	if activeService.organizationEPMOnly {
+		// Every record the publication selects, before any is exported.
+		if err := activeService.checkOrganizationSelection(activeStore, schema, activeReq); err != nil {
+			return nil, atPublicationStep("check organization records", fmt.Errorf("schema %s %w: %w", schema, errPrivatePublication, err))
 		}
 	}
 	if activeService.selection != nil && activeReq.BatchID != "" {
@@ -1098,6 +1119,9 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdatePart(ctx context
 	if err != nil {
 		return nil, atPublicationStep("export", fmt.Errorf("export dataset window: %w", err))
 	}
+	if err := s.checkOrganizationExport(export); err != nil {
+		return nil, atPublicationStep("check organization records", fmt.Errorf("schema %s %w: %w", schema, errPrivatePublication, err))
+	}
 	if reusable, ok, err := s.reusableDatasetPublicationResult(ctx, req, schema, filter, sourceIdentity, export); err != nil {
 		return nil, atPublicationStep("reuse earlier publication", err)
 	} else if ok {
@@ -1128,6 +1152,9 @@ func (s *ConcreteDatasetPublicationService) publishDatasetExport(
 		}
 		cutoff, sourceCutoff := int64(filter.Selection.Cutoff), int64(filter.Selection.SourceCutoff)
 		publicationCutoff, publicationSourceCutoff = &cutoff, &sourceCutoff
+	}
+	if err := s.checkOrganizationExport(export); err != nil {
+		return nil, storage.DatasetShardPublication{}, atPublicationStep("check organization records", fmt.Errorf("schema %s %w: %w", schema, errPrivatePublication, err))
 	}
 	pins := s.lanePins(schema, sourceIdentity.ProviderID, sourceIdentity.SourceName)
 	published, err := storage.PublishDatasetExportToIPFS(ctx, pins, export)
@@ -1416,7 +1443,7 @@ func (s *ConcreteDatasetPublicationService) reusableDatasetPublicationResult(
 func (s *ConcreteDatasetPublicationService) announceDatasetPublication(ctx context.Context, req DatasetPublicationRequest, publishedShard storage.DatasetShardPublication, pnmBytes []byte) error {
 	return s.publisher.PublishDatasetUpdatePNM(ctx, sdnpubsub.DatasetUpdateAnnouncement{
 		PNM:     pnmBytes,
-		Schemas: append([]string{publishedShard.SchemaName}, req.AnnouncementSchemas...),
+		Schemas: s.announcementSchemas(publishedShard.SchemaName, req),
 	})
 }
 

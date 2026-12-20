@@ -61,6 +61,11 @@ type FlatSQLSyncHandler struct {
 	// followWork limits the store reads served to followers at once
 	// (flatsql_sync_work.go).
 	followWork *followWork
+	// privatePublication reports whether a lane's dataset publications are
+	// private (storage.private_schemas, less the organization lanes of
+	// storage.public_epm_providers): the published-lane ops refuse them to a
+	// peer without private-read authority. Unset: none is.
+	privatePublication func(schema, providerID string) bool
 }
 
 // syncRequest is one decoded $QRP request.
@@ -95,6 +100,14 @@ func NewFlatSQLSyncHandler(store *storage.FlatSQLStore) *FlatSQLSyncHandler {
 // h so registration can chain it.
 func (h *FlatSQLSyncHandler) SetPrivateReadAuthorizer(fn PeerAuthorizer) *FlatSQLSyncHandler {
 	h.readAuthorizer = fn
+	return h
+}
+
+// SetPrivatePublicationLanes installs the check naming the lanes whose dataset
+// publications are private (FlatSQLSyncHandler.privatePublication). It
+// returns h so registration can chain it.
+func (h *FlatSQLSyncHandler) SetPrivatePublicationLanes(fn func(schema, providerID string) bool) *FlatSQLSyncHandler {
+	h.privatePublication = fn
 	return h
 }
 
@@ -150,6 +163,12 @@ func (h *FlatSQLSyncHandler) authorize(peerID peer.ID, req *syncRequest) error {
 		// public-read allow-list below.
 		if req.schema == "" || sds.ValidateSchemaName(req.schema) != nil {
 			return fmt.Errorf("%w (%s)", ErrReadNotAuthorized, strconv.QuoteToASCII(truncateName(req.schema)))
+		}
+		// A private schema's publications are not public, except a lane of
+		// storage.public_epm_providers, named by its provider (stack
+		// #3271). A request naming no provider is refused for them.
+		if h.privatePublication != nil && h.privatePublication(req.schema, req.providerID) {
+			return fmt.Errorf("%w (%s of provider %s is private)", ErrReadNotAuthorized, strconv.QuoteToASCII(truncateName(req.schema)), strconv.QuoteToASCII(truncateName(req.providerID)))
 		}
 		return nil
 	}
