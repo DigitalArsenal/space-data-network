@@ -191,14 +191,3 @@ export function attachSDNNetworkWorker(port: WorkerPortLike): SDNNetworkWorkerRu
     },
   };
 }
-
-// Auto-bind when executed directly as a DedicatedWorkerGlobalScope.
-const maybeSelf = globalThis as unknown as {
-  postMessage?: WorkerPortLike['postMessage'];
-  addEventListener?: WorkerPortLike['addEventListener'];
-  removeEventListener?: WorkerPortLike['removeEventListener'];
-  document?: unknown;
-};
-if (typeof maybeSelf.document === 'undefined' && typeof maybeSelf.postMessage === 'function' && typeof maybeSelf.addEventListener === 'function') {
-  attachSDNNetworkWorker(maybeSelf as unknown as WorkerPortLike);
-}
