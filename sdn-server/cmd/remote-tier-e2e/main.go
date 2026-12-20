@@ -713,8 +713,15 @@ func run(ctx context.Context, binaryPath, samplePath string, synth int) error {
 		gotC, cerr = c.queryAll(ctx, "OMM.fbs", ommLane)
 	}
 	_, st, herr := c.table(ctx, http.MethodGet, tierPath)
-	c.stop()
-	check("(g) without storage.remote: no tier route, no tier state, no holes, no tier activity", func() error {
+	// C stops while A works; its files are checked once it has exited.
+	cStopped := make(chan struct{})
+	go func() { c.stop(); close(cStopped) }()
+	var gResult func() error
+	checkG := func() {
+		<-cStopped
+		check("(g) without storage.remote: no tier route, no tier state, no holes, no tier activity", gResult())
+	}
+	gResult = func() error {
 		if cerr != nil {
 			return cerr
 		}
@@ -734,7 +741,7 @@ func run(ctx context.Context, binaryPath, samplePath string, synth int) error {
 			return errors.New("the log mentions the remote tier")
 		}
 		return nil
-	}())
+	}
 
 	// The unrouted lane on A.
 	if err := a.publish(ctx, "CAT.fbs", catLane, "cat-1", cats); err != nil {
@@ -806,6 +813,7 @@ func run(ctx context.Context, binaryPath, samplePath string, synth int) error {
 		say("     %d records in %.2f s; %d chunk(s) fetched", len(got), qd.Seconds(), i64(h1, "fetched")-i64(h0, "fetched"))
 		return nil
 	}())
+	checkG()
 
 	// Cold-read cost at 0, 50 ms and 200 ms of store latency.
 	for _, lat := range []time.Duration{0, 50 * time.Millisecond, 200 * time.Millisecond} {
@@ -991,12 +999,13 @@ func run(ctx context.Context, binaryPath, samplePath string, synth int) error {
 	if _, err := a.waitHealth(ctx, "re-eviction", 30*time.Second, func(h map[string]any) bool { return i64(h, "evicted_bytes") > 0 }); err != nil {
 		return err
 	}
-	a.stop()
+	a.kill9()
 
-	// (d) boot with the store unreachable after that run.
+	// (d) boot with the store unreachable, after a crash. Its open reads the
+	// chunks the last boot read, which the tier kept local.
 	fake.SetFaults(fakes3.Faults{Down: true})
 	err = a.boot(ctx, binaryPath, fake.URL())
-	if !check("(d) the node boots with the store unreachable", err) {
+	if !check("(d) after kill -9 the node boots with the store unreachable", err) {
 		return err
 	}
 	gotCats, err = a.queryAll(ctx, "CAT.fbs", catLane)
