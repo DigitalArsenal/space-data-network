@@ -236,7 +236,6 @@ func (p *AutoPublisher) publishPairedBatch(ctx context.Context, req DatasetPubli
 				p.pairedTurns[sourceKey] = pending.order
 			}
 		}
-		p.lastPublished[strings.Join([]string{"paired", state.request.Schema, state.request.ProviderID, state.request.SourceName}, "\x00")] = p.now()
 	}
 	state.inFlight = true
 	generation := state.generation
@@ -281,6 +280,11 @@ func (p *AutoPublisher) publishPairedBatch(ctx context.Context, req DatasetPubli
 			state.due = p.now().Add(p.retryBackoff(state.attempts))
 		}
 	} else {
+		// The lane's interval runs from its last publication that went
+		// through. A batch that failed used no slot: when it leaves the queue
+		// (quarantined), the batches behind it are not held for an interval
+		// it never published in (stack #3345).
+		p.lastPublished[pairedClockKey(req)] = p.now()
 		if generation == state.generation {
 			delete(p.pairedPending, key)
 			if len(p.pairedPending) < 4096 {
@@ -313,11 +317,16 @@ func (p *AutoPublisher) pairedBatchDueLocked(state *pairedBatchPublication) time
 	if interval <= 0 {
 		interval = autoPublishDefaultMinInterval
 	}
-	due := p.lastPublished[strings.Join([]string{"paired", state.request.Schema, state.request.ProviderID, state.request.SourceName}, "\x00")].Add(interval)
+	due := p.lastPublished[pairedClockKey(state.request)].Add(interval)
 	if state.due.After(due) {
 		due = state.due
 	}
 	return due
+}
+
+// pairedClockKey names a paired source's interval clock in lastPublished.
+func pairedClockKey(req DatasetPublicationRequest) string {
+	return strings.Join([]string{"paired", req.Schema, req.ProviderID, req.SourceName}, "\x00")
 }
 
 func samePairedSource(a, b *pairedBatchPublication) bool {
