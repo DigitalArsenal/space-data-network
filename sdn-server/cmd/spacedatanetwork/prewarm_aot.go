@@ -121,10 +121,22 @@ func prewarmFlowTargets(out io.Writer) ([]string, *flowrt.FlowStore, error) {
 // an operator priming three ingest flows is better served by two hits and a
 // named failure than by a run that stops at the first problem. The failure is
 // still reported and still fails the command, so a deploy step notices.
+//
+// A flow named by program ID that is not installed is skipped, not failed: there
+// is nothing to compile, and the daemon does not run it either (a mount answers
+// 503 and a service is not started until module delivery installs the bundle).
+// The default config mounts the data-retrieval flow at /api/v1/data/ on every
+// node, installed or not, and an update's prewarm passes every mount with --flow,
+// so failing here kept host-02 from taking 1.2.23 at all (stack #3148). A path
+// that does not exist is still a failure: that is a typo, not a bundle to come.
 func prewarmFlowAOTArtifacts(out io.Writer, cacheDir string, flows []string, store *flowrt.FlowStore) error {
 	var failed []string
 	for _, flowRef := range flows {
 		path, present, err := flowrt.PrewarmFlowAOT(flowRef, store, cacheDir)
+		if err != nil && errors.Is(err, flowrt.ErrFlowNotInstalled) && !strings.ContainsRune(flowRef, os.PathSeparator) && !strings.HasSuffix(flowRef, ".wasm") {
+			fmt.Fprintf(out, "  flow %s: not installed, skipped (nothing to compile; the daemon runs it only once it is installed)\n", flowRef)
+			continue
+		}
 		if err != nil {
 			fmt.Fprintf(out, "  flow %s: FAILED (%v)\n", flowRef, err)
 			failed = append(failed, flowRef)
