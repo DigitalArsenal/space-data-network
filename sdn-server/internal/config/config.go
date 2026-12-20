@@ -1741,6 +1741,53 @@ type StorageConfig struct {
 	// explicit storage_query/storage_write grants and authenticated admins can
 	// still read and write them.
 	PrivateSchemas []string `yaml:"private_schemas,omitempty"`
+
+	// PublicEPMProviders names the providers whose ORGANIZATION $EPM records
+	// this node may publish as dataset publications while EPM.fbs is in
+	// private_schemas (stack #3271: the organization directory,
+	// company-epm-index). Only a dataset publication of such a provider's
+	// lane is admitted, and only when every record it selects has
+	// ENTITY_TYPE Organization; one User, Node or unknown entity type refuses
+	// the whole publication before anything is exported or pinned. Its
+	// announcement goes on the PNM topic only: the EPM.fbs pubsub topic, the
+	// raw-record, catalog, source, index and query surfaces keep EPM.fbs as
+	// private as before. Account, node, peer and signup EPMs are never
+	// published by this setting. Empty (the default): no exemption.
+	PublicEPMProviders []string `yaml:"public_epm_providers,omitempty"`
+}
+
+// publicEPMSchema is the one private schema public_epm_providers can open.
+const publicEPMSchema = "EPM.fbs"
+
+// IsPublicEPMProvider reports whether providerID is named in
+// storage.public_epm_providers (exact match after trimming).
+func (c StorageConfig) IsPublicEPMProvider(providerID string) bool {
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" {
+		return false
+	}
+	for _, entry := range c.PublicEPMProviders {
+		if strings.TrimSpace(entry) == providerID {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPublicOrganizationEPMLane reports whether a dataset publication of
+// schema by providerID is the organization exemption of
+// storage.public_epm_providers: EPM.fbs is private on this node and the
+// provider is named. The publication must still check that every record is
+// an Organization.
+func (c StorageConfig) IsPublicOrganizationEPMLane(schema, providerID string) bool {
+	return sds.NormalizeSchemaFileName(schema) == publicEPMSchema && c.IsPrivateSchema(publicEPMSchema) && c.IsPublicEPMProvider(providerID)
+}
+
+// IsPrivatePublicationLane reports whether dataset publications of schema by
+// providerID are private: the schema is in private_schemas and the lane is
+// not the organization exemption.
+func (c StorageConfig) IsPrivatePublicationLane(schema, providerID string) bool {
+	return c.IsPrivateSchema(schema) && !c.IsPublicOrganizationEPMLane(schema, providerID)
 }
 
 // IsPrivateSchema reports whether schema (e.g. "AIS" or "AIS.fbs") is marked
