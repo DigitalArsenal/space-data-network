@@ -106,6 +106,10 @@ func (s *FlatSQLStore) RecordPublicationFailure(schema, provider, source, batch 
 		}
 	}
 	attempts++
+	var content *PublicationContentError
+	if errors.As(cause, &content) && content.Final {
+		attempts = max(attempts, 3)
+	}
 	found := false
 	for i, e := range s.publicationEntries {
 		if e.Schema == schema && e.Tags.ProviderID == provider && e.Tags.SourceName == source && e.Tags.BatchID == batch && e.Applied && !e.Discarded {
@@ -127,7 +131,9 @@ func (s *FlatSQLStore) RecordPublicationFailure(schema, provider, source, batch 
 			found = true
 		}
 	}
-	if found && attempts >= 3 {
+	if found && content != nil && content.Final {
+		log.Warnf("publication batch quarantined at its first failure, which no retry can clear: %v", cause)
+	} else if found && attempts >= 3 {
 		log.Warnf("publication batch quarantined after three attempts: %v", cause)
 	}
 	return found && attempts >= 3, nil
@@ -246,13 +252,23 @@ func (s *FlatSQLStore) recordPublicationDiscardEffect(e publicationEntry) error 
 
 // PublicationContentError identifies a deterministic defect in one retained batch.
 // Service, transport, cancellation, and filesystem errors remain retryable.
-type PublicationContentError struct{ Cause error }
+// Final marks a defect no retry can clear: the batch quarantines at its first
+// failure instead of its third.
+type PublicationContentError struct {
+	Cause error
+	Final bool
+}
 
 func (e *PublicationContentError) Error() string { return e.Cause.Error() }
 func (e *PublicationContentError) Unwrap() error { return e.Cause }
 func IsPublicationContentError(err error) bool {
 	var e *PublicationContentError
 	return errors.As(err, &e)
+}
+
+// publicationFinalError is a content error no retry can clear.
+func publicationFinalError(err error) error {
+	return &PublicationContentError{Cause: err, Final: true}
 }
 
 // Only immutable input defects receive this type. Resource, configuration,
