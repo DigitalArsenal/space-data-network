@@ -1,0 +1,19 @@
+# Build artifacts for mobile/core, mobile/ios, mobile/android
+core/build/
+ios/.build/
+ios/.swiftpm/
+ios/*.xcframework/
+ios/build/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+*.a
+*.o
+*.so
+*.dylib
+*.xcarchive/
+*.ipa
+*.apk
+*.aab
