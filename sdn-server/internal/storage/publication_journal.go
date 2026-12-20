@@ -880,8 +880,14 @@ func (s *FlatSQLStore) retainedSelectionLocked(schema, provider, source, batch s
 			return nil, publicationContentError(errors.New("publication selection exceeds 100000 records; partition the source"))
 		}
 	}
-	_, paired := s.catalogSource(schema, provider, source)
+	x, paired := s.catalogSource(schema, provider, source)
 	if paired && schema == "CAT.fbs" && strings.HasSuffix(batch, ":complete") && !terminalComplete {
+		// A later generation of the source completed: retrying cannot give
+		// this batch one, so its first such failure quarantines the batch
+		// instead of holding the lane's publication queue (stack #3345).
+		if latest := s.latestCatalogGeneration(x); latest > p.Cutoff {
+			return nil, publicationFinalError(fmt.Errorf("terminal catalog batch has no completed generation, and the later generation at entry %d completed", latest))
+		}
 		return nil, errors.New("terminal catalog batch has no completed generation")
 	}
 	excluded, err := s.catalogExclusions(schema, provider, source)
