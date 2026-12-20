@@ -823,7 +823,7 @@ func (s *ConcreteDatasetPublicationService) scopesText(lane string, la *laneAler
 // batchScopeText is the alert's text of a failed batch.
 func batchScopeText(store *storage.FlatSQLStore, batch string, scope *failedScope) string {
 	if scope.guarded {
-		return fmt.Sprintf("batch %q is unpublished: the snapshot guard refused it, and it refuses a publication of the batch again while the batch is under the guard's floor; it clears when the batch holds no records any more (a newer batch supersedes it on a replace-current lane), or when a publication of the whole batch completes once the guard no longer refuses it (min_record_ratio / min_records lowered or removed for this lane)", batch)
+		return fmt.Sprintf("batch %q is unpublished: the snapshot guard refused it, and it refuses a publication of the batch again while the batch is outside the guard's bounds; it clears when the batch holds no records any more (a newer batch supersedes it on a replace-current lane), or when a publication of the whole batch completes once the guard no longer refuses it (min_record_ratio / max_record_ratio / min_records adjusted or removed for this lane)", batch)
 	}
 	switch {
 	case !scope.countable(store):

@@ -1075,28 +1075,45 @@ type PublicationRetentionLane struct {
 	// snapshot_batches. host-02's GP lanes take 31000 (the full catalog held
 	// 32,917 to 32,958 records on 11-18 to 11-20).
 	MinRecords int `yaml:"min_records,omitempty"`
+	// MaxRecordRatio guards a snapshot lane against a doubled or runaway
+	// batch (for example a parser upgrade re-ingesting the same raw payload
+	// under new record CIDs into an existing batch_id): a batch holding more
+	// records than this multiple of the newest published series of the lane
+	// is refused, nothing is published, and the lane keeps advertising the
+	// series it had, so min_record_ratio never ratchets up to the doubled
+	// count and locks out subsequent healthy batches. Values <= 1 (including
+	// 0, the default) turn the ceiling off; it applies only with
+	// snapshot_batches. Why: on 2026-12-19 a parser upgrade doubled host-02's
+	// GP batch 104a36d4 from 33,058 to 66,114 records, published it, and
+	// raised the 0.95 floor to 62,809, refusing healthy 33,071-record batches
+	// for over 8 hours (stack #3272). host-02's GP lanes take 1.5.
+	MaxRecordRatio float64 `yaml:"max_record_ratio,omitempty"`
 }
 
-// SnapshotFloorFor is the lane's snapshot guard: min_record_ratio when it is
-// in (0, 1] (else 0) and min_records when it is positive (else 0), both 0 when
-// the lane is not a snapshot lane. First match wins, as in PolicyFor.
-func (c PublicationRetentionConfig) SnapshotFloorFor(schema, providerID, sourceName string) (ratio float64, minRecords int) {
+// SnapshotBoundsFor is the lane's snapshot guard: min_record_ratio when it is
+// in (0, 1] (else 0), max_record_ratio when it is > 1 (else 0), and
+// min_records when it is positive (else 0), all 0 when the lane is not a
+// snapshot lane. First match wins, as in PolicyFor.
+func (c PublicationRetentionConfig) SnapshotBoundsFor(schema, providerID, sourceName string) (minRatio, maxRatio float64, minRecords int) {
 	for _, lane := range c.Lanes {
 		if !PublishingLaneMatches(lane.Schema, lane.ProviderID, lane.SourceName, schema, providerID, sourceName) {
 			continue
 		}
 		if !lane.SnapshotBatches {
-			return 0, 0
+			return 0, 0, 0
 		}
 		if lane.MinRecordRatio > 0 && lane.MinRecordRatio <= 1 {
-			ratio = lane.MinRecordRatio
+			minRatio = lane.MinRecordRatio
+		}
+		if lane.MaxRecordRatio > 1 {
+			maxRatio = lane.MaxRecordRatio
 		}
 		if lane.MinRecords > 0 {
 			minRecords = lane.MinRecords
 		}
-		return ratio, minRecords
+		return minRatio, maxRatio, minRecords
 	}
-	return 0, 0
+	return 0, 0, 0
 }
 
 // PolicyFor resolves one lane's retention: the series count and whether its
