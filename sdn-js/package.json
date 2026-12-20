@@ -25,6 +25,14 @@
       "types": "./dist/storefront/index.d.ts",
       "import": "./dist/storefront/index.mjs"
     },
+    "./ops": {
+      "types": "./dist/ops/index.d.ts",
+      "import": "./dist/ops/index.mjs"
+    },
+    "./network-worker": {
+      "types": "./dist/workers/sdn-network.worker.d.ts",
+      "import": "./dist/workers/sdn-network.worker.mjs"
+    },
     "./node": {
       "types": "./dist/node/index.d.ts",
       "import": "./dist/node/index.mjs"
@@ -40,6 +48,14 @@
     "./external-wallet/status": {
       "types": "./dist/status/index.d.ts",
       "import": "./dist/external-wallet/status/index.mjs"
+    },
+    "./external-wallet/ops": {
+      "types": "./dist/ops/index.d.ts",
+      "import": "./dist/external-wallet/ops/index.mjs"
+    },
+    "./external-wallet/network-worker": {
+      "types": "./dist/workers/sdn-network.worker.d.ts",
+      "import": "./dist/external-wallet/workers/sdn-network.worker.mjs"
     },
     "./sdn-ap": {
       "browser": "./dist/sdn-ap/browser.mjs",
@@ -74,6 +90,7 @@
     "dev": "tsc --emitDeclarationOnly --watch",
     "test": "npm run build:core && vitest run",
     "test:e2e:storefront": "playwright test --config playwright.storefront.config.ts",
+    "test:p2p-ops-worker": "npm run build:core && node ../packages/sdn-social-flow/build.mjs && node ../packages/sdn-ops-session-flow/build.mjs && node scripts/p2p-ops-worker.e2e.mjs",
     "test:relay": "SDN_RUN_RELAY_TEST=1 vitest run src/spaceaware-relay.integration.test.ts",
     "measure:flatsql-sync": "npm run build:core && node scripts/measure-flatsql-sync-throughput.mjs",
     "measure:flatsql-ingest": "npm run build:core && node scripts/measure-flatsql-sync-throughput.mjs --local-ingest",

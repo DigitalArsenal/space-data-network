@@ -1,0 +1,10 @@
+{
+  "name": "@spacedatanetwork/sdn-social-flow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Isomorphic wasm32-wasip1-threads Stage-1/Stage-2 validator and deterministic FlatSQL stream projector for $SRM, $CHT, and $PRS records.",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

@@ -1,0 +1,84 @@
+/**
+ * Structured-clone + zero-copy Transferable binary RPC protocol between the
+ * renderer main thread and the dedicated `sdn-network.worker.ts` (#3321).
+ *
+ * ZERO JSON.parse / JSON.stringify: every SDS record frame crosses the worker
+ * boundary as a transferred Uint8Array / ArrayBuffer.
+ */
+
+import type { SDNConfig } from '../node';
+
+export interface SDNNetworkWorkerInitConfig {
+  /** Override SDNNode config; enableIdentify defaults to true off-main-thread. */
+  edgeRelays?: string[];
+  bootstrapPeers?: string[];
+  includeIPFSBootstrap?: boolean;
+  /** Zero-internet / air-gapped LAN bootstrap mode (#2806). */
+  offlineMode?: boolean;
+  /** Defaults to true in the dedicated Network Web Worker so circuit-relay-v2 & webRTC work. */
+  enableIdentify?: boolean;
+  /** Optional Kad-DHT (safe inside dedicated worker; defaults to false unless needed). */
+  enableDHT?: boolean;
+  enableStorage?: boolean;
+  storeName?: string;
+  allowPrivateAddressDial?: boolean;
+  /** Optional IPIP-337 delegated routing base URL (e.g. https://sdn.spaceaware.io). */
+  delegatedRoutingBaseUrl?: string;
+  /** Optional private Ed25519 seed (32 bytes) for signing. */
+  privateKey?: Uint8Array;
+  /** Optional raw secp256k1 identity private key (32 bytes) for deterministic PeerID. */
+  identityPrivateKey?: Uint8Array;
+}
+
+export type SDNNetworkWorkerRequest =
+  | { id: number; kind: 'init'; config: SDNNetworkWorkerInitConfig }
+  | { id: number; kind: 'stop' }
+  | { id: number; kind: 'peerInfo' }
+  | { id: number; kind: 'dial'; multiaddr: string }
+  | { id: number; kind: 'subscribeTopic'; topic: string }
+  | { id: number; kind: 'unsubscribeTopic'; topic: string }
+  | { id: number; kind: 'publishTopic'; topic: string; data: Uint8Array }
+  | { id: number; kind: 'publishSchema'; schema: string; data: Uint8Array }
+  | { id: number; kind: 'subscribeSchema'; schema: string }
+  | { id: number; kind: 'unsubscribeSchema'; schema: string }
+  | { id: number; kind: 'fetchRecordByCid'; schema: string; cid: string; baseUrl?: string }
+  | { id: number; kind: 'fetchCidBytes'; cid: string }
+  | { id: number; kind: 'listTopics' };
+
+export type SDNNetworkWorkerResponse =
+  | { id: number; ok: true; peerId?: string; peers?: string[]; topics?: string[]; cid?: string; bytes?: Uint8Array }
+  | { id: number; ok: false; error: string };
+
+export type SDNNetworkWorkerEvent =
+  | { event: 'pubsub'; topic: string; from: string; data: Uint8Array }
+  | { event: 'schema'; schema: string; from: string; data: Uint8Array }
+  | { event: 'peer-connect'; peerId: string }
+  | { event: 'peer-disconnect'; peerId: string }
+  | { event: 'ready'; peerId: string; offlineMode: boolean; enableIdentify: boolean };
+
+export type SDNNetworkWorkerOutbound = SDNNetworkWorkerResponse | SDNNetworkWorkerEvent;
+
+export interface WorkerPortLike {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  addEventListener(type: 'message', listener: (ev: MessageEvent) => void): void;
+  removeEventListener(type: 'message', listener: (ev: MessageEvent) => void): void;
+  start?: () => void;
+}
+
+export function buildWorkerSDNConfig(cfg: SDNNetworkWorkerInitConfig): SDNConfig {
+  const offlineMode = cfg.offlineMode === true;
+  return {
+    edgeRelays: cfg.edgeRelays,
+    bootstrapPeers: cfg.bootstrapPeers,
+    includeIPFSBootstrap: offlineMode ? false : (cfg.includeIPFSBootstrap ?? false),
+    offlineMode,
+    // Off-main-thread worker safely enables real libp2p Identify so browser
+    // circuit-relay-v2 reservations and browser-to-browser webRTC() work (#3321).
+    enableIdentify: cfg.enableIdentify ?? true,
+    enableDHT: cfg.enableDHT ?? false,
+    enableStorage: cfg.enableStorage ?? true,
+    storeName: cfg.storeName,
+    allowPrivateAddressDial: cfg.allowPrivateAddressDial ?? offlineMode,
+    privateKey: cfg.privateKey,
+  };
+}
