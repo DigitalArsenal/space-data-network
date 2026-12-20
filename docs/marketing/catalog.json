@@ -3346,6 +3346,38 @@
       "learnMore": "https://spacedatanetwork.org",
       "evidence": "SDN mobile/ (stack #3324, Epic #3318): mobile/core C++17 SDNCore, mobile/ios Swift 6 SDNCompanionKit + Xcode 26.6 SDNCore.xcframework, mobile/android Kotlin + JNI libsdncore.so, verified 3-way parity via sdn-js/scripts/p2p-ops-mobile-parity.e2e.mjs",
       "plan": "free"
+    },
+    {
+      "id": "mission-planning",
+      "name": "Space mission planning",
+      "category": "flight-dynamics",
+      "tagline": "Plan space tasks, phases, degraded ops, courses of action and products",
+      "summary": "Author JP 3-14 space mission plans ($PLN): measure space task coverage against requirements, define minimum essential capability by phase, evaluate degraded operations and courses of action side by side, assess adversary coverage and path availability, screen candidate targets, and generate mission plan products.",
+      "capabilities": [
+        "Space task definition and coverage measurement against elevation masks, simultaneous-satellite minimums and block-percent thresholds (SPACE TASKS)",
+        "Minimum essential capability tracking across mission phases (ESSENTIAL BY PHASE)",
+        "Degraded operations modeling with jammer and loss cases plus side-by-side course of action comparison (DEGRADED OPS, COA COMPARE)",
+        "Adversary overflight/coverage assessment and space-weather-aware relay path availability (ADVERSARY COVERAGE, PATH AVAILABILITY)",
+        "Candidate target screening ($CTE), mission plan product generation ($SPE, $SSR, $TLN) and CSV/JSON product export (CANDIDATE TARGETS, PLAN PRODUCTS, REPORT)"
+      ],
+      "standards": [
+        "SDS PLN",
+        "SDS MSR",
+        "SDS CTE",
+        "SDS SPE",
+        "SDS SSR",
+        "SDS TLN",
+        "SDS ACW"
+      ],
+      "access": "account",
+      "delivery": "console",
+      "covers": [
+        "PLN"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:798-815; modes/pln/{schema.ts,surface.ts,spaceTasksCard.ts,phasesCard.ts,degradedCard.ts,compareCard.ts,adversaryCard.ts,pathCard.ts,targetsCard.ts,productsCard.ts} (pinned SpaceAware-UI c2857a71, stack #3194/#3200/#3204/#3205/#3206/#3207/#3209/#3210)",
+      "plan": "analysis",
+      "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
     }
   ],
   "licenseClasses": {
@@ -4770,6 +4802,7 @@
         "ground-contact",
         "camera-cinematics",
         "mission-timeline",
+        "mission-planning",
         "spaceaware-account"
       ],
       "pricing": "request",
@@ -5021,7 +5054,8 @@
         "dsn-now",
         "p2p-operations",
         "orbital-wargame-referee",
-        "mobile-companion-apps"
+        "mobile-companion-apps",
+        "mission-planning"
       ],
       "pricing": "request",
       "price": null
@@ -5136,7 +5170,8 @@
     "MNV:LAMBERT PLANNER",
     "ANL:DUAL-MODE PROPULSION",
     "ANL:P2P OPS",
-    "CBT:WAR ROOM"
+    "CBT:WAR ROOM",
+    "PLN:REPORT"
   ],
   "notListed": [
     {
