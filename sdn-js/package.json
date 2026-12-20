@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.3.7",
+  "version": "4.3.8",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -137,8 +137,8 @@
     "flatbuffers": "^25.9.23",
     "flatc-wasm": "26.2.0",
     "flatsql": "3.12.26",
-    "hd-wallet-ui": "2.4.0",
-    "hd-wallet-wasm": "2.4.0",
+    "hd-wallet-ui": "2.5.0",
+    "hd-wallet-wasm": "2.5.0",
     "helia": "7.1.12",
     "idb": "^8.0.0",
     "libp2p": "^3.3.11",
@@ -172,7 +172,7 @@
   "overrides": {
     "dompurify": "3.5.1",
     "picomatch": "^4.0.4",
-    "hd-wallet-wasm": "2.4.0",
+    "hd-wallet-wasm": "2.5.0",
     "flatsql": "$flatsql",
     "spacedatastandards.org": "$spacedatastandards.org",
     "react-native-webrtc": "$react-native-webrtc",

@@ -3,8 +3,8 @@
 export const SUITE_VERSION = "1.1.16";
 export const SPACEDATASTANDARDS_VERSION = "1.350.0";
 export const FLATSQL_VERSION = "3.12.26";
-export const HD_WALLET_WASM_VERSION = "2.4.0";
-export const HD_WALLET_UI_VERSION = "2.4.0";
+export const HD_WALLET_WASM_VERSION = "2.5.0";
+export const HD_WALLET_UI_VERSION = "2.5.0";
 export const IPFS_WEBUI_VERSION = "4.12.0";
 export const KUBO_VERSION = "0.43.2";
 export const HELIA_VERSION = "7.1.12";

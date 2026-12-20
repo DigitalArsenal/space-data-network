@@ -3,8 +3,8 @@
   "dependencies": {
     "spacedatastandards": "1.350.0",
     "flatsql": "3.12.26",
-    "hdWalletWasm": "2.4.0",
-    "hdWalletUI": "2.4.0",
+    "hdWalletWasm": "2.5.0",
+    "hdWalletUI": "2.5.0",
     "ipfsWebUI": "4.12.0"
   },
   "advertisement": {
