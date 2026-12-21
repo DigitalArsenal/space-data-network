@@ -122,17 +122,21 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 		b.pubs = append(b.pubs, pub)
 	}
 	for key, byID := range lanes {
+		rowIDs := s.laneBatchMaxRowIDs(key.schema, key.provider, key.source)
 		batches := make([]*batch, 0, len(byID))
 		for _, b := range byID {
 			batches = append(batches, b)
 		}
-		// Newest first, in laneBatchStates' order.
+		// Newest first, in laneBatchStates' order (PublishedAt, then arrival rowid).
 		sort.Slice(batches, func(i, j int) bool {
-			if batches[i].sequence != batches[j].sequence {
-				return batches[i].sequence > batches[j].sequence
-			}
 			if !batches[i].publishedAt.Equal(batches[j].publishedAt) {
 				return batches[i].publishedAt.After(batches[j].publishedAt)
+			}
+			if rowIDs[batches[i].id] != rowIDs[batches[j].id] {
+				return rowIDs[batches[i].id] > rowIDs[batches[j].id]
+			}
+			if batches[i].sequence != batches[j].sequence {
+				return batches[i].sequence > batches[j].sequence
 			}
 			return batches[i].id > batches[j].id
 		})

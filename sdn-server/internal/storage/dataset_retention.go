@@ -44,12 +44,45 @@ type laneBatchState struct {
 	id          string
 	sequence    int64
 	publishedAt time.Time
+	maxRowID    int64
 	servable    bool
 }
 
-// laneBatchStates lists the lane's ledger batches ordered by (max
-// FeedSequence desc, max PublishedAt desc) with MaterializedDatasetBatch
-// servability probed for each.
+// laneBatchMaxRowIDs maps each batch_id in a lane to its highest rowid in
+// sdn_dataset_shard_publications, preserving arrival order when two batches
+// share the same whole-second published_at timestamp.
+func (s *FlatSQLStore) laneBatchMaxRowIDs(schemaName, providerID, sourceName string) map[string]int64 {
+	out := map[string]int64{}
+	if s == nil || s.db == nil {
+		return out
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.Query(`
+		SELECT batch_id, MAX(rowid) FROM sdn_dataset_shard_publications
+		WHERE schema_name = ? AND provider_id = ? AND source_name = ? AND query_profile = ? AND batch_id != ''
+		GROUP BY batch_id`,
+		schemaName, providerID, sourceName, DatasetPublicationQueryProfile)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var maxID int64
+		if rows.Scan(&id, &maxID) == nil {
+			out[strings.TrimSpace(id)] = maxID
+		}
+	}
+	return out
+}
+
+// laneBatchStates lists the lane's ledger batches ordered newest first by
+// (max PublishedAt desc, max rowid desc, max FeedSequence desc, batch id desc)
+// with MaterializedDatasetBatch servability probed for each. FeedSequence is
+// scoped per batch_id (1..windowCount), so PublishedAt and rowid must decide
+// cross-batch recency or a newer multi-window batch's early windows would sort
+// behind an older batch with more windows.
 func (s *FlatSQLStore) laneBatchStates(schemaName, providerID, sourceName string) ([]laneBatchState, error) {
 	if s == nil {
 		return nil, errors.New("store is required")
@@ -75,6 +108,7 @@ func (s *FlatSQLStore) laneBatchStates(schemaName, providerID, sourceName string
 	if err != nil {
 		return nil, err
 	}
+	rowIDs := s.laneBatchMaxRowIDs(schemaName, providerID, sourceName)
 	byID := map[string]*laneBatchState{}
 	batches := make([]*laneBatchState, 0)
 	for _, pub := range publications {
@@ -84,7 +118,7 @@ func (s *FlatSQLStore) laneBatchStates(schemaName, providerID, sourceName string
 		}
 		entry := byID[id]
 		if entry == nil {
-			entry = &laneBatchState{id: id, sequence: pub.FeedSequence, publishedAt: pub.PublishedAt}
+			entry = &laneBatchState{id: id, sequence: pub.FeedSequence, publishedAt: pub.PublishedAt, maxRowID: rowIDs[id]}
 			byID[id] = entry
 			batches = append(batches, entry)
 			continue
@@ -97,11 +131,14 @@ func (s *FlatSQLStore) laneBatchStates(schemaName, providerID, sourceName string
 		}
 	}
 	sort.SliceStable(batches, func(i, j int) bool {
-		if batches[i].sequence != batches[j].sequence {
-			return batches[i].sequence > batches[j].sequence
-		}
 		if !batches[i].publishedAt.Equal(batches[j].publishedAt) {
 			return batches[i].publishedAt.After(batches[j].publishedAt)
+		}
+		if batches[i].maxRowID != batches[j].maxRowID {
+			return batches[i].maxRowID > batches[j].maxRowID
+		}
+		if batches[i].sequence != batches[j].sequence {
+			return batches[i].sequence > batches[j].sequence
 		}
 		return batches[i].id > batches[j].id
 	})
@@ -230,12 +267,24 @@ func (s *FlatSQLStore) RetainNewestSourceBatch(schemaName, providerID, sourceNam
 	if err != nil {
 		return DatasetSupersedeResult{}, "", err
 	}
+	lane := DatasetPublicationLane{SchemaName: schemaName, ProviderID: providerID, SourceName: sourceName}
 	answer := -1
 	for i, state := range states {
-		if state.servable {
-			answer = i
-			break
+		if !state.servable {
+			continue
 		}
+		// Never keep a ledger row whose records were already evicted from the
+		// store (its shard blocks may still reside in Kubo until GC); keeping
+		// a 0-record batch would evict live records of a newer batch.
+		held, err := s.laneBatchHoldsRecords(lane, state.id)
+		if err != nil {
+			return DatasetSupersedeResult{}, "", err
+		}
+		if !held {
+			continue
+		}
+		answer = i
+		break
 	}
 	importedID := strings.TrimSpace(imported.BatchID)
 	importedInLedger := false

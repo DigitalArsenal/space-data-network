@@ -132,8 +132,14 @@ func (s *FlatSQLStore) MaterializedDatasetBatch(schemaName, batchID string, opts
 		expectedOffset += pub.Limit
 	}
 	if last := publications[len(publications)-1]; last.RecordCount >= last.Limit {
-		log.Debugf("dataset batch %s %s not servable: final window is full (%d/%d) — possibly mid-import", schemaName, batchID, last.RecordCount, last.Limit)
-		return nil, false, nil
+		complete, err := s.datasetBatchCompleted(publications)
+		if err != nil {
+			return nil, false, err
+		}
+		if !complete {
+			log.Debugf("dataset batch %s %s not servable: final window is full (%d/%d) — possibly mid-import", schemaName, batchID, last.RecordCount, last.Limit)
+			return nil, false, nil
+		}
 	}
 
 	content := &DatasetBatchContent{
@@ -220,4 +226,37 @@ func (s *FlatSQLStore) MaterializedDatasetBatch(schemaName, batchID string, opts
 		content.FNV1a64 = flatsqlrt.FNV1a64WordFolded(stream)
 	}
 	return content, true, nil
+}
+
+// datasetBatchCompleted reports whether every window in publications belongs
+// to the same recorded complete series revision whose total record count
+// equals the sum of the windows' records. Used when the final window fills its
+// limit (an exact multiple of the chunk size or a byte-budget-cut tail) so a
+// verified complete batch is servable while a mid-import batch stays pending.
+func (s *FlatSQLStore) datasetBatchCompleted(publications []DatasetShardPublication) (bool, error) {
+	if len(publications) == 0 {
+		return false, nil
+	}
+	var revision string
+	var total, sum int64
+	for start := 0; start < len(publications); start += 1000 {
+		page := publications[start:min(start+1000, len(publications))]
+		completions, err := s.DatasetPublicationCompletions(page)
+		if err != nil {
+			return false, err
+		}
+		for i, c := range completions {
+			if c.State != "complete" || c.Revision == "" || c.TotalRecords <= 0 {
+				return false, nil
+			}
+			if revision == "" {
+				revision = c.Revision
+				total = c.TotalRecords
+			} else if c.Revision != revision || c.TotalRecords != total {
+				return false, nil
+			}
+			sum += int64(page[i].RecordCount)
+		}
+	}
+	return revision != "" && sum == total, nil
 }
