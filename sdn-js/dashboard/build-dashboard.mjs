@@ -75,10 +75,22 @@ if (!versionSatisfiesPin(flatsqlVersion, flatsqlPin)) {
   process.exit(1);
 }
 const engineWasmSrc = path.resolve(__dirname, '../node_modules/flatsql/wasm/flatsql.wasm');
+const serverEngineWasmPath = path.resolve(__dirname, '../../sdn-server/internal/flatsqlrt/flatsql.wasm');
 const engineDir = path.join(embedDir, 'sdn-js');
 const engineWasm = fs.readFileSync(engineWasmSrc);
+const serverEngineWasm = fs.readFileSync(serverEngineWasmPath);
+const engineSha = createHash('sha256').update(engineWasm).digest('hex');
+const serverEngineSha = createHash('sha256').update(serverEngineWasm).digest('hex');
+if (engineSha !== serverEngineSha) {
+  console.error(
+    `[build-dashboard] sdn-server/internal/flatsqlrt/flatsql.wasm (sha256 ${serverEngineSha}) ` +
+      `does not match installed flatsql ${flatsqlVersion} (sha256 ${engineSha}) — ` +
+      'conjunction_ui serves flatsqlrt.P4ThreadsWasm() directly (single embedded engine copy, embed == pin law)'
+  );
+  process.exit(1);
+}
 fs.mkdirSync(engineDir, { recursive: true });
-fs.writeFileSync(path.join(engineDir, 'flatsql.wasm'), engineWasm);
+fs.rmSync(path.join(engineDir, 'flatsql.wasm'), { force: true });
 // The unified browser host starts these module scripts from the same origin.
 const runtimeDir = path.join(engineDir, 'runtime');
 fs.mkdirSync(runtimeDir, { recursive: true });
@@ -87,8 +99,8 @@ for (const file of ['browser-guest.mjs', 'wasiThreadBrowserWorker.mjs', 'opfsIoW
 }
 fs.rmSync(path.join(engineDir, 'integrity.json'), { force: true });
 console.log(
-  `[build-dashboard] staged ${path.relative(process.cwd(), path.join(engineDir, 'flatsql.wasm'))} ` +
-    `(flatsql ${flatsqlVersion}, ${engineWasm.byteLength} bytes, sha256 ${createHash('sha256').update(engineWasm).digest('hex')})`
+  `[build-dashboard] verified single embedded engine ${path.relative(process.cwd(), serverEngineWasmPath)} ` +
+    `(flatsql ${flatsqlVersion}, ${engineWasm.byteLength} bytes, sha256 ${engineSha})`
 );
 
 /**

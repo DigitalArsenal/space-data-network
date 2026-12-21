@@ -76,44 +76,16 @@ brew install emscripten  # macOS
 apt install emscripten   # Ubuntu
 ```
 
-### flatsql-wasi.wasm — PIN SPLIT RESOLVED (2026-08-06)
+### flatsql.wasm (unified engine from pinned `flatsql` package)
 
-This copy is now **flatsql v1.4.3 (`c075dec`)**, matching the package pin, and it
-moved in the SAME COMMIT as the Go host's `env` module — which is the only way it
-was ever allowed to move.
+`sdn-js/wasm/flatsql-wasi.wasm` (the legacy SQLite 3.45.1 standalone copy) has
+been removed. The build (`scripts/build-package-entry.mjs`) stages the single
+unified `wasm/flatsql.wasm` artifact directly from the pinned `flatsql` npm
+dependency into `dist/flatsql.wasm` alongside `dist/index.mjs`, and
+`preloadFlatSQLWASI()` resolves `./flatsql.wasm` relative to the built entry.
 
-**BREAKING FOR EMBEDDERS WHO BUILD THEIR OWN IMPORT OBJECT.** From v1.4.0 the
-artifact registers FlatSQL's own `sqlite3_vfs` over seven REQUIRED imports on
-module `env`:
-
-```
-i32 flatsql_io_open(ptr path, i32 pathLen, i32 flags)
-i32 flatsql_io_read(i32 h, ptr dst, i32 len, f64 offset)
-i32 flatsql_io_write(i32 h, ptr src, i32 len, f64 offset)
-i32 flatsql_io_truncate(i32 h, f64 size)
-i32 flatsql_io_sync(i32 h)
-f64 flatsql_io_size(i32 h)
-i32 flatsql_io_close(i32 h)
-```
-
-They are unconditional: a host that does not provide them **cannot instantiate
-the module**. There is no degraded mode and no feature flag. Offsets cross as
-`f64`, never `i64` — emscripten legalizes i64 at the JS boundary for the browser
-target and not for `STANDALONE_WASM`, so an i64 would give the same import
-different signatures in the two lanes.
-
-`preloadFlatSQLWASI()` only returns BYTES; nothing in this repo instantiates
-them. If you do, satisfy the seven imports — the flatsql package ships ready-made
-backends at `flatsql/io` (`createMemoryBackend`, `createNodeFsBackend`,
-`createChunkedStoreBackend`). The WASI surface itself is unchanged at six
-functions: FlatSQL uses no WASI file descriptors, so **preopens are irrelevant to
-its file I/O**.
-
-Host side: the Go daemon embeds its own copy at
-`sdn-server/internal/flatsqlrt/flatsql-wasi-noeh.wasm` (sha256 pin test) and
-satisfies `env` in `sdn-server/internal/flatsqlrt/hostio.go` over real files
-confined to the store directory.
-
-The browser lane was never affected: it loads `flatsql/wasm`, whose emscripten
-glue satisfies the seven imports itself (`sdn-js/src/flatsql-io-store.ts`
-supplies the storage backend).
+On the Go daemon side, `sdn-server/internal/flatsqlrt/flatsql.wasm` embeds that
+exact same published `flatsql.wasm` artifact (pinned by SHA-256 in
+`versioninfo.P4EngineSHA256`), and `cmd/spacedatanetwork/conjunction_ui.go`
+serves `flatsqlrt.P4ThreadsWasm()` directly at `/sdn-js/flatsql.wasm` with no
+second embedded copy.
