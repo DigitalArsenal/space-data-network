@@ -9,6 +9,8 @@ import {
   type DirectoryImportRequest,
   type DirectoryImportResult,
   type DirectoryNodeRecord,
+  type DirectoryOrganizationRecord,
+  type DirectoryRecordKind,
   type DirectorySnapshot,
   type DirectoryUserRecord,
 } from './directory';
@@ -35,7 +37,7 @@ export function createServerDirectoryAdapter(
   }
 
   const fetcher = deps.fetch ?? (globalThis.fetch.bind(globalThis) as FetchLike);
-  let currentSnapshot = createDirectorySnapshot({ query: '', nodes: [], users: [] });
+  let currentSnapshot = createDirectorySnapshot({ query: '', nodes: [], users: [], organizations: [] });
 
   return {
     mode: 'server',
@@ -43,15 +45,17 @@ export function createServerDirectoryAdapter(
     async search(query: string): Promise<DirectorySnapshot> {
       const normalizedQuery = normalizeDirectoryQuery(query);
       const encoded = encodeURIComponent(normalizedQuery);
-      const [nodesPayload, usersPayload] = await Promise.all([
+      const [nodesPayload, usersPayload, organizationsPayload] = await Promise.all([
         readJson(fetcher, `${baseUrl}/api/directory/nodes?q=${encoded}`),
         readJson(fetcher, `${baseUrl}/api/directory/users?q=${encoded}`),
+        readJson(fetcher, `${baseUrl}/api/directory/organizations?q=${encoded}`),
       ]);
 
       currentSnapshot = createDirectorySnapshot({
         query: normalizedQuery,
         nodes: normalizeDirectoryItems(nodesPayload, 'node'),
         users: normalizeDirectoryItems(usersPayload, 'user'),
+        organizations: normalizeDirectoryItems(organizationsPayload, 'organization'),
       });
       return cloneDirectorySnapshot(currentSnapshot);
     },
@@ -80,12 +84,14 @@ function normalizeDirectoryItems(
 ): DirectoryUserRecord[];
 function normalizeDirectoryItems(
   payload: unknown,
-  kind: 'node' | 'user',
-): Array<DirectoryNodeRecord | DirectoryUserRecord> {
+  kind: 'organization',
+): DirectoryOrganizationRecord[];
+function normalizeDirectoryItems(
+  payload: unknown,
+  kind: DirectoryRecordKind,
+): Array<DirectoryNodeRecord | DirectoryUserRecord | DirectoryOrganizationRecord> {
   return pickDirectoryItems(payload)
-    .map((record) => kind === 'node'
-      ? normalizeDirectoryRecord(record, 'node')
-      : normalizeDirectoryRecord(record, 'user'));
+    .map((record) => normalizeDirectoryRecord(record, kind));
 }
 
 async function readJson(

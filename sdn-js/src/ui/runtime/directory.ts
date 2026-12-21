@@ -2,6 +2,7 @@ import {
   type DirectoryImportRequest,
   type DirectoryImportResult,
   type DirectoryNodeRecord,
+  type DirectoryOrganizationRecord,
   type DirectoryRecordBase,
   type DirectoryRecordKind,
   type DirectorySnapshot,
@@ -13,6 +14,7 @@ export type {
   DirectoryImportRequest,
   DirectoryImportResult,
   DirectoryNodeRecord,
+  DirectoryOrganizationRecord,
   DirectoryRecordBase,
   DirectoryRecordKind,
   DirectorySnapshot,
@@ -26,6 +28,7 @@ export function createDirectorySnapshot(
     query: normalizeDirectoryQuery(seed.query),
     nodes: seed.nodes ? seed.nodes.map(cloneDirectoryNodeRecord) : [],
     users: seed.users ? seed.users.map(cloneDirectoryUserRecord) : [],
+    organizations: seed.organizations ? seed.organizations.map(cloneDirectoryOrganizationRecord) : [],
   };
 }
 
@@ -47,13 +50,19 @@ export function normalizeDirectoryRecord(
 ): DirectoryUserRecord;
 export function normalizeDirectoryRecord(
   input: Record<string, unknown>,
-  kind: DirectoryRecordKind,
-): DirectoryNodeRecord | DirectoryUserRecord;
+  kind: 'organization',
+): DirectoryOrganizationRecord;
 export function normalizeDirectoryRecord(
   input: Record<string, unknown>,
   kind: DirectoryRecordKind,
-): DirectoryNodeRecord | DirectoryUserRecord {
-  const peerId = pickString(input, ['peer_id', 'peerId']) ?? '';
+): DirectoryNodeRecord | DirectoryUserRecord | DirectoryOrganizationRecord;
+export function normalizeDirectoryRecord(
+  input: Record<string, unknown>,
+  kind: DirectoryRecordKind,
+): DirectoryNodeRecord | DirectoryUserRecord | DirectoryOrganizationRecord {
+  const peerId = pickString(input, kind === 'organization'
+    ? ['peer_id', 'peerId', 'organization_id', 'ORGANIZATION_ID', 'organizationId']
+    : ['peer_id', 'peerId']) ?? '';
   const base: DirectoryRecordBase = {
     kind,
     peer_id: peerId,
@@ -65,7 +74,7 @@ export function normalizeDirectoryRecord(
     source: pickString(input, ['source']) ?? undefined,
     updated_at: pickNumber(input, ['updated_at', 'updatedAt']) ?? undefined,
   };
-  return base as DirectoryNodeRecord | DirectoryUserRecord;
+  return base as DirectoryNodeRecord | DirectoryUserRecord | DirectoryOrganizationRecord;
 }
 
 export function matchesDirectoryRecord(
@@ -89,7 +98,7 @@ export function matchesDirectoryRecord(
 }
 
 export function isDirectoryRecordKind(value: unknown): value is DirectoryRecordKind {
-  return value === 'node' || value === 'user';
+  return value === 'node' || value === 'user' || value === 'organization';
 }
 
 export function splitDirectoryRecords(
@@ -97,11 +106,14 @@ export function splitDirectoryRecords(
 ): DirectorySnapshot {
   const nodes: DirectoryNodeRecord[] = [];
   const users: DirectoryUserRecord[] = [];
+  const organizations: DirectoryOrganizationRecord[] = [];
 
   for (const record of records) {
     const kind = inferDirectoryKind(record);
     if (kind === 'node') {
       nodes.push(normalizeDirectoryRecord(record, kind));
+    } else if (kind === 'organization') {
+      organizations.push(normalizeDirectoryRecord(record, kind));
     } else if (kind === 'user') {
       users.push(normalizeDirectoryRecord(record, kind));
     }
@@ -111,17 +123,19 @@ export function splitDirectoryRecords(
     query: '',
     nodes,
     users,
+    organizations,
   });
 }
 
 export function normalizeDirectoryImportResult(payload: unknown): DirectoryImportResult {
   if (!isRecord(payload)) {
-    return { imported: 0, nodes: [], users: [] };
+    return { imported: 0, nodes: [], users: [], organizations: [] };
   }
   return {
     imported: pickNumber(payload, ['imported', 'count']) ?? 0,
     nodes: normalizeDirectoryImportItems(payload.nodes, 'node'),
     users: normalizeDirectoryImportItems(payload.users, 'user'),
+    organizations: normalizeDirectoryImportItems(payload.organizations, 'organization'),
   };
 }
 
@@ -157,13 +171,17 @@ export function normalizeDirectoryImportRequest(
     imported: 1,
     nodes: kind === 'node' ? [record as DirectoryNodeRecord] : [],
     users: kind === 'user' ? [record as DirectoryUserRecord] : [],
+    organizations: kind === 'organization' ? [record as DirectoryOrganizationRecord] : [],
   };
 }
 
 export function inferDirectoryKind(record: Record<string, unknown>): DirectoryRecordKind | null {
-  const kind = pickString(record, ['kind', 'directory_kind']);
-  if (isDirectoryRecordKind(kind)) {
-    return kind;
+  const rawKind = pickString(record, ['kind', 'directory_kind'])?.toLowerCase();
+  if (rawKind === 'org') {
+    return 'organization';
+  }
+  if (isDirectoryRecordKind(rawKind)) {
+    return rawKind;
   }
 
   const entityType = pickEntityType(record, ['entity_type', 'ENTITY_TYPE', 'entityType']);
@@ -171,6 +189,9 @@ export function inferDirectoryKind(record: Record<string, unknown>): DirectoryRe
     return entityType;
   }
 
+  if (pickString(record, ['organization_id', 'ORGANIZATION_ID', 'organizationId'])) {
+    return 'organization';
+  }
   if (pickString(record, ['bitcoin_address', 'bitcoinAddress', 'epm_cid', 'epmCid'])) {
     return 'node';
   }
@@ -184,7 +205,7 @@ export function pickDirectoryItems(payload: unknown): Array<Record<string, unkno
   if (!isRecord(payload)) {
     return [];
   }
-  const candidates = ['results', 'items', 'records', 'nodes', 'users'];
+  const candidates = ['results', 'items', 'records', 'nodes', 'users', 'organizations'];
   for (const key of candidates) {
     const value = payload[key];
     if (Array.isArray(value)) {
@@ -204,12 +225,14 @@ function normalizeDirectoryImportItems(
 ): DirectoryUserRecord[];
 function normalizeDirectoryImportItems(
   payload: unknown,
-  kind: 'node' | 'user',
-): Array<DirectoryNodeRecord | DirectoryUserRecord> {
+  kind: 'organization',
+): DirectoryOrganizationRecord[];
+function normalizeDirectoryImportItems(
+  payload: unknown,
+  kind: DirectoryRecordKind,
+): Array<DirectoryNodeRecord | DirectoryUserRecord | DirectoryOrganizationRecord> {
   return pickDirectoryItems(payload)
-    .map((record) => kind === 'node'
-      ? normalizeDirectoryRecord(record, 'node')
-      : normalizeDirectoryRecord(record, 'user'));
+    .map((record) => normalizeDirectoryRecord(record, kind));
 }
 
 function pickEPMJSON(input: Record<string, unknown>): string | Record<string, unknown> | undefined {
@@ -231,12 +254,24 @@ function parseDirectoryVCard(vcard: string): {
   record: Record<string, unknown>;
 } {
   const fields = parseVCardFields(vcard);
-  const kind = fields.get('X-SDN-DIRECTORY-KIND')?.toLowerCase();
+  let kind = fields.get('X-SDN-DIRECTORY-KIND')?.toLowerCase();
+  if (kind === 'org') kind = 'organization';
+  if (!kind) {
+    const rfcKind = fields.get('KIND')?.toLowerCase();
+    if (rfcKind === 'org' || rfcKind === 'organization') kind = 'organization';
+    else if (rfcKind === 'node') kind = 'node';
+    else if (rfcKind === 'individual' || rfcKind === 'user') kind = 'user';
+    else if (fields.get('X-ABSHOWAS')?.toUpperCase() === 'COMPANY') kind = 'organization';
+  }
   const record: Record<string, unknown> = {};
   setIfPresent(record, 'peer_id', fields.get('X-SDN-PEER-ID') ?? fields.get('UID'));
   setIfPresent(record, 'dn', fields.get('FN'));
   setIfPresent(record, 'legal_name', fields.get('ORG'));
   setIfPresent(record, 'bitcoin_address', fields.get('X-SDN-BITCOIN-ADDRESS') ?? fields.get('X-BITCOIN-ADDRESS'));
+  const website = fields.get('URL');
+  if (website && (website.startsWith('https://') || website.startsWith('http://'))) {
+    record.website = website;
+  }
   const epmBase64 = fields.get('X-SDN-EPM-B64');
   if (epmBase64?.trim()) {
     record.epm_json = { epm_base64: epmBase64.trim() };
@@ -286,6 +321,10 @@ function cloneDirectoryUserRecord(record: DirectoryUserRecord): DirectoryUserRec
   return { ...record };
 }
 
+function cloneDirectoryOrganizationRecord(record: DirectoryOrganizationRecord): DirectoryOrganizationRecord {
+  return { ...record };
+}
+
 function pickString(payload: Record<string, unknown>, keys: string[]): string | null {
   for (const key of keys) {
     const value = payload[key];
@@ -323,6 +362,9 @@ function pickEntityType(payload: Record<string, unknown>, keys: string[]): Direc
       if (normalized === 'user' || normalized === '0') {
         return 'user';
       }
+      if (normalized === 'organization' || normalized === 'org' || normalized === '2') {
+        return 'organization';
+      }
     }
     if (typeof value === 'number') {
       if (value === 1) {
@@ -330,6 +372,9 @@ function pickEntityType(payload: Record<string, unknown>, keys: string[]): Direc
       }
       if (value === 0) {
         return 'user';
+      }
+      if (value === 2) {
+        return 'organization';
       }
     }
   }

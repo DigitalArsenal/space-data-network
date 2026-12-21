@@ -96,13 +96,23 @@ func DirectoryRecordJSONFromEPM(epmBytes []byte, fallbackPeerID string) (map[str
 	}
 
 	epmRecord := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
-	kind := "user"
-	if epmRecord.ENTITY_TYPE() == EPM.EntityTypeNode {
+	var kind string
+	switch epmRecord.ENTITY_TYPE() {
+	case EPM.EntityTypeUser:
+		kind = "user"
+	case EPM.EntityTypeNode:
 		kind = "node"
+	case EPM.EntityTypeOrganization:
+		kind = "organization"
+	default:
+		return nil, fmt.Errorf("%w: unknown ENTITY_TYPE %d", ErrInvalidEPMData, epmRecord.ENTITY_TYPE())
 	}
 	peerID := strings.TrimSpace(fallbackPeerID)
 	if peerID == "" {
 		peerID = peerIDFromEPM(epmRecord)
+	}
+	if peerID == "" && kind == "organization" {
+		peerID = strings.TrimSpace(string(epmRecord.ORGANIZATION_ID()))
 	}
 	if peerID == "" {
 		return nil, fmt.Errorf("peer_id is required for EPM directory record")
@@ -126,6 +136,104 @@ func DirectoryRecordJSONFromEPM(epmBytes []byte, fallbackPeerID string) (map[str
 	addLowerString(info, "occupation", epmRecord.OCCUPATION())
 	addLowerString(info, "email", epmRecord.EMAIL())
 	addLowerString(info, "telephone", epmRecord.TELEPHONE())
+	addLowerString(info, "organization_id", epmRecord.ORGANIZATION_ID())
+	addLowerString(info, "website", epmRecord.WEBSITE())
+	addLowerString(info, "parent_organization_id", epmRecord.PARENT_ORGANIZATION_ID())
+	if status := epmRecord.ORGANIZATION_STATUS(); status != 0 {
+		statusName, ok := EPM.EnumNamesepmOrganizationStatus[status]
+		if !ok || statusName == "" {
+			return nil, fmt.Errorf("%w: unknown ORGANIZATION_STATUS %d", ErrInvalidEPMData, status)
+		}
+		info["organization_status"] = statusName
+	}
+	if n := epmRecord.ORGANIZATION_ROLESLength(); n > 0 {
+		roles := make([]string, 0, n)
+		for i := 0; i < n; i++ {
+			r := epmRecord.ORGANIZATION_ROLES(i)
+			roleName, ok := EPM.EnumNamesepmOrganizationRole[r]
+			if !ok || roleName == "" {
+				return nil, fmt.Errorf("%w: unknown ORGANIZATION_ROLE %d", ErrInvalidEPMData, r)
+			}
+			roles = append(roles, roleName)
+		}
+		if len(roles) > 0 {
+			info["organization_roles"] = roles
+		}
+	}
+	extID := new(EPM.EPMExternalIdentifier)
+	if n := epmRecord.EXTERNAL_IDENTIFIERSLength(); n > 0 {
+		exts := make([]map[string]any, 0, n)
+		for i := 0; i < n; i++ {
+			if !epmRecord.EXTERNAL_IDENTIFIERS(extID, i) {
+				continue
+			}
+			entry := make(map[string]any)
+			addLowerString(entry, "registry", extID.REGISTRY())
+			addLowerString(entry, "record_id", extID.RECORD_ID())
+			addLowerString(entry, "url", extID.URL())
+			if len(entry) > 0 {
+				exts = append(exts, entry)
+			}
+		}
+		if len(exts) > 0 {
+			info["external_identifiers"] = exts
+		}
+	}
+	logoProv := new(EPM.EPMLogoProvenance)
+	if epmRecord.LOGO_PROVENANCE(logoProv) != nil {
+		lp := make(map[string]any)
+		addLowerString(lp, "source_url", logoProv.SOURCE_URL())
+		addLowerString(lp, "retrieved_at", logoProv.RETRIEVED_AT())
+		addLowerString(lp, "source_sha256", logoProv.SOURCE_SHA256())
+		addLowerString(lp, "license", logoProv.LICENSE())
+		addLowerString(lp, "trademark_note", logoProv.TRADEMARK_NOTE())
+		addLowerString(lp, "attribution", logoProv.ATTRIBUTION())
+		if len(lp) > 0 {
+			info["logo_provenance"] = lp
+		}
+	}
+	cp := new(EPM.EPMContactPoint)
+	if n := epmRecord.CONTACT_POINTSLength(); n > 0 {
+		cps := make([]map[string]any, 0, n)
+		for i := 0; i < n; i++ {
+			if !epmRecord.CONTACT_POINTS(cp, i) {
+				continue
+			}
+			entry := make(map[string]any)
+			if cpKind := cp.KIND(); cpKind != 0 {
+				kindName, ok := EPM.EnumNamesepmContactKind[cpKind]
+				if !ok || kindName == "" {
+					return nil, fmt.Errorf("%w: unknown CONTACT_POINT KIND %d", ErrInvalidEPMData, cpKind)
+				}
+				entry["kind"] = kindName
+			}
+			addLowerString(entry, "label", cp.LABEL())
+			addLowerString(entry, "email", cp.EMAIL())
+			addLowerString(entry, "telephone", cp.TELEPHONE())
+			addLowerString(entry, "url", cp.URL())
+			addLowerString(entry, "language", cp.LANGUAGE())
+			addLowerString(entry, "source_url", cp.SOURCE_URL())
+			cpAddr := new(EPM.Address)
+			if cp.ADDRESS(cpAddr) != nil {
+				address := make(map[string]any)
+				addLowerString(address, "country", cpAddr.COUNTRY())
+				addLowerString(address, "region", cpAddr.REGION())
+				addLowerString(address, "locality", cpAddr.LOCALITY())
+				addLowerString(address, "postal_code", cpAddr.POSTAL_CODE())
+				addLowerString(address, "street", cpAddr.STREET())
+				addLowerString(address, "post_office_box_number", cpAddr.POST_OFFICE_BOX_NUMBER())
+				if len(address) > 0 {
+					entry["address"] = address
+				}
+			}
+			if len(entry) > 0 {
+				cps = append(cps, entry)
+			}
+		}
+		if len(cps) > 0 {
+			info["contact_points"] = cps
+		}
+	}
 
 	key := new(EPM.CryptoKey)
 	if n := epmRecord.KEYSLength(); n > 0 {

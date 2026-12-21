@@ -18,7 +18,7 @@ export interface HeliaDirectoryAdapterDeps {
 export function createHeliaDirectoryAdapter(
   deps: HeliaDirectoryAdapterDeps,
 ): DirectoryAdapter {
-  let currentSnapshot = createDirectorySnapshot({ query: '', nodes: [], users: [] });
+  let currentSnapshot = createDirectorySnapshot({ query: '', nodes: [], users: [], organizations: [] });
   const importedRecords: Array<Record<string, unknown>> = [];
 
   return {
@@ -35,6 +35,7 @@ export function createHeliaDirectoryAdapter(
         query: normalizedQuery,
         nodes: snapshot.nodes.filter((record) => matchesDirectoryRecord(record, normalizedQuery)),
         users: snapshot.users.filter((record) => matchesDirectoryRecord(record, normalizedQuery)),
+        organizations: snapshot.organizations.filter((record) => matchesDirectoryRecord(record, normalizedQuery)),
       });
       return cloneDirectorySnapshot(currentSnapshot);
     },
@@ -44,6 +45,7 @@ export function createHeliaDirectoryAdapter(
       importedRecords.push(
         ...result.nodes.map((node) => ({ ...node })),
         ...result.users.map((user) => ({ ...user })),
+        ...result.organizations.map((org) => ({ ...org })),
       );
       return result;
     },

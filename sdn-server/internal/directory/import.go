@@ -31,9 +31,10 @@ type ImportRecordRequest struct {
 
 // ImportRecordResult reports the record that was inserted into the directory.
 type ImportRecordResult struct {
-	Imported int
-	Nodes    []storage.DirectoryRecord
-	Users    []storage.DirectoryRecord
+	Imported      int
+	Nodes         []storage.DirectoryRecord
+	Users         []storage.DirectoryRecord
+	Organizations []storage.DirectoryRecord
 }
 
 // ImportRecord normalizes an uploaded EPM JSON or SDN vCard into the directory.
@@ -92,9 +93,12 @@ func (s *Service) ImportRecord(req ImportRecordRequest) (ImportRecordResult, err
 	}
 
 	result := ImportRecordResult{Imported: 1}
-	if record.Kind == KindNode {
+	switch record.Kind {
+	case KindNode:
 		result.Nodes = []storage.DirectoryRecord{record}
-	} else {
+	case KindOrganization:
+		result.Organizations = []storage.DirectoryRecord{record}
+	default:
 		result.Users = []storage.DirectoryRecord{record}
 	}
 	return result, nil
@@ -123,7 +127,22 @@ func directoryRecordFromVCard(vcardData string) (map[string]any, string, error) 
 
 	record := map[string]any{}
 	if kind := vcardField(card, vCardPropDirectoryKind); kind != "" {
-		record["directory_kind"] = strings.ToLower(kind)
+		if normalized := normalizeKindValue(kind); normalized != "" {
+			record["directory_kind"] = normalized
+		} else {
+			record["directory_kind"] = strings.ToLower(kind)
+		}
+	} else if kind := vcardField(card, govcard.FieldKind); kind != "" {
+		switch strings.ToLower(kind) {
+		case "org", "organization":
+			record["directory_kind"] = KindOrganization
+		case "node":
+			record["directory_kind"] = KindNode
+		case "individual", "user":
+			record["directory_kind"] = KindUser
+		}
+	} else if strings.EqualFold(vcardField(card, "X-ABShowAs"), "COMPANY") {
+		record["directory_kind"] = KindOrganization
 	}
 	if peerID := firstNonEmpty(
 		vcardField(card, vCardPropPeerID),
@@ -136,6 +155,10 @@ func directoryRecordFromVCard(vcardData string) (map[string]any, string, error) 
 	}
 	if legalName := vcardField(card, govcard.FieldOrganization); legalName != "" {
 		record["legal_name"] = legalName
+	}
+	if website := vcardField(card, govcard.FieldURL); website != "" &&
+		(strings.HasPrefix(website, "https://") || strings.HasPrefix(website, "http://")) {
+		record["website"] = website
 	}
 	if bitcoinAddress := firstNonEmpty(
 		vcardField(card, vCardPropBitcoinAddress),

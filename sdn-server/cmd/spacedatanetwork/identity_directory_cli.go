@@ -95,7 +95,7 @@ func init() {
 }
 
 func addIdentityDirectorySharedFlags(cmd *cobra.Command, options *identityDirectoryOptions) {
-	cmd.Flags().StringVar(&options.Kind, "kind", "all", "directory kind: all, node, or user")
+	cmd.Flags().StringVar(&options.Kind, "kind", "all", "directory kind: all, node, user, or organization")
 	cmd.Flags().StringVar(&options.Format, "format", "table", "output format: table, json, csv, or vcard for download")
 	cmd.Flags().IntVar(&options.Limit, "limit", 100, "maximum records")
 }
@@ -170,6 +170,7 @@ func runIdentityDirectoryImport(out io.Writer, options identityDirectoryOptions)
 	}
 	records := append([]storage.DirectoryRecord{}, result.Nodes...)
 	records = append(records, result.Users...)
+	records = append(records, result.Organizations...)
 
 	format, err := normalizeSearchFormat(options.Format)
 	if err != nil {
@@ -287,13 +288,15 @@ func queryIdentityDirectory(store *storage.FlatSQLStore, kind, search, peerID st
 func identityDirectoryKinds(kind string) ([]string, error) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "", "all":
-		return []string{directory.KindNode, directory.KindUser}, nil
+		return []string{directory.KindNode, directory.KindUser, directory.KindOrganization}, nil
 	case "node", "nodes":
 		return []string{directory.KindNode}, nil
 	case "user", "users", "person", "people":
 		return []string{directory.KindUser}, nil
+	case "organization", "organizations", "org", "orgs":
+		return []string{directory.KindOrganization}, nil
 	default:
-		return nil, fmt.Errorf("unsupported identity directory kind %q (use all, node, or user)", kind)
+		return nil, fmt.Errorf("unsupported identity directory kind %q (use all, node, user, or organization)", kind)
 	}
 }
 
@@ -305,6 +308,8 @@ func normalizeIdentityDirectoryKindForImport(kind string) string {
 		return directory.KindNode
 	case "user", "users", "person", "people":
 		return directory.KindUser
+	case "organization", "organizations", "org", "orgs":
+		return directory.KindOrganization
 	default:
 		return strings.TrimSpace(kind)
 	}
@@ -356,6 +361,9 @@ func identityDirectoryRecordVCard(record storage.DirectoryRecord) string {
 		"UID:" + identityDirectoryVCardValue(record.PeerID),
 		"X-SDN-DIRECTORY-KIND:" + identityDirectoryVCardValue(record.Kind),
 		"X-SDN-PEER-ID:" + identityDirectoryVCardValue(record.PeerID),
+	}
+	if record.Kind == directory.KindOrganization {
+		fields = append(fields, "KIND:org")
 	}
 	if record.LegalName != "" {
 		fields = append(fields, "ORG:"+identityDirectoryVCardValue(record.LegalName))

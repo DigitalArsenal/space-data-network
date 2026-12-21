@@ -88,7 +88,7 @@ export interface AddressLookupKey {
   discoveryCID: string;
 }
 
-export type DirectoryRecordKind = 'node' | 'user';
+export type DirectoryRecordKind = 'node' | 'user' | 'organization';
 
 export interface DirectoryRecordBase {
   kind: DirectoryRecordKind;
@@ -112,10 +112,16 @@ export interface DirectoryUserRecord extends DirectoryRecordBase {
   peer_id: string;
 }
 
+export interface DirectoryOrganizationRecord extends DirectoryRecordBase {
+  kind: 'organization';
+  peer_id: string;
+}
+
 export interface DirectorySnapshot {
   query: string;
   nodes: DirectoryNodeRecord[];
   users: DirectoryUserRecord[];
+  organizations: DirectoryOrganizationRecord[];
 }
 
 export interface DirectoryImportRequest {
@@ -131,6 +137,7 @@ export interface DirectoryImportResult {
   imported: number;
   nodes: DirectoryNodeRecord[];
   users: DirectoryUserRecord[];
+  organizations: DirectoryOrganizationRecord[];
 }
 
 export interface DirectoryAdapter {

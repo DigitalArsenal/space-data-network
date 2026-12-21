@@ -23,6 +23,7 @@ func NewHTTPHandler(svc *Service) *HTTPHandler {
 	}
 	h.mux.HandleFunc("/api/directory/nodes", h.handleNodes)
 	h.mux.HandleFunc("/api/directory/users", h.handleUsers)
+	h.mux.HandleFunc("/api/directory/organizations", h.handleOrganizations)
 	return h
 }
 
@@ -62,6 +63,12 @@ func (h *HTTPHandler) handleUsers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *HTTPHandler) handleOrganizations(w http.ResponseWriter, r *http.Request) {
+	h.handleSearch(w, r, KindOrganization, func(search string, limit int) ([]storage.DirectoryRecord, error) {
+		return h.svc.SearchOrganizations(search, limit)
+	})
+}
+
 func (h *HTTPHandler) handleImport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -86,9 +93,10 @@ func (h *HTTPHandler) handleImport(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(directoryImportResponse{
-		Imported: result.Imported,
-		Nodes:    toAPIRecords(result.Nodes),
-		Users:    toAPIRecords(result.Users),
+		Imported:      result.Imported,
+		Nodes:         toAPIRecords(result.Nodes),
+		Users:         toAPIRecords(result.Users),
+		Organizations: toAPIRecords(result.Organizations),
 	})
 }
 
@@ -145,9 +153,10 @@ type directorySearchResponse struct {
 }
 
 type directoryImportResponse struct {
-	Imported int                `json:"imported"`
-	Nodes    []directoryAPIItem `json:"nodes"`
-	Users    []directoryAPIItem `json:"users"`
+	Imported      int                `json:"imported"`
+	Nodes         []directoryAPIItem `json:"nodes"`
+	Users         []directoryAPIItem `json:"users"`
+	Organizations []directoryAPIItem `json:"organizations"`
 }
 
 type directoryAPIItem struct {
@@ -164,7 +173,7 @@ type directoryAPIItem struct {
 
 func toAPIRecords(records []storage.DirectoryRecord) []directoryAPIItem {
 	if len(records) == 0 {
-		return nil
+		return []directoryAPIItem{}
 	}
 	out := make([]directoryAPIItem, 0, len(records))
 	for _, record := range records {
