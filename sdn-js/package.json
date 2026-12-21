@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.5.0",
+  "version": "4.5.1",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -131,7 +131,7 @@
     "@noble/hashes": "^2.4.0",
     "@noble/post-quantum": "0.7.1",
     "flatbuffers": "^25.9.23",
-    "flatc-wasm": "26.2.0",
+    "flatc-wasm": "26.2.1",
     "flatsql": "3.12.26",
     "helia": "7.1.12",
     "idb": "^8.0.0",

@@ -27,10 +27,10 @@ var ErrNoModule = errors.New("WASM module not loaded")
 // Provenance (published-deps law — the bytes come from the npm package, never
 // a sibling checkout):
 //
-//   - npm: flatc-wasm@25.12.19-wasm.69 (dist-tag "wasm"), file
+//   - npm: flatc-wasm@26.2.1, file
 //     dist/flatc-wasi.wasm, consumed through the root package.json alias
-//     "flatc-wasi": "npm:flatc-wasm@25.12.19-wasm.69"
-//   - source: DigitalArsenal/flatbuffers master c72a8bed
+//     "flatc-wasi": "npm:flatc-wasm@26.2.1"
+//   - source: DigitalArsenal/flatbuffers tag wasm-v26.2.1
 //   - sha256: FlatcWasiSHA256 below, equal to the package's
 //     dist/flatc-wasi.wasm.sha256
 //
@@ -44,7 +44,7 @@ var flatcWasiWasm []byte
 
 const (
 	// FlatcWasiPackage is the npm package the embedded converter comes from.
-	FlatcWasiPackage = "flatc-wasm@25.12.19-wasm.69"
+	FlatcWasiPackage = "flatc-wasm@26.2.1"
 	// FlatcWasiSHA256 is the sha256 of the embedded flatc-wasi.wasm.
 	FlatcWasiSHA256 = "eaa09b5ecc5c520a716f308b3a659dd05803febf8e60915b3812e2a71a517b73"
 	// FlatcABIVersion is the converter ABI this wrapper speaks.
