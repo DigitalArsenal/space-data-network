@@ -27,6 +27,8 @@ const (
 	ComputeResponseModuleHeader = "X-SDN-Module-ID"
 	// ComputeWasmSHA256Header echoes the executing WASM SHA-256 hex digest.
 	ComputeWasmSHA256Header = "X-SDN-Wasm-Sha256"
+	// ComputeExposeHeaders exposes compute metadata and fallback headers to cross-origin browsers.
+	ComputeExposeHeaders = ComputeFallbackHeader + ", " + ComputeResponseModuleHeader + ", " + ComputeWasmSHA256Header + ", " + StreamFormatHeader
 
 	flatbuffersBareContentType = "application/x-flatbuffers"
 )
@@ -50,8 +52,68 @@ func NewComputeHandler(service *compute.Service, resolveAuth func() *auth.Handle
 
 // RegisterRoutes mounts the compute offload endpoints on mux.
 func (h *ComputeHandler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/v1/compute/modules", h.handleModules)
 	mux.HandleFunc("/api/v1/compute/invoke", h.handleInvoke)
 	mux.HandleFunc("/api/v1/admin/entitlements", h.handleAdminEntitlements)
+}
+
+func (h *ComputeHandler) handleModules(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Expose-Headers", ComputeExposeHeaders)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		WriteErrorFrame(w, http.StatusMethodNotAllowed, "method_not_allowed", "compute modules takes GET", 0)
+		return
+	}
+	if h.rl != nil && !h.rl.AllowRead(w, r) {
+		return
+	}
+	if h == nil || h.service == nil {
+		WriteErrorFrame(w, http.StatusServiceUnavailable, "compute_unavailable", "compute service unavailable on this node", 0)
+		return
+	}
+
+	var ent *license.Entitlement
+	if ah := h.authHandler(); ah != nil {
+		if session, err := ah.SessionFromRequestOrSigned(r); err == nil && session != nil && strings.TrimSpace(session.XPub) != "" {
+			ent = h.service.LookupEntitlementByXPub(session.XPub)
+		}
+	}
+
+	caps := h.service.ListCapabilities(ent)
+	if !caps.Entitled && caps.Fallback != "" {
+		w.Header().Set(ComputeFallbackHeader, caps.Fallback)
+	}
+
+	cols := []qrpCol{
+		{Name: "module_id", Type: colString},
+		{Name: "version", Type: colString},
+		{Name: "family", Type: colString},
+		{Name: "wasm_sha256", Type: colString},
+		{Name: "methods", Type: colString},
+		{Name: "entitled", Type: colBool},
+		{Name: "reason", Type: colString},
+		{Name: "fallback", Type: colString},
+	}
+	rows := make([][]qrpVal, 0, len(caps.Modules))
+	for _, m := range caps.Modules {
+		rows = append(rows, []qrpVal{
+			textVal(m.ModuleID),
+			textVal(m.Version),
+			textVal(m.Family),
+			textVal(m.WasmSHA256),
+			textVal(strings.Join(m.Methods, ",")),
+			boolVal(m.Entitled),
+			textVal(m.Reason),
+			textVal(m.Fallback),
+		})
+	}
+	writeTablePage(w, qrpTable{
+		Status:     QRPStatusOk,
+		SchemaName: "PIV.fbs",
+		Columns:    cols,
+		Rows:       rows,
+		TotalCount: uint64(len(rows)),
+		AsOfMs:     time.Now().UnixMilli(),
+	})
 }
 
 func (h *ComputeHandler) authHandler() *auth.Handler {
@@ -62,6 +124,7 @@ func (h *ComputeHandler) authHandler() *auth.Handler {
 }
 
 func (h *ComputeHandler) handleInvoke(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Expose-Headers", ComputeExposeHeaders)
 	if r.Method != http.MethodPost {
 		WriteErrorFrame(w, http.StatusMethodNotAllowed, "method_not_allowed", "compute invoke requires POST with one $PIV FlatBuffer", 0)
 		return

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,11 +32,32 @@ const (
 type ModuleResolver interface {
 	GetModule(id string) (*modulert.Module, bool)
 	FindModuleByMethod(methodID string) (string, *modulert.Module, bool)
+	ListModules() []*modulert.Module
 }
 
 // PluginManagerResolver adapts *plugins.Manager to ModuleResolver.
 type PluginManagerResolver struct {
 	Manager *plugins.Manager
+}
+
+// ListModules returns all loaded modulert.Module instances in deterministic ID order.
+func (r PluginManagerResolver) ListModules() []*modulert.Module {
+	if r.Manager == nil {
+		return nil
+	}
+	registered := r.Manager.RegisteredPlugins()
+	out := make([]*modulert.Module, 0, len(registered))
+	for _, p := range registered {
+		mod, ok := p.(*modulert.Module)
+		if !ok || mod == nil {
+			continue
+		}
+		out = append(out, mod)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID() < out[j].ID()
+	})
+	return out
 }
 
 // GetModule returns the loaded modulert.Module for id.
@@ -92,6 +114,26 @@ type InvokeMetadata struct {
 	ModuleID   string
 	MethodID   string
 	WasmSHA256 string
+}
+
+// ModuleCapability describes one loaded module eligible for remote compute discovery.
+type ModuleCapability struct {
+	ModuleID   string
+	Version    string
+	Family     string
+	WasmSHA256 string
+	Methods    []string
+	Entitled   bool
+	Reason     string
+	Fallback   string
+}
+
+// Capabilities describes the caller's effective remote compute capabilities on this node.
+type Capabilities struct {
+	Entitled bool
+	Reason   string
+	Fallback string
+	Modules  []ModuleCapability
 }
 
 // InvokeError is a structured, transport-agnostic compute error mapped to $QRP.
@@ -192,6 +234,90 @@ func (s *Service) AuthorizeModule(ent *license.Entitlement, moduleID string) *In
 		Message:        fmt.Sprintf("%v; fallback=%s", err, fallback),
 		FallbackSignal: fallback,
 	}
+}
+
+// LookupEntitlementByXPub resolves an optional entitlement without enforcing access.
+func (s *Service) LookupEntitlementByXPub(xpub string) *license.Entitlement {
+	trimmed := strings.TrimSpace(xpub)
+	if trimmed == "" || s == nil || s.entitlements == nil {
+		return nil
+	}
+	ent, err := s.entitlements.GetEntitlement(trimmed)
+	if err != nil {
+		return nil
+	}
+	return ent
+}
+
+// ListCapabilities enumerates loaded non-denied modules and evaluates caller
+// remote compute offload eligibility for each module generically via grant-policy.json.
+func (s *Service) ListCapabilities(ent *license.Entitlement) Capabilities {
+	now := time.Now().UTC()
+	policy := s.effectiveGrantPolicy()
+	offloadAllowed, offloadReason := policy.ResolveComputeOffloadAccess(ent, now)
+	fallback := ""
+	if !offloadAllowed {
+		fallback = policy.ComputeFallbackSignal()
+	}
+	caps := Capabilities{
+		Entitled: offloadAllowed,
+		Reason:   offloadReason,
+		Fallback: fallback,
+	}
+	if s == nil || s.resolver == nil {
+		return caps
+	}
+	for _, mod := range s.resolver.ListModules() {
+		if mod == nil {
+			continue
+		}
+		moduleID := strings.TrimSpace(mod.ID())
+		if moduleID == "" || policy.IsDeniedComputeModule(moduleID) {
+			continue
+		}
+		manifest := mod.Manifest()
+		if manifest == nil || len(manifest.Methods) == 0 {
+			continue
+		}
+		methods := make([]string, 0, len(manifest.Methods))
+		for _, m := range manifest.Methods {
+			if id := strings.TrimSpace(m.MethodID); id != "" {
+				methods = append(methods, id)
+			}
+		}
+		if len(methods) == 0 {
+			continue
+		}
+
+		var asset *license.PluginAsset
+		if s.pluginAsset != nil {
+			if found, ok := s.pluginAsset(moduleID); ok {
+				asset = found
+			}
+		}
+		modAllowed, modSource, modErr := policy.ResolveComputeModuleAccess(moduleID, asset, ent, now)
+		modReason := modSource
+		modFallback := ""
+		if !modAllowed {
+			if errors.Is(modErr, license.ErrModuleAccessDenied) {
+				modReason = "module_access_denied"
+			} else {
+				modReason = "subscription_required"
+				modFallback = policy.ComputeFallbackSignal()
+			}
+		}
+		caps.Modules = append(caps.Modules, ModuleCapability{
+			ModuleID:   moduleID,
+			Version:    strings.TrimSpace(manifest.Version),
+			Family:     strings.TrimSpace(manifest.PluginFamily),
+			WasmSHA256: strings.TrimSpace(mod.ContentHash()),
+			Methods:    methods,
+			Entitled:   modAllowed,
+			Reason:     modReason,
+			Fallback:   modFallback,
+		})
+	}
+	return caps
 }
 
 // AuthorizeXPub resolves the caller's xpub against EntitlementStore and checks compute offload policy.

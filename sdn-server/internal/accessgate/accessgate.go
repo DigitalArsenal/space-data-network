@@ -41,6 +41,7 @@ var DefaultPublic = []string{
 	"/api/v1/data/entities",
 	"/api/v1/data/entities/",
 	"/api/v1/channels/",
+	"/api/v1/compute/modules",
 	"POST /api/v1/compute/invoke",
 	// spaceaware.io marketplace, sdn-js storefront client, payment webhook.
 	"/api/storefront/listings",

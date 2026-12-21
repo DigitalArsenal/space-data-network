@@ -629,6 +629,7 @@ export type {
 } from './thp-lanes';
 export {
   COMPUTE_INVOKE_PATH,
+  COMPUTE_MODULES_PATH,
   COMPUTE_FALLBACK_HEADER,
   COMPUTE_MODULE_ID_HEADER,
   COMPUTE_WASM_SHA256_HEADER,
@@ -636,18 +637,28 @@ export {
   ComputeOffloadError,
   extractFlatBufferFileIdentifier,
   encodeComputePivotRequest,
+  areComputeFramesByteEqual,
   decodeQrpErrorFrame,
   decodeComputeOutputFrame,
   decodeTmxFrame,
   decodeCoaFrame,
   decodeDcoFrame,
+  listRemoteComputeModules,
   invokeRemoteCompute,
+  offloadModuleRun,
 } from './compute-offload';
 export type {
+  ComputeExecutionHost,
   ComputeInputFrame,
   ComputePivotRequestOptions,
   QrpErrorSummary,
   ComputeOutputFrame,
+  RemoteComputeModuleCapability,
+  ListRemoteComputeModulesOptions,
+  RemoteComputeCapabilitiesResult,
+  ComputeNodeAttempt,
+  OffloadModuleRunOptions,
+  OffloadModuleRunResult,
   ComputeInvokeOptions,
   ComputeInvokeResult,
 } from './compute-offload';
