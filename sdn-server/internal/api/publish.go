@@ -84,6 +84,7 @@ type PublishHandler struct {
 	policyEngine auth.PolicyEngine              // optional; nil = policies disabled
 	blockstore   RecordBlockstore               // optional; nil = records stay in the record store only
 	onPublished  func(schema string, data []byte) // optional; nil = no live /ws or gossip fan-out hook
+	diskGuard    *DiskHealthGuard                 // optional; nil = no free-disk publish floor gate
 	open         openLane
 }
 
@@ -120,6 +121,23 @@ func (h *PublishHandler) SetLogService(ls *logservice.Service) {
 // record is validated and stored (e.g. local /ws broadcast + GossipSub, #3320).
 func (h *PublishHandler) SetOnPublished(fn func(schema string, data []byte)) {
 	h.onPublished = fn
+}
+
+// SetDiskGuard attaches the free-disk publish floor guard (stack #3252).
+func (h *PublishHandler) SetDiskGuard(guard *DiskHealthGuard) {
+	h.diskGuard = guard
+}
+
+func (h *PublishHandler) publishAdmissionError() (int, string) {
+	if !h.cfg.Enabled {
+		return http.StatusForbidden, "data publishing is disabled on this node"
+	}
+	if h.diskGuard != nil {
+		if err := h.diskGuard.RequirePublishSpace("data publish"); err != nil {
+			return http.StatusInsufficientStorage, err.Error()
+		}
+	}
+	return 0, ""
 }
 
 // RegisterRoutes registers publish API routes.
@@ -262,8 +280,8 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !h.cfg.Enabled {
-		writeError(w, http.StatusForbidden, "data publishing is disabled on this node")
+	if status, msg := h.publishAdmissionError(); status != 0 {
+		writeError(w, status, msg)
 		return
 	}
 
@@ -404,8 +422,8 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if !h.cfg.Enabled {
-		writeError(w, http.StatusForbidden, "data publishing is disabled on this node")
+	if status, msg := h.publishAdmissionError(); status != 0 {
+		writeError(w, status, msg)
 		return
 	}
 

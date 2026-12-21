@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -114,4 +115,22 @@ func kuboBootstrap(configured []string, dht bool) []string {
 		}
 	}
 	return out
+}
+
+// KuboRepoPath returns the filesystem path of the node's Kubo repository.
+func (n *Node) KuboRepoPath() string {
+	if n == nil || n.config == nil {
+		return ""
+	}
+	return kuboRepoPath(n.config)
+}
+
+// KuboRepoSizeBytes returns the embedded Kubo repository's current size in
+// bytes. The second return is false when no embedded Kubo node is running.
+func (n *Node) KuboRepoSizeBytes(ctx context.Context) (uint64, bool, error) {
+	if n == nil || n.kubo == nil {
+		return 0, false, nil
+	}
+	size, err := n.kubo.RepoSizeBytes(ctx)
+	return size, true, err
 }

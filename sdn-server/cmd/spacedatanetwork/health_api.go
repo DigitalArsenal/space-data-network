@@ -46,6 +46,9 @@ type healthDeps struct {
 	// /api/v1/status/alerts serves the full list to an operator session.
 	// Nil is tolerated and reports a node with nothing wrong.
 	alerts *ops.Registry
+	// diskGuard measures free disk and Kubo repo size for /health and maintains
+	// the KindDiskLow alert (stack #3252). Nil omits the storage field.
+	diskGuard *api.DiskHealthGuard
 }
 
 const readyProbeTimeout = 2 * time.Second
@@ -66,7 +69,11 @@ const readyProbeTimeout = 2 * time.Second
 // a reason for an operator to look.
 func mountHealthRoutes(mux *http.ServeMux, deps healthDeps) func(context.Context) string {
 	probe := &boundedReadinessProbe{}
-	health := api.HealthHandler(deps.alerts)
+	var storageProbe func(context.Context) *api.HealthStorage
+	if deps.diskGuard != nil {
+		storageProbe = deps.diskGuard.Evaluate
+	}
+	health := api.HealthHandlerWithStorage(deps.alerts, storageProbe)
 	ready := func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
