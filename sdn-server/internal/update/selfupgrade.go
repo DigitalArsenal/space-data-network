@@ -260,7 +260,7 @@ func LaunchSelfUpgrade(paths Paths, opts SelfUpgradeOptions) (*SelfUpgradeLaunch
 	// HTTPS_PROXY and GOMEMLIMIT, a key password given by environment). The
 	// allow-list is for systemd-run, where every variable becomes a queryable
 	// unit property; a child process discloses nothing its parent did not.
-	return launchDetached(plan, os.Environ())
+	return launchDetached(paths, plan, os.Environ(), opts.UpdateID)
 }
 
 func launchViaSystemdRun(plan *HelperPlan, env []string, opts SelfUpgradeOptions) (*SelfUpgradeLaunch, error) {
@@ -324,7 +324,7 @@ func launchViaSystemdRun(plan *HelperPlan, env []string, opts SelfUpgradeOptions
 	}, nil
 }
 
-func launchDetached(plan *HelperPlan, env []string) (*SelfUpgradeLaunch, error) {
+func launchDetached(paths Paths, plan *HelperPlan, env []string, updateID string) (*SelfUpgradeLaunch, error) {
 	cmd := exec.Command(plan.Executable, plan.Args...)
 	cmd.Env = env
 	// Detaching the helper from the daemon is per-platform: a new SESSION on
@@ -340,6 +340,17 @@ func launchDetached(plan *HelperPlan, env []string) (*SelfUpgradeLaunch, error) 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start self-upgrade helper: %w", err)
 	}
+	// Seed initial helper progress with the live child PID immediately so a
+	// slow binary start under heavy load does not trigger a false hand-off
+	// timeout before helper-apply writes its first heartbeat.
+	now := time.Now().UTC()
+	_ = WriteHelperProgress(paths, HelperProgress{
+		UpdateID:  updateID,
+		PID:       cmd.Process.Pid,
+		Phase:     "launched",
+		StartedAt: now,
+		UpdatedAt: now,
+	})
 	// Reap it so the daemon does not accumulate a zombie if it outlives the
 	// helper (it usually will not — the helper stops it — but a failed apply
 	// returns before any shutdown is requested).

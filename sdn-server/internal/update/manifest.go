@@ -530,6 +530,48 @@ func (m *Manifest) assertCompatibility(installedKuboVersion string) error {
 	return nil
 }
 
+// CompareVersions compares two dot-separated numeric version strings
+// (optionally "v"-prefixed, optionally carrying a "-"/"+" pre-release or
+// build suffix which is ignored), returning -1, 0, or 1. Missing trailing
+// segments are treated as 0 (e.g. "0.29" == "0.29.0").
+func CompareVersions(a, b string) (int, error) {
+	return compareVersions(a, b)
+}
+
+// VersionOlderThan reports whether candidate is strictly older than running
+// according to CompareVersions. Empty or unparseable versions return false.
+func VersionOlderThan(candidate, running string) bool {
+	candidate = strings.TrimSpace(candidate)
+	running = strings.TrimSpace(running)
+	if candidate == "" || running == "" {
+		return false
+	}
+	cmp, err := compareVersions(candidate, running)
+	return err == nil && cmp < 0
+}
+
+// SameVersion reports whether a and b name the exact same version string
+// (ignoring leading/trailing whitespace and an optional leading "v").
+func SameVersion(a, b string) bool {
+	a = strings.TrimPrefix(strings.TrimSpace(a), "v")
+	b = strings.TrimPrefix(strings.TrimSpace(b), "v")
+	return a != "" && a == b
+}
+
+// InstalledBundleVersion returns the version declared by the bundle's
+// manifest.json at paths.BuildRoot(), or "" if unavailable.
+func InstalledBundleVersion(paths Paths) string {
+	root := strings.TrimSpace(paths.BuildRoot())
+	if root == "" {
+		return ""
+	}
+	version, _, err := readBundleVersionAndChannel(root)
+	if err != nil {
+		return ""
+	}
+	return version
+}
+
 // compareVersions compares two dot-separated numeric version strings
 // (optionally "v"-prefixed, optionally carrying a "-"/"+" pre-release or
 // build suffix which is ignored), returning -1, 0, or 1. Missing trailing
@@ -771,6 +813,10 @@ func (m *Manifest) Validate(bundleHash string, opts VerifyOptions) (*VerifyResul
 	if m.IsUIPackage() && !m.ServesOn(opts.RunningBundleVersion) {
 		return nil, fmt.Errorf("UI package %s was made for builds %s; this node runs %q",
 			m.UpdateID, strings.Join(m.Compatibility.BundleVersions, ", "), opts.RunningBundleVersion)
+	}
+	if !m.IsUIPackage() && !m.IsModuleUpdate() && !opts.AllowRollback && VersionOlderThan(m.Version, opts.RunningBundleVersion) {
+		return nil, fmt.Errorf("update %s is version %s, older than the running build %s",
+			m.UpdateID, m.Version, opts.RunningBundleVersion)
 	}
 	if err := m.assertLineage(opts.AllowRollback); err != nil {
 		return nil, err

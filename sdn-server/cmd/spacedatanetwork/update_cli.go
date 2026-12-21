@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/bundle"
@@ -151,6 +152,9 @@ var updateStageCmd = &cobra.Command{
 		}
 		stageOpts := update.HostVerifyOptions(roots, state.Sequence, time.Now())
 		stageOpts.AllowRollback = updateStageAllowRollback
+		if bm, bmErr := loadCurrentBundleManifest(); bmErr == nil && bm != nil {
+			stageOpts.RunningBundleVersion = bm.Version
+		}
 		staged, err := update.Stage(paths, manifestBytes, wasmBytes, stageOpts, nil)
 		if err != nil {
 			return err
@@ -208,8 +212,9 @@ var updateInstallCmd = &cobra.Command{
 			return err
 		}
 		candidate, err := fetchProviderUpdateCandidate(&http.Client{Timeout: 5 * time.Minute}, *manifest, state.Sequence, providerUpdateFilter{
-			UpdateID: updateInstallID,
-			Version:  updateInstallVersion,
+			UpdateID:      updateInstallID,
+			Version:       updateInstallVersion,
+			AllowRollback: updateInstallAllowRollback,
 		})
 		if err != nil {
 			return err
@@ -236,6 +241,7 @@ var updateInstallCmd = &cobra.Command{
 		}
 		installOpts := update.HostVerifyOptions(roots, state.Sequence, time.Now())
 		installOpts.AllowRollback = updateInstallAllowRollback
+		installOpts.RunningBundleVersion = manifest.Version
 		staged, err := update.Stage(paths, manifestBytes, wasmBytes, installOpts, nil)
 		if err != nil {
 			return err
@@ -328,6 +334,10 @@ var updateHelperApplyCmd = &cobra.Command{
 		if strings.TrimSpace(helperApplyUpdateID) == "" {
 			return errors.New("--update-id is required")
 		}
+		paths := update.PathsFor(helperApplyBundleRoot)
+		updateID := strings.TrimSpace(helperApplyUpdateID)
+		progress := startHelperProgress(paths, updateID)
+		defer progress.Stop()
 		var restartArgv []string
 		if strings.TrimSpace(helperApplyRestartArgvJSON) != "" {
 			if err := json.Unmarshal([]byte(helperApplyRestartArgvJSON), &restartArgv); err != nil {
@@ -344,8 +354,8 @@ var updateHelperApplyCmd = &cobra.Command{
 			healthTimeout = installHealthTimeout(0, cfg)
 		}
 		return runHelperApply(cmd.Context(), helperApplyOptions{
-			Paths:         update.PathsFor(helperApplyBundleRoot),
-			UpdateID:      strings.TrimSpace(helperApplyUpdateID),
+			Paths:         paths,
+			UpdateID:      updateID,
 			AdminURL:      strings.TrimSpace(helperApplyAdminURL),
 			Token:         strings.TrimSpace(helperApplyToken),
 			StoreRoot:     resolveUpdateStoreRoot(helperApplyStoreRoot, cmd.ErrOrStderr()),
@@ -361,9 +371,10 @@ var updateHelperApplyCmd = &cobra.Command{
 			// health gate: a probe that cannot verify the daemon's own
 			// certificate reports "unhealthy" for a perfectly healthy daemon
 			// and rolls a good update back.
-			Client: daemonLoopbackClientWith(10*time.Second, loopback),
-			Out:    cmd.OutOrStdout(),
-			Err:    cmd.ErrOrStderr(),
+			Client:   daemonLoopbackClientWith(10*time.Second, loopback),
+			Out:      cmd.OutOrStdout(),
+			Err:      cmd.ErrOrStderr(),
+			Progress: progress,
 		})
 	},
 }
@@ -424,8 +435,9 @@ type bundleUpdateMetadata struct {
 }
 
 type providerUpdateFilter struct {
-	UpdateID string
-	Version  string
+	UpdateID      string
+	Version       string
+	AllowRollback bool
 }
 
 func init() {
@@ -529,7 +541,8 @@ func fetchProviderUpdateCandidate(client *http.Client, manifest bundleManifest, 
 	}
 	return update.SelectProviderCandidate(raw, base, update.ProviderFeedSelection{
 		UpdateID: strings.TrimSpace(filter.UpdateID), Version: strings.TrimSpace(filter.Version),
-		Channel: manifest.Channel, Platform: runtime.GOOS, Arch: runtime.GOARCH, Kind: "cli-bundle", CurrentSequence: currentSequence,
+		Channel: manifest.Channel, Platform: runtime.GOOS, Arch: runtime.GOARCH, Kind: "cli-bundle",
+		CurrentSequence: currentSequence, CurrentVersion: manifest.Version, AllowRollback: filter.AllowRollback,
 	})
 }
 
@@ -824,9 +837,10 @@ type helperApplyOptions struct {
 	// Client reaches the daemon over loopback for the shutdown handshake and
 	// the health gate. Build it while the daemon is still up: see
 	// daemonLoopbackTransport.
-	Client *http.Client
-	Out    io.Writer
-	Err    io.Writer
+	Client   *http.Client
+	Out      io.Writer
+	Err      io.Writer
+	Progress *helperProgressTracker
 	// Supervisor returns the connector to the supervisor that runs the daemon
 	// at pid, or nil when none is proven. Nil uses hostsvc (systemd).
 	Supervisor func(ctx context.Context, pid int) daemonSupervisor
@@ -899,9 +913,15 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 	if o.HealthTimeout <= 0 {
 		o.HealthTimeout = 60 * time.Second
 	}
+	progress := o.Progress
+	if progress == nil {
+		progress = startHelperProgress(o.Paths, o.UpdateID)
+		defer progress.Stop()
+	}
 
 	// THE DEPLOY LOCK THE DAEMON TOOK for this roll is this helper's from here
 	// to the end of the roll, however it ends (stack #3078).
+	progress.SetPhase("adopt-lock")
 	var lock *update.DeployLock
 	if o.DeployLockToken != "" {
 		var lockErr error
@@ -919,6 +939,7 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 	// THE STORE-FORMAT GUARD, before the daemon is asked to stop: an update
 	// whose binary cannot open the store on disk is refused while the node
 	// keeps serving.
+	progress.SetPhase("store-format-guard")
 	if err := update.CheckStagedStoreFormat(o.Paths, o.UpdateID, o.StoreRoot); err != nil {
 		var refusal *update.StoreFormatRefusal
 		if errors.As(err, &refusal) {
@@ -927,6 +948,7 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 		}
 		return err
 	}
+	progress.SetPhase("preparing")
 	prepared, err := update.Prepare(o.Paths, update.ApplyOptions{
 		UpdateID:      o.UpdateID,
 		AllowRollback: o.AllowRollback,
@@ -940,6 +962,7 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 	lock.SetRoll(version, prepared.Candidate.Result.Sequence, prepared.Candidate.Result.Channel)
 	fmt.Fprintf(o.Out, "prepared_update=%s version=%s\n", o.UpdateID, version)
 
+	progress.SetPhase("stopping-daemon")
 	daemon, err := o.stopServingDaemon(ctx, version)
 	if err != nil {
 		return err
@@ -949,6 +972,7 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 		restartArgv = daemon.RestartArgv
 	}
 
+	progress.SetPhase("applying")
 	var result *update.ApplyResult
 	err = o.underStoreLock(o.UpdateID, version, func() error {
 		var applyErr error
@@ -995,6 +1019,7 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 		fmt.Fprintln(o.Out, "next=restart the SDN daemon to run the new version")
 		return nil
 	}
+	progress.SetPhase("restarting")
 	child, err := o.startBuildOnDisk(ctx, daemon, daemon.StoppedBySupervisor, restartArgv, result.UpdateID, result.Version,
 		"starting the build just installed")
 	if err != nil {
@@ -1005,12 +1030,103 @@ func runHelperApply(ctx context.Context, o helperApplyOptions) error {
 	}
 	// A declared rollback may install a build from before the identity
 	// report; every other update installs one that reports it.
+	progress.SetPhase("health-gate")
 	requireIdentity := !declaresRollback(prepared.Candidate.Manifest)
 	gateErr := o.gate(ctx, result.UpdateID, result.Version, requireIdentity)
 	if gateErr == nil {
+		_ = update.ClearHandoffFailure(o.Paths)
 		return nil
 	}
 	return o.revert(ctx, daemon, child, restartArgv, result, gateErr)
+}
+
+// helperProgressTracker keeps updates/helper/progress.json fresh while
+// runHelperApply is active so the serving daemon knows the helper is making
+// progress under load rather than dead or wedged.
+type helperProgressTracker struct {
+	paths     update.Paths
+	updateID  string
+	pid       int
+	startedAt time.Time
+
+	mu      sync.Mutex
+	phase   string
+	stopped bool
+	stopCh  chan struct{}
+	doneCh  chan struct{}
+}
+
+func startHelperProgress(paths update.Paths, updateID string) *helperProgressTracker {
+	t := &helperProgressTracker{
+		paths:     paths,
+		updateID:  updateID,
+		pid:       os.Getpid(),
+		startedAt: time.Now().UTC(),
+		phase:     "starting",
+		stopCh:    make(chan struct{}),
+		doneCh:    make(chan struct{}),
+	}
+	t.write()
+	go func() {
+		defer close(t.doneCh)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-t.stopCh:
+				return
+			case <-ticker.C:
+				t.write()
+			}
+		}
+	}()
+	return t
+}
+
+func (t *helperProgressTracker) SetPhase(phase string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.phase = phase
+	stopped := t.stopped
+	t.mu.Unlock()
+	if !stopped {
+		t.write()
+	}
+}
+
+func (t *helperProgressTracker) write() {
+	t.mu.Lock()
+	if t.stopped {
+		t.mu.Unlock()
+		return
+	}
+	phase := t.phase
+	t.mu.Unlock()
+	_ = update.WriteHelperProgress(t.paths, update.HelperProgress{
+		UpdateID:  t.updateID,
+		PID:       t.pid,
+		Phase:     phase,
+		StartedAt: t.startedAt,
+		UpdatedAt: time.Now().UTC(),
+	})
+}
+
+func (t *helperProgressTracker) Stop() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.stopped {
+		t.mu.Unlock()
+		return
+	}
+	t.stopped = true
+	close(t.stopCh)
+	t.mu.Unlock()
+	<-t.doneCh
+	_ = update.ClearHelperProgress(t.paths, t.updateID)
 }
 
 // declaresRollback reports a manifest that goes BACK: a declared

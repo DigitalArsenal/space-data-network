@@ -162,6 +162,7 @@ func Prepare(paths Paths, opts ApplyOptions) (*Prepared, error) {
 	verifyOpts := HostVerifyOptions(roots, state.Sequence, opts.Now)
 	verifyOpts.InstalledKuboVersion = opts.InstalledKuboVersion
 	verifyOpts.AllowRollback = opts.AllowRollback
+	verifyOpts.RunningBundleVersion = InstalledBundleVersion(paths)
 	staged, err := ScanStaged(paths, verifyOpts)
 	if err != nil {
 		return nil, err
@@ -435,6 +436,7 @@ func ApplyPrepared(paths Paths, prepared *Prepared, opts ApplyOptions) (*ApplyRe
 	if err := SaveState(paths, newState); err != nil {
 		return nil, fmt.Errorf("update applied but state write failed: %w", err)
 	}
+	_ = ClearHandoffFailure(paths)
 	if paths.IsHome() {
 		if crashAfterHomeStateWrite != nil {
 			crashAfterHomeStateWrite()

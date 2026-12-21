@@ -114,6 +114,12 @@ type ProviderFeedSelection struct {
 	Arch            string
 	Kind            string
 	CurrentSequence int64
+	// CurrentVersion is the bundle_version this node currently runs. Unless
+	// AllowRollback is set, entries with a lower version are never selected
+	// regardless of CurrentSequence, and when CurrentSequence == 0 an entry
+	// matching CurrentVersion is skipped rather than reinstalled over itself.
+	CurrentVersion string
+	AllowRollback  bool
 }
 
 func ParseProviderFeed(raw []byte) (*ProviderFeed, error) {
@@ -316,5 +322,46 @@ func providerUpdateMatches(update ProviderFeedUpdate, selection ProviderFeedSele
 	if update.Sequence <= selection.CurrentSequence {
 		return false
 	}
+	if !selection.AllowRollback && selection.CurrentVersion != "" && update.Target.Kind != TargetKindUIBundle {
+		if VersionOlderThan(update.Version, selection.CurrentVersion) {
+			return false
+		}
+		if selection.CurrentSequence == 0 && SameVersion(update.Version, selection.CurrentVersion) {
+			return false
+		}
+	}
 	return true
+}
+
+// FindByVersion returns the highest-sequence feed entry matching the target
+// tuple and version, or nil when none matches. Used to locate the running
+// build's own signed manifest when seeding updates/state.json from sequence 0.
+func (f *ProviderFeed) FindByVersion(channel, platform, arch, kind, version string) *ProviderFeedUpdate {
+	if f == nil || strings.TrimSpace(version) == "" {
+		return nil
+	}
+	var best *ProviderFeedUpdate
+	for i := range f.Updates {
+		u := f.Updates[i]
+		if channel != "" && !strings.EqualFold(u.Channel, channel) {
+			continue
+		}
+		if kind != "" && u.Target.Kind != kind {
+			continue
+		}
+		if platform != "" && !platformMatches(u.Target.Platform, platform) {
+			continue
+		}
+		if arch != "" && !archMatches(u.Target.Arch, arch) {
+			continue
+		}
+		if !SameVersion(u.Version, version) {
+			continue
+		}
+		if best == nil || u.Sequence > best.Sequence {
+			cp := u
+			best = &cp
+		}
+	}
+	return best
 }

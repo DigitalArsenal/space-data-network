@@ -214,7 +214,11 @@ type SignalVerifyOptions struct {
 	// CurrentSequence is the sequence the box is running. A signal at or below
 	// it is not news.
 	CurrentSequence int64
-	Now             time.Time
+	// CurrentVersion is the bundle_version this node currently runs. A non-UI,
+	// non-rollback signal whose version is older than CurrentVersion (or equal
+	// to it when CurrentSequence == 0) is rejected regardless of sequence.
+	CurrentVersion string
+	Now            time.Time
 	// FeedBaseURL is the receiving bundle's own update.feedBaseUrl (its
 	// manifest.json). When set, the signal's manifest_url and carrier_url must
 	// lie under it (FeedBase.Contains); the signal's own feed_base_url is never
@@ -263,6 +267,14 @@ func (s *Signal) Verify(opts SignalVerifyOptions) error {
 	}
 	if s.Sequence <= opts.CurrentSequence {
 		return fmt.Errorf("update signal sequence %d is not newer than the installed sequence %d", s.Sequence, opts.CurrentSequence)
+	}
+	if s.Target.Kind != TargetKindUIBundle && !s.Rollback && strings.TrimSpace(opts.CurrentVersion) != "" {
+		if VersionOlderThan(s.Version, opts.CurrentVersion) {
+			return fmt.Errorf("update signal version %s is older than the running build %s", s.Version, opts.CurrentVersion)
+		}
+		if opts.CurrentSequence == 0 && SameVersion(s.Version, opts.CurrentVersion) {
+			return fmt.Errorf("update signal version %s matches the running build %s", s.Version, opts.CurrentVersion)
+		}
 	}
 	if err := s.assertSignature(opts.TrustedRoots); err != nil {
 		return err

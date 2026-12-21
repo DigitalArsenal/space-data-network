@@ -52,6 +52,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/ops"
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sigdomain"
 	"github.com/spacedatanetwork/sdn-server/internal/update"
@@ -82,16 +83,22 @@ type e2eFeed struct {
 	dir     string
 	mu      sync.Mutex
 	files   map[string][]byte
+	status  map[string]int
 	entries map[string][]update.ProviderFeedUpdate // by "platform/arch" index
 	fixture []byte
 }
 
 func newE2EFeed(t *testing.T, dir string, fixture []byte) *e2eFeed {
-	f := &e2eFeed{t: t, dir: dir, files: map[string][]byte{}, entries: map[string][]update.ProviderFeedUpdate{}, fixture: fixture}
+	f := &e2eFeed{t: t, dir: dir, files: map[string][]byte{}, status: map[string]int{}, entries: map[string][]update.ProviderFeedUpdate{}, fixture: fixture}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
+		code := f.status[r.URL.Path]
 		body, ok := f.files[r.URL.Path]
 		f.mu.Unlock()
+		if code != 0 {
+			w.WriteHeader(code)
+			return
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -212,18 +219,22 @@ func (f *e2eFeed) publishInto(rel e2eRelease, indexKey string) {
 
 // e2eNode is one throwaway node: a bundle, its fixture daemon and its lane.
 type e2eNode struct {
-	t              *testing.T
-	name           string
-	platform, arch string
-	paths          update.Paths
-	events         string
-	addr           string
-	roots          update.TrustedRoots
-	feed           *e2eFeed
-	helperBin      string
-	rolloutWindow  time.Duration
-	lockWait       time.Duration
-	checkInterval  time.Duration
+	t               *testing.T
+	name            string
+	platform, arch  string
+	initialVersion  string
+	paths           update.Paths
+	events          string
+	addr            string
+	roots           update.TrustedRoots
+	feed            *e2eFeed
+	helperBin       string
+	rolloutWindow   time.Duration
+	lockWait        time.Duration
+	checkInterval   time.Duration
+	handoffTimeout  time.Duration
+	shutdownDelayMs int
+	alerts          *ops.Registry
 
 	daemon     *exec.Cmd
 	cancelLane context.CancelFunc
@@ -231,20 +242,24 @@ type e2eNode struct {
 }
 
 func newE2ENode(t *testing.T, feed *e2eFeed, name, platform, arch string, roots update.TrustedRoots, helperBin string) *e2eNode {
+	return newE2ENodeVersion(t, feed, name, platform, arch, "1.0.0", roots, helperBin)
+}
+
+func newE2ENodeVersion(t *testing.T, feed *e2eFeed, name, platform, arch, initialVersion string, roots update.TrustedRoots, helperBin string) *e2eNode {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := &e2eNode{t: t, name: name, platform: platform, arch: arch, feed: feed, roots: roots, helperBin: helperBin,
-		paths: update.PathsFor(filepath.Join(dir, "bundle")), events: filepath.Join(dir, "events.jsonl")}
-	daemon := feed.build(platform + "-" + arch + "-1.0.0")
+	n := &e2eNode{t: t, name: name, platform: platform, arch: arch, initialVersion: initialVersion, feed: feed, roots: roots, helperBin: helperBin,
+		paths: update.PathsFor(filepath.Join(dir, "bundle")), events: filepath.Join(dir, "events.jsonl"), alerts: ops.NewRegistry()}
+	daemon := feed.build(platform + "-" + arch + "-" + initialVersion)
 	if err := os.MkdirAll(filepath.Join(n.paths.Root, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(n.paths.Root, "bin", "spacedatanetwork"), daemon, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeE2EJSON(t, filepath.Join(n.paths.Root, "manifest.json"), e2eBundleManifestFor("1.0.0", platform, arch, e2eSum(daemon), feed.base))
+	writeE2EJSON(t, filepath.Join(n.paths.Root, "manifest.json"), e2eBundleManifestFor(initialVersion, platform, arch, e2eSum(daemon), feed.base))
 	writeE2EJSON(t, n.paths.Trust, roots)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -252,13 +267,18 @@ func newE2ENode(t *testing.T, feed *e2eFeed, name, platform, arch string, roots 
 	}
 	n.addr = listener.Addr().String()
 	_ = listener.Close()
-	writeE2EJSON(t, filepath.Join(n.paths.Root, "e2e-fixture.json"), map[string]string{"addr": n.addr, "events": n.events})
+	writeE2EJSON(t, filepath.Join(n.paths.Root, "e2e-fixture.json"), map[string]any{"addr": n.addr, "events": n.events})
 	t.Cleanup(n.stop)
 	return n
 }
 
 func (n *e2eNode) startDaemon() {
 	n.t.Helper()
+	if n.shutdownDelayMs > 0 {
+		writeE2EJSON(n.t, filepath.Join(n.paths.Root, "e2e-fixture.json"), map[string]any{
+			"addr": n.addr, "events": n.events, "shutdownDelayMs": n.shutdownDelayMs,
+		})
+	}
 	cmd := exec.Command(filepath.Join(n.paths.Root, "bin", "spacedatanetwork"))
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -266,7 +286,7 @@ func (n *e2eNode) startDaemon() {
 	}
 	n.daemon = cmd
 	go func() { _ = cmd.Wait() }()
-	n.waitIdentity("1.0.0", 20*time.Second)
+	n.waitIdentity(n.initialVersion, 20*time.Second)
 }
 
 // stop ends the lane and every process this node's rolls started (by the pids
@@ -369,7 +389,8 @@ func (n *e2eNode) startLane() {
 		CheckInterval: n.checkInterval, CheckDelay: time.Second,
 		Subscriber: e2eFixtureTopic{}, Topic: "/sdn/updates/v1/release", Paths: n.paths, TrustedRoots: roots,
 		Channel: "release", FeedBaseURL: n.feed.base, Kind: "cli-bundle", AdminURL: "http://" + n.addr,
-		HealthTimeout: 30 * time.Second, RolloutWindow: n.rolloutWindow, PeerID: n.name, Client: n.feed.srv.Client(),
+		HealthTimeout: 30 * time.Second, HandoffTimeout: n.handoffTimeout, RolloutWindow: n.rolloutWindow,
+		PeerID: n.name, Client: n.feed.srv.Client(), Alerts: n.alerts,
 		Platform: n.platform, Arch: n.arch, LockWait: n.lockWait, PrewarmTimeout: time.Minute,
 		ConfigPath: filepath.Join(n.paths.Root, "e2e-fixture.json"), PrewarmFlows: []string{"flow-a", "flow-b"},
 		Launch: func(p update.Paths, o update.SelfUpgradeOptions) (*update.SelfUpgradeLaunch, error) {
@@ -672,6 +693,162 @@ func TestUpdateChannelE2E(t *testing.T) {
 		}
 	})
 	mark("platforms")
+
+	// SEED AND NO DOWNGRADE (stack #3165): a bundle running 2.0.0 with no
+	// updates/state.json (sequence 0) must never accept an older version (1.2.1)
+	// or reinstall 2.0.0 over itself, even if fetching 2.0.0's manifest returns
+	// HTTP 521; and it seeds updates/state.json from its own signed manifest
+	// (both local at first start and online from the feed).
+	t.Run("seed-and-no-downgrade", func(t *testing.T) {
+		seedFeed := newE2EFeed(t, work, fixture)
+		seedFeed.publish(e2eRelease{"darwin", "arm64", "1.2.1", 113, trusted})
+		seedFeed.publish(e2eRelease{"darwin", "arm64", "2.0.0", 136, trusted})
+
+		// (a) Local signed manifest in updates/installed-manifest.json seeds sequence at first start.
+		localNode := newE2ENodeVersion(t, seedFeed, "seed-local", "darwin", "arm64", "2.0.0", roots, helperBin)
+		seedFeed.mu.Lock()
+		manifest200 := append([]byte(nil), seedFeed.files["/updates/cli-bundle/release/darwin/arm64/2.0.0/manifest.json"]...)
+		seedFeed.mu.Unlock()
+		if err := os.MkdirAll(localNode.paths.Updates, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(localNode.paths.Updates, "installed-manifest.json"), manifest200, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		localNode.startLane()
+		if state, err := update.LoadState(localNode.paths); err != nil || state.Sequence != 136 || state.Version != "2.0.0" {
+			t.Fatalf("local signed manifest did not seed sequence 136 at first start: state=%+v err=%v", state, err)
+		}
+		if _, ok := localNode.lane.CheckNow(); !ok {
+			t.Fatal("seed-local check-now did not start")
+		}
+		if final := waitCheck(t, localNode, 20*time.Second); final.Result != "current" {
+			t.Fatalf("seed-local check-now = %+v, want current", final)
+		}
+		if len(localNode.ledgerActions()) != 0 {
+			t.Fatalf("seed-local wrote unexpected ledger actions: %v", localNode.ledgerActions())
+		}
+
+		// (b) Fresh bundle with no updates/state.json and no local manifest:
+		// simulate HTTP 521 on 2.0.0/manifest.json (css-tiangong scenario) -> must NOT fall back to 1.2.1.
+		freshNode := newE2ENodeVersion(t, seedFeed, "seed-fresh", "darwin", "arm64", "2.0.0", roots, helperBin)
+		seedFeed.mu.Lock()
+		seedFeed.status["/updates/cli-bundle/release/darwin/arm64/2.0.0/manifest.json"] = 521
+		seedFeed.mu.Unlock()
+		freshNode.startLane()
+		if _, ok := freshNode.lane.CheckNow(); !ok {
+			t.Fatal("seed-fresh 521 check-now did not start")
+		}
+		if final := waitCheck(t, freshNode, 20*time.Second); final.Result != "feed-unreachable" || !strings.Contains(final.Detail, "521") {
+			t.Fatalf("seed-fresh under 521 = %+v, want feed-unreachable naming 521 (never downgrade to 1.2.1)", final)
+		}
+		if pending, _ := update.ReadPending(freshNode.paths); pending != nil {
+			t.Fatalf("seed-fresh scheduled a pending update during 521: %+v", pending)
+		}
+		if entries, _ := os.ReadDir(freshNode.paths.Staged); len(entries) != 0 {
+			t.Fatalf("seed-fresh staged %d build(s) during 521", len(entries))
+		}
+
+		// Clear 521 -> check-now seeds sequence 136 from 2.0.0's signed manifest,
+		// does not reinstall 2.0.0 over itself, and reports current.
+		seedFeed.mu.Lock()
+		delete(seedFeed.status, "/updates/cli-bundle/release/darwin/arm64/2.0.0/manifest.json")
+		seedFeed.mu.Unlock()
+		if _, ok := freshNode.lane.CheckNow(); !ok {
+			t.Fatal("seed-fresh recovery check-now did not start")
+		}
+		if final := waitCheck(t, freshNode, 20*time.Second); final.Result != "current" {
+			t.Fatalf("seed-fresh recovery check-now = %+v, want current", final)
+		}
+		if state, err := update.LoadState(freshNode.paths); err != nil || state.Sequence != 136 || state.Version != "2.0.0" {
+			t.Fatalf("seed-fresh did not seed sequence 136 from feed manifest: state=%+v err=%v", state, err)
+		}
+		if len(freshNode.ledgerActions()) != 0 {
+			t.Fatalf("seed-fresh reinstalled over itself or downgraded: %v", freshNode.ledgerActions())
+		}
+
+		// Even with a higher sequence (200), an older version (1.2.1) is refused by both feed selection and signal verification.
+		seedFeed.publish(e2eRelease{"darwin", "arm64", "1.2.1", 200, trusted})
+		if _, ok := freshNode.lane.CheckNow(); !ok {
+			t.Fatal("seed-fresh downgrade-guard check-now did not start")
+		}
+		if final := waitCheck(t, freshNode, 20*time.Second); final.Result != "current" {
+			t.Fatalf("seed-fresh accepted older version 1.2.1 at higher sequence 200: %+v", final)
+		}
+	})
+	mark("seed-and-no-downgrade")
+
+	// SLOW HELPER PROGRESS + ALERT CLEAR (stack #3165 sibling finding):
+	// A helper working past handoffTimeout (daemon shutdown takes 5.5 s against
+	// a 3 s handoffTimeout) signals progress via updates/helper/progress.json,
+	// so the daemon neither raises update_failed nor releases the lock early;
+	// and a successful apply clears any prior update_failed alert and
+	// updates/handoff-failure.json.
+	t.Run("slow-helper-and-alert-clear", func(t *testing.T) {
+		slowNode := newE2ENode(t, feed, "slow-helper", "darwin", "arm64", roots, helperBin)
+		slowNode.lockWait = 30 * time.Second
+		slowNode.handoffTimeout = 5 * time.Second
+		slowNode.shutdownDelayMs = 8000
+		slowNode.startDaemon()
+
+		feed.publish(e2eRelease{"darwin", "arm64", "4.0.0", 4, trusted})
+		targetID := "cli-bundle-release-darwin-arm64-4.0.0"
+		// Seed a prior hand-off failure from an earlier attempt to prove
+		// successful apply clears both the durable record and the OPS alert.
+		if _, err := update.RecordHandoffFailure(slowNode.paths, targetID, "prior attempt timed out", time.Now().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		slowNode.startLane()
+		// Confirm the prior failure alert was restored before the retry.
+		foundPrior := false
+		for _, a := range slowNode.alerts.Active() {
+			if a.Kind == ops.KindUpdateFailed && a.Subject == targetID {
+				foundPrior = true
+			}
+		}
+		if !foundPrior {
+			t.Fatalf("prior hand-off failure alert was not active before retry: %+v", slowNode.alerts.Active())
+		}
+
+		if _, ok := slowNode.lane.CheckNow(); !ok {
+			t.Fatal("slow-helper check-now did not start")
+		}
+		slowNode.waitRoll(targetID, 90*time.Second)
+		slowNode.waitIdentity("4.0.0", 30*time.Second)
+		requireRollOrder(t, slowNode, targetID)
+		for _, entry := range slowNode.ledger() {
+			if entry.Action == "handoff-failed" {
+				t.Fatalf("working helper triggered false handoff-failed: %+v", entry)
+			}
+		}
+		if rec, err := update.LoadHandoffFailure(slowNode.paths); err != nil || rec != nil {
+			t.Fatalf("updates/handoff-failure.json was not cleared after successful apply: rec=%+v err=%v", rec, err)
+		}
+		slowNode.lane.restoreFailedAlerts()
+		for _, a := range slowNode.alerts.Active() {
+			if a.Kind == ops.KindUpdateFailed {
+				t.Fatalf("update_failed alert remained active after successful apply: %+v", a)
+			}
+		}
+
+		// Also prove that a stale handoff-failure.json written right before
+		// restart for an already-applied update is cleared on boot without
+		// raising update_failed.
+		if _, err := update.RecordHandoffFailure(slowNode.paths, targetID, "raced before stop", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		slowNode.lane.restoreHandoffFailure()
+		if rec, err := update.LoadHandoffFailure(slowNode.paths); err != nil || rec != nil {
+			t.Fatalf("stale handoff-failure.json for applied update was not cleared on restore: rec=%+v err=%v", rec, err)
+		}
+		for _, a := range slowNode.alerts.Active() {
+			if a.Kind == ops.KindUpdateFailed {
+				t.Fatalf("stale handoff-failure.json raised update_failed for already-applied update: %+v", a)
+			}
+		}
+	})
+	mark("slow-helper-and-alert-clear")
+
 	fmt.Printf("UPDATE-CHANNEL-E2E PASS in %s\n", time.Since(started).Round(time.Second))
 }
 
