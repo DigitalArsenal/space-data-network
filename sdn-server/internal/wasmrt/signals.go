@@ -86,6 +86,10 @@ package wasmrt
 #define SDN_FAULT_NSIG 3
 static const int sdn_fault_sigs[SDN_FAULT_NSIG] = { SIGSEGV, SIGBUS, SIGFPE };
 
+extern int sdn_wasmedge_has_aot_pc_check(void);
+extern int sdn_wasmedge_is_aot_code_pc(uintptr_t pc);
+extern void sdn_wasmedge_emit_aot_fault(int sig, int sigcode, uintptr_t pc);
+
 typedef void (*sdn_fault_fn)(int, siginfo_t *, void *);
 
 // Go's handler, saved at package init.
@@ -311,9 +315,13 @@ static int sdn_pc_is_native(uintptr_t pc) {
 
 // sdn_fault_redirect is where a redirected wasm fault resumes: on the faulting
 // thread's own stack, outside any signal handler. WasmEdge's handler jumps from
-// here into the executor exactly as it would from a kernel delivery; it never
-// returns.
-__attribute__((noinline)) static void sdn_fault_redirect(long sig, long code, uintptr_t addr) {
+// here into the executor without calling _Unwind_Backtrace / backtrace(); it
+// never returns on a live AOT fault.
+__attribute__((noinline)) static void sdn_fault_redirect(long sig, long code, uintptr_t addr, uintptr_t pc) {
+	if (sdn_wasmedge_has_aot_pc_check()) {
+		sdn_wasmedge_emit_aot_fault((int)sig, (int)code, pc);
+		abort();
+	}
 	siginfo_t si;
 	memset(&si, 0, sizeof si);
 	si.si_signo = (int)sig;
@@ -328,7 +336,7 @@ __attribute__((noinline)) static void sdn_fault_redirect(long sig, long code, ui
 }
 
 // sdn_redirect_context reports the interrupted PC and SP and, with apply,
-// makes the interrupted context resume in sdn_fault_redirect(sig, code, addr)
+// makes the interrupted context resume in sdn_fault_redirect(sig, code, addr, pc)
 // as if the faulting instruction had called it: below the red zone, 16-byte
 // aligned, with the faulting PC as the return address so a backtrace reads
 // through. Returns 0 on an architecture it does not know.
@@ -343,6 +351,7 @@ static int sdn_redirect_context(void *uctx, uintptr_t *pcOut, uintptr_t *spOut, 
 		uc->uc_mcontext->__ss.__x[0] = (uint64_t)sig;
 		uc->uc_mcontext->__ss.__x[1] = (uint64_t)code;
 		uc->uc_mcontext->__ss.__x[2] = (uint64_t)addr;
+		uc->uc_mcontext->__ss.__x[3] = (uint64_t)pc;
 		__darwin_arm_thread_state64_set_sp(uc->uc_mcontext->__ss, sp);
 		__darwin_arm_thread_state64_set_lr_fptr(uc->uc_mcontext->__ss, (void *)pc);
 		__darwin_arm_thread_state64_set_pc_fptr(uc->uc_mcontext->__ss, (void *)sdn_fault_redirect);
@@ -359,6 +368,7 @@ static int sdn_redirect_context(void *uctx, uintptr_t *pcOut, uintptr_t *spOut, 
 		uc->uc_mcontext->__ss.__rdi = (uint64_t)sig;
 		uc->uc_mcontext->__ss.__rsi = (uint64_t)code;
 		uc->uc_mcontext->__ss.__rdx = (uint64_t)addr;
+		uc->uc_mcontext->__ss.__rcx = (uint64_t)pc;
 		uc->uc_mcontext->__ss.__rip = (uint64_t)(uintptr_t)sdn_fault_redirect;
 	}
 	return 1;
@@ -374,6 +384,7 @@ static int sdn_redirect_context(void *uctx, uintptr_t *pcOut, uintptr_t *spOut, 
 		g[REG_RDI] = (greg_t)sig;
 		g[REG_RSI] = (greg_t)code;
 		g[REG_RDX] = (greg_t)addr;
+		g[REG_RCX] = (greg_t)pc;
 		g[REG_RIP] = (greg_t)(uintptr_t)sdn_fault_redirect;
 	}
 	return 1;
@@ -386,6 +397,7 @@ static int sdn_redirect_context(void *uctx, uintptr_t *pcOut, uintptr_t *spOut, 
 		uc->uc_mcontext.regs[0] = (uint64_t)sig;
 		uc->uc_mcontext.regs[1] = (uint64_t)code;
 		uc->uc_mcontext.regs[2] = (uint64_t)addr;
+		uc->uc_mcontext.regs[3] = (uint64_t)pc;
 		uc->uc_mcontext.regs[30] = (uint64_t)pc;
 		uc->uc_mcontext.sp = (uint64_t)sp;
 		uc->uc_mcontext.pc = (uint64_t)(uintptr_t)sdn_fault_redirect;
@@ -408,10 +420,11 @@ static int sdn_fault_on_stack(uintptr_t addr, uintptr_t sp) {
 }
 
 // sdn_fault_forward receives the faults Go does not own: a fault in native
-// code, or on a thread Go did not create. A fault in a guest's AOT code is
-// handed to WasmEdge by resuming the thread in sdn_fault_redirect (see the file
-// comment). Anything else is a crash; it is named on stderr and takes the
-// default action.
+// code, or on a thread Go did not create. A fault in a guest's loaded AOT code
+// is handed to WasmEdge by resuming the thread in sdn_fault_redirect (see the
+// file comment). Anything else — including shared libraries such as libunwind
+// or libgcc — is a crash; it is named on stderr and takes the default action
+// so a fault while holding unwinder locks never _longjmps out (stack #1568).
 static void sdn_fault_forward(int sig, siginfo_t *info, void *uctx) {
 	int i = sdn_fault_index(sig);
 	sdn_fault_fn fn = i < 0 ? NULL : (sdn_fault_fn)atomic_load(&sdn_wasmedge_fn[i]);
@@ -425,6 +438,12 @@ static void sdn_fault_forward(int sig, siginfo_t *info, void *uctx) {
 		signal(sig, SIG_DFL);
 		return; // the faulting instruction runs again and takes the default action
 	}
+	if (sdn_wasmedge_has_aot_pc_check() && (!canRedirect || !sdn_wasmedge_is_aot_code_pc(pc))) {
+		sdn_fault_note(sig, info, pc,
+			"outside loaded WasmEdge AOT code (not guest AOT code): default action");
+		signal(sig, SIG_DFL);
+		return;
+	}
 	if (sig != SIGFPE && sdn_fault_on_stack(addr, sp)) {
 		// No room to resume in, and the x86-64 redirect would store to this
 		// stack from inside the handler (see the file comment).
@@ -432,7 +451,7 @@ static void sdn_fault_forward(int sig, siginfo_t *info, void *uctx) {
 		signal(sig, SIG_DFL);
 		return;
 	}
-	if (sdn_image_of(pc) >= 0) {
+	if (!sdn_wasmedge_has_aot_pc_check() && sdn_image_of(pc) >= 0) {
 		sdn_library_note(sig, info, pc);
 	}
 	sdn_redirect_record(sig, pc, addr);
@@ -823,6 +842,10 @@ func crashInNativeCode() { C.sdn_native_bad_store() }
 // crashInLibcOnCThread faults inside the C library on a C thread outside any
 // WasmEdge call (tests).
 func crashInLibcOnCThread() { C.sdn_libc_bad_store_on_c_thread() }
+
+// crashInLibcOnCurrentThread faults inside the C library on the calling thread
+// (tests: a shared-library fault during an active AOT call must not _longjmp).
+func crashInLibcOnCurrentThread() { C.sdn_libc_bad_store_run(nil) }
 
 // signalNativeRanges is how many executable ranges of WasmEdge's own image
 // the forwarder excludes from redirection.
