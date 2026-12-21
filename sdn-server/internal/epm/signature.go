@@ -661,9 +661,6 @@ func canonicalSigningContentFromEPM(epmRecord *EPM.EPM) ([]byte, error) {
 		roles := make([]string, 0, n)
 		for i := 0; i < n; i++ {
 			r := epmRecord.ORGANIZATION_ROLES(i)
-			if r == 0 {
-				continue
-			}
 			roleName, ok := EPM.EnumNamesepmOrganizationRole[r]
 			if !ok || roleName == "" {
 				return nil, fmt.Errorf("%w: unknown ORGANIZATION_ROLE %d", ErrInvalidEPMData, r)

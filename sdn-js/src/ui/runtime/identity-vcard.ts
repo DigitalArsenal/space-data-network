@@ -119,6 +119,11 @@ export function createVCardQrPayload(input: Record<string, unknown> | HostedEpmR
 
   addVCardStructuredName(lines, epm, displayName);
   addVCardLine(lines, 'FN', displayName);
+  const entityKind = String(epm.entity_type ?? epm.ENTITY_TYPE ?? epm.directory_kind ?? '').trim().toLowerCase();
+  if (entityKind === 'organization' || entityKind === 'org' || entityKind === '2') {
+    lines.push('KIND:org');
+    addVCardLine(lines, 'ORG', pickString(epm, ['legal_name', 'legalName']));
+  }
   addVCardLine(lines, 'EMAIL', pickString(epm, ['email']));
   addVCardLine(lines, 'TEL', pickString(epm, ['telephone', 'phone', 'tel']));
   addVCardAddressLine(lines, epm);
@@ -222,6 +227,17 @@ export function epmJsonFromVCard(text: string): Record<string, unknown> {
   fields.job_title = vcardValue(lines, 'TITLE');
   fields.email = vcardContactEmail(lines);
   fields.telephone = vcardValue(lines, 'TEL');
+  const vcardKind = (vcardValue(lines, 'KIND') || vcardValue(lines, 'X-SDN-DIRECTORY-KIND') || '').toLowerCase();
+  if (vcardKind === 'org' || vcardKind === 'organization' || vcardValue(lines, 'X-ABShowAs').toUpperCase() === 'COMPANY') {
+    fields.entity_type = 'organization';
+    fields.directory_kind = 'organization';
+  } else if (vcardKind === 'node') {
+    fields.entity_type = 'node';
+    fields.directory_kind = 'node';
+  } else if (vcardKind === 'individual' || vcardKind === 'user') {
+    fields.entity_type = 'user';
+    fields.directory_kind = 'user';
+  }
   fields.peer_id = vcardValue(lines, 'X-SDN-PEER-ID') || vcardEmailAlias(lines, PEER_ID_ALIAS_DOMAIN, 'peerid');
   fields.epm_cid = vcardValue(lines, 'X-SDN-EPM-CID');
   // §21: the xpub alias is retired; the sign/encrypt aliases carry b64url(key

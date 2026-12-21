@@ -128,8 +128,11 @@ export function recordsFromPayload(payload: unknown): Array<Record<string, unkno
   if (Array.isArray(payload)) return payload.filter(isRecord);
   if (!isRecord(payload)) return [];
   for (const key of ['peers', 'results', 'items', 'objects', 'records', 'wallets', 'epms', 'rulesets', 'files']) {
-    const value = payload[key];
-    if (Array.isArray(value)) return value.filter(isRecord);
+    if (key in payload) {
+      const value = payload[key];
+      if (Array.isArray(value)) return value.filter(isRecord);
+      if (value === null || value === undefined) return [];
+    }
   }
   return [payload];
 }

@@ -53,6 +53,8 @@ export {
   type DashboardEngineOptions,
   type SDNDataWindowGlobal,
 } from './dashboard-data-runtime';
+export { decodeEpmFlatBuffer } from './epm-flatbuffer';
+export { createVCardQrPayload, epmJsonFromVCard } from './identity-vcard';
 export * from './sdn-backend';
 export * from './sdn-backend-browser';
 export * from './sdn-backend-desktop';

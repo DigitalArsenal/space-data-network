@@ -201,16 +201,18 @@ export function createRemoteSdnBackend(options: RemoteSdnBackendOptions): SdnBac
       return createAvailableResult('listTrustedPeers', normalizePeerPayload(peers.data));
     },
     async searchDirectory(query: string): Promise<BackendResult<Array<Record<string, unknown>>>> {
-      const [nodes, users] = await Promise.all([
+      const [nodes, users, organizations] = await Promise.all([
         getJson<unknown>(fetchLike, joinUrl(serverBase, `/api/directory/nodes?q=${encodeURIComponent(query)}`), 'searchDirectory:nodes'),
         getJson<unknown>(fetchLike, joinUrl(serverBase, `/api/directory/users?q=${encodeURIComponent(query)}`), 'searchDirectory:users'),
+        getJson<unknown>(fetchLike, joinUrl(serverBase, `/api/directory/organizations?q=${encodeURIComponent(query)}`), 'searchDirectory:organizations'),
       ]);
       const records = [
         ...(nodes.ok ? recordsFromPayload(nodes.data).map((record) => ({ ...record, directoryKind: 'node' })) : []),
         ...(users.ok ? recordsFromPayload(users.data).map((record) => ({ ...record, directoryKind: 'person' })) : []),
+        ...(organizations.ok ? recordsFromPayload(organizations.data).map((record) => ({ ...record, directoryKind: 'organization' })) : []),
       ];
-      if (!nodes.ok && !users.ok) {
-        return createDegradedResult('searchDirectory', nodes.capability.reason ?? users.capability.reason ?? 'directory search unavailable', records);
+      if (!nodes.ok && !users.ok && !organizations.ok) {
+        return createDegradedResult('searchDirectory', nodes.capability.reason ?? users.capability.reason ?? organizations.capability.reason ?? 'directory search unavailable', records);
       }
       return createAvailableResult('searchDirectory', records);
     },

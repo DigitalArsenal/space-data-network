@@ -101,13 +101,30 @@ func EPMToVCard(epmBytes []byte) (string, error) {
 	// vCard 3.0 requires FN, so noisy/absent DNs fall back like they do there.
 	fn := strings.TrimSpace(safeString(epm.DN()))
 	if fn == "" || strings.Contains(fn, "<peer.ID") {
-		fn = "SDN Node"
+		if epm.ENTITY_TYPE() == EPM.EntityTypeOrganization {
+			fn = strings.TrimSpace(safeString(epm.LEGAL_NAME()))
+			if fn == "" {
+				fn = "SDN Organization"
+			}
+		} else {
+			fn = "SDN Node"
+		}
 	}
 	card.Add("FN", &vcard.Field{Value: fn})
+
+	// RFC 6350 KIND for organization records (EPM 1.0.13).
+	if epm.ENTITY_TYPE() == EPM.EntityTypeOrganization {
+		card.Set("KIND", &vcard.Field{Value: "org"})
+	}
 
 	// Legal Name -> ORG (Organization)
 	if legalName := epm.LEGAL_NAME(); legalName != nil {
 		card.Add("ORG", &vcard.Field{Value: string(legalName)})
+	}
+
+	// Organization official website -> URL (human contact URL, not multiaddr).
+	if website := strings.TrimSpace(safeString(epm.WEBSITE())); website != "" {
+		card.Add("URL", &vcard.Field{Value: website})
 	}
 
 	// Name components -> N (Structured Name)
@@ -358,7 +375,11 @@ func CompactQRVCard(epmBytes []byte) (string, error) {
 	// Default node DNs embed libp2p's "<peer.ID 16*abc123>" short form —
 	// ugly on a phone contact and a peer-id leak; neutralize it.
 	if displayName == "" || strings.Contains(displayName, "<peer.ID") {
-		displayName = "SDN Node"
+		if epm.ENTITY_TYPE() == EPM.EntityTypeOrganization {
+			displayName = "SDN Organization"
+		} else {
+			displayName = "SDN Node"
+		}
 	}
 	familyName := strings.TrimSpace(safeString(epm.FAMILY_NAME()))
 	givenName := strings.TrimSpace(safeString(epm.GIVEN_NAME()))
@@ -382,7 +403,10 @@ func CompactQRVCard(epmBytes []byte) (string, error) {
 		"N:" + joinComponents(familyName, givenName, additionalName, honorificPrefix, honorificSuffix),
 		"FN:" + escapeVCardText(displayName),
 	}
-	if org := strings.TrimSpace(safeString(epm.LEGAL_NAME())); org != "" && org != displayName {
+	if epm.ENTITY_TYPE() == EPM.EntityTypeOrganization {
+		lines = append(lines, "KIND:org")
+	}
+	if org := strings.TrimSpace(safeString(epm.LEGAL_NAME())); org != "" && (org != displayName || epm.ENTITY_TYPE() == EPM.EntityTypeOrganization) {
 		lines = append(lines, "ORG:"+escapeVCardText(org))
 	}
 	if email := strings.TrimSpace(safeString(epm.EMAIL())); email != "" {
@@ -718,6 +742,9 @@ func VCardToEPM(vcardStr string) ([]byte, error) {
 	var dnOffset, legalNameOffset, emailOffset, telOffset flatbuffers.UOffsetT
 	var familyNameOffset, givenNameOffset, additionalNameOffset flatbuffers.UOffsetT
 	var prefixOffset, suffixOffset, titleOffset, roleOffset flatbuffers.UOffsetT
+	var websiteOffset flatbuffers.UOffsetT
+
+	entityType := entityTypeFromVCard(card)
 
 	// FN -> DN
 	if fn := card.Get("FN"); fn != nil && fn.Value != "" {
@@ -817,15 +844,22 @@ func VCardToEPM(vcardStr string) ([]byte, error) {
 		addressOffset = EPM.AddressEnd(builder)
 	}
 
-	// URL -> MULTIFORMAT_ADDRESS (for IPNS addresses)
+	// URL -> WEBSITE (for organization http(s) URLs) or MULTIFORMAT_ADDRESS (for IPNS/libp2p multiaddrs)
 	var multiAddrOffset flatbuffers.UOffsetT
 	urls := card.Values("URL")
 	if len(urls) > 0 {
 		urlOffsets := make([]flatbuffers.UOffsetT, 0, len(urls))
-		for _, url := range urls {
-			if url != "" {
-				urlOffsets = append(urlOffsets, builder.CreateString(url))
+		for _, rawURL := range urls {
+			trimmed := strings.TrimSpace(rawURL)
+			if trimmed == "" {
+				continue
 			}
+			if entityType == EPM.EntityTypeOrganization && websiteOffset == 0 &&
+				(strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://")) {
+				websiteOffset = builder.CreateString(trimmed)
+				continue
+			}
+			urlOffsets = append(urlOffsets, builder.CreateString(trimmed))
 		}
 		if len(urlOffsets) > 0 {
 			EPM.EPMStartMULTIFORMAT_ADDRESSVector(builder, len(urlOffsets))
@@ -836,9 +870,18 @@ func VCardToEPM(vcardStr string) ([]byte, error) {
 		}
 	}
 
-	// X-ALTERNATE-NAME -> ALTERNATE_NAMES
+	// X-ALTERNATE-NAME or NICKNAME -> ALTERNATE_NAMES
 	var altNamesOffset flatbuffers.UOffsetT
 	altNames := card.Values("X-ALTERNATE-NAME")
+	if len(altNames) == 0 {
+		for _, nick := range card.Values("NICKNAME") {
+			for _, part := range strings.Split(nick, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					altNames = append(altNames, trimmed)
+				}
+			}
+		}
+	}
 	if len(altNames) > 0 {
 		altNameOffsets := make([]flatbuffers.UOffsetT, 0, len(altNames))
 		for _, name := range altNames {
@@ -937,6 +980,10 @@ func VCardToEPM(vcardStr string) ([]byte, error) {
 	if multiAddrOffset != 0 {
 		EPM.EPMAddMULTIFORMAT_ADDRESS(builder, multiAddrOffset)
 	}
+	EPM.EPMAddENTITY_TYPE(builder, entityType)
+	if websiteOffset != 0 {
+		EPM.EPMAddWEBSITE(builder, websiteOffset)
+	}
 	epm := EPM.EPMEnd(builder)
 
 	EPM.FinishSizePrefixedEPMBuffer(builder, epm)
@@ -996,6 +1043,35 @@ func EmbeddedEPMFromCard(card vcard.Card) ([]byte, error) {
 		return nil, ErrInvalidEPM
 	}
 	return epmBytes, nil
+}
+
+// entityTypeFromVCard resolves EPM.EntityType from standard RFC 6350 KIND
+// (with X-SDN-DIRECTORY-KIND and Apple X-ABShowAs:COMPANY fallbacks).
+func entityTypeFromVCard(card vcard.Card) EPM.EntityType {
+	if kind := card.Get("KIND"); kind != nil {
+		switch strings.ToLower(strings.TrimSpace(kind.Value)) {
+		case "org", "organization":
+			return EPM.EntityTypeOrganization
+		case "node":
+			return EPM.EntityTypeNode
+		case "individual", "user":
+			return EPM.EntityTypeUser
+		}
+	}
+	if dirKind := card.Get("X-SDN-DIRECTORY-KIND"); dirKind != nil {
+		switch strings.ToLower(strings.TrimSpace(dirKind.Value)) {
+		case "org", "organization":
+			return EPM.EntityTypeOrganization
+		case "node":
+			return EPM.EntityTypeNode
+		case "user":
+			return EPM.EntityTypeUser
+		}
+	}
+	if showAs := card.Get("X-ABShowAs"); showAs != nil && strings.EqualFold(strings.TrimSpace(showAs.Value), "COMPANY") {
+		return EPM.EntityTypeOrganization
+	}
+	return EPM.EntityTypeUser
 }
 
 // safeString converts a byte slice to string, returning empty string for nil.

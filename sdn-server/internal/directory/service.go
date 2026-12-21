@@ -49,6 +49,11 @@ func (s *Service) UpsertUserEPMJSON(epmJSON map[string]any, epmCID, source strin
 	return s.upsertEPMJSON(KindUser, epmJSON, epmCID, source)
 }
 
+// UpsertOrganizationEPMJSON indexes an organization EPM JSON payload.
+func (s *Service) UpsertOrganizationEPMJSON(epmJSON map[string]any, epmCID, source string) error {
+	return s.upsertEPMJSON(KindOrganization, epmJSON, epmCID, source)
+}
+
 // SearchNodes returns matching node directory records.
 func (s *Service) SearchNodes(search string, limit int) ([]storage.DirectoryRecord, error) {
 	if s == nil || s.store == nil {
@@ -70,6 +75,19 @@ func (s *Service) SearchUsers(search string, limit int) ([]storage.DirectoryReco
 	}
 	return s.store.QueryDirectory(storage.DirectoryQuery{
 		Kind:          KindUser,
+		ExcludePeerID: s.localPeerID,
+		Search:        search,
+		Limit:         limit,
+	})
+}
+
+// SearchOrganizations returns matching organization directory records.
+func (s *Service) SearchOrganizations(search string, limit int) ([]storage.DirectoryRecord, error) {
+	if s == nil || s.store == nil {
+		return nil, errors.New("directory store is not configured")
+	}
+	return s.store.QueryDirectory(storage.DirectoryQuery{
+		Kind:          KindOrganization,
 		ExcludePeerID: s.localPeerID,
 		Search:        search,
 		Limit:         limit,
@@ -135,18 +153,24 @@ func (s *Service) upsertEPMJSON(kind string, epmJSON map[string]any, epmCID, sou
 }
 
 func normalizeRecord(kind string, epmJSON map[string]any, epmCID, source string) (storage.DirectoryRecord, error) {
-	normalizedKind := strings.TrimSpace(strings.ToLower(kind))
+	normalizedKind := normalizeKindValue(kind)
+	if normalizedKind == "" && strings.TrimSpace(kind) != "" {
+		return storage.DirectoryRecord{}, fmt.Errorf("unsupported directory kind %q", strings.TrimSpace(strings.ToLower(kind)))
+	}
 	if normalizedKind == "" {
 		normalizedKind = InferKind(epmJSON)
 	}
 	if normalizedKind == "" {
 		normalizedKind = KindUser
 	}
-	if normalizedKind != KindNode && normalizedKind != KindUser {
+	if normalizedKind != KindNode && normalizedKind != KindUser && normalizedKind != KindOrganization {
 		return storage.DirectoryRecord{}, fmt.Errorf("unsupported directory kind %q", normalizedKind)
 	}
 
 	peerID := firstString(epmJSON, "peer_id", "peerID", "peerid", "id")
+	if peerID == "" && normalizedKind == KindOrganization {
+		peerID = firstString(epmJSON, "organization_id", "ORGANIZATION_ID", "organizationId")
+	}
 	if peerID == "" {
 		return storage.DirectoryRecord{}, fmt.Errorf("peer_id is required for %s directory record", normalizedKind)
 	}
@@ -232,6 +256,22 @@ func normalizeDirectoryJSONKey(key string) string {
 		return "peer_id"
 	case "ENTITY_TYPE":
 		return "entity_type"
+	case "ORGANIZATION_ID":
+		return "organization_id"
+	case "WEBSITE":
+		return "website"
+	case "PARENT_ORGANIZATION_ID":
+		return "parent_organization_id"
+	case "ORGANIZATION_STATUS":
+		return "organization_status"
+	case "ORGANIZATION_ROLES":
+		return "organization_roles"
+	case "EXTERNAL_IDENTIFIERS":
+		return "external_identifiers"
+	case "LOGO_PROVENANCE":
+		return "logo_provenance"
+	case "CONTACT_POINTS":
+		return "contact_points"
 	default:
 		return strings.TrimSpace(key)
 	}
@@ -296,6 +336,9 @@ func InferKind(epmJSON map[string]any) string {
 	if kind := normalizeEntityTypeValue(firstAny(epmJSON, "entity_type", "ENTITY_TYPE", "entityType")); kind != "" {
 		return kind
 	}
+	if firstString(epmJSON, "organization_id", "ORGANIZATION_ID", "organizationId") != "" {
+		return KindOrganization
+	}
 	if firstString(epmJSON, "bitcoin_address", "BITCOIN_ADDRESS", "epm_cid", "EPM_CID") != "" {
 		return KindNode
 	}
@@ -321,6 +364,8 @@ func normalizeKindValue(value any) string {
 		return KindNode
 	case KindUser:
 		return KindUser
+	case KindOrganization, "org":
+		return KindOrganization
 	default:
 		return ""
 	}
@@ -334,31 +379,39 @@ func normalizeEntityTypeValue(value any) string {
 			return KindNode
 		case KindUser, "0":
 			return KindUser
+		case KindOrganization, "org", "2":
+			return KindOrganization
 		default:
 			return ""
 		}
 	case float64:
-		if typed == 1 {
-			return KindNode
-		}
-		if typed == 0 {
+		switch typed {
+		case 0:
 			return KindUser
+		case 1:
+			return KindNode
+		case 2:
+			return KindOrganization
 		}
 	case int:
-		if typed == 1 {
-			return KindNode
-		}
-		if typed == 0 {
+		switch typed {
+		case 0:
 			return KindUser
+		case 1:
+			return KindNode
+		case 2:
+			return KindOrganization
 		}
 	case json.Number:
 		parsed, err := typed.Int64()
 		if err == nil {
-			if parsed == 1 {
-				return KindNode
-			}
-			if parsed == 0 {
+			switch parsed {
+			case 0:
 				return KindUser
+			case 1:
+				return KindNode
+			case 2:
+				return KindOrganization
 			}
 		}
 	}

@@ -34,10 +34,8 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
-// epmEntityTypeOrganization is SDS $EPM 1.0.13's EntityType.Organization
-// (spacedatastandards.org #120). The node's Go binding names only User (0)
-// and Node (1); the value is read from the same ENTITY_TYPE slot.
-const epmEntityTypeOrganization standardsEPM.EntityType = 2
+// epmEntityTypeOrganization is SDS $EPM 1.0.13's EntityType.Organization.
+const epmEntityTypeOrganization = standardsEPM.EntityTypeOrganization
 
 // errPrivatePublication marks a publication refused by private_schemas.
 var errPrivatePublication = errors.New("is private and cannot be published")
