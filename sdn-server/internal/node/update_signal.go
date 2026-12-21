@@ -156,6 +156,9 @@ type UpdateSignalSubscriberDeps struct {
 	PrewarmFlows []string
 	// PrewarmTimeout bounds the new build's prewarm; zero uses 30 minutes.
 	PrewarmTimeout time.Duration
+	// HandoffTimeout bounds how long a silent helper has to take over before
+	// handoffTimedOut fires; zero uses HealthTimeout + the stop-ladder bounds.
+	HandoffTimeout time.Duration
 	// LockWait bounds the wait for the box's deploy lock; zero uses 15 minutes.
 	// An install that cannot take the lock in that time is retried at the next
 	// check.
@@ -187,6 +190,8 @@ type UpdateSignalSubscriber struct {
 	// swapped; handoffRetryAt holds every swap until its backoff ends.
 	handoffFailures        int
 	handoffRetryAt         time.Time
+	handoffAlerts          map[string]bool
+	seededSequence         int64
 	feedDeferredCandidates map[string]bool
 	// uiAttempts is when each UI package was last tried (claimUI).
 	uiAttempts       map[string]time.Time
@@ -331,6 +336,72 @@ func (s *UpdateSignalSubscriber) arch() string {
 	return runtime.GOARCH
 }
 
+// runningVersion is the bundle_version this node runs: deps.BundleVersion when
+// populated, else the version from the running bundle's manifest.json.
+func (s *UpdateSignalSubscriber) runningVersion() string {
+	if v := strings.TrimSpace(s.deps.BundleVersion); v != "" {
+		return v
+	}
+	return update.InstalledBundleVersion(s.deps.Paths)
+}
+
+func (s *UpdateSignalSubscriber) seedOptions(runningVersion string) update.SeedStateOptions {
+	return update.SeedStateOptions{
+		TrustedRoots:   s.deps.TrustedRoots,
+		Platform:       s.platform(),
+		Arch:           s.arch(),
+		Kind:           s.deps.Kind,
+		Channel:        s.deps.Channel,
+		RunningVersion: runningVersion,
+		Now:            s.deps.Now(),
+	}
+}
+
+func (s *UpdateSignalSubscriber) rememberSeededState(state *update.State) {
+	if state == nil || state.Sequence <= 0 {
+		return
+	}
+	s.mu.Lock()
+	if state.Sequence > s.seededSequence {
+		s.seededSequence = state.Sequence
+	}
+	s.mu.Unlock()
+}
+
+func (s *UpdateSignalSubscriber) effectiveState(state *update.State) *update.State {
+	if state == nil {
+		state = &update.State{Schema: update.StateSchema}
+	}
+	s.mu.Lock()
+	seeded := s.seededSequence
+	s.mu.Unlock()
+	if seeded > state.Sequence {
+		cp := *state
+		cp.Sequence = seeded
+		return &cp
+	}
+	return state
+}
+
+func (s *UpdateSignalSubscriber) seedLocalInstalledSequence() {
+	running := s.runningVersion()
+	if running == "" {
+		return
+	}
+	seeded, ok, err := update.SeedStateFromLocalManifest(s.deps.Paths, s.seedOptions(running))
+	if err != nil {
+		if ok && seeded != nil {
+			s.rememberSeededState(seeded)
+		}
+		log.Warnf("Seed installed update sequence from local signed manifest: %v", err)
+		return
+	}
+	if ok && seeded != nil {
+		s.rememberSeededState(seeded)
+		log.Infof("Seeded installed update sequence %d (%s version %s) from the bundle's signed manifest.", seeded.Sequence, seeded.UpdateID, seeded.Version)
+	}
+}
+
 func (s *UpdateSignalSubscriber) rolloutWindow(signal *update.Signal) (time.Duration, string) {
 	if signal != nil && signal.RolloutWindowSeconds != nil {
 		return time.Duration(*signal.RolloutWindowSeconds) * time.Second, "signal"
@@ -454,8 +525,9 @@ func (s *UpdateSignalSubscriber) withdrawnFromFeed(ctx context.Context, updateID
 
 // verifyForThisNode is the full check a signal passes before this node acts
 // on it: signed by a trust root, for this node's platform, kind and channel,
-// newer than the installed sequence, not expired.
+// newer than the installed sequence and running version, not expired.
 func (s *UpdateSignalSubscriber) verifyForThisNode(signal *update.Signal, state *update.State) error {
+	state = s.effectiveState(state)
 	return signal.Verify(update.SignalVerifyOptions{
 		TrustedRoots:    s.deps.TrustedRoots,
 		Platform:        s.platform(),
@@ -463,6 +535,7 @@ func (s *UpdateSignalSubscriber) verifyForThisNode(signal *update.Signal, state 
 		Kind:            s.deps.Kind,
 		Channel:         s.deps.Channel,
 		CurrentSequence: state.Sequence,
+		CurrentVersion:  s.runningVersion(),
 		Now:             s.deps.Now(),
 		FeedBaseURL:     s.feed.String(),
 	})
@@ -551,6 +624,7 @@ func (s *UpdateSignalSubscriber) Run(ctx context.Context) error {
 	s.mu.Lock()
 	s.runCtx = ctx
 	s.mu.Unlock()
+	s.seedLocalInstalledSequence()
 	s.restoreFailedAlerts()
 	s.restoreHandoffFailure()
 
@@ -983,6 +1057,7 @@ func (s *UpdateSignalSubscriber) upgradeTriggered(ctx context.Context, signal *u
 	}
 
 	verifyOpts := update.HostVerifyOptions(s.deps.TrustedRoots, state.Sequence, s.deps.Now())
+	verifyOpts.RunningBundleVersion = s.runningVersion()
 	// Validate the signed metadata before spending payload bandwidth or RAM.
 	// The hash argument here checks metadata only; Stage independently verifies
 	// the actual carrier and extracted bundle bytes against these signed hashes.
@@ -1060,6 +1135,7 @@ func (s *UpdateSignalSubscriber) upgradeTriggered(ctx context.Context, signal *u
 	if err := s.prewarmNewBuild(operationCtx, staged, trigger); err != nil {
 		return err
 	}
+	_ = update.ClearHelperProgress(s.deps.Paths, "")
 
 	launch, err := s.deps.Launch(s.deps.Paths, update.SelfUpgradeOptions{
 		UpdateID:        staged.UpdateID,

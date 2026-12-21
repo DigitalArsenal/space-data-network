@@ -30,8 +30,9 @@ import (
 )
 
 type fixture struct {
-	Addr   string `json:"addr"`
-	Events string `json:"events"`
+	Addr            string `json:"addr"`
+	Events          string `json:"events"`
+	ShutdownDelayMs int    `json:"shutdownDelayMs,omitempty"`
 }
 
 type event struct {
@@ -123,7 +124,11 @@ func daemon() int {
 	via := <-shutdown
 	logEvent(fx.Events, event{Event: "shutdown", Via: via, Version: identity.BundleVersion})
 	_ = listener.Close()
-	time.Sleep(200 * time.Millisecond)
+	delay := 200 * time.Millisecond
+	if fx.ShutdownDelayMs > 0 {
+		delay = time.Duration(fx.ShutdownDelayMs) * time.Millisecond
+	}
+	time.Sleep(delay)
 	logEvent(fx.Events, event{Event: "exit", Version: identity.BundleVersion})
 	return 0
 }

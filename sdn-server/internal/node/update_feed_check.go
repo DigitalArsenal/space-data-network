@@ -137,6 +137,8 @@ func (s *UpdateSignalSubscriber) checkFeedWith(ctx context.Context, immediate bo
 	if err != nil {
 		return err
 	}
+	state = s.effectiveState(state)
+	runningVersion := s.runningVersion()
 	indexURL, err := update.ProviderFeedIndexURL(s.feed.String(), s.deps.Channel, s.platform(), s.arch())
 	if err != nil {
 		return err
@@ -149,6 +151,13 @@ func (s *UpdateSignalSubscriber) checkFeedWith(ctx context.Context, immediate bo
 	if err != nil {
 		return &feedReadError{operation: "parse update index", err: err}
 	}
+	if state.Sequence == 0 && runningVersion != "" {
+		seeded, seedErr := s.seedSequenceFromFeed(ctx, feed, state, runningVersion)
+		if seedErr != nil {
+			return seedErr
+		}
+		state = seeded
+	}
 	excluded := s.feedDeferredCandidates
 	if excluded == nil {
 		excluded = map[string]bool{}
@@ -159,7 +168,8 @@ func (s *UpdateSignalSubscriber) checkFeedWith(ctx context.Context, immediate bo
 			Exclude: func(entry update.ProviderFeedUpdate) bool {
 				return excluded[entry.UpdateID] || update.HasFailedUpdate(s.deps.Paths, entry.UpdateID)
 			},
-			Channel: s.deps.Channel, Platform: s.platform(), Arch: s.arch(), Kind: s.deps.Kind, CurrentSequence: state.Sequence,
+			Channel: s.deps.Channel, Platform: s.platform(), Arch: s.arch(), Kind: s.deps.Kind,
+			CurrentSequence: state.Sequence, CurrentVersion: runningVersion,
 		})
 		if errors.Is(err, update.ErrNoCompatibleUpdate) {
 			if attempted == 0 && len(excluded) > 0 {
@@ -214,11 +224,13 @@ func (s *UpdateSignalSubscriber) checkFeedWith(ctx context.Context, immediate bo
 			s.feedDeferredCandidates = nil
 			return errFeedCheckDeferred
 		}
-		if current, err := update.LoadState(s.deps.Paths); err == nil && current.Sequence >= entry.Sequence {
-			_ = update.ClearPending(s.deps.Paths, entry.UpdateID)
-			s.feedDeferredCandidates = nil
-			return nil
-		} else if err == nil {
+		if current, err := update.LoadState(s.deps.Paths); err == nil {
+			current = s.effectiveState(current)
+			if current.Sequence >= entry.Sequence {
+				_ = update.ClearPending(s.deps.Paths, entry.UpdateID)
+				s.feedDeferredCandidates = nil
+				return nil
+			}
 			state = current
 		}
 		err = s.upgradeTriggered(operationCtx, signal, state, "feed-check")
@@ -226,6 +238,7 @@ func (s *UpdateSignalSubscriber) checkFeedWith(ctx context.Context, immediate bo
 			succeeded = true
 			s.feedDeferredCandidates = nil
 			_ = update.ClearPending(s.deps.Paths, entry.UpdateID)
+			s.deps.Alerts.Clear(ops.KindUpdateFailed, entry.UpdateID)
 			return errFeedCheckHandedOff
 		}
 		var refusal *update.StoreFormatRefusal
@@ -286,9 +299,74 @@ func (s *UpdateSignalSubscriber) claimFeed() bool {
 	return true
 }
 
-// The helper has one health budget plus all three stop-ladder bounds to take over.
-// With the default 600-second health budget this is 730 seconds.
+// seedSequenceFromFeed seeds updates/state.json on a fresh bundle (sequence 0)
+// from its own signed release manifest on the feed so the node neither
+// reinstalls its current version nor considers older releases.
+func (s *UpdateSignalSubscriber) seedSequenceFromFeed(ctx context.Context, feed *update.ProviderFeed, state *update.State, runningVersion string) (*update.State, error) {
+	entry := feed.FindByVersion(s.deps.Channel, s.platform(), s.arch(), s.deps.Kind, runningVersion)
+	manifestURL := ""
+	fromIndex := false
+	if entry != nil {
+		if err := entry.AssertUnderFeed(s.feed); err != nil {
+			log.Warnf("Seed installed sequence skipped for %s: %v", entry.UpdateID, err)
+			return state, nil
+		}
+		manifestURL = entry.ManifestURL
+		fromIndex = true
+	} else {
+		candidateURL, err := update.ProviderManifestURL(s.feed.String(), s.deps.Kind, s.deps.Channel, s.platform(), s.arch(), runningVersion)
+		if err != nil || s.feed.Contains(candidateURL, "running build update manifest") != nil {
+			return state, nil
+		}
+		manifestURL = candidateURL
+	}
+	raw, err := s.fetch(ctx, manifestURL, maxManifestFetchBytes)
+	if err != nil {
+		if fromIndex {
+			return state, &feedReadError{operation: "fetch running build update manifest", err: err}
+		}
+		// Running version is not listed on the feed (e.g. local/dev build):
+		// version-comparison guards still prevent downgrades.
+		log.Debugf("seed installed sequence: running version %s manifest unavailable: %v", runningVersion, err)
+		return state, nil
+	}
+	if fromIndex {
+		parsed, parseErr := update.ParseManifest(raw)
+		if parseErr != nil {
+			return state, &feedReadError{operation: "parse running build update manifest", err: parseErr}
+		}
+		if err := entry.AssertMatchesPayload(parsed, 0); err != nil {
+			return state, &feedReadError{operation: "verify running build update manifest", err: err}
+		}
+	}
+	seeded, ok, seedErr := update.SeedStateFromSignedManifest(s.deps.Paths, raw, s.seedOptions(runningVersion))
+	if seedErr != nil {
+		if ok && seeded != nil {
+			s.rememberSeededState(seeded)
+			log.Warnf("Seeded installed sequence %d in memory for running version %s (could not write state: %v)", seeded.Sequence, runningVersion, seedErr)
+			return seeded, nil
+		}
+		if fromIndex {
+			return state, &feedReadError{operation: "verify running build update manifest", err: seedErr}
+		}
+		log.Debugf("seed installed sequence: running version %s manifest did not verify: %v", runningVersion, seedErr)
+		return state, nil
+	}
+	if ok && seeded != nil {
+		s.rememberSeededState(seeded)
+		log.Infof("Seeded installed update sequence %d (%s version %s) from its signed manifest.", seeded.Sequence, seeded.UpdateID, seeded.Version)
+		return seeded, nil
+	}
+	return state, nil
+}
+
+// The helper has one health budget plus all three stop-ladder bounds to take over
+// without signalling progress. With the default 600-second health budget this is
+// 730 seconds.
 func (s *UpdateSignalSubscriber) handoffTimeout() time.Duration {
+	if s.deps.HandoffTimeout > 0 {
+		return s.deps.HandoffTimeout
+	}
 	health := s.deps.HealthTimeout
 	if health <= 0 {
 		health = 600 * time.Second
@@ -296,21 +374,23 @@ func (s *UpdateSignalSubscriber) handoffTimeout() time.Duration {
 	return health + update.DefaultStopGrace + update.DefaultStopEscalated + update.DefaultStopKilled
 }
 
+// handoffMaxTimeout is the hard upper bound while a live helper keeps reporting
+// progress (e.g. preparing or waiting for stop under heavy load).
+func (s *UpdateSignalSubscriber) handoffMaxTimeout() time.Duration {
+	prewarm := s.deps.PrewarmTimeout
+	if prewarm <= 0 {
+		prewarm = defaultPrewarmTimeout
+	}
+	return s.handoffTimeout() + prewarm
+}
+
 func (s *UpdateSignalSubscriber) finishUpgrade(ctx context.Context, succeeded bool, updateID string) {
 	s.mu.Lock()
 	if succeeded {
-		s.lastUpgrade = s.deps.Now()
+		started := s.deps.Now()
+		s.lastUpgrade = started
 		s.mu.Unlock()
-		go func() {
-			timer := time.NewTimer(s.handoffTimeout())
-			defer timer.Stop()
-			select {
-			case <-ctx.Done():
-				return
-			case <-timer.C:
-			}
-			s.handoffTimedOut(ctx, updateID)
-		}()
+		go s.watchHandoff(ctx, updateID, started)
 		return
 	}
 	// Keep the newest announcement reserved across the rate limit. A replay
@@ -376,6 +456,64 @@ func (s *UpdateSignalSubscriber) swapAllowedAtLocked() time.Time {
 	return at
 }
 
+// watchHandoff waits for the helper to stop this daemon and take over. While
+// the helper process is alive and updating updates/helper/progress.json (for
+// example preparing a large bundle or waiting for stop under heavy machine
+// load), the deadline follows its progress up to handoffMaxTimeout so a slow-
+// but-working helper is not falsely reported as a failure.
+func (s *UpdateSignalSubscriber) watchHandoff(ctx context.Context, updateID string, started time.Time) {
+	timeout := s.handoffTimeout()
+	maxDeadline := started.Add(s.handoffMaxTimeout())
+	deadline := started.Add(timeout)
+	for {
+		wait := deadline.Sub(s.deps.Now())
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		// If the helper already completed the swap (and did not fail/revert),
+		// do not record a hand-off failure or release the lock out from under it.
+		if state, err := update.LoadState(s.deps.Paths); err == nil && state.UpdateID == updateID && !update.HasFailedUpdate(s.deps.Paths, updateID) {
+			s.clearUpdateAlert(updateID)
+			return
+		}
+		prog, err := update.LoadHelperProgress(s.deps.Paths)
+		if err == nil && prog != nil && prog.UpdateID == updateID && update.ProcessRunning(prog.PID) {
+			now := s.deps.Now()
+			sinceProgress := now.Sub(prog.UpdatedAt)
+			if sinceProgress < timeout && now.Before(maxDeadline) {
+				next := prog.UpdatedAt.Add(timeout)
+				if next.After(maxDeadline) {
+					next = maxDeadline
+				}
+				if next.After(now) {
+					log.Infof("Update %s: helper pid %d is still working (phase %q, progress %s ago); extending hand-off wait.",
+						updateID, prog.PID, prog.Phase, max(sinceProgress, 0).Round(time.Second))
+					deadline = next
+					continue
+				}
+			}
+		}
+		s.handoffTimedOut(ctx, updateID)
+		return
+	}
+}
+
+func (s *UpdateSignalSubscriber) clearUpdateAlert(updateID string) {
+	s.mu.Lock()
+	delete(s.handoffAlerts, updateID)
+	s.mu.Unlock()
+	s.deps.Alerts.Clear(ops.KindUpdateFailed, updateID)
+}
+
 // handoffTimedOut runs when this daemon is still serving after the hand-off
 // bound. A daemon that accepted the update shutdown has stopped by then, so
 // the helper never took over. Unless the helper applied the update or
@@ -383,14 +521,16 @@ func (s *UpdateSignalSubscriber) swapAllowedAtLocked() time.Time {
 // a backoff that applies to every update, so a cause that repeats neither
 // locks this release out nor moves the feed check on to older releases.
 func (s *UpdateSignalSubscriber) handoffTimedOut(ctx context.Context, updateID string) {
+	if state, stateErr := update.LoadState(s.deps.Paths); stateErr == nil && state.UpdateID == updateID && !update.HasFailedUpdate(s.deps.Paths, updateID) {
+		// The helper applied this update cleanly while we were shutting down.
+		s.clearUpdateAlert(updateID)
+		return
+	}
 	err := fmt.Errorf("update %s: helper did not take over within %s; this daemon is still serving", updateID, s.handoffTimeout())
 	installed := update.HasFailedUpdate(s.deps.Paths, updateID)
-	if state, stateErr := update.LoadState(s.deps.Paths); stateErr == nil && state.UpdateID == updateID {
-		installed = true
-	}
 	if installed {
-		// The helper applied or gated this update: keep the quarantine, which
-		// only an operator clears.
+		// The helper applied or gated this update and quarantined it: keep the
+		// quarantine, which only an operator clears.
 		if quarantineErr := os.MkdirAll(filepath.Join(s.deps.Paths.Failed, updateID), 0o700); quarantineErr != nil {
 			err = fmt.Errorf("%w; quarantine failed: %v", err, quarantineErr)
 		}
@@ -422,6 +562,10 @@ func (s *UpdateSignalSubscriber) handoffTimedOut(ctx context.Context, updateID s
 	s.mu.Lock()
 	held := s.heldLock
 	s.heldLock = nil
+	if s.handoffAlerts == nil {
+		s.handoffAlerts = make(map[string]bool)
+	}
+	s.handoffAlerts[updateID] = true
 	s.mu.Unlock()
 	held.Release("the helper did not take over")
 	s.deps.Alerts.Raise(ops.KindUpdateFailed, updateID, ops.SeverityError, err.Error())
@@ -433,7 +577,9 @@ func (s *UpdateSignalSubscriber) handoffTimedOut(ctx context.Context, updateID s
 // daemon started (by the helper that stopped the previous daemon and then
 // failed before the swap, or by the previous daemon's hand-off bound). Every
 // swap waits for the same backoff a failure in this process would set, and the
-// failure stays visible as an alert.
+// failure stays visible as an alert — unless the update (or a later one) has
+// since been applied cleanly, in which case the stale failure record and alert
+// are cleared.
 func (s *UpdateSignalSubscriber) restoreHandoffFailure() {
 	record, err := update.LoadHandoffFailure(s.deps.Paths)
 	if err != nil {
@@ -441,6 +587,13 @@ func (s *UpdateSignalSubscriber) restoreHandoffFailure() {
 		return
 	}
 	if record == nil {
+		return
+	}
+	if s.handoffFailureSuperseded(record) {
+		if clearErr := update.ClearHandoffFailure(s.deps.Paths); clearErr != nil {
+			log.Warnf("Clear superseded update hand-off failure: %v", clearErr)
+		}
+		s.clearUpdateAlert(record.UpdateID)
 		return
 	}
 	backoff := handoffBackoff(s.deps.MinInterval, record.Failures)
@@ -452,11 +605,56 @@ func (s *UpdateSignalSubscriber) restoreHandoffFailure() {
 	if retryAt.After(s.handoffRetryAt) {
 		s.handoffRetryAt = retryAt
 	}
+	if s.handoffAlerts == nil {
+		s.handoffAlerts = make(map[string]bool)
+	}
+	s.handoffAlerts[record.UpdateID] = true
 	s.mu.Unlock()
 	reason := fmt.Sprintf("%s; nothing was swapped; hand-off failure %d, next attempt after %s (at %s)",
 		record.Reason, record.Failures, backoff, retryAt.UTC().Format(time.RFC3339))
 	log.Warnf("Update hand-off %s failed before this start: %s", record.UpdateID, reason)
 	s.deps.Alerts.Raise(ops.KindUpdateFailed, record.UpdateID, ops.SeverityError, reason)
+}
+
+// handoffFailureSuperseded reports whether record's update (or any successful
+// apply/health-passed at or after record.FailedAt) has already landed.
+func (s *UpdateSignalSubscriber) handoffFailureSuperseded(record *update.HandoffFailure) bool {
+	if record == nil {
+		return false
+	}
+	if state, err := update.LoadState(s.deps.Paths); err == nil && state != nil {
+		if state.UpdateID == record.UpdateID && !update.HasFailedUpdate(s.deps.Paths, record.UpdateID) {
+			return true
+		}
+		if appliedAt, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(state.AppliedAt)); parseErr == nil && !appliedAt.Before(record.FailedAt.Truncate(time.Second)) {
+			return true
+		}
+	}
+	return ledgerHasSuccessAfter(s.deps.Paths, record.UpdateID, record.FailedAt)
+}
+
+func ledgerHasSuccessAfter(paths update.Paths, updateID string, since time.Time) bool {
+	file, err := os.Open(filepath.Join(paths.Root, "deploy-ledger.jsonl"))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	cutoff := since.Truncate(time.Second)
+	reader := bufio.NewReaderSize(file, 64<<10)
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		var entry update.DeployLedgerEntry
+		if len(line) <= 4<<20 && json.Unmarshal(line, &entry) == nil {
+			if (entry.Action == "apply" || entry.Action == "health-passed") && (updateID == "" || entry.UpdateID == updateID) {
+				if at, err := time.Parse(time.RFC3339, strings.TrimSpace(entry.RecordedAt)); err == nil && !at.Before(cutoff) {
+					return true
+				}
+			}
+		}
+		if readErr != nil {
+			return false
+		}
+	}
 }
 
 func (s *UpdateSignalSubscriber) reportFailure(trigger, id string, err error) {
@@ -482,7 +680,8 @@ func (s *UpdateSignalSubscriber) restoreFailedAlerts() {
 		return
 	}
 	stateInfo, stateErr := os.Stat(s.deps.Paths.State)
-	stamp := fmt.Sprintf("%v/%v/%v/%v/%v", info.ModTime(), info.Size(), info.Mode(), stateInfo, stateErr)
+	handoffInfo, handoffErr := os.Stat(filepath.Join(s.deps.Paths.Updates, "handoff-failure.json"))
+	stamp := fmt.Sprintf("%v/%v/%v/%v/%v/%v/%v", info.ModTime(), info.Size(), info.Mode(), stateInfo, stateErr, handoffInfo, handoffErr)
 	if stamp == s.alertFilesStamp {
 		return
 	}
@@ -523,8 +722,8 @@ func (s *UpdateSignalSubscriber) restoreFailedAlerts() {
 			switch entry.Action {
 			case "health-reverted", "revert-refused":
 				failures[entry.UpdateID] = entry
-			case "health-passed":
-				if failed, ok := failures[entry.UpdateID]; ok && failed.Version == entry.Version && entry.Sequence >= failed.Sequence {
+			case "apply", "health-passed":
+				if failed, ok := failures[entry.UpdateID]; ok && (entry.Action == "apply" || (failed.Version == entry.Version && entry.Sequence >= failed.Sequence)) {
 					delete(failures, entry.UpdateID)
 				}
 			}
@@ -561,6 +760,32 @@ func (s *UpdateSignalSubscriber) restoreFailedAlerts() {
 	for id := range s.failedAlerts {
 		if !active[id] {
 			s.deps.Alerts.Clear(ops.KindUpdateFailed, id)
+		}
+	}
+	// A successful apply clears any stale hand-off or update_failed alert for
+	// the installed release (unless it is currently active as revert-refused).
+	if state.UpdateID != "" && !active[state.UpdateID] {
+		s.clearUpdateAlert(state.UpdateID)
+	}
+	if record, hErr := update.LoadHandoffFailure(s.deps.Paths); hErr == nil {
+		if record == nil {
+			s.mu.Lock()
+			var stale []string
+			for id := range s.handoffAlerts {
+				if !active[id] {
+					stale = append(stale, id)
+				}
+			}
+			for _, id := range stale {
+				delete(s.handoffAlerts, id)
+			}
+			s.mu.Unlock()
+			for _, id := range stale {
+				s.deps.Alerts.Clear(ops.KindUpdateFailed, id)
+			}
+		} else if s.handoffFailureSuperseded(record) {
+			_ = update.ClearHandoffFailure(s.deps.Paths)
+			s.clearUpdateAlert(record.UpdateID)
 		}
 	}
 	s.failedAlerts = active
