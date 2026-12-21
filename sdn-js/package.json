@@ -37,26 +37,6 @@
       "types": "./dist/node/index.d.ts",
       "import": "./dist/node/index.mjs"
     },
-    "./external-wallet": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs"
-    },
-    "./external-wallet/ui": {
-      "types": "./dist/ui/index.d.ts",
-      "import": "./dist/ui/index.mjs"
-    },
-    "./external-wallet/status": {
-      "types": "./dist/status/index.d.ts",
-      "import": "./dist/status/index.mjs"
-    },
-    "./external-wallet/ops": {
-      "types": "./dist/ops/index.d.ts",
-      "import": "./dist/ops/index.mjs"
-    },
-    "./external-wallet/network-worker": {
-      "types": "./dist/workers/sdn-network.worker.d.ts",
-      "import": "./dist/workers/sdn-network.worker.mjs"
-    },
     "./sdn-ap": {
       "browser": "./dist/sdn-ap/browser.mjs",
       "node": "./dist/sdn-ap/node.mjs",
