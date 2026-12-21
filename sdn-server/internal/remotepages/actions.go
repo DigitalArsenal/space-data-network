@@ -215,6 +215,10 @@ func (m *Manager) Verify(ctx context.Context) (Report, error) {
 }
 
 func (m *Manager) evictedBytes() int64 {
+	if a := m.use(); a != nil {
+		defer a.wg.Done()
+		return m.liveEvictedBytes(a.st)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.evictedLast

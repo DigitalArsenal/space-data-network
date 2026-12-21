@@ -1176,16 +1176,21 @@ func (m *Manager) deleteUnlinked(a *attachment) {
 	}
 }
 
-func (m *Manager) reportEvicted(a *attachment) {
+func (m *Manager) liveEvictedBytes(st *flatsqlrt.NativeStore) int64 {
 	var n int64
-	for id := uint32(0); id < a.st.TierCount(); id++ {
-		state, _, _ := a.st.TierChunks(id)
+	for id := uint32(0); id < st.TierCount(); id++ {
+		state, _, _ := st.TierChunks(id)
 		for _, s := range state {
 			if s == flatsqlrt.TierEvicted {
 				n += int64(m.cfg.ChunkBytes)
 			}
 		}
 	}
+	return n
+}
+
+func (m *Manager) reportEvicted(a *attachment) {
+	n := m.liveEvictedBytes(a.st)
 	m.mu.Lock()
 	changed := n != m.evictedLast
 	m.evictedLast = n
@@ -1213,6 +1218,12 @@ func (m *Manager) fetcher(a *attachment) {
 			m.noteErr("fetch chunk %d of tier file %d: %v", c, id, err)
 		}
 		a.st.TierMissDone(id, c, err == nil)
+		if err == nil {
+			n := m.liveEvictedBytes(a.st)
+			m.mu.Lock()
+			m.evictedLast = n
+			m.mu.Unlock()
+		}
 	}
 }
 

@@ -67,8 +67,11 @@ func (m *Manager) RefusedReads() uint64 {
 // Health snapshots the tier.
 func (m *Manager) Health() Health {
 	var h Health
+	a := m.use()
+	if a != nil {
+		defer a.wg.Done()
+	}
 	m.mu.Lock()
-	a := m.att
 	switch {
 	case m.fenced != "":
 		h.Writer = "fenced"
@@ -93,6 +96,9 @@ func (m *Manager) Health() Health {
 		files = append(files, f)
 	}
 	m.mu.Unlock()
+	if a != nil {
+		h.Evicted = m.liveEvictedBytes(a.st)
+	}
 	h.CacheBytes = m.cfg.CacheBytes
 	var oldest time.Time
 	for _, f := range files {
