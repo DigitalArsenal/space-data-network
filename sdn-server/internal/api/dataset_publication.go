@@ -739,40 +739,36 @@ func (s *ConcreteDatasetPublicationService) ensureDatasetPublicationAssets(ctx c
 	if s == nil || s.store == nil {
 		return publication, fmt.Errorf("dataset store is unavailable")
 	}
-	shardPath, shardErr := s.store.DatasetPublicationShardPath(publication)
-	indexPath, indexErr := s.store.DatasetPublicationIndexPath(publication)
-	if shardErr == nil && indexErr == nil && fileExists(shardPath) && fileExists(indexPath) {
+	if avail, _ := s.store.DatasetPublicationAvailability(publication); avail == "available" {
 		return publication, nil
 	}
-	if shardErr == nil {
-		done := s.runs.writingFiles()
-		export, err := s.store.RepairDatasetPublicationIndexFromShard(filepath.Join(s.outputDir, safeDatasetPathComponent(publication.SchemaName)), publication)
-		if err == nil {
-			s.runs.keepFiles(runOf(ctx), export.StaleFiles)
-		}
-		done()
-		if err != nil {
-			return publication, fmt.Errorf("repair dataset publication %s index from shard: %w", publication.ShardCID, err)
-		}
-		if export.RecordCount != publication.RecordCount {
-			return publication, fmt.Errorf("repair dataset publication %s record count = %d, want %d", publication.ShardCID, export.RecordCount, publication.RecordCount)
-		}
-		if export.ShardSHA256 != publication.ShardSHA256 || export.ResultSHA256 != publication.ResultSHA256 {
-			return publication, fmt.Errorf("repair dataset publication %s would change shard identity", publication.ShardCID)
-		}
-		if export.ShardCID == publication.ShardCID &&
-			export.IndexCID == publication.IndexCID &&
-			export.IndexSHA256 == publication.IndexSHA256 &&
-			export.QuerySHA256 == publication.QuerySHA256 {
-			return publication, nil
-		}
-		repaired, err := s.republishRepairedDatasetPublication(ctx, req, publication, export)
-		if err != nil {
-			return publication, err
-		}
-		return repaired, nil
+	done := s.runs.writingFiles()
+	export, err := s.store.RepairDatasetPublicationIndexFromShard(filepath.Join(s.outputDir, safeDatasetPathComponent(publication.SchemaName)), publication)
+	if err == nil {
+		s.runs.keepFiles(runOf(ctx), export.StaleFiles)
 	}
-	return publication, fmt.Errorf("repair dataset publication %s: deterministic shard file is missing", publication.ShardCID)
+	done()
+	if err != nil {
+		return publication, fmt.Errorf("repair dataset publication %s index from shard: %w", publication.ShardCID, err)
+	}
+	if export.RecordCount != publication.RecordCount {
+		return publication, fmt.Errorf("repair dataset publication %s record count = %d, want %d", publication.ShardCID, export.RecordCount, publication.RecordCount)
+	}
+	if export.ShardSHA256 != publication.ShardSHA256 || export.ResultSHA256 != publication.ResultSHA256 {
+		return publication, fmt.Errorf("repair dataset publication %s would change shard identity", publication.ShardCID)
+	}
+	if export.ShardCID == publication.ShardCID &&
+		export.IndexCID == publication.IndexCID &&
+		export.IndexSHA256 == publication.IndexSHA256 &&
+		export.QuerySHA256 == publication.QuerySHA256 {
+		s.dropHeldPublicationFiles(export, nil, publication.ShardCID, publication.IndexCID, "")
+		return publication, nil
+	}
+	repaired, err := s.republishRepairedDatasetPublication(ctx, req, publication, export)
+	if err != nil {
+		return publication, err
+	}
+	return repaired, nil
 }
 
 func (s *ConcreteDatasetPublicationService) republishRepairedDatasetPublication(ctx context.Context, req DatasetPublicationRequest, publication storage.DatasetShardPublication, export *storage.DatasetExport) (storage.DatasetShardPublication, error) {
@@ -806,14 +802,6 @@ func (s *ConcreteDatasetPublicationService) republishRepairedDatasetPublication(
 		return publication, fmt.Errorf("republish repaired dataset publication %s: %w", publication.ShardCID, err)
 	}
 	return repaired, nil
-}
-
-func fileExists(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
 }
 
 func (s *ConcreteDatasetPublicationService) publicationStoreForRequest(req DatasetPublicationRequest) (*storage.FlatSQLStore, DatasetPublicationRequest, func(), error) {
@@ -1140,10 +1128,47 @@ func (s *ConcreteDatasetPublicationService) publishDatasetUpdatePart(ctx context
 	if reusable, ok, err := s.reusableDatasetPublicationResult(ctx, req, schema, filter, sourceIdentity, export); err != nil {
 		return nil, atPublicationStep("reuse earlier publication", err)
 	} else if ok {
+		s.dropHeldPublicationFiles(export, nil, reusable.ShardCID, reusable.IndexCID, "")
 		return reusable, nil
 	}
 	result, _, err := s.publishDatasetExport(ctx, req, schema, filter, sourceIdentity, updateID, export, true)
 	return result, err
+}
+
+// dropHeldPublicationFiles removes the local staging shard, index, and
+// manifest files once the node's local IPFS repository confirms it holds the
+// full content at the recorded byte length (stack #3251). When no local IPFS
+// repository is installed on the store, the files stay on disk as the backing
+// store.
+func (s *ConcreteDatasetPublicationService) dropHeldPublicationFiles(
+	export *storage.DatasetExport,
+	manifest *storage.DatasetPublicationManifest,
+	shardCID, indexCID, manifestCID string,
+) {
+	if s == nil || s.store == nil || !s.store.HasPublicationContent() {
+		return
+	}
+	drop := func(role, path, cid string, wantBytes int64) {
+		path = strings.TrimSpace(path)
+		cid = strings.TrimSpace(cid)
+		if path == "" || cid == "" {
+			return
+		}
+		size, held := s.store.PublicationContentHeld(cid)
+		if !held || (wantBytes > 0 && size != wantBytes) {
+			return
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Warnf("remove staged publication %s %s: %v", role, path, err)
+		}
+	}
+	if export != nil {
+		drop("shard", export.ShardPath, shardCID, export.ShardBytes)
+		drop("index", export.IndexPath, indexCID, export.IndexBytes)
+	}
+	if manifest != nil {
+		drop("manifest", manifest.Path, manifestCID, manifest.ByteLength)
+	}
 }
 
 func (s *ConcreteDatasetPublicationService) publishDatasetExport(
@@ -1272,6 +1297,7 @@ func (s *ConcreteDatasetPublicationService) publishDatasetExport(
 	if err := s.recordDatasetPublicationPins(publishedShard, export, manifest, pnmCID, pnmBytes); err != nil {
 		return nil, storage.DatasetShardPublication{}, atPublicationStep("record pins", err)
 	}
+	s.dropHeldPublicationFiles(export, manifest, publishedShard.ShardCID, publishedShard.IndexCID, publishedShard.ManifestCID)
 	if err := s.recordDatasetPublicationChannel(req, sourceIdentity, publishedShard, manifest.Bytes, pnmBytes); err != nil {
 		return nil, storage.DatasetShardPublication{}, atPublicationStep("record channel", err)
 	}
@@ -1402,6 +1428,16 @@ func (s *ConcreteDatasetPublicationService) reusableDatasetPublicationResult(
 		existing.IndexCID == "" ||
 		existing.ManifestCID == "" {
 		return nil, false, nil
+	}
+	if s.store.HasPublicationContent() {
+		shardSize, shardHeld := s.store.PublicationContentHeld(existing.ShardCID)
+		if !shardHeld || (existing.ByteCount > 0 && shardSize != existing.ByteCount) {
+			return nil, false, nil
+		}
+		indexSize, indexHeld := s.store.PublicationContentHeld(existing.IndexCID)
+		if !indexHeld || indexSize <= 0 {
+			return nil, false, nil
+		}
 	}
 	pnmRecord, err := s.store.GetRecord("PNM.fbs", existing.PNMCID)
 	if err != nil {

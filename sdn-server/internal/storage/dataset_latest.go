@@ -153,24 +153,48 @@ func (s *FlatSQLStore) MaterializedDatasetBatch(schemaName, batchID string, opts
 		}
 	}
 	for _, pub := range publications {
-		shardPath, err := s.DatasetPublicationShardPath(pub)
-		if err != nil {
-			log.Debugf("dataset batch %s %s not servable: shard path for offset %d: %v", schemaName, batchID, pub.Offset, err)
-			return nil, false, nil
+		var shardSize int64
+		var fromKubo bool
+		shardPath, pathErr := s.DatasetPublicationShardPath(pub)
+		if pathErr == nil {
+			info, statErr := os.Stat(shardPath)
+			if statErr == nil && !info.IsDir() {
+				shardSize = info.Size()
+			} else if statErr != nil && os.IsNotExist(statErr) {
+				fromKubo = true
+			} else {
+				log.Debugf("dataset batch %s %s not servable: shard file unavailable (offset %d): %v", schemaName, batchID, pub.Offset, statErr)
+				return nil, false, nil
+			}
+		} else {
+			fromKubo = true
 		}
-		info, err := os.Stat(shardPath)
-		if err != nil || info.IsDir() {
-			log.Debugf("dataset batch %s %s not servable: shard file missing (offset %d)", schemaName, batchID, pub.Offset)
-			return nil, false, nil
+		if fromKubo {
+			size, held := s.PublicationContentHeld(pub.ShardCID)
+			if !held {
+				log.Debugf("dataset batch %s %s not servable: shard missing on disk and in IPFS repository (offset %d)", schemaName, batchID, pub.Offset)
+				return nil, false, nil
+			}
+			shardSize = size
 		}
-		if pub.ByteCount > 0 && info.Size() != pub.ByteCount {
-			log.Warnf("dataset batch %s %s: shard file size %d != recorded %d (offset %d) — refusing to serve", schemaName, batchID, info.Size(), pub.ByteCount, pub.Offset)
+		if pub.ByteCount > 0 && shardSize != pub.ByteCount {
+			log.Warnf("dataset batch %s %s: shard size %d != recorded %d (offset %d) — refusing to serve", schemaName, batchID, shardSize, pub.ByteCount, pub.Offset)
 			return nil, false, nil
 		}
 		if opts.IncludeBytes {
-			data, err := os.ReadFile(shardPath)
-			if err != nil {
-				return nil, false, fmt.Errorf("read dataset shard %s: %w", shardPath, err)
+			var data []byte
+			var readErr error
+			if fromKubo {
+				data, readErr = s.readHeldPublicationContent(pub.ShardCID, pub.ByteCount)
+			} else {
+				data, readErr = os.ReadFile(shardPath)
+			}
+			if readErr != nil {
+				return nil, false, fmt.Errorf("read dataset shard %s: %w", pub.ShardCID, readErr)
+			}
+			if pub.ByteCount > 0 && int64(len(data)) != pub.ByteCount {
+				log.Warnf("dataset batch %s %s: shard bytes %d != recorded %d (offset %d) — refusing to serve", schemaName, batchID, len(data), pub.ByteCount, pub.Offset)
+				return nil, false, nil
 			}
 			if pub.ShardSHA256 != "" && sha256Hex(data) != pub.ShardSHA256 {
 				log.Warnf("dataset batch %s %s: shard SHA-256 mismatch (offset %d) — refusing to serve", schemaName, batchID, pub.Offset)

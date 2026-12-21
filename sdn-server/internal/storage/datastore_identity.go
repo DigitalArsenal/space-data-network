@@ -144,7 +144,14 @@ func (s *FlatSQLStore) OpenRegisteredDatastore(key string) (*FlatSQLStore, error
 	}
 	for _, entry := range entries {
 		if entry.Key == key {
-			return NewFlatSQLStoreForIdentity(s.basePath, s.validator, entry.Identity)
+			child, err := NewFlatSQLStoreForIdentity(s.basePath, s.validator, entry.Identity)
+			if err != nil {
+				return nil, err
+			}
+			if holder := s.publicationContent.Load(); holder != nil && holder.content != nil {
+				child.SetPublicationContent(holder.content)
+			}
+			return child, nil
 		}
 	}
 	return nil, fmt.Errorf("datastore key not found: %s", key)

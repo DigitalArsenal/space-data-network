@@ -276,16 +276,17 @@ func (s *FlatSQLStore) HasPinLedgerEntry(query PinLedgerQuery) (bool, error) {
 	return true, nil
 }
 
-// ActivePinLedgerCIDs lists every distinct CID retained in sdn_pin_ledger
-// (including account-epm, node-epm, and retained publication roots) so Kubo's
-// GCKeep callback unions them inside the GC lock (#3357).
+// ActivePinLedgerCIDs lists every distinct actively-verified CID retained in
+// sdn_pin_ledger (including account-epm, node-epm, and retained publication
+// roots, excluding retired, stale, and unpinned rows) so Kubo's GCKeep
+// callback unions them inside the GC lock (#3357, #3251).
 func (s *FlatSQLStore) ActivePinLedgerCIDs() ([]string, error) {
 	if s == nil {
 		return nil, nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	rows, err := s.db.Query(`SELECT DISTINCT cid FROM sdn_pin_ledger ORDER BY cid ASC`)
+	rows, err := s.db.Query(`SELECT DISTINCT cid FROM sdn_pin_ledger WHERE verification_state = 'verified' ORDER BY cid ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list active pin ledger cids: %w", err)
 	}

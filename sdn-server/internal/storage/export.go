@@ -229,20 +229,35 @@ func (s *FlatSQLStore) RepairDatasetPublicationIndexFromShard(outputDir string, 
 	if publication.RecordCount <= 0 {
 		return nil, fmt.Errorf("record count is required")
 	}
-	shardPath, err := s.datasetPublicationShardPathForRepair(publication)
-	if err != nil {
-		return nil, err
-	}
-	shardSHA, _, err := verifyFileCIDAndHash("shard", shardPath, publication.ShardCID, publication.ShardSHA256)
-	if err != nil {
-		return nil, err
-	}
-	if publication.ResultSHA256 != "" && shardSHA != publication.ResultSHA256 {
-		return nil, fmt.Errorf("shard result SHA-256 does not match publication")
-	}
-	records, err := s.datasetExportRecordsFromShardFile(publication.SchemaName, shardPath)
-	if err != nil {
-		return nil, err
+	shardPath, pathErr := s.datasetPublicationShardPathForRepair(publication)
+	var records []DatasetExportRecord
+	if pathErr == nil {
+		shardSHA, _, err := verifyFileCIDAndHash("shard", shardPath, publication.ShardCID, publication.ShardSHA256)
+		if err != nil {
+			return nil, err
+		}
+		if publication.ResultSHA256 != "" && shardSHA != publication.ResultSHA256 {
+			return nil, fmt.Errorf("shard result SHA-256 does not match publication")
+		}
+		records, err = s.datasetExportRecordsFromShardFile(publication.SchemaName, shardPath)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		shardBytes, err := s.ReadDatasetPublicationShard(publication)
+		if err != nil {
+			return nil, fmt.Errorf("%v (IPFS repository fallback: %w)", pathErr, err)
+		}
+		if err := verifyBytesCIDAndHash("shard", shardBytes, publication.ShardCID, publication.ShardSHA256); err != nil {
+			return nil, err
+		}
+		if publication.ResultSHA256 != "" && sha256Hex(shardBytes) != publication.ResultSHA256 {
+			return nil, fmt.Errorf("shard result SHA-256 does not match publication")
+		}
+		records, err = s.datasetExportRecordsFromShardReader(publication.SchemaName, bytes.NewReader(shardBytes))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(records) != publication.RecordCount {
 		return nil, fmt.Errorf("shard record count = %d, want %d", len(records), publication.RecordCount)
@@ -317,12 +332,15 @@ func (s *FlatSQLStore) datasetExportRecordsFromShardFile(schemaName string, shar
 		return nil, fmt.Errorf("open shard file: %w", err)
 	}
 	defer file.Close()
+	return s.datasetExportRecordsFromShardReader(schemaName, file)
+}
 
+func (s *FlatSQLStore) datasetExportRecordsFromShardReader(schemaName string, r io.Reader) ([]DatasetExportRecord, error) {
 	records := make([]DatasetExportRecord, 0)
 	cids := make([]string, 0)
 	for {
 		var header [4]byte
-		_, err := io.ReadFull(file, header[:])
+		_, err := io.ReadFull(r, header[:])
 		if err == io.EOF {
 			break
 		}
@@ -331,7 +349,7 @@ func (s *FlatSQLStore) datasetExportRecordsFromShardFile(schemaName string, shar
 		}
 		length := binary.LittleEndian.Uint32(header[:])
 		data := make([]byte, int(length))
-		if _, err := io.ReadFull(file, data); err != nil {
+		if _, err := io.ReadFull(r, data); err != nil {
 			return nil, fmt.Errorf("read shard frame payload: %w", err)
 		}
 		recordCID := computeCID(data)

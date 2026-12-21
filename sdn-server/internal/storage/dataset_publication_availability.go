@@ -25,22 +25,26 @@ func DatasetPublicationRetirementKey(pub DatasetShardPublication) string {
 // DatasetPublicationAvailability checks the exact local assets read-shard and
 // read-index serve. It performs no network fetch and exposes no private paths.
 func (s *FlatSQLStore) DatasetPublicationAvailability(pub DatasetShardPublication) (string, string) {
-	shard, err := s.DatasetPublicationShardPath(pub)
-	if err != nil {
-		return "unavailable", "invalid_shard_metadata"
-	}
-	index, err := s.DatasetPublicationIndexPath(pub)
-	if err != nil {
-		return "unavailable", "invalid_index_metadata"
-	}
+	shard, shardErr := s.DatasetPublicationShardPath(pub)
+	index, indexErr := s.DatasetPublicationIndexPath(pub)
 	for _, asset := range []struct {
 		role, path, cid string
+		pathErr         error
 		size            int64
-	}{{"shard", shard, pub.ShardCID, pub.ByteCount}, {"index", index, pub.IndexCID, 0}} {
+	}{
+		{"shard", shard, pub.ShardCID, shardErr, pub.ByteCount},
+		{"index", index, pub.IndexCID, indexErr, 0},
+	} {
+		if asset.pathErr != nil {
+			if size, held := s.PublicationContentHeld(asset.cid); held && (asset.size <= 0 || size == asset.size) {
+				continue
+			}
+			return "unavailable", "invalid_" + asset.role + "_metadata"
+		}
 		info, err := os.Stat(asset.path)
 		if os.IsNotExist(err) {
-			// The file is gone; the content still counts when the node's
-			// IPFS repository holds all of it (dataset_publication_content.go).
+			// Single-copy publications live in the node's IPFS repository
+			// without a duplicate local file (dataset_publication_content.go).
 			if size, held := s.PublicationContentHeld(asset.cid); held && (asset.size <= 0 || size == asset.size) {
 				continue
 			}

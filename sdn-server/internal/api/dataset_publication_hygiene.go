@@ -87,8 +87,10 @@ func (s *ConcreteDatasetPublicationService) sweepPublicationFiles(schema string,
 }
 
 // SweepPublicationFiles runs sweepPublicationFiles over every schema
-// directory under the publication output directory: at start, it removes
-// what publications that did not complete before the process stopped left.
+// directory under the publication output directory and sweeps duplicate staged
+// manifests: at start, it removes what publications that did not complete
+// before the process stopped left and reclaims any local shard/index/manifest
+// copies already held in full by Kubo (stack #3251).
 func (s *ConcreteDatasetPublicationService) SweepPublicationFiles() {
 	if s == nil || s.outputDir == "" {
 		return
@@ -109,6 +111,34 @@ func (s *ConcreteDatasetPublicationService) SweepPublicationFiles() {
 			continue
 		}
 		s.sweepPublicationFiles(schema, nil, true)
+	}
+	s.sweepPublicationManifestFiles(nil, true)
+}
+
+func (s *ConcreteDatasetPublicationService) sweepPublicationManifestFiles(self *publicationRun, wait bool) {
+	if s == nil || s.store == nil || s.outputDir == "" {
+		return
+	}
+	if s.runs != nil {
+		if wait {
+			s.runs.files.Lock()
+		} else if !s.runs.files.TryLock() {
+			return
+		}
+		defer s.runs.files.Unlock()
+	}
+	now := s.now()
+	cutoff := now
+	if oldest := s.runs.oldestStart(self); !oldest.IsZero() && oldest.Before(cutoff) {
+		cutoff = oldest
+	}
+	sweep, err := s.store.SweepDatasetPublicationManifestFiles(s.outputDir, now.Sub(cutoff)+publicationFileSweepMargin, now, s.runs.keptFiles())
+	if err != nil {
+		log.Warnf("sweep publication manifest files: %v", err)
+		return
+	}
+	if sweep.FilesRemoved > 0 {
+		log.Infof("publication files manifests: removed %d staged file(s), %d bytes", sweep.FilesRemoved, sweep.BytesRemoved)
 	}
 }
 
@@ -436,6 +466,7 @@ func (s *ConcreteDatasetPublicationService) afterPublication(ctx context.Context
 	}
 	s.releaseRedundantShardGroupCARs(ctx, lane)
 	s.sweepPublicationFiles(schema, runOf(ctx), false)
+	s.sweepPublicationManifestFiles(runOf(ctx), false)
 
 	for _, pointer := range pointers {
 		if !config.PublishingLaneMatches(pointer.Schema, pointer.ProviderID, pointer.SourceName, schema, req.ProviderID, req.SourceName) {

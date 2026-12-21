@@ -3,26 +3,24 @@ package storage
 import (
 	"context"
 	"errors"
-	"os"
 	"sort"
 	"strings"
 	"time"
 )
 
 // What the node's IPFS repository keeps through garbage collection besides
-// its pins (stack #1240).
+// its pins (stack #1240, #3251).
 //
 // A follower does not pin the publications it imports (only an archive-all
 // lane pins), and bitswap and gateway readers fetch a publication's content
-// from the repository, not from the store. So a collection that kept the pins
-// alone would remove the publication every reader of the lane is fetching.
-// The store names what is still in use:
+// from the repository (the single copy on disk under stack #3251). So a
+// collection that kept the pins alone would remove the publication every
+// reader of the lane is fetching. The store names what is still in use:
 //
 //   - the publications of each lane's current batch, and of every batch
 //     newer than it (an import still landing);
 //   - each lane's newest complete snapshot, and the windows of any newer
-//     snapshot still landing (stack #1539);
-//   - any publication whose shard and index files the store has on disk.
+//     snapshot still landing (stack #1539).
 //
 // A lane's current batch is the newest one, in publication order, that is
 // either fully materialized here (MaterializedDatasetBatch) or the batch the
@@ -96,9 +94,6 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 	lanes := map[laneKey]map[string]*batch{}
 	snapshots := map[laneKey][]DatasetShardPublication{}
 	for _, pub := range publications {
-		if s.publicationFilesOnDisk(pub) {
-			keep(pub)
-		}
 		key := laneKey{strings.TrimSpace(pub.SchemaName), strings.TrimSpace(pub.ProviderID), strings.TrimSpace(pub.SourceName)}
 		id := strings.TrimSpace(pub.BatchID)
 		if key.schema == "" || key.provider == "" || key.source == "" {
@@ -267,19 +262,4 @@ func publicationWindowsComplete(pubs []DatasetShardPublication) bool {
 		next = w.Offset + w.Limit
 	}
 	return false
-}
-
-// publicationFilesOnDisk reports a publication whose shard and index files
-// are in the store's publication folder.
-func (s *FlatSQLStore) publicationFilesOnDisk(pub DatasetShardPublication) bool {
-	for _, path := range []func(DatasetShardPublication) (string, error){s.DatasetPublicationShardPath, s.DatasetPublicationIndexPath} {
-		file, err := path(pub)
-		if err != nil {
-			return false
-		}
-		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
-			return false
-		}
-	}
-	return true
 }
