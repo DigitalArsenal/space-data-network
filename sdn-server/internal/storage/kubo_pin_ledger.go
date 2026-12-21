@@ -119,6 +119,32 @@ func (s *FlatSQLStore) KuboPinsByCID(cid string) ([]pinpolicy.Pin, error) {
 	return s.queryKuboPins(`WHERE cid = ?`, strings.TrimSpace(cid))
 }
 
+// ActiveKuboPinCIDs lists every distinct CID actively pinned in sdn_kubo_pins
+// so Kubo's GCKeep callback unions them inside the GC lock (#3357).
+func (s *FlatSQLStore) ActiveKuboPinCIDs() ([]string, error) {
+	if s == nil {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.Query(`SELECT DISTINCT cid FROM sdn_kubo_pins WHERE pinned != 0 ORDER BY cid ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list active kubo pin cids: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var cid string
+		if err := rows.Scan(&cid); err != nil {
+			return nil, fmt.Errorf("scan active kubo pin cid: %w", err)
+		}
+		if cid = strings.TrimSpace(cid); cid != "" {
+			out = append(out, cid)
+		}
+	}
+	return out, rows.Err()
+}
+
 func (s *FlatSQLStore) queryKuboPins(where string, args ...any) ([]pinpolicy.Pin, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

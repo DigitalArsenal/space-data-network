@@ -1088,21 +1088,29 @@
       "name": "Space Data Network node",
       "category": "network",
       "tagline": "Publish, find and exchange space data peer to peer",
-      "summary": "An open-source node that publishes, finds and exchanges space data peer to peer, with no central server. One command installs it.",
+      "summary": "An open-source full and backbone routing node that publishes, finds and exchanges space data peer to peer over IPFS/libp2p, with pinned-only DHT announcements, 30-day TTL peer identity caching, lease-authenticated binary $QRP account routing, tiered relay admission, and no central server. One command installs it.",
       "capabilities": [
         "Peer-to-peer exchange of Space Data Standards records",
+        "Kubo pinned-only DHT announce (Provide.Strategy=pinned) paired with a dedicated 30-day TTL local peer $EPM CID cache and unified GCKeep pin protection",
+        "Lease-authenticated binary $QRP account routing backbone (/space-data-network/account-routing/1.0.0) with invite-in-link pre-enrollment and ordered fallback home nodes",
+        "Tiered anonymous vs authenticated org circuit-relay quotas, ConnMgr authenticated peer protection, GossipSub peer scoring, real-IP /p2p/ proxy rate limiting, and non-blocking /ws broadcast queues",
         "No central server",
         "One-line install",
         "MIT licensed"
       ],
       "standards": [
-        "Space Data Standards"
+        "Space Data Standards",
+        "SDS EPM",
+        "SDS QRP",
+        "SDS ACL",
+        "SDS PIN",
+        "SDS PNM"
       ],
       "access": "free",
       "delivery": "node",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/network.html",
-      "evidence": "https://spacedatanetwork.org/install.sh (200); release v1.0.5-beta.70; sdn-server",
+      "evidence": "https://spacedatanetwork.org/install.sh (200); release v1.0.5-beta.70; sdn-server (Phase B1 #3357: internal/epm/ttl_store.go, internal/routing/{lease,invite,backbone}.go, internal/kubo/node.go, internal/node/{node,relay_service,peer_admission_policy}.go, internal/api/ws.go)",
       "plan": "free"
     },
     {
@@ -1134,10 +1142,11 @@
       "name": "Provenance and digital identity",
       "category": "network",
       "tagline": "Every record digitally signed and checked on arrival",
-      "summary": "Every record carries its publisher's digital signature and is checked before a node stores it, so provenance is proven, not taken on trust.",
+      "summary": "Every record carries its publisher's digital signature and is checked before a node stores it, with dual-bound $EPM node identity cross-signing classical libp2p transport PeerIDs to post-quantum ML-DSA-65 root keys and hardware-attested $DVA verification.",
       "capabilities": [
-        "Ed25519 digital signatures on every record",
-        "Checked before storage",
+        "Ed25519 and post-quantum ML-DSA-65 digital signatures on every record",
+        "Dual-bound $EPM transport PeerID <-> root identity key cross-signatures with monotonic anti-rollback revision enforcement (EPM 1.0.14)",
+        "Checked before storage with fail-closed revocation and expiry verification",
         "Organization identities, vCard and QR identity",
         "Encrypted transport"
       ],
@@ -1149,7 +1158,7 @@
       "delivery": "node",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/security.html",
-      "evidence": "sdn-server/internal/epm, sigdomain, vcard; docs/security.html; whitepapers/provenance-and-security.html",
+      "evidence": "sdn-server/internal/epm/{signature,service,protocol,ttl_store}.go, sigdomain, vcard; docs/security.html; whitepapers/provenance-and-security.html (Phase 0 #3370, Phase A #3356, Phase B1 #3357)",
       "plan": "free"
     },
     {

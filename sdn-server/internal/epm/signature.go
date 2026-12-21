@@ -8,21 +8,253 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 var (
-	ErrEmptyEPMData        = errors.New("empty EPM data")
-	ErrInvalidEPMData      = errors.New("invalid EPM data")
-	ErrMissingEPMSignature = errors.New("missing EPM signature")
-	ErrInvalidEPMSignature = errors.New("invalid EPM signature")
+	ErrEmptyEPMData             = errors.New("empty EPM data")
+	ErrInvalidEPMData           = errors.New("invalid EPM data")
+	ErrMissingEPMSignature      = errors.New("missing EPM signature")
+	ErrInvalidEPMSignature      = errors.New("invalid EPM signature")
+	ErrEPMRevoked               = errors.New("EPM is revoked")
+	ErrEPMExpired               = errors.New("EPM is expired")
+	ErrTransportBindingMismatch = errors.New("EPM PeerID does not match any classical transport key in EPM.KEYS")
+	ErrTransportBindingInvalid  = errors.New("EPM TRANSPORT_BINDING_SIGNATURE missing or invalid")
 )
+
+const transportBindingDomain = "SDN-EPM-TRANSPORT-BINDING-V1\x00"
+
+// VerifiedPeerEPM summarizes a cryptographically verified peer $EPM record.
+type VerifiedPeerEPM struct {
+	PeerID                peer.ID
+	CID                   string
+	SigningAlgorithm      string
+	SigningPublicKeyHex   string
+	TransportAlgorithm    string
+	TransportPublicKeyHex string
+	RevisionSeq           uint64
+	ExpiresAtMs           uint64
+}
+
+// TransportBindingPreimage computes the domain-separated payload signed by a
+// node's classical libp2p transport PeerID key (Ed25519 or Secp256k1) to bind
+// its PeerID to a distinct root identity signing key (e.g., ML-DSA-65).
+func TransportBindingPreimage(
+	peerID string,
+	transportAlg string,
+	transportPubHex string,
+	identityAlg string,
+	identityPubHex string,
+	revisionSeq uint64,
+) []byte {
+	var buf bytes.Buffer
+	buf.WriteString(transportBindingDomain)
+	buf.WriteString(strings.TrimSpace(peerID))
+	buf.WriteByte(0)
+	buf.WriteString(strings.ToLower(strings.TrimSpace(transportAlg)))
+	buf.WriteByte(0)
+	buf.WriteString(strings.ToLower(strings.TrimSpace(transportPubHex)))
+	buf.WriteByte(0)
+	buf.WriteString(strings.ToLower(strings.TrimSpace(identityAlg)))
+	buf.WriteByte(0)
+	buf.WriteString(strings.ToLower(strings.TrimSpace(identityPubHex)))
+	buf.WriteByte(0)
+	buf.WriteString(strconv.FormatUint(revisionSeq, 10))
+	return buf.Bytes()
+}
+
+// SignTransportBinding signs the dual-binding preimage with the classical
+// libp2p transport private key (Ed25519 or Secp256k1).
+func SignTransportBinding(
+	transportPriv libp2pcrypto.PrivKey,
+	peerID peer.ID,
+	identityAlg string,
+	identityPubHex string,
+	revisionSeq uint64,
+) ([]byte, error) {
+	if transportPriv == nil || peerID == "" {
+		return nil, errors.New("transport key and peer ID are required")
+	}
+	derivedID, err := peer.IDFromPrivateKey(transportPriv)
+	if err != nil || derivedID != peerID {
+		return nil, ErrTransportBindingMismatch
+	}
+	transportAlg, transportPubHex, err := classicalTransportKeyDescriptor(transportPriv.GetPublic())
+	if err != nil {
+		return nil, err
+	}
+	preimage := TransportBindingPreimage(peerID.String(), transportAlg, transportPubHex, identityAlg, identityPubHex, revisionSeq)
+	return transportPriv.Sign(preimage)
+}
+
+func classicalTransportKeyDescriptor(pub libp2pcrypto.PubKey) (string, string, error) {
+	if pub == nil {
+		return "", "", errors.New("missing transport public key")
+	}
+	raw, err := pub.Raw()
+	if err != nil || len(raw) == 0 {
+		return "", "", fmt.Errorf("export transport public key: %w", err)
+	}
+	switch pub.Type() {
+	case libp2pcrypto.Ed25519:
+		return "ed25519", hex.EncodeToString(raw), nil
+	case libp2pcrypto.Secp256k1:
+		return "secp256k1", hex.EncodeToString(raw), nil
+	default:
+		return "", "", fmt.Errorf("unsupported libp2p transport key type %v", pub.Type())
+	}
+}
+
+func peerIDFromClassicalKey(alg string, rawPub []byte) (peer.ID, libp2pcrypto.PubKey, bool) {
+	switch strings.ToLower(strings.TrimSpace(alg)) {
+	case "", "ed25519":
+		if len(rawPub) != ed25519.PublicKeySize {
+			return "", nil, false
+		}
+		pub, err := libp2pcrypto.UnmarshalEd25519PublicKey(rawPub)
+		if err != nil {
+			return "", nil, false
+		}
+		pid, err := peer.IDFromPublicKey(pub)
+		if err != nil {
+			return "", nil, false
+		}
+		return pid, pub, true
+	case "secp256k1":
+		if len(rawPub) != secp256k1.PubKeyBytesLenCompressed && len(rawPub) != secp256k1.PubKeyBytesLenUncompressed {
+			return "", nil, false
+		}
+		parsed, err := secp256k1.ParsePubKey(rawPub)
+		if err != nil {
+			return "", nil, false
+		}
+		pub, err := libp2pcrypto.UnmarshalSecp256k1PublicKey(parsed.SerializeCompressed())
+		if err != nil {
+			return "", nil, false
+		}
+		pid, err := peer.IDFromPublicKey(pub)
+		if err != nil {
+			return "", nil, false
+		}
+		return pid, pub, true
+	default:
+		return "", nil, false
+	}
+}
+
+// VerifyPeerEPM validates buffer safety, revocation, expiry, outer EPM
+// signature, and cryptographic dual-binding between the claimed libp2p PeerID
+// and the outer signing key (T-03).
+func VerifyPeerEPM(epmData []byte, expectedPeerID peer.ID, now time.Time) (*VerifiedPeerEPM, error) {
+	epmRecord, signature, payload, err := verifyEPMSignaturePrep(epmData)
+	if err != nil {
+		return nil, err
+	}
+	if epmRecord.REVOKED() {
+		return nil, ErrEPMRevoked
+	}
+	if !now.IsZero() && epmRecord.EXPIRES_AT_MS() > 0 && uint64(now.UnixMilli()) > epmRecord.EXPIRES_AT_MS() {
+		return nil, ErrEPMExpired
+	}
+	outerAlg, outerPubBytes, ok := verifyEPMSignatureAgainstKeysWithMatch(epmRecord, payload, signature)
+	if !ok {
+		return nil, ErrInvalidEPMSignature
+	}
+	outerPubHex := hex.EncodeToString(outerPubBytes)
+
+	epmPeerStr, peerErr := PeerIDFromEPM(epmData)
+	if peerErr != nil || strings.TrimSpace(epmPeerStr) == "" {
+		return nil, errors.New("EPM missing required peer ID in MULTIFORMAT_ADDRESS")
+	}
+	claimedPeerID, err := peer.Decode(epmPeerStr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid peer ID %q in EPM: %w", epmPeerStr, err)
+	}
+	if expectedPeerID != "" && claimedPeerID != expectedPeerID {
+		return nil, fmt.Errorf("EPM advertises peer %s, expected %s", claimedPeerID, expectedPeerID)
+	}
+
+	var (
+		matchedTransportPub libp2pcrypto.PubKey
+		matchedTransportAlg string
+		matchedTransportRaw []byte
+		matchedExplicitRole bool
+	)
+	key := new(EPM.CryptoKey)
+	for i := 0; i < epmRecord.KEYSLength(); i++ {
+		if !epmRecord.KEYS(key, i) {
+			continue
+		}
+		rawPub, decErr := decodeHexString(string(key.PUBLIC_KEY()))
+		if decErr != nil || len(rawPub) == 0 {
+			continue
+		}
+		keyAlg := strings.ToLower(strings.TrimSpace(string(key.ALGORITHM())))
+		if keyAlg == "" {
+			keyAlg = "ed25519"
+		}
+		pid, lpPub, ok := peerIDFromClassicalKey(keyAlg, rawPub)
+		if !ok || pid != claimedPeerID {
+			continue
+		}
+		isTransportRole := key.KEY_ROLE() == EPM.EnumValuesepmKeyRole["TRANSPORT_PEER_ID"]
+		if matchedTransportPub == nil || (isTransportRole && !matchedExplicitRole) {
+			matchedTransportPub = lpPub
+			matchedTransportAlg = keyAlg
+			matchedTransportRaw = rawPub
+			matchedExplicitRole = isTransportRole
+		}
+	}
+	if matchedTransportPub == nil {
+		return nil, ErrTransportBindingMismatch
+	}
+
+	sameAsOuter := strings.EqualFold(outerAlg, matchedTransportAlg) && bytes.Equal(outerPubBytes, matchedTransportRaw)
+	if !sameAsOuter {
+		bindingSig := epmRecord.TRANSPORT_BINDING_SIGNATUREBytes()
+		if len(bindingSig) == 0 {
+			return nil, ErrTransportBindingInvalid
+		}
+		transportPubHex := hex.EncodeToString(matchedTransportRaw)
+		bindingPreimage := TransportBindingPreimage(
+			claimedPeerID.String(),
+			matchedTransportAlg,
+			transportPubHex,
+			outerAlg,
+			outerPubHex,
+			epmRecord.REVISION_SEQ(),
+		)
+		valid, verifyErr := matchedTransportPub.Verify(bindingPreimage, bindingSig)
+		if verifyErr != nil || !valid {
+			return nil, ErrTransportBindingInvalid
+		}
+	}
+
+	epmCID, cidErr := ComputeEPMCID(epmData)
+	if cidErr != nil {
+		return nil, cidErr
+	}
+	return &VerifiedPeerEPM{
+		PeerID:                claimedPeerID,
+		CID:                   epmCID,
+		SigningAlgorithm:      outerAlg,
+		SigningPublicKeyHex:   outerPubHex,
+		TransportAlgorithm:    matchedTransportAlg,
+		TransportPublicKeyHex: hex.EncodeToString(matchedTransportRaw),
+		RevisionSeq:           epmRecord.REVISION_SEQ(),
+		ExpiresAtMs:           epmRecord.EXPIRES_AT_MS(),
+	}, nil
+}
 
 // VerifyEPMSignature verifies the embedded EPM signature against the canonical
 // EPM payload. The signature field itself is excluded; the signature timestamp
@@ -130,6 +362,11 @@ func verifyEPMSignaturePrep(epmData []byte) (*EPM.EPM, []byte, []byte, error) {
 // is set, only keys matching that algorithm are accepted; when absent, only
 // classical ed25519 / secp256k1 keys are tried (CANONICAL_SERIALIZATION §6).
 func verifyEPMSignatureAgainstKeys(epmRecord *EPM.EPM, payload, signature []byte) bool {
+	_, _, ok := verifyEPMSignatureAgainstKeysWithMatch(epmRecord, payload, signature)
+	return ok
+}
+
+func verifyEPMSignatureAgainstKeysWithMatch(epmRecord *EPM.EPM, payload, signature []byte) (string, []byte, bool) {
 	declaredAlg := strings.ToLower(strings.TrimSpace(string(epmRecord.SIGNATURE_ALGORITHM())))
 	key := new(EPM.CryptoKey)
 	for i := 0; i < epmRecord.KEYSLength(); i++ {
@@ -141,11 +378,11 @@ func verifyEPMSignatureAgainstKeys(epmRecord *EPM.EPM, payload, signature []byte
 			continue
 		}
 		keyAlg := strings.ToLower(strings.TrimSpace(string(key.ALGORITHM())))
+		effectiveKeyAlg := keyAlg
+		if effectiveKeyAlg == "" {
+			effectiveKeyAlg = "ed25519"
+		}
 		if declaredAlg != "" {
-			effectiveKeyAlg := keyAlg
-			if effectiveKeyAlg == "" {
-				effectiveKeyAlg = "ed25519"
-			}
 			if effectiveKeyAlg != declaredAlg {
 				continue
 			}
@@ -154,10 +391,10 @@ func verifyEPMSignatureAgainstKeys(epmRecord *EPM.EPM, payload, signature []byte
 			continue
 		}
 		if verifySignatureForKey(pub, keyAlg, payload, signature) {
-			return true
+			return effectiveKeyAlg, pub, true
 		}
 	}
-	return false
+	return "", nil, false
 }
 
 // verifyEPMSignatureAgainstSignAlias verifies SIGNATURE against EXACTLY the
@@ -310,6 +547,13 @@ func canonicalSigningContentFromEPM(epmRecord *EPM.EPM) ([]byte, error) {
 				entry["KEY_TYPE"] = "Signing"
 			case EPM.KeyTypeEncryption:
 				entry["KEY_TYPE"] = "Encryption"
+			}
+			if role := key.KEY_ROLE(); role != EPM.EnumValuesepmKeyRole["UNSPECIFIED"] {
+				roleName, ok := EPM.EnumNamesepmKeyRole[role]
+				if !ok || roleName == "" {
+					return nil, fmt.Errorf("%w: unknown CryptoKey KEY_ROLE %d", ErrInvalidEPMData, role)
+				}
+				entry["KEY_ROLE"] = roleName
 			}
 			if len(entry) > 0 {
 				keys = append(keys, entry)
@@ -508,6 +752,23 @@ func canonicalSigningContentFromEPM(epmRecord *EPM.EPM) ([]byte, error) {
 			content["LOGO_PROVENANCE"] = lp
 		}
 	}
+
+	// EPM 1.0.14 normative annex rule 9 (#3356): omit default/zero/false/empty values
+	// so pre-1.0.14 records keep byte-identical preimages.
+	if seq := epmRecord.REVISION_SEQ(); seq > 0 {
+		content["REVISION_SEQ"] = seq
+	}
+	addBytesString(content, "PREVIOUS_EPM_CID", epmRecord.PREVIOUS_EPM_CID())
+	if exp := epmRecord.EXPIRES_AT_MS(); exp > 0 {
+		content["EXPIRES_AT_MS"] = exp
+	}
+	if epmRecord.REVOKED() {
+		content["REVOKED"] = true
+	}
+	if bindingSig := epmRecord.TRANSPORT_BINDING_SIGNATUREBytes(); len(bindingSig) > 0 {
+		content["TRANSPORT_BINDING_SIGNATURE"] = strings.ToLower(hex.EncodeToString(bindingSig))
+	}
+	addBytesString(content, "PHOTO_CID", epmRecord.PHOTO_CID())
 
 	return marshalEPMSigningContent(content)
 }

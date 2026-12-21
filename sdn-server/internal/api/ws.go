@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/DSS"
 	flatbuffers "github.com/google/flatbuffers/go"
@@ -16,7 +18,12 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/syncwire"
 )
 
-const maxWSTopicsPerConn = 64
+const (
+	maxWSTopicsPerConn   = 64
+	maxWSFrameBytes      = 1 << 20 // 1 MiB max inbound /ws frame
+	wsOutboundQueueDepth = 64
+	defaultWSWriteTimeout = 5 * time.Second
+)
 
 var safeChannelOrOpsTopic = regexp.MustCompile(`^/spacedatanetwork/(channels/[A-Za-z0-9._-]{1,128}/(chat|presence)|ops/[A-Za-z0-9._-]{1,128}/(clock|presence|tracks|sig|orders|belief/[A-Za-z0-9._-]{1,64}))$`)
 
@@ -92,17 +99,81 @@ func wsErrorFrame(code, msg string) []byte {
 	return syncwire.ErrorFrame(syncwire.QRPStatusError, code, msg, http.StatusBadRequest, 0)
 }
 
-// wsConn wraps a single WebSocket connection.
+// wsConn wraps a single WebSocket connection with a bounded non-blocking
+// outbound queue and dedicated writer goroutine so a stalled client can never
+// block wsHub.broadcast or sibling subscribers (#3357, T-11).
 type wsConn struct {
-	mu     sync.Mutex
-	conn   *websocket.Conn
-	topics map[string]struct{}
+	conn         *websocket.Conn
+	sendCh       chan []byte
+	done         chan struct{}
+	closeOnce    sync.Once
+	closed       atomic.Bool
+	writeTimeout time.Duration
+	topics       map[string]struct{}
+}
+
+func newWSConn(conn *websocket.Conn, writeTimeout time.Duration) *wsConn {
+	if writeTimeout <= 0 {
+		writeTimeout = defaultWSWriteTimeout
+	}
+	return &wsConn{
+		conn:         conn,
+		sendCh:       make(chan []byte, wsOutboundQueueDepth),
+		done:         make(chan struct{}),
+		writeTimeout: writeTimeout,
+	}
+}
+
+func (c *wsConn) close() {
+	c.closeOnce.Do(func() {
+		c.closed.Store(true)
+		close(c.done)
+		_ = c.conn.Close()
+	})
+}
+
+func (c *wsConn) enqueue(frame []byte) bool {
+	if c == nil || c.closed.Load() {
+		return false
+	}
+	select {
+	case <-c.done:
+		return false
+	case c.sendCh <- frame:
+		return true
+	default:
+		// Outbound buffer full (stalled consumer): drop connection immediately
+		// rather than blocking broadcast to healthy subscribers.
+		c.close()
+		return false
+	}
 }
 
 func (c *wsConn) send(frame []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.conn.WriteMessage(websocket.BinaryMessage, frame)
+	if !c.enqueue(frame) {
+		return websocket.ErrCloseSent
+	}
+	return nil
+}
+
+func (c *wsConn) writeLoop(onClose func()) {
+	defer func() {
+		c.close()
+		if onClose != nil {
+			onClose()
+		}
+	}()
+	for {
+		select {
+		case <-c.done:
+			return
+		case frame := <-c.sendCh:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
+			if err := c.conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+				return
+			}
+		}
+	}
 }
 
 // wsHub manages WebSocket connections, routing published messages to subscribers.
@@ -173,29 +244,49 @@ func (h *wsHub) remove(c *wsConn) {
 	}
 }
 
-// broadcast sends a frame to all connections subscribed to schema.
+// broadcast enqueues a frame non-blockingly to all connections subscribed to
+// schema. Stalled clients whose bounded queue overflows are dropped and removed
+// without blocking healthy subscribers (#3357, T-11).
 func (h *wsHub) broadcast(schema string, frame []byte) {
 	h.mu.RLock()
 	conns := make([]*wsConn, len(h.subs[schema]))
 	copy(conns, h.subs[schema])
 	h.mu.RUnlock()
 
+	var dropped []*wsConn
 	for _, c := range conns {
-		_ = c.send(frame)
+		if !c.enqueue(frame) {
+			dropped = append(dropped, c)
+		}
+	}
+	for _, c := range dropped {
+		h.remove(c)
 	}
 }
 
 // WSHandler is an http.Handler that upgrades connections to WebSocket and
 // handles subscribe / publish frames.
 type WSHandler struct {
-	hub *wsHub
+	hub          *wsHub
+	writeTimeout atomic.Int64
 }
 
 // NewWSHandler creates a WSHandler with the given publisher and validator.
 // The publisher may be nil (local delivery only); without a validator every
 // frame is refused, since no schema can be resolved.
 func NewWSHandler(publisher topicPublisher, validator *sds.Validator) *WSHandler {
-	return &WSHandler{hub: newWSHub(publisher, validator)}
+	h := &WSHandler{hub: newWSHub(publisher, validator)}
+	h.writeTimeout.Store(int64(defaultWSWriteTimeout))
+	return h
+}
+
+// SetWriteTimeout overrides the per-message write deadline used to drop stalled
+// /ws connections.
+func (wh *WSHandler) SetWriteTimeout(d time.Duration) {
+	if wh == nil || d <= 0 {
+		return
+	}
+	wh.writeTimeout.Store(int64(d))
 }
 
 func ensureSizePrefixedWSFrame(frame []byte) []byte {
@@ -233,10 +324,12 @@ func (wh *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c := &wsConn{conn: conn}
+	conn.SetReadLimit(maxWSFrameBytes)
+	c := newWSConn(conn, time.Duration(wh.writeTimeout.Load()))
+	go c.writeLoop(func() { wh.hub.remove(c) })
 	defer func() {
 		wh.hub.remove(c)
-		conn.Close()
+		c.close()
 	}()
 
 	for {

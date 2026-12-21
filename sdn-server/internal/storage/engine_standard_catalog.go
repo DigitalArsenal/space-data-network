@@ -2874,6 +2874,21 @@ const engineStandardCatalogGraph = `
     CREATION_DATE:string;
     ORIGINATOR:string;
   }
+  table OGR {
+    RECORD_ID:string;
+    KIND:byte;
+    GROUP_ID:string;
+    PARENT_GROUP_ID:string;
+    ORG_EPM_CID:string;
+    MEMBER_EPM_CID:string;
+    MEMBER_ROLE:byte;
+    DISPLAY_NAME:string;
+    REVISION_SEQ:uint64;
+    REVOKED:bool;
+    REVOKED_AT_MS:uint64;
+    SEAT_LIMIT:uint32;
+    KEY_EPOCH:uint64;
+  }
   table OIL {
     PROVIDER:string;
     KIND:string;
@@ -3327,6 +3342,9 @@ const engineStandardCatalogGraph = `
     TIMESTAMP_SIGNATURE:string;
     SIGNATURE_TYPE:string;
     TIMESTAMP_SIGNATURE_TYPE:string;
+    SIGNATURE_SCOPE:string;
+    PUBLISHER_PEER_ID:string;
+    EXPIRES_AT_MS:uint64;
   }
   table PNV {
     VERIFIER_PEER_ID:string;
@@ -3395,6 +3413,10 @@ const engineStandardCatalogGraph = `
     PREFERRED_DELIVERY_METHOD:string;
     WEBHOOK_URL:string;
     PROVIDER_SIGNATURE:[ubyte];
+    PAYMENT_PROVIDER_ID:string;
+    BUYER_SIGNATURE_ALGORITHM:string;
+    PROVIDER_SIGNATURE_ALGORITHM:string;
+    REVISION_SEQ:uint64;
   }
   table PVN {
     SOURCE_ID:string;
@@ -4806,6 +4828,10 @@ const engineStandardCatalogGraph = `
     DELETED:bool;
     PROVIDER_PEER_ID:string;
     PROVIDER_SIGNATURE:[ubyte];
+    SIGNATURE_ALGORITHM:string;
+    EXPIRES_AT_MS:uint64;
+    REVISION_SEQ:uint64;
+    SCOPE:string;
   }
   table TPN {
     ID:string;
@@ -4828,6 +4854,10 @@ const engineStandardCatalogGraph = `
     DELETED:bool;
     PROVIDER_PEER_ID:string;
     PROVIDER_SIGNATURE:[ubyte];
+    SIGNATURE_ALGORITHM:string;
+    EXPIRES_AT_MS:uint64;
+    REVISION_SEQ:uint64;
+    SCOPE:string;
   }
   table TRH {
     ANTENNAS:ubyte;
@@ -5282,6 +5312,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"OCM.fbs":  {Table: "OCM", FileID: "$OCM"},
 	"ODR.fbs":  {Table: "ODR", FileID: "$ODR"},
 	"OEM.fbs":  {Table: "OEM", FileID: "$OEM"},
+	"OGR.fbs":  {Table: "OGR", FileID: "$OGR"},
 	"OIL.fbs":  {Table: "OIL", FileID: "$OIL"},
 	"OOA.fbs":  {Table: "OOA", FileID: "$OOA"},
 	"OOB.fbs":  {Table: "OOB", FileID: "$OOB"},

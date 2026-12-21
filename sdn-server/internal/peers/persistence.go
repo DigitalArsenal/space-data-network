@@ -501,7 +501,13 @@ func encodePeerRegistryRecord(record peerRegistryRecord) ([]byte, error) {
 	organization := peerStringOffset(builder, record.Organization)
 	groups := peerStringVector(builder, record.Groups, sdsprr.PRRStartGROUPSVector)
 	notes := peerStringOffset(builder, record.Notes)
-	epmData := peerByteVector(builder, record.EPMData, sdsprr.PRRStartEPM_DATAVector)
+	epmPayload := record.EPMData
+	// Avoid duplicating unpinned live peer EPM blobs into PRR.fbs when the
+	// record is already addressed in the dedicated 30-day TTL CID store (#3357).
+	if record.Metadata != nil && strings.TrimSpace(record.Metadata["epm_cid"]) != "" && record.Metadata["epm_pinned"] != "true" {
+		epmPayload = nil
+	}
+	epmData := peerByteVector(builder, epmPayload, sdsprr.PRRStartEPM_DATAVector)
 	vcardData := peerStringOffset(builder, record.VCardData)
 	metadata := peerRegistryMetadataVector(builder, record.Metadata)
 	providerPeerID := peerStringOffset(builder, record.ProviderPeerID)

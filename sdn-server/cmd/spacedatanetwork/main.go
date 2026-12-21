@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -1277,7 +1278,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 						)
 						http.Error(w, "upstream libp2p websocket unavailable", http.StatusBadGateway)
 					}
-					wsUpgradeProxy = wsProxy
+					wsUpgradeProxy = newWSUpgradeRateLimitedProxy(wsProxy, 30, 10)
 					log.Infof(
 						"Proxying secure websocket upgrades to local libp2p transport (%s -> %s)",
 						sourceAddr,
@@ -1313,6 +1314,11 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				pid, err := peer.Decode(peerID)
 				if err != nil {
 					return nil
+				}
+				if svc := n.EPMService(); svc != nil {
+					if raw := svc.PeerEPMBytes(pid); len(raw) > 0 {
+						return raw
+					}
 				}
 				if reg := n.PeerRegistry(); reg != nil {
 					if tp, err := reg.GetPeer(pid); err == nil && tp != nil {
@@ -4338,6 +4344,94 @@ func newAdminUpgradeRouter(wsUpgradeProxy http.Handler, admin http.Handler) http
 		}
 		admin.ServeHTTP(w, r)
 	})
+}
+
+type wsUpgradeIPBucket struct {
+	tokens     float64
+	lastRefill time.Time
+}
+
+// newWSUpgradeRateLimitedProxy enforces per-client-IP admission rate limits on
+// /p2p/ libp2p websocket upgrades before proxying onto loopback :4004, honoring
+// CF-Connecting-IP / X-Forwarded-For / X-Real-IP ONLY when the direct remote
+// peer is loopback (#3357, T-11).
+func newWSUpgradeRateLimitedProxy(next http.Handler, perMin float64, burst float64) http.Handler {
+	if next == nil || perMin <= 0 {
+		return next
+	}
+	if burst < 1 {
+		burst = 1
+	}
+	var mu sync.Mutex
+	buckets := make(map[string]*wsUpgradeIPBucket)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := wsProxyClientIP(r)
+		now := time.Now()
+		mu.Lock()
+		b, ok := buckets[ip]
+		if !ok {
+			if len(buckets) > 4096 {
+				cutoff := now.Add(-5 * time.Minute)
+				for k, v := range buckets {
+					if v.lastRefill.Before(cutoff) {
+						delete(buckets, k)
+					}
+				}
+			}
+			b = &wsUpgradeIPBucket{tokens: burst, lastRefill: now}
+			buckets[ip] = b
+		} else {
+			elapsedMin := now.Sub(b.lastRefill).Minutes()
+			if elapsedMin > 0 {
+				b.tokens += elapsedMin * perMin
+				if b.tokens > burst {
+					b.tokens = burst
+				}
+				b.lastRefill = now
+			}
+		}
+		if b.tokens < 1 {
+			mu.Unlock()
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "libp2p websocket upgrade rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+		b.tokens -= 1
+		mu.Unlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func wsProxyClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	host = strings.TrimSpace(host)
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return host
+	}
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+		if parsed := net.ParseIP(cf); parsed != nil {
+			return parsed.String()
+		}
+	}
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		first := xff
+		if idx := strings.Index(xff, ","); idx >= 0 {
+			first = strings.TrimSpace(xff[:idx])
+		}
+		if parsed := net.ParseIP(first); parsed != nil {
+			return parsed.String()
+		}
+	}
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		if parsed := net.ParseIP(realIP); parsed != nil {
+			return parsed.String()
+		}
+	}
+	return host
 }
 
 func isWebSocketUpgradeRequest(r *http.Request) bool {

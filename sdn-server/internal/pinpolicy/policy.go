@@ -52,6 +52,9 @@ const (
 	AssetModel
 	SiteAsset
 	ProfilePhoto
+	PeerEPMCache
+	RoomDAG
+	OrgCluster
 	classCount
 )
 
