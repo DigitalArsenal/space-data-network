@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-20",
+  "updated": "2026-12-21",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -941,7 +941,7 @@
         "19 bodies with surface imagery, each one click from becoming the centered globe",
         "Interactive Atlas Layer (Major Features) for every central body: hybrid imagery and pickable, zoomable feature entities",
         "Multi-band Solar Synoptic Map (SDO AIA 171/193/211/304, HMI continuum & magnetogram, NSO/GONG H-alpha & PFSS HCS/PIL/coronal holes, GOES-19 SUVI filaments & prominences, SWPC active regions & CCMC multi-agency flare probabilities)",
-        "Live SDN space-weather and small-body analysis cards in the SOL mode: NOAA OVATION Prime aurora & D-RAP HF blackout grids (SOL:AURORA & HF), 10-band solar disk & GOES-19 CCOR-1 / SOHO LASCO coronagraphs with DONKI WSA-ENLIL CME arrivals (SOL:CME & CORONA), 29+ live space-weather series including Kyoto Dst, NOAA R/S/G scales, GFZ Hp30/ap30, TCI, Planetary Drag Barometer and CRASH Clock (SOL:SPACEWX SUITE), and NASA/JPL CNEOS atmospheric fireballs & Earth/Moon/Scout NEO close approaches (SOL:FIREBALLS & NEOS)",
+        "Live SDN space-weather and small-body analysis cards in the SOL mode: NOAA OVATION Prime aurora & D-RAP HF blackout grids (SOL:AURORA & HF), 10-band solar disk & GOES-19 CCOR-1 / SOHO LASCO coronagraphs with DONKI WSA-ENLIL CME arrivals (SOL:CME & CORONA), SOHO LASCO coronagraph flake/transient inspection (SOL:SOHO FLAKE), 29+ live space-weather series including Kyoto Dst, NOAA R/S/G scales, GFZ Hp30/ap30, TCI, Planetary Drag Barometer and CRASH Clock (SOL:SPACEWX SUITE), and NASA/JPL CNEOS atmospheric fireballs & Earth/Moon/Scout NEO close approaches (SOL:FIREBALLS & NEOS)",
         "Orbits for every body, a body card, and Return to Earth",
         "Zoom from the ground to 1e22 m and back from any view",
         "Planet positions and orientation within 0.06 arcseconds of JPL Horizons",
@@ -962,13 +962,15 @@
         "SDS CME",
         "SDS FBL",
         "SDS SCA",
-        "SDS WXF"
+        "SDS WXF",
+        "SDS ION"
       ],
       "access": "free",
       "delivery": "console",
       "covers": [
         "SOL:AURORA & HF",
         "SOL:CME & CORONA",
+        "SOL:SOHO FLAKE",
         "SOL:SPACEWX SUITE",
         "SOL:FIREBALLS & NEOS"
       ],
@@ -4383,6 +4385,52 @@
       "termsUrl": "https://www.law.cornell.edu/uscode/text/17/105"
     },
     {
+      "id": "european-north-atlantic-navwarn",
+      "name": "European & North Atlantic navigational warnings (NAVAREA I/III/XIX, S-124, NAVTEX)",
+      "provider": "UKHO (NAVAREA I), Spanish Navy IHM (NAVAREA III), Kystverket (NAVAREA XIX), Canadian Coast Guard, Danish Maritime Authority (Niord), IHPT (S-124), SHOM, Traficom & Icelandic Coast Guard",
+      "url": "https://msi.admiralty.co.uk/RadioNavigationalWarnings",
+      "data": "Live maritime space-operations and rocket-drop hazard warning polygons and UTC validity periods across European and North Atlantic waters normalized into canonical SDS $AVL airspace/hazard volume records (pointer/proxy pass-through; zero upstream records persisted on SDN).",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/<proxy>/records ($AVL); $DSR at /api/v1/source/<proxy>",
+      "via": [
+        "data-proxy/ukho-navarea1",
+        "data-proxy/armada-navarea3",
+        "data-proxy/kystverket-navwarn",
+        "data-proxy/ccg-navwarn",
+        "data-proxy/dma-niord",
+        "data-proxy/ihpt-s124",
+        "data-proxy/saudanes-navtex",
+        "data-proxy/shom-ping",
+        "data-proxy/traficom-navwarn"
+      ],
+      "modules": [
+        "launch-reentry"
+      ],
+      "terms": "Official national hydrographic and maritime safety broadcasts (public safety notices); credited to each issuing hydrographic authority",
+      "licenseClass": "Reproducible"
+    },
+    {
+      "id": "apac-south-atlantic-navwarn",
+      "name": "Asia-Pacific & South Atlantic launch hazard warnings (JCG NAVAREA XI, China MSA, AMSA, Maritime NZ, DECEA AISWEB)",
+      "provider": "Japan Coast Guard (NAVAREA XI), China MSA, Australian Maritime Safety Authority (AMSA), Maritime New Zealand (NAVAREA XIV), and Brazilian Airspace Control Department (DECEA AISWEB)",
+      "url": "https://www1.kaiho.mlit.go.jp/TUHO/keiho/navarea11_en.html",
+      "data": "Live Asia-Pacific and South Atlantic launch, splashdown, and reentry navigational/airspace warning areas normalized into canonical SDS $AVL records (proxy pass-through; zero upstream records persisted on SDN).",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/<proxy>/records ($AVL); $DSR at /api/v1/source/<proxy>",
+      "via": [
+        "data-proxy/jcg-navarea11",
+        "data-proxy/china-msa",
+        "data-proxy/amsa-msi",
+        "data-proxy/maritimenz-navarea14",
+        "data-proxy/decea-aisweb"
+      ],
+      "modules": [
+        "launch-reentry"
+      ],
+      "terms": "Official national maritime and aeronautical safety broadcasts (public safety notices); credited to JCG, China MSA, AMSA, Maritime NZ, and DECEA",
+      "licenseClass": "Reproducible"
+    },
+    {
       "id": "itu-r",
       "name": "ITU-R propagation recommendations",
       "provider": "International Telecommunication Union",
@@ -4647,6 +4695,27 @@
       "licenseClass": "Reproducible",
       "licenseId": "CC-BY-4.0",
       "termsUrl": "https://www.swpc.noaa.gov/"
+    },
+    {
+      "id": "noaa-cosmic2-ionosphere",
+      "name": "Global Ionosphere TEC & S4 Scintillation (NOAA SWPC GloTEC & UCAR COSMIC-2)",
+      "provider": "NOAA Space Weather Prediction Center (SWPC) & UCAR CDAAC (COSMIC-2)",
+      "url": "https://services.swpc.noaa.gov/products/glotec/",
+      "data": "Global Total Electron Content (TEC), TEC anomalies, hmF2/NmF2 peak heights, and GNSS L-band amplitude scintillation (S4) observations emitted as canonical SDS $ION records for space-weather visualization and ITU-R P.531 trans-ionospheric RF propagation.",
+      "arrival": "sdn-lane",
+      "lane": "ION.fbs · ionosphere / noaa-glotec, cosmic2",
+      "via": [
+        "data-source/ionosphere",
+        "flows/ionosphere-ingest"
+      ],
+      "modules": [
+        "solar-system",
+        "rf-link-analysis",
+        "globe-environment"
+      ],
+      "terms": "NOAA SWPC public domain (17 U.S.C. 105); UCAR COSMIC-2 open scientific data with attribution",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.swpc.noaa.gov/products/glotec"
     },
     {
       "id": "nasa-cneos-fireballs",
@@ -5202,6 +5271,7 @@
     "SOL:ECLIPSE",
     "SOL:AURORA & HF",
     "SOL:CME & CORONA",
+    "SOL:SOHO FLAKE",
     "SOL:SPACEWX SUITE",
     "SOL:FIREBALLS & NEOS",
     "ANL:WEATHER & ALERTS",
