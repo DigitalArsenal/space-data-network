@@ -140,9 +140,19 @@ copies in `testdata/` feed the tests (`TestStaticBuildCarriesTheRuntimePatches`)
   `lld::unlinkAsync`, which starts a thread and detaches it: the same race,
   once per AOT compile on Linux. macOS (Mach-O) and Windows (COFF) links do
   not call `unlinkAsync`.
-- `10-series-marker`: exports `WasmEdge_SDNPatchSeries10()`. `patch_series.go`
-  calls it, so a binary linked against a runtime without patches 01 to 10
-  fails to link (`undefined reference to WasmEdge_SDNPatchSeries10`); the
+- `10-fault-aot-pc-and-no-unwind`: registers every loaded `AOTSection`
+  executable text range in a wait-free, async-signal-safe table, checks that
+  the faulting PC lies inside a live AOT text section before `_longjmp`ing
+  (otherwise chaining to the saved previous signal handler instead of
+  clobbering or jumping out of `libunwind`/`libgcc` while holding frame-cache
+  locks; stack `#1568`), records the faulting PC directly instead of calling
+  `_Unwind_Backtrace` / `backtrace()` on hardware faults, bounds-checks macOS
+  DWARF `.eh_frame` FDE iteration (and guards `__deregister_frame` on
+  `EHFrameRegistered`), and exports `WasmEdge_SDNIsAOTCodePC` and
+  `WasmEdge_SDNEmitAOTFault` for `signals.go`.
+- `11-series-marker`: exports `WasmEdge_SDNPatchSeries11()`. `patch_series.go`
+  calls it, so a binary linked against a runtime without patches 01 to 11
+  fails to link (`undefined reference to WasmEdge_SDNPatchSeries11`); the
   substrate self-test reports it as `patch_series`. A build that has to link
   an upstream runtime (CodeQL's Go build) uses the `wasmedge_unpatched` tag
   and reports 0. The self-test has no check for 08 or 09; the series is how a

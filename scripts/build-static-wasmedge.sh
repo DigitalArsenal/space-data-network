@@ -111,8 +111,19 @@ fi
 #                   lld removes it through lld::unlinkAsync, which starts a
 #                   std::thread and detaches it: the same race, once per AOT
 #                   compile on Linux.
-#   10-series-marker
-#                   Exports WasmEdge_SDNPatchSeries10(). wasmrt references it,
+#   10-fault-aot-pc-and-no-unwind
+#                   Registers loaded AOTSection executable text ranges in a
+#                   wait-free, async-signal-safe table, _longjmps only when the
+#                   faulting PC lies inside a loaded AOT code section (otherwise
+#                   chaining to the saved previous handler so a fault inside
+#                   libunwind/libgcc never _longjmps out holding frame-cache
+#                   locks; stack #1568), records the faulting PC directly
+#                   instead of calling _Unwind_Backtrace / backtrace() in
+#                   signal context, bounds-checks macOS .eh_frame FDE walks,
+#                   and exports WasmEdge_SDNIsAOTCodePC /
+#                   WasmEdge_SDNEmitAOTFault for wasmrt/signals.go.
+#   11-series-marker
+#                   Exports WasmEdge_SDNPatchSeries11(). wasmrt references it,
 #                   so a node built against a runtime without this series
 #                   fails to link, and the substrate self-test prints it.
 #
@@ -649,23 +660,760 @@ index 2de0bda..2bc2301 100644
 SDN_WASMEDGE_PATCH_EOF
 }
 
-write_sdn_patch_10_series_marker() {
+write_sdn_patch_10_fault_aot_pc_and_no_unwind() {
   cat <<'SDN_WASMEDGE_PATCH_EOF'
+diff --git a/include/loader/aot_section.h b/include/loader/aot_section.h
+index f0d2252..d2ea7b8 100644
+--- a/include/loader/aot_section.h
++++ b/include/loader/aot_section.h
+@@ -21,6 +21,7 @@
+ 
+ #include <cstdint>
+ #include <memory>
++#include <utility>
+ #include <vector>
+ 
+ namespace WasmEdge {
+@@ -78,6 +79,8 @@ private:
+   uint64_t IntrinsicsAddress = 0;
+   std::vector<uintptr_t> TypesAddress;
+   std::vector<uintptr_t> CodesAddress;
++  std::vector<std::pair<uintptr_t, uintptr_t>> RegisteredExecutableRanges;
++  bool EHFrameRegistered = false;
+ #if WASMEDGE_OS_LINUX
+   void *EHFrameAddress = nullptr;
+ #elif WASMEDGE_OS_MACOS
+diff --git a/include/system/fault.h b/include/system/fault.h
+index 71dd6ea..10ad60f 100644
+--- a/include/system/fault.h
++++ b/include/system/fault.h
+@@ -17,6 +17,7 @@
+ #include "common/errcode.h"
+ #include <array>
+ #include <csetjmp>
++#include <cstdint>
+ 
+ namespace WasmEdge {
+ 
+@@ -26,19 +27,34 @@ public:
+ 
+   ~Fault() noexcept;
+ 
++  static void registerAOTCodeRange(uintptr_t Start, uintptr_t End) noexcept;
++
++  static void unregisterAOTCodeRange(uintptr_t Start, uintptr_t End) noexcept;
++
++  static bool isAOTCodePC(uintptr_t PC) noexcept;
++
+   [[noreturn]] static void emitFault(ErrCode Error);
+ 
++  [[noreturn]] static void emitFaultWithPC(ErrCode Error,
++                                           uintptr_t FaultPC) noexcept;
++
++  static void emitAOTSignalFault(int Signal, int SigCode,
++                                 uintptr_t FaultPC) noexcept;
++
+   std::jmp_buf &buffer() noexcept { return Buffer; }
+ 
+   Span<void *const> stacktrace() const noexcept {
+     return Span<void *const>{StackTraceBuffer}.first(StackTraceSize);
+   }
+ 
++  bool isDirectFaultPC() const noexcept { return DirectFaultPC; }
++
+ private:
+   Fault *Prev = nullptr;
+   std::jmp_buf Buffer;
+   std::array<void *, 256> StackTraceBuffer;
+-  size_t StackTraceSize;
++  size_t StackTraceSize = 0;
++  bool DirectFaultPC = false;
+ };
+ 
+ } // namespace WasmEdge
 diff --git a/lib/api/wasmedge.cpp b/lib/api/wasmedge.cpp
-index 15d2d9a..a66357b 100644
+index 15d2d9a..116b0ba 100644
 --- a/lib/api/wasmedge.cpp
 +++ b/lib/api/wasmedge.cpp
-@@ -484,6 +484,11 @@ WASMEDGE_CAPI_EXPORT uint32_t WasmEdge_VersionGetPatch(void) {
+@@ -9,6 +9,7 @@
+ #include "driver/unitool.h"
+ #include "host/wasi/wasimodule.h"
+ #include "plugin/plugin.h"
++#include "system/fault.h"
+ #include "system/winapi.h"
+ #include "vm/vm.h"
+ #include "llvm/codegen.h"
+@@ -484,6 +485,19 @@ WASMEDGE_CAPI_EXPORT uint32_t WasmEdge_VersionGetPatch(void) {
    return WASMEDGE_VERSION_PATCH;
  }
-
-+// The SDN runtime patch series this library was built with (patches 01 to
-+// 10). The name carries the number: a consumer that requires series 10
-+// references this symbol and fails to link against a library without it.
-+WASMEDGE_CAPI_EXPORT uint32_t WasmEdge_SDNPatchSeries10(void) { return 10; }
+ 
++// SDN fault-guard helpers (stack #1568): async-signal-safe AOT code PC check
++// and lock-free signal-fault emission so host signal forwarders never _longjmp
++// out of libunwind / libgcc or host native code.
++WASMEDGE_CAPI_EXPORT uint32_t WasmEdge_SDNIsAOTCodePC(uintptr_t PC) {
++  return WasmEdge::Fault::isAOTCodePC(PC) ? 1u : 0u;
++}
++
++WASMEDGE_CAPI_EXPORT void WasmEdge_SDNEmitAOTFault(int32_t Signal,
++                                                   int32_t SigCode,
++                                                   uintptr_t PC) {
++  WasmEdge::Fault::emitAOTSignalFault(Signal, SigCode, PC);
++}
 +
  // <<<<<<<< WasmEdge version functions <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+ 
+ // >>>>>>>> WasmEdge logging functions >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+diff --git a/lib/executor/helper.cpp b/lib/executor/helper.cpp
+index 2ace419..7ebb4a0 100644
+--- a/lib/executor/helper.cpp
++++ b/lib/executor/helper.cpp
+@@ -165,7 +165,7 @@ Executor::enterFunction(Runtime::StackManager &StackMgr,
+       uint32_t Code = PREPARE_FAULT(FaultHandler);
+       if (Code != 0) {
+         auto InnerStackTrace = FaultHandler.stacktrace();
+-        {
++        if (!FaultHandler.isDirectFaultPC()) {
+           std::array<void *, 256> Buffer;
+           auto OuterStackTrace = stackTrace(Buffer);
+           while (!OuterStackTrace.empty() && !InnerStackTrace.empty() &&
+diff --git a/lib/loader/aot_section.cpp b/lib/loader/aot_section.cpp
+index 7552d01..1ce8e82 100644
+--- a/lib/loader/aot_section.cpp
++++ b/lib/loader/aot_section.cpp
+@@ -4,6 +4,9 @@
+ #include "loader/aot_section.h"
+ #include "common/spdlog.h"
+ #include "system/allocator.h"
++#include "system/fault.h"
++
++#include <cstring>
+ 
+ #if WASMEDGE_OS_LINUX || WASMEDGE_OS_MACOS
+ extern "C" {
+@@ -15,6 +18,35 @@ extern void __deregister_frame(void *);
+ using namespace std::literals;
+ 
+ namespace {
++#if WASMEDGE_OS_MACOS
++template <typename Fn>
++void forEachMacOSEHFrameFDE(uint8_t *Base, uint32_t Size,
++                            Fn &&Callback) noexcept {
++  if (Base == nullptr || Size < 8) {
++    return;
++  }
++  uint8_t *Iter = Base;
++  uint8_t *const End = Base + Size;
++  while (Iter + 4 <= End) {
++    uint32_t Length = 0;
++    std::memcpy(&Length, Iter, sizeof(Length));
++    if (Length == 0 || Length == UINT32_MAX) {
++      break;
++    }
++    if (Length > static_cast<uint64_t>(End - Iter - 4)) {
++      break;
++    }
++    if (Length >= 4) {
++      uint32_t CIEPointer = 0;
++      std::memcpy(&CIEPointer, Iter + 4, sizeof(CIEPointer));
++      if (CIEPointer != 0) {
++        Callback(Iter);
++      }
++    }
++    Iter += static_cast<size_t>(Length) + 4;
++  }
++}
++#endif
+ inline constexpr uint64_t roundDownPageBoundary(const uint64_t Value) {
+ // ARM64 Mac has a special page size
+ #if WASMEDGE_OS_MACOS && defined(__aarch64__)
+@@ -108,56 +140,58 @@ Expect<void> AOTSection::load(const AST::AOTSection &AOTSec) noexcept {
+ #if WASMEDGE_OS_LINUX
+   if (EHFrameAddress) {
+     __register_frame(EHFrameAddress);
++    EHFrameRegistered = true;
+   }
+ #elif WASMEDGE_OS_MACOS
+-  if (EHFrameAddress) {
+-    auto Iter = EHFrameAddress;
+-    const auto End = EHFrameAddress + EHFrameSize - 4;
+-
+-    while (Iter < End) {
+-      if (Iter != EHFrameAddress) {
+-        __register_frame(Iter);
+-      }
+-      const uint32_t Length = *reinterpret_cast<const uint32_t *>(Iter);
+-      Iter += Length + 4;
+-    }
++  if (EHFrameAddress && EHFrameSize >= 8) {
++    forEachMacOSEHFrameFDE(EHFrameAddress, EHFrameSize,
++                           [](void *FDE) { __register_frame(FDE); });
++    EHFrameRegistered = true;
+   }
+ #elif WASMEDGE_OS_WINDOWS
+   if (PDataSize != 0) {
+     winapi::RtlAddFunctionTable(
+         static_cast<winapi::PRUNTIME_FUNCTION_>(PDataAddress), PDataSize,
+         reinterpret_cast<winapi::ULONG_PTR_>(Binary));
++    EHFrameRegistered = true;
+   }
+ #endif
+ 
++  RegisteredExecutableRanges.reserve(ExecutableRanges.size());
++  for (const auto &[Pointer, Size] : ExecutableRanges) {
++    const auto Start = reinterpret_cast<uintptr_t>(Pointer);
++    const auto End = Start + static_cast<uintptr_t>(Size);
++    Fault::registerAOTCodeRange(Start, End);
++    RegisteredExecutableRanges.emplace_back(Start, End);
++  }
++
+   return {};
+ }
+ 
+ void AOTSection::unload() noexcept {
+   if (Binary) {
+-#if WASMEDGE_OS_LINUX
+-    if (EHFrameAddress) {
+-      __deregister_frame(EHFrameAddress);
++    for (const auto &[Start, End] : RegisteredExecutableRanges) {
++      Fault::unregisterAOTCodeRange(Start, End);
+     }
++    RegisteredExecutableRanges.clear();
++    if (EHFrameRegistered) {
++#if WASMEDGE_OS_LINUX
++      if (EHFrameAddress) {
++        __deregister_frame(EHFrameAddress);
++      }
+ #elif WASMEDGE_OS_MACOS
+-    if (EHFrameAddress) {
+-      auto Iter = EHFrameAddress;
+-      const auto End = EHFrameAddress + EHFrameSize - 4;
+-
+-      while (Iter < End) {
+-        if (Iter != EHFrameAddress) {
+-          __deregister_frame(Iter);
+-        }
+-        const uint32_t Length = *reinterpret_cast<const uint32_t *>(Iter);
+-        Iter += Length + 4;
++      if (EHFrameAddress && EHFrameSize >= 8) {
++        forEachMacOSEHFrameFDE(EHFrameAddress, EHFrameSize,
++                               [](void *FDE) { __deregister_frame(FDE); });
+       }
+-    }
+ #elif WASMEDGE_OS_WINDOWS
+-    if (PDataSize != 0) {
+-      winapi::RtlDeleteFunctionTable(
+-          static_cast<winapi::PRUNTIME_FUNCTION_>(PDataAddress));
+-    }
++      if (PDataSize != 0) {
++        winapi::RtlDeleteFunctionTable(
++            static_cast<winapi::PRUNTIME_FUNCTION_>(PDataAddress));
++      }
+ #endif
++      EHFrameRegistered = false;
++    }
+     Allocator::set_chunk_readable_writable(Binary, BinarySize);
+     Allocator::release_chunk(Binary, BinarySize);
+     Binary = nullptr;
+diff --git a/lib/system/fault.cpp b/lib/system/fault.cpp
+index c49f5ae..17f0261 100644
+--- a/lib/system/fault.cpp
++++ b/lib/system/fault.cpp
+@@ -1,6 +1,10 @@
+ // SPDX-License-Identifier: Apache-2.0
+ // SPDX-FileCopyrightText: 2019-2024 Second State INC
+ 
++#if defined(__linux__) && !defined(_GNU_SOURCE)
++#define _GNU_SOURCE
++#endif
++
+ #include "system/fault.h"
+ 
+ #include "common/config.h"
+@@ -12,10 +16,19 @@
+ #include <csetjmp>
+ #include <csignal>
+ #include <cstdint>
++#include <mutex>
++#include <new>
+ #include <utility>
+ 
+ #if WASMEDGE_OS_WINDOWS
+ #include "system/winapi.h"
++#elif defined(SA_SIGINFO)
++#include <pthread.h>
++#if WASMEDGE_OS_LINUX
++#include <ucontext.h>
++#elif WASMEDGE_OS_MACOS
++#include <sys/ucontext.h>
++#endif
+ #endif
+ 
+ namespace WasmEdge {
+@@ -25,59 +38,214 @@ namespace {
+ std::atomic_uint handlerCount = 0;
+ thread_local Fault *localHandler = nullptr;
+ 
++// Wait-free, async-signal-safe registry of live loaded AOT executable text
++// ranges. Writers serialize on gAOTRangeMutex and bracket every slot mutation
++// with an odd/even sequence counter (seqlock). Readers in signal context never
++// take a lock and never spin: an odd sequence or mismatching sequence belongs
++// to a range currently being loaded (not yet executing) or unloaded (no longer
++// executing), so it can never contain the faulting PC of a live AOT call.
++constexpr size_t kAOTRangeBlockSize = 1024;
++struct AOTRangeSlot {
++  std::atomic<uint64_t> Seq{0};
++  std::atomic<uintptr_t> Start{0};
++  std::atomic<uintptr_t> End{0};
++};
++struct AOTRangeBlock {
++  AOTRangeSlot Slots[kAOTRangeBlockSize];
++  std::atomic<size_t> HighWater{0};
++  std::atomic<AOTRangeBlock *> Next{nullptr};
++};
++AOTRangeBlock gAOTRangeHead;
++std::mutex gAOTRangeMutex;
++
+ #if defined(SA_SIGINFO)
+-void signalHandler(int Signal, siginfo_t *Siginfo, void *) {
+-  {
+-    // Unblock current signal
+-    sigset_t Set;
+-    sigemptyset(&Set);
+-    sigaddset(&Set, Signal);
+-    pthread_sigmask(SIG_UNBLOCK, &Set, nullptr);
++
++constexpr int kHandledSignals[3] = {SIGFPE, SIGBUS, SIGSEGV};
++std::mutex gHandlerMutex;
++struct sigaction PrevAction[3] = {};
++std::atomic<bool> PrevActionValid[3]{};
++
++int signalIndex(int Signal) noexcept {
++  switch (Signal) {
++  case SIGFPE:
++    return 0;
++  case SIGBUS:
++    return 1;
++  case SIGSEGV:
++    return 2;
++  default:
++    return -1;
+   }
++}
++
++bool extractFaultPC(void *UContext, uintptr_t &PCOut) noexcept {
++  if (UContext == nullptr) {
++    return false;
++  }
++  const auto *UC = static_cast<const ucontext_t *>(UContext);
++#if defined(__APPLE__) && defined(__aarch64__)
++  PCOut = static_cast<uintptr_t>(
++      __darwin_arm_thread_state64_get_pc(UC->uc_mcontext->__ss));
++  return true;
++#elif defined(__APPLE__) && defined(__x86_64__)
++  PCOut = static_cast<uintptr_t>(UC->uc_mcontext->__ss.__rip);
++  return true;
++#elif defined(__linux__) && defined(__x86_64__)
++  PCOut = static_cast<uintptr_t>(UC->uc_mcontext.gregs[REG_RIP]);
++  return true;
++#elif defined(__linux__) && defined(__aarch64__)
++  PCOut = static_cast<uintptr_t>(UC->uc_mcontext.pc);
++  return true;
++#elif defined(__linux__) && defined(__riscv)
++  PCOut = static_cast<uintptr_t>(UC->uc_mcontext.__gregs[REG_PC]);
++  return true;
++#elif defined(__linux__) && defined(__s390x__)
++  PCOut = static_cast<uintptr_t>(UC->uc_mcontext.psw.addr);
++  return true;
++#else
++  (void)UC;
++  return false;
++#endif
++}
++
++void signalHandler(int Signal, siginfo_t *Siginfo, void *UContext);
++
++void chainPreviousSignal(int Signal, siginfo_t *Siginfo,
++                         void *UContext) noexcept {
++  const int Idx = signalIndex(Signal);
++  if (Idx >= 0 && PrevActionValid[Idx].load(std::memory_order_acquire)) {
++    const struct sigaction Prev = PrevAction[Idx];
++    if ((Prev.sa_flags & SA_SIGINFO) != 0) {
++      if (Prev.sa_sigaction != nullptr && Prev.sa_sigaction != &signalHandler) {
++        Prev.sa_sigaction(Signal, Siginfo, UContext);
++        return;
++      }
++    } else if (Prev.sa_handler != SIG_DFL && Prev.sa_handler != SIG_IGN &&
++               reinterpret_cast<uintptr_t>(Prev.sa_handler) !=
++                   reinterpret_cast<uintptr_t>(&signalHandler)) {
++      Prev.sa_handler(Signal);
++      return;
++    }
++  }
++  struct sigaction Dfl {};
++  Dfl.sa_handler = SIG_DFL;
++  sigemptyset(&Dfl.sa_mask);
++  sigaction(Signal, &Dfl, nullptr);
++  sigset_t Set;
++  sigemptyset(&Set);
++  sigaddset(&Set, Signal);
++  pthread_sigmask(SIG_UNBLOCK, &Set, nullptr);
++  if (Siginfo != nullptr && Siginfo->si_code <= 0) {
++    raise(Signal);
++  }
++}
++
++void signalHandler(int Signal, siginfo_t *Siginfo, void *UContext) {
++  uintptr_t FaultPC = 0;
++  const bool HavePC = extractFaultPC(UContext, FaultPC);
++  // Only convert a signal into a Wasm trap when this thread has an active
++  // Fault guard AND the faulting PC lies inside a loaded AOT code section.
++  // Otherwise chain to the previous handler so a fault in libunwind, libgcc,
++  // or host C/Go code never _longjmps out while holding unwinder locks.
++  if (localHandler == nullptr || !HavePC || !Fault::isAOTCodePC(FaultPC)) {
++    chainPreviousSignal(Signal, Siginfo, UContext);
++    return;
++  }
++  ErrCode Err;
+   switch (Signal) {
+   case SIGBUS:
+   case SIGSEGV:
+-    Fault::emitFault(ErrCode::Value::MemoryOutOfBounds);
++    Err = ErrCode::Value::MemoryOutOfBounds;
++    break;
+   case SIGFPE:
+-    assuming(Siginfo->si_code == FPE_INTDIV);
+-    Fault::emitFault(ErrCode::Value::DivideByZero);
++    if (Siginfo != nullptr && Siginfo->si_code == FPE_INTOVF) {
++      Err = ErrCode::Value::IntegerOverflow;
++    } else if (Siginfo == nullptr || Siginfo->si_code == FPE_INTDIV) {
++      Err = ErrCode::Value::DivideByZero;
++    } else {
++      chainPreviousSignal(Signal, Siginfo, UContext);
++      return;
++    }
++    break;
+   default:
+-    assumingUnreachable();
++    chainPreviousSignal(Signal, Siginfo, UContext);
++    return;
+   }
++  {
++    // Unblock current signal
++    sigset_t Set;
++    sigemptyset(&Set);
++    sigaddset(&Set, Signal);
++    pthread_sigmask(SIG_UNBLOCK, &Set, nullptr);
++  }
++  // Take no unwinder lock from signal context: record the faulting PC directly
++  // instead of calling _Unwind_Backtrace / backtrace().
++  Fault::emitFaultWithPC(Err, FaultPC);
+ }
+ 
+ void enableHandler() noexcept {
+   struct sigaction Action {};
+   Action.sa_sigaction = &signalHandler;
+   Action.sa_flags = SA_SIGINFO;
+-  sigaction(SIGFPE, &Action, nullptr);
+-  sigaction(SIGBUS, &Action, nullptr);
+-  sigaction(SIGSEGV, &Action, nullptr);
++  sigemptyset(&Action.sa_mask);
++  for (int Idx = 0; Idx < 3; ++Idx) {
++    const int Sig = kHandledSignals[Idx];
++    struct sigaction Current {};
++    if (sigaction(Sig, nullptr, &Current) == 0 &&
++        !((Current.sa_flags & SA_SIGINFO) != 0 &&
++          Current.sa_sigaction == &signalHandler)) {
++      PrevAction[Idx] = Current;
++      PrevActionValid[Idx].store(true, std::memory_order_release);
++    }
++    struct sigaction Old {};
++    if (sigaction(Sig, &Action, &Old) == 0 &&
++        !((Old.sa_flags & SA_SIGINFO) != 0 &&
++          Old.sa_sigaction == &signalHandler)) {
++      PrevAction[Idx] = Old;
++      PrevActionValid[Idx].store(true, std::memory_order_release);
++    }
++  }
+ }
+ 
+ void disableHandler() noexcept {
+-  std::signal(SIGFPE, SIG_DFL);
+-  std::signal(SIGBUS, SIG_DFL);
+-  std::signal(SIGSEGV, SIG_DFL);
++  for (int Idx = 0; Idx < 3; ++Idx) {
++    const int Sig = kHandledSignals[Idx];
++    if (PrevActionValid[Idx].load(std::memory_order_acquire)) {
++      sigaction(Sig, &PrevAction[Idx], nullptr);
++      PrevActionValid[Idx].store(false, std::memory_order_release);
++    } else {
++      std::signal(Sig, SIG_DFL);
++    }
++  }
+ }
+ 
+ #elif WASMEDGE_OS_WINDOWS
+ 
+ winapi::LONG_ WASMEDGE_WINAPI_WINAPI_CC
+ vectoredExceptionHandler(winapi::PEXCEPTION_POINTERS_ ExceptionInfo) {
++  if (ExceptionInfo == nullptr || ExceptionInfo->ExceptionRecord == nullptr) {
++    return 0; // EXCEPTION_CONTINUE_SEARCH
++  }
++  const auto FaultPC =
++      reinterpret_cast<uintptr_t>(ExceptionInfo->ExceptionRecord->ExceptionAddress);
++  if (localHandler == nullptr || !Fault::isAOTCodePC(FaultPC)) {
++    return 0; // EXCEPTION_CONTINUE_SEARCH
++  }
+   const winapi::DWORD_ Code = ExceptionInfo->ExceptionRecord->ExceptionCode;
+   switch (Code) {
+   case winapi::EXCEPTION_INT_DIVIDE_BY_ZERO_:
+-    Fault::emitFault(ErrCode::Value::DivideByZero);
++    Fault::emitFaultWithPC(ErrCode::Value::DivideByZero, FaultPC);
+   case winapi::EXCEPTION_INT_OVERFLOW_:
+-    Fault::emitFault(ErrCode::Value::IntegerOverflow);
++    Fault::emitFaultWithPC(ErrCode::Value::IntegerOverflow, FaultPC);
+   case winapi::EXCEPTION_ACCESS_VIOLATION_:
+-    Fault::emitFault(ErrCode::Value::MemoryOutOfBounds);
++    Fault::emitFaultWithPC(ErrCode::Value::MemoryOutOfBounds, FaultPC);
++  default:
++    return 0; // EXCEPTION_CONTINUE_SEARCH
+   }
+-  return winapi::EXCEPTION_CONTINUE_EXECUTION_;
+ }
+ 
+ void *HandlerHandle = nullptr;
++std::mutex gHandlerMutex;
+ 
+ void enableHandler() noexcept {
+   HandlerHandle =
+@@ -90,16 +258,55 @@ void disableHandler() noexcept {
+ 
+ #endif
+ 
++#if defined(SA_SIGINFO) || WASMEDGE_OS_WINDOWS
++std::atomic<bool> handlerEnabled{false};
++#endif
++
+ void increaseHandler() noexcept {
++#if defined(SA_SIGINFO) || WASMEDGE_OS_WINDOWS
++  unsigned Prev = handlerCount.load(std::memory_order_acquire);
++  while (Prev > 0 && handlerEnabled.load(std::memory_order_acquire)) {
++    if (handlerCount.compare_exchange_weak(Prev, Prev + 1,
++                                           std::memory_order_acq_rel,
++                                           std::memory_order_acquire)) {
++      return;
++    }
++  }
++  std::lock_guard<std::mutex> Lock(gHandlerMutex);
++  if (!handlerEnabled.load(std::memory_order_relaxed)) {
++    enableHandler();
++    handlerEnabled.store(true, std::memory_order_release);
++  }
++  handlerCount.fetch_add(1, std::memory_order_acq_rel);
++#else
+   if (handlerCount++ == 0) {
+     enableHandler();
+   }
++#endif
+ }
+ 
+ void decreaseHandler() noexcept {
++#if defined(SA_SIGINFO) || WASMEDGE_OS_WINDOWS
++  unsigned Prev = handlerCount.load(std::memory_order_acquire);
++  while (Prev > 1) {
++    if (handlerCount.compare_exchange_weak(Prev, Prev - 1,
++                                           std::memory_order_acq_rel,
++                                           std::memory_order_acquire)) {
++      return;
++    }
++  }
++  std::lock_guard<std::mutex> Lock(gHandlerMutex);
++  if (handlerCount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
++    if (handlerEnabled.load(std::memory_order_relaxed)) {
++      disableHandler();
++      handlerEnabled.store(false, std::memory_order_release);
++    }
++  }
++#else
+   if (--handlerCount == 0) {
+     disableHandler();
+   }
++#endif
+ }
+ 
+ } // namespace
+@@ -114,8 +321,98 @@ Fault::~Fault() noexcept {
+   localHandler = std::exchange(Prev, nullptr);
+ }
+ 
++void Fault::registerAOTCodeRange(uintptr_t Start, uintptr_t End) noexcept {
++  if (Start == 0 || End <= Start) {
++    return;
++  }
++  std::lock_guard<std::mutex> Lock(gAOTRangeMutex);
++  for (AOTRangeBlock *Block = &gAOTRangeHead;; ) {
++    for (size_t I = 0; I < kAOTRangeBlockSize; ++I) {
++      auto &Slot = Block->Slots[I];
++      if (Slot.Start.load(std::memory_order_relaxed) == 0) {
++        const uint64_t Seq = Slot.Seq.load(std::memory_order_relaxed);
++        Slot.Seq.store(Seq + 1, std::memory_order_relaxed);
++        std::atomic_thread_fence(std::memory_order_seq_cst);
++        Slot.Start.store(Start, std::memory_order_relaxed);
++        Slot.End.store(End, std::memory_order_relaxed);
++        Slot.Seq.store(Seq + 2, std::memory_order_release);
++        const size_t HW = Block->HighWater.load(std::memory_order_relaxed);
++        if (I + 1 > HW) {
++          Block->HighWater.store(I + 1, std::memory_order_release);
++        }
++        return;
++      }
++    }
++    AOTRangeBlock *Next = Block->Next.load(std::memory_order_relaxed);
++    if (Next == nullptr) {
++      Next = new (std::nothrow) AOTRangeBlock();
++      if (Next == nullptr) {
++        return;
++      }
++      auto &Slot = Next->Slots[0];
++      Slot.Start.store(Start, std::memory_order_relaxed);
++      Slot.End.store(End, std::memory_order_relaxed);
++      Slot.Seq.store(2, std::memory_order_release);
++      Next->HighWater.store(1, std::memory_order_release);
++      Block->Next.store(Next, std::memory_order_release);
++      return;
++    }
++    Block = Next;
++  }
++}
++
++void Fault::unregisterAOTCodeRange(uintptr_t Start, uintptr_t End) noexcept {
++  if (Start == 0 || End <= Start) {
++    return;
++  }
++  std::lock_guard<std::mutex> Lock(gAOTRangeMutex);
++  for (AOTRangeBlock *Block = &gAOTRangeHead; Block != nullptr;
++       Block = Block->Next.load(std::memory_order_relaxed)) {
++    const size_t Count = Block->HighWater.load(std::memory_order_relaxed);
++    for (size_t I = 0; I < Count; ++I) {
++      auto &Slot = Block->Slots[I];
++      if (Slot.Start.load(std::memory_order_relaxed) == Start &&
++          Slot.End.load(std::memory_order_relaxed) == End) {
++        const uint64_t Seq = Slot.Seq.load(std::memory_order_relaxed);
++        Slot.Seq.store(Seq + 1, std::memory_order_relaxed);
++        std::atomic_thread_fence(std::memory_order_seq_cst);
++        Slot.Start.store(0, std::memory_order_relaxed);
++        Slot.End.store(0, std::memory_order_relaxed);
++        Slot.Seq.store(Seq + 2, std::memory_order_release);
++        return;
++      }
++    }
++  }
++}
++
++bool Fault::isAOTCodePC(uintptr_t PC) noexcept {
++  if (PC == 0) {
++    return false;
++  }
++  for (const AOTRangeBlock *Block = &gAOTRangeHead; Block != nullptr;
++       Block = Block->Next.load(std::memory_order_acquire)) {
++    const size_t Count = Block->HighWater.load(std::memory_order_acquire);
++    for (size_t I = 0; I < Count; ++I) {
++      const auto &Slot = Block->Slots[I];
++      const uint64_t S1 = Slot.Seq.load(std::memory_order_acquire);
++      if ((S1 & 1u) != 0) {
++        continue;
++      }
++      const uintptr_t Start = Slot.Start.load(std::memory_order_relaxed);
++      const uintptr_t End = Slot.End.load(std::memory_order_relaxed);
++      std::atomic_thread_fence(std::memory_order_acquire);
++      const uint64_t S2 = Slot.Seq.load(std::memory_order_relaxed);
++      if (S1 == S2 && Start != 0 && PC >= Start && PC < End) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
+ [[noreturn]] void Fault::emitFault(ErrCode Error) {
+   assuming(localHandler != nullptr);
++  localHandler->DirectFaultPC = false;
+   auto Buffer = stackTrace(localHandler->StackTraceBuffer);
+   localHandler->StackTraceSize = Buffer.size();
+ #if defined(_WIN32)
+@@ -125,4 +422,53 @@ Fault::~Fault() noexcept {
+ #endif
+ }
+ 
++[[noreturn]] void Fault::emitFaultWithPC(ErrCode Error,
++                                         uintptr_t FaultPC) noexcept {
++  assuming(localHandler != nullptr);
++  localHandler->DirectFaultPC = true;
++  if (FaultPC != 0) {
++    localHandler->StackTraceBuffer[0] = reinterpret_cast<void *>(FaultPC);
++    localHandler->StackTraceSize = 1;
++  } else {
++    localHandler->StackTraceSize = 0;
++  }
++#if defined(_WIN32)
++  longjmp(localHandler->Buffer, static_cast<int>(Error.operator uint32_t()));
++#else
++  _longjmp(localHandler->Buffer, static_cast<int>(Error.operator uint32_t()));
++#endif
++}
++
++void Fault::emitAOTSignalFault(int Signal, int SigCode,
++                               uintptr_t FaultPC) noexcept {
++#if defined(SA_SIGINFO)
++  if (localHandler == nullptr || !isAOTCodePC(FaultPC)) {
++    return;
++  }
++  ErrCode Err;
++  switch (Signal) {
++  case SIGBUS:
++  case SIGSEGV:
++    Err = ErrCode::Value::MemoryOutOfBounds;
++    break;
++  case SIGFPE:
++    if (SigCode == FPE_INTOVF) {
++      Err = ErrCode::Value::IntegerOverflow;
++    } else if (SigCode == 0 || SigCode == FPE_INTDIV) {
++      Err = ErrCode::Value::DivideByZero;
++    } else {
++      return;
++    }
++    break;
++  default:
++    return;
++  }
++  emitFaultWithPC(Err, FaultPC);
++#else
++  (void)Signal;
++  (void)SigCode;
++  (void)FaultPC;
++#endif
++}
++
+ } // namespace WasmEdge
+SDN_WASMEDGE_PATCH_EOF
+}
 
+write_sdn_patch_11_series_marker() {
+  cat <<'SDN_WASMEDGE_PATCH_EOF'
+diff --git a/lib/api/wasmedge.cpp b/lib/api/wasmedge.cpp
+index 116b0ba..cf303ef 100644
+--- a/lib/api/wasmedge.cpp
++++ b/lib/api/wasmedge.cpp
+@@ -498,6 +498,11 @@ WASMEDGE_CAPI_EXPORT void WasmEdge_SDNEmitAOTFault(int32_t Signal,
+   WasmEdge::Fault::emitAOTSignalFault(Signal, SigCode, PC);
+ }
+ 
++// The SDN runtime patch series this library was built with (patches 01 to
++// 11). The name carries the number: a consumer that requires series 11
++// references this symbol and fails to link against a library without it.
++WASMEDGE_CAPI_EXPORT uint32_t WasmEdge_SDNPatchSeries11(void) { return 11; }
++
+ // <<<<<<<< WasmEdge version functions <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+ 
  // >>>>>>>> WasmEdge logging functions >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 SDN_WASMEDGE_PATCH_EOF
 }
@@ -690,7 +1438,8 @@ if [[ "$WASMEDGE_VERSION" == "0.16.4" ]]; then
   write_sdn_patch_07_atomic_store_stack > "$SDN_PATCH_DIR/07-atomic-store-stack.patch"
   write_sdn_patch_08_async_detached_thread > "$SDN_PATCH_DIR/08-async-detached-thread.patch"
   write_sdn_patch_09_lld_single_thread > "$SDN_PATCH_DIR/09-lld-single-thread.patch"
-  write_sdn_patch_10_series_marker > "$SDN_PATCH_DIR/10-series-marker.patch"
+  write_sdn_patch_10_fault_aot_pc_and_no_unwind > "$SDN_PATCH_DIR/10-fault-aot-pc-and-no-unwind.patch"
+  write_sdn_patch_11_series_marker > "$SDN_PATCH_DIR/11-series-marker.patch"
   for sdn_patch in "$SDN_PATCH_DIR"/*.patch; do
     if git -C "$SRC" apply --reverse --check "$sdn_patch" >/dev/null 2>&1; then
       echo "WasmEdge patch already applied: $(basename "$sdn_patch")"

@@ -87,15 +87,15 @@ type SubstrateReport struct {
 	// is run again, up to substrateRuns times (RunSubstrateSelfTestSettled).
 	Runs int `json:"runs"`
 	// PatchSeries is the SDN runtime patch series the binary links (patch
-	// 10-series-marker); 0 in a build with the wasmedge_unpatched tag.
+	// 11-series-marker); 0 in a build with the wasmedge_unpatched tag.
 	PatchSeries int `json:"patch_series"`
 }
 
 // RequiredPatchSeries is the runtime patch series this node needs. The
-// behaviors probed below cover patches 01-07; 08 and 09 (no pthread_detach)
-// cannot be probed from inside, so the series the binary links stands for
-// them.
-const RequiredPatchSeries = 10
+// behaviors probed below cover patches 01-07; 08, 09 (no pthread_detach) and
+// 10 (AOT PC-checked fault guard, no signal-context unwinder locks) are carried
+// by series 11.
+const RequiredPatchSeries = 11
 
 // Patched reports whether the runtime is the patched build: it links the
 // required patch series and behaves like it. A build made with the

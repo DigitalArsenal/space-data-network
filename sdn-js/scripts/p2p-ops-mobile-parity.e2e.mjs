@@ -73,11 +73,16 @@ function resolveWasmedgeDir() {
     }
     candidates.push(path.join(base, "prefix"));
   }
+  const patchFile = fs.readFileSync(
+    path.join(repoRoot, "sdn-server/internal/wasmrt/patch_series.go"),
+    "utf8"
+  );
+  const series = /WasmEdge_SDNPatchSeries[0-9]+/.exec(patchFile)?.[0];
   for (const cand of candidates) {
     const lib = path.join(cand, "lib/libwasmedge.a");
     if (!fs.existsSync(path.join(cand, "link.flags")) || !fs.existsSync(lib)) continue;
     const nm = spawnSync("nm", ["-g", lib], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    if (nm.status === 0 && nm.stdout.includes("WasmEdge_SDNPatchSeries10")) {
+    if (nm.status === 0 && series && nm.stdout.includes(series)) {
       return cand;
     }
   }
