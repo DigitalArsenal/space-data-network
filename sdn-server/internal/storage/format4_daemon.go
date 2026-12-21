@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -81,8 +82,10 @@ type format4Daemon struct {
 
 	// engine is the open engine. A trap fences it (every call ErrStopped)
 	// and reopen swaps in a fresh one; init replays the journal.
-	engine    atomic.Pointer[format4Engine]
-	reopening atomic.Bool
+	engine     atomic.Pointer[format4Engine]
+	reopenMu   sync.Mutex
+	reopening  atomic.Bool
+	quotaBytes int64
 
 	// types are the schemas registered with the engine (C-5 keeps them on
 	// disk; a write registers a schema the open did not).
@@ -499,6 +502,7 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 		log.Infof("storage: backend format 5, stream format %d, layout %d", m.Format, m.Layout)
 	}
 	if cfg.quotaBytes > 0 {
+		d.quotaBytes = cfg.quotaBytes
 		if err := d.api().SetQuota(cfg.quotaBytes); err != nil {
 			return fail(fmt.Errorf("format 5: set the quota: %w", err))
 		}
@@ -713,9 +717,20 @@ func (d *format4Daemon) onFailure(err error) {
 	go func() {
 		defer d.reopening.Store(false)
 		for attempt := 1; d.ctx.Err() == nil; attempt++ {
+			d.reopenMu.Lock()
+			if d.ctx.Err() != nil {
+				d.reopenMu.Unlock()
+				return
+			}
 			api, err := format4OpenEngine(d.ctx, d.opt)
 			if err == nil {
+				if d.quotaBytes > 0 {
+					if qerr := api.SetQuota(d.quotaBytes); qerr != nil {
+						log.Warnf("format 5: reapply quota after reopen: %v", qerr)
+					}
+				}
 				old := d.engine.Swap(&format4Engine{api})
+				d.reopenMu.Unlock()
 				cctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				_ = old.Close(cctx)
 				cancel()
@@ -725,6 +740,7 @@ func (d *format4Daemon) onFailure(err error) {
 				log.Infof("format 5: engine reopened after %d attempt(s)", attempt)
 				return
 			}
+			d.reopenMu.Unlock()
 			log.Errorf("format 5: reopen attempt %d failed: %v", attempt, err)
 			select {
 			case <-d.ctx.Done():
@@ -747,9 +763,105 @@ func format4ReopenBackoff(attempt int) time.Duration {
 // close stops the engine within the shutdown drain deadline.
 func (d *format4Daemon) close() error {
 	d.cancel()
+	d.reopenMu.Lock()
+	defer d.reopenMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), format4CloseDeadline)
 	defer cancel()
 	return d.api().Close(ctx)
+}
+
+// ReclaimEmptyFeed removes the on-disk .db and .fsdata stream files of a
+// format-5 feed that now holds zero live rows (stack #3250). When the feed
+// still holds any live record or has no stream file on disk, it returns
+// immediately without touching the engine.
+func (s *FlatSQLStore) ReclaimEmptyFeed(ctx context.Context, schemaName, providerID, sourceName string) (format4.PruneResult, error) {
+	if s == nil || s.f4 == nil || s.closed.Load() {
+		return format4.PruneResult{}, nil
+	}
+	b, ok := s.rb.(format4Backend)
+	if !ok {
+		return format4.PruneResult{}, nil
+	}
+	typ, err := f4Type(schemaName)
+	if err != nil {
+		return format4.PruneResult{}, err
+	}
+	provider := strings.TrimSpace(providerID)
+	source := strings.TrimSpace(sourceName)
+	if provider == "" || source == "" {
+		return format4.PruneResult{}, nil
+	}
+	d := s.f4
+	engineRoot := filepath.Join(d.opt.DataRoot, marker.Dir)
+	if !format4.FeedHasStreamFiles(engineRoot, typ, provider, source) {
+		return format4.PruneResult{}, nil
+	}
+	read, done := b.readContext(ctx)
+	head, err := d.api().Head(read, format4.Query{Type: typ, Lane: f4Lane(provider, source, "", "", "")})
+	done()
+	if errors.Is(err, format4.ErrNoType) {
+		return format4.PruneResult{}, nil
+	}
+	if err != nil {
+		return format4.PruneResult{}, err
+	}
+	if head.N > 0 {
+		return format4.PruneResult{}, nil
+	}
+
+	s.tagMu.Lock()
+	defer s.tagMu.Unlock()
+	d.reopenMu.Lock()
+	defer d.reopenMu.Unlock()
+	if s.closed.Load() || d.ctx.Err() != nil {
+		return format4.PruneResult{}, ErrStoreClosed
+	}
+	if !format4.FeedHasStreamFiles(engineRoot, typ, provider, source) {
+		return format4.PruneResult{}, nil
+	}
+	read, done = b.readContext(ctx)
+	head, err = d.api().Head(read, format4.Query{Type: typ, Lane: f4Lane(provider, source, "", "", "")})
+	done()
+	if errors.Is(err, format4.ErrNoType) || (err == nil && head.N > 0) {
+		return format4.PruneResult{}, nil
+	}
+	if err != nil {
+		return format4.PruneResult{}, err
+	}
+
+	old := d.engine.Load()
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), format4CloseDeadline)
+	closeErr := old.Close(closeCtx)
+	closeCancel()
+	var pruned format4.PruneResult
+	var pruneErr error
+	if closeErr == nil {
+		pruned, pruneErr = format4.PruneEmptyAndRetiredFeeds(engineRoot)
+	}
+	next, openErr := format4OpenEngine(d.ctx, d.opt)
+	if openErr != nil {
+		d.onFailure(openErr)
+		return pruned, fmt.Errorf("reopen format 5 engine after empty-feed reclaim: %w", openErr)
+	}
+	if d.quotaBytes > 0 {
+		if qerr := next.SetQuota(d.quotaBytes); qerr != nil {
+			log.Warnf("format 5: reapply quota after empty-feed reclaim: %v", qerr)
+		}
+	}
+	d.engine.Store(&format4Engine{next})
+	d.typesMu.Lock()
+	d.types = map[string]bool{}
+	d.typesMu.Unlock()
+	d.derived.mu.Lock()
+	d.derived.eng, d.derived.stamp, d.derived.vals = nil, 0, nil
+	d.derived.mu.Unlock()
+	if closeErr != nil {
+		return pruned, fmt.Errorf("close format 5 engine before empty-feed reclaim: %w", closeErr)
+	}
+	if pruneErr != nil {
+		return pruned, pruneErr
+	}
+	return pruned, nil
 }
 
 // Format4 reports whether this store runs store format 5.
