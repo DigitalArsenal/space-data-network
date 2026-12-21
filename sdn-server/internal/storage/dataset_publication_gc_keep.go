@@ -30,8 +30,10 @@ import (
 // its stream holds as the producer's current one) with every window of its
 // publication listed. The publications of the batches older than it are not
 // named: the lane has moved on, and their content is collected unless a pin
-// holds it. A lane in which no batch is current by either test keeps all of
-// its publications.
+// holds it. A lane in which no batch is current by either test keeps at most
+// its newest UnservableLaneGCKeepBatches batches (never every batch ever
+// recorded for the lane; stack #3250), and a lane with a current batch keeps
+// at most UnservableLaneGCKeepBatches newer landing batches ahead of it.
 //
 // A snapshot is a publication of the whole lane: its rows carry no batch id,
 // and a row is keyed by its window's position, so a new snapshot replaces the
@@ -47,7 +49,21 @@ import (
 // published no earlier than it: it belongs to a newer snapshot on its way. An
 // older one is not named, so a superseded snapshot is collected once a newer
 // one is complete here, and never before. A lane with no complete snapshot
-// keeps all of its snapshot rows.
+// keeps only rows within UnservableSnapshotGCKeepWindow of its newest
+// snapshot row (stack #3250).
+
+const (
+	// UnservableLaneGCKeepBatches bounds how many newest unservable/unheld
+	// batches a lane keeps through Kubo garbage collection and keep-all file
+	// retention when no batch is servable or held, and how many landing
+	// batches ahead of a current batch are kept (stack #3250).
+	UnservableLaneGCKeepBatches = 2
+
+	// UnservableSnapshotGCKeepWindow bounds how far back from its newest row
+	// a snapshot lane with no complete snapshot revision keeps rows through
+	// Kubo garbage collection (stack #3250).
+	UnservableSnapshotGCKeepWindow = 24 * time.Hour
+)
 
 // PublicationContentInUse lists the content addresses (shard, index, manifest
 // and announcement) the repository keeps through garbage collection.
@@ -129,12 +145,11 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 		if err != nil && !errors.Is(err, ErrFollowLaneUnsupported) {
 			return nil, err
 		}
-		for _, b := range batches {
-			for _, pub := range b.pubs {
-				keep(pub)
-			}
+		currentIdx := -1
+		for i, b := range batches {
 			if held != "" && b.id == held && publicationWindowsComplete(b.pubs) {
 				// The lane's current batch: every batch after it is older.
+				currentIdx = i
 				break
 			}
 			_, servable, err := s.MaterializedDatasetBatch(key.schema, b.id, DatasetBatchOptions{ProviderID: key.provider, SourceName: key.source})
@@ -142,7 +157,26 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 				return nil, err
 			}
 			if servable {
+				currentIdx = i
 				break
+			}
+		}
+		if currentIdx >= 0 {
+			for _, pub := range batches[currentIdx].pubs {
+				keep(pub)
+			}
+			ahead := min(currentIdx, UnservableLaneGCKeepBatches)
+			for _, b := range batches[:ahead] {
+				for _, pub := range b.pubs {
+					keep(pub)
+				}
+			}
+		} else {
+			limit := min(len(batches), UnservableLaneGCKeepBatches)
+			for _, b := range batches[:limit] {
+				for _, pub := range b.pubs {
+					keep(pub)
+				}
 			}
 		}
 	}
@@ -172,8 +206,17 @@ func (s *FlatSQLStore) PublicationContentInUse() ([]string, error) {
 			}
 		}
 		if newest == nil {
+			var latest time.Time
 			for _, pub := range rows {
-				keep(pub)
+				if pub.PublishedAt.After(latest) {
+					latest = pub.PublishedAt
+				}
+			}
+			cutoff := latest.Add(-UnservableSnapshotGCKeepWindow)
+			for _, pub := range rows {
+				if latest.IsZero() || !pub.PublishedAt.Before(cutoff) {
+					keep(pub)
+				}
 			}
 			continue
 		}
