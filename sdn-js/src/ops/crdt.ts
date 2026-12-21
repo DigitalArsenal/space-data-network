@@ -50,6 +50,14 @@ export function canRoleMutateScenario(role: OpsMemberRoleName): boolean {
   return role === 'OPERATOR' || role === 'INSTRUCTOR' || role === 'COMMANDER' || role === 'REFEREE';
 }
 
+/**
+ * Only instructors, referees, and commanders may inject exercise events
+ * ($ORD kind=EXERCISE_INJECT); operators and observers are refused (#2797).
+ */
+export function canRoleInjectExercise(role: OpsMemberRoleName): boolean {
+  return role === 'INSTRUCTOR' || role === 'REFEREE' || role === 'COMMANDER';
+}
+
 export function patchFieldKey(targetEntityId: string, patchScope: number, fieldPath: string): string {
   return `${targetEntityId}\x00${patchScope}\x00${fieldPath}`;
 }
