@@ -196,13 +196,14 @@ if (!updater) {
   }
 }
 
-// --- 4. Retired duplicate outputs (regression guards, stack #3348 Items 9/19/27) ---
+// --- 4. Retired duplicate outputs (regression guards, stack #3348 Items 6/9/19/27) ---
 for (const retired of [
   'sdn-server/cmd/spacedatanetwork/embedded/sdn-js/flatsql.wasm',
   'sdn-js/wasm/flatsql-wasi.wasm',
+  'sdn-wasi/sdn-wasi.wasm',
 ]) {
   if (fs.existsSync(path.join(repoRoot, retired))) {
-    fail(`${retired}: retired duplicate/stale FlatSQL WASM must not be re-added (single embedded engine lives at sdn-server/internal/flatsqlrt/flatsql.wasm)`);
+    fail(`${retired}: retired duplicate/stale/leaking WASM must not be re-added`);
   }
 }
 
@@ -214,6 +215,97 @@ if (!p4Match) {
   const actualP4 = statAndHashFile(repoRoot, 'sdn-server/internal/flatsqlrt/flatsql.wasm').sha256;
   if (actualP4 !== p4Match[1]) {
     fail(`sdn-server/internal/flatsqlrt/flatsql.wasm (${actualP4}) != versioninfo.P4EngineSHA256 (${p4Match[1]})`);
+  }
+}
+
+// --- 5. Embedded hd-wallet-wasi.wasm & flatc-wasi.wasm pin parity (stack #3348 Items 7/19) ---
+const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(repoRoot, rel), 'utf8'));
+const rootPkg = readJson('package.json');
+const sdnJsPkg = readJson('sdn-js/package.json');
+const moduleRunnerPkg = readJson('packages/module-runner/package.json');
+const updaterPkg = readJson('packages/sdn-updater-module/package.json');
+
+const hdWalletEmbeddedGo = fs.readFileSync(path.join(repoRoot, 'sdn-server/internal/wasm/hdwallet_embedded.go'), 'utf8');
+const hdWalletPkgMatch = /HDWalletWasiPackage\s*=\s*"hd-wallet-wasm@([^"]+)"/.exec(hdWalletEmbeddedGo);
+const hdWalletShaMatch = /HDWalletWasiSHA256\s*=\s*"([0-9a-f]{64})"/.exec(hdWalletEmbeddedGo);
+if (!hdWalletPkgMatch || !hdWalletShaMatch) {
+  fail('sdn-server/internal/wasm/hdwallet_embedded.go: missing HDWalletWasiPackage or HDWalletWasiSHA256 pin');
+} else {
+  const expectedWalletVersion = hdWalletPkgMatch[1];
+  const actualWalletSha = statAndHashFile(repoRoot, 'sdn-server/internal/wasm/hd-wallet-wasi.wasm').sha256;
+  if (actualWalletSha !== hdWalletShaMatch[1]) {
+    fail(`sdn-server/internal/wasm/hd-wallet-wasi.wasm (${actualWalletSha}) != hdwallet_embedded.go HDWalletWasiSHA256 (${hdWalletShaMatch[1]})`);
+  }
+  for (const [label, version] of [
+    ['package.json overrides["hd-wallet-wasm"]', rootPkg.overrides?.['hd-wallet-wasm']],
+    ['sdn-js/package.json devDependencies["hd-wallet-wasm"]', sdnJsPkg.devDependencies?.['hd-wallet-wasm']],
+    ['sdn-js/package.json devDependencies["hd-wallet-ui"]', sdnJsPkg.devDependencies?.['hd-wallet-ui']],
+    ['packages/module-runner/package.json overrides["hd-wallet-wasm"]', moduleRunnerPkg.overrides?.['hd-wallet-wasm']],
+    ['packages/sdn-updater-module/package.json overrides["hd-wallet-wasm"]', updaterPkg.overrides?.['hd-wallet-wasm']],
+  ]) {
+    if (version !== expectedWalletVersion) {
+      fail(`${label} (${version}) disagrees with embedded hdwallet_embedded.go (${expectedWalletVersion})`);
+    }
+  }
+  for (const candidate of [
+    'node_modules/hd-wallet-wasm/dist/hd-wallet-wasi.wasm',
+    'sdn-js/node_modules/hd-wallet-wasm/dist/hd-wallet-wasi.wasm',
+  ]) {
+    const abs = path.join(repoRoot, candidate);
+    if (fs.existsSync(abs)) {
+      const installedSha = statAndHashFile(repoRoot, candidate).sha256;
+      if (installedSha !== actualWalletSha) {
+        fail(`sdn-server/internal/wasm/hd-wallet-wasi.wasm (${actualWalletSha.slice(0, 12)}) drifted from ${candidate} (${installedSha.slice(0, 12)})`);
+      }
+    }
+  }
+}
+
+const flatcGo = fs.readFileSync(path.join(repoRoot, 'sdn-server/internal/wasm/flatc.go'), 'utf8');
+const flatcPkgMatch = /FlatcWasiPackage\s*=\s*"flatc-wasm@([^"]+)"/.exec(flatcGo);
+const flatcShaMatch = /FlatcWasiSHA256\s*=\s*"([0-9a-f]{64})"/.exec(flatcGo);
+if (!flatcPkgMatch || !flatcShaMatch) {
+  fail('sdn-server/internal/wasm/flatc.go: missing FlatcWasiPackage or FlatcWasiSHA256 pin');
+} else {
+  const actualFlatcSha = statAndHashFile(repoRoot, 'sdn-server/internal/wasm/flatc-wasi.wasm').sha256;
+  if (actualFlatcSha !== flatcShaMatch[1]) {
+    fail(`sdn-server/internal/wasm/flatc-wasi.wasm (${actualFlatcSha}) != flatc.go FlatcWasiSHA256 (${flatcShaMatch[1]})`);
+  }
+  if (rootPkg.devDependencies?.['flatc-wasm'] !== flatcPkgMatch[1]) {
+    fail(`package.json devDependencies["flatc-wasm"] (${rootPkg.devDependencies?.['flatc-wasm']}) != flatc.go (${flatcPkgMatch[1]})`);
+  }
+  const installedFlatc = path.join(repoRoot, 'node_modules/flatc-wasi/dist/flatc-wasi.wasm');
+  if (fs.existsSync(installedFlatc)) {
+    const installedSha = statAndHashFile(repoRoot, 'node_modules/flatc-wasi/dist/flatc-wasi.wasm').sha256;
+    if (installedSha !== actualFlatcSha) {
+      fail(`sdn-server/internal/wasm/flatc-wasi.wasm (${actualFlatcSha.slice(0, 12)}) drifted from node_modules/flatc-wasi (${installedSha.slice(0, 12)})`);
+    }
+  }
+}
+
+// --- 6. Zero personal home-path leaks in tracked WASM binaries (stack #3348 Item 6) ---
+const HOME_RE = /\/(?:Users|home)\/([A-Za-z0-9._-]+)\//g;
+const NOT_PERSONAL = new Set(['runner', 'user', 'username', 'you', 'me', 'name', 'example', 'shared', 'Shared']);
+const trackedWasms = execFileSync('git', ['-C', repoRoot, 'ls-files', '*.wasm'], { encoding: 'utf8' })
+  .split('\n')
+  .map((line) => line.trim())
+  .filter(Boolean);
+for (const rel of trackedWasms) {
+  const abs = path.join(repoRoot, rel);
+  if (!fs.existsSync(abs)) continue;
+  const text = fs.readFileSync(abs).toString('latin1');
+  HOME_RE.lastIndex = 0;
+  let m;
+  while ((m = HOME_RE.exec(text)) !== null) {
+    if (NOT_PERSONAL.has(m[1])) continue;
+    let end = m.index + m[0].length;
+    while (end < text.length && end < m.index + 120) {
+      const c = text.charCodeAt(end);
+      if (c < 0x20 || c > 0x7e) break;
+      end += 1;
+    }
+    fail(`${rel}: embeds personal host build path (${text.slice(m.index, end)})`);
+    break;
   }
 }
 
@@ -239,5 +331,8 @@ console.log(
   `[committed-outputs] PASS: dashboard/homepage (${DASHBOARD_OUTPUT_FILES.length} files + CSP parity), ` +
     `bond-attestation.wasm (${bond.sha256.slice(0, 12)}), ` +
     `sdn-updater-module (${updater.sha256.slice(0, 12)}), ` +
-    `single FlatSQL engine (${p4Match[1].slice(0, 12)}), zero staged wallet trees`,
+    `hd-wallet-wasi (${hdWalletPkgMatch[1]} ${hdWalletShaMatch[1].slice(0, 12)}), ` +
+    `flatc-wasi (${flatcPkgMatch[1]} ${flatcShaMatch[1].slice(0, 12)}), ` +
+    `single FlatSQL engine (${p4Match[1].slice(0, 12)}), ` +
+    `${trackedWasms.length} tracked WASM(s) clean of personal paths, zero staged wallet trees`,
 );

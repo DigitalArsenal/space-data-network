@@ -724,9 +724,6 @@ func applyBundleDefaults(cfg *config.Config, layout bundle.Layout) {
 	if cfg == nil || layout.Root == "" {
 		return
 	}
-	if strings.TrimSpace(cfg.Admin.FrontendPath) == "" && pathExists(layout.SDNUIPath) {
-		cfg.Admin.FrontendPath = layout.SDNUIPath
-	}
 	if strings.TrimSpace(cfg.Admin.WebuiPath) == "" && pathExists(layout.WebUIPath) {
 		cfg.Admin.WebuiPath = layout.WebUIPath
 	}
@@ -986,9 +983,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			cfg.Admin.IPFSGatewayURL = envURL
 		}
 	}
-	if envPath := os.Getenv("SDN_FRONTEND_PATH"); envPath != "" {
-		cfg.Admin.FrontendPath = envPath
-	}
 	layout := bundle.ResolveCurrent()
 	applyBundleDefaults(cfg, layout)
 	if err := adminListenerSafety(cfg); err != nil {
@@ -999,16 +993,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	// unset admin.ipfs_gateway_url) at its loopback listeners before anything
 	// below reads them, so every CID, pin and archive path uses it. An explicit
 	// gateway URL stays: it can be a cache in front of Kubo's gateway.
-	// Resolve empty frontend path to the built SDN Svelte UI when available,
-	// then fall back to the managed frontend directory.
-	cfg.Admin.FrontendPath = resolveFrontendPath(cfg.Admin.FrontendPath)
-	if cfg.Admin.FrontendPath == "" {
-		cfg.Admin.FrontendPath = config.DefaultFrontendPath()
-	}
-	// Auto-provision frontend directory with default page if it doesn't exist
-	if err := provisionFrontendDir(cfg.Admin.FrontendPath); err != nil {
-		log.Warnf("Could not provision frontend directory %q: %v", cfg.Admin.FrontendPath, err)
-	}
 
 	// Create and start the node
 	if crashAtStart {
@@ -2755,15 +2739,14 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			}
 
 			// Serve favicon.ico directly so root icon requests do not 404.
-			// Prefer the public frontend favicon, then wallet UI favicon, then fallback
-			// to a tiny built-in transparent icon.
-			frontendFaviconPath := filepath.Join(strings.TrimSpace(cfg.Admin.FrontendPath), "favicon.ico")
+			// Prefer the wallet UI favicon when configured, then fall back to
+			// a tiny built-in transparent icon.
 			walletFaviconPath := ""
 			if wui := strings.TrimSpace(cfg.Admin.WalletUIPath); wui != "" {
 				walletFaviconPath = filepath.Join(wui, "favicon.ico")
 			}
 			adminMux.Handle("/favicon.ico", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				serveFavicon(w, r, []string{frontendFaviconPath, walletFaviconPath})
+				serveFavicon(w, r, []string{walletFaviconPath})
 			}))
 
 			// ----------------------------------------------------------------
@@ -5026,66 +5009,6 @@ func resolveAdminUIPath(configuredPath string) string {
 	}
 	return ""
 }
-
-func resolveFrontendPath(configuredPath string) string {
-	configuredPath = strings.TrimSpace(configuredPath)
-	if configuredPath != "" {
-		return configuredPath
-	}
-	if candidate := firstExistingFrontendPath(defaultFrontendCandidates()); candidate != "" {
-		return candidate
-	}
-	return config.DefaultFrontendPath()
-}
-
-func defaultFrontendCandidates() []string {
-	return []string{
-		filepath.Join("sdn-js", "ui", "dist"),
-		filepath.Join("..", "sdn-js", "ui", "dist"),
-		filepath.Join("..", "..", "sdn-js", "ui", "dist"),
-		filepath.Join("..", "..", "..", "sdn-js", "ui", "dist"),
-		"/opt/spacedatanetwork/sdn-ui",
-		"/opt/spacedatanetwork/frontend",
-		config.DefaultFrontendPath(),
-	}
-}
-
-func firstExistingFrontendPath(candidates []string) string {
-	for _, candidate := range candidates {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
-			continue
-		}
-		info, err := os.Stat(filepath.Join(candidate, "index.html"))
-		if err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-	return ""
-}
-
-// provisionFrontendDir creates the frontend directory with a default index.html
-// if it doesn't already exist.
-func provisionFrontendDir(dir string) error {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return fmt.Errorf("frontend path is empty")
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	indexPath := filepath.Join(dir, "index.html")
-	if st, err := os.Stat(indexPath); err == nil {
-		if st.IsDir() {
-			return fmt.Errorf("%s is a directory", indexPath)
-		}
-		return nil
-	}
-	return os.WriteFile(indexPath, []byte(defaultFrontendHTML), 0644)
-}
-
-//go:embed default_frontend.html
-var defaultFrontendHTML string
 
 // handleLibp2pJS serves a JavaScript module with the node's raw IP, peer ID,
 // and ws:// multiaddr injected at request time. Browsers can load this script

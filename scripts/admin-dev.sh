@@ -29,7 +29,6 @@ remote_provider_url="${SDN_DEV_PROVIDER_URL:-https://sdn.spaceaware.io/api/modul
 remote_bootstrap_addr="${SDN_DEV_BOOTSTRAP_ADDR:-/ip4/159.203.150.8/tcp/8080/ws/p2p/16Uiu2HAm1LbvwjEHW2GDP2ZQZvwHLZrz2jbYoRLQmJEQ3wZ5Fm45}"
 storage_path="${SDN_DEV_STORAGE_PATH:-${repo_root}/data/admin-dev}"
 plugin_root="${SDN_PLUGIN_ROOT:-${storage_path}/license/plugins}"
-frontend_path="${SDN_FRONTEND_PATH:-${repo_root}/sdn-js/ui/dist}"
 webui_path="${SDN_WEBUI_PATH:-}"
 wallet_ui_path="${SDN_WALLET_UI_PATH:-}"
 licensing_wasm_path="${ORBPRO_LICENSING_WASM_PATH:-}"
@@ -108,24 +107,6 @@ webui_build_contains_embedded_auth() {
   fi
 
   grep -R -E -q "sdnAuth|selectAuthUser|client_pubkey_hex|walletIdentity" "${repo_root}/webui/build/static/js"
-}
-
-ensure_sdn_ui_build() {
-  if [[ "${frontend_path}" != "${repo_root}/sdn-js/ui/dist" ]]; then
-    return
-  fi
-
-  if has_newer_inputs \
-    "${frontend_path}/index.html" \
-    "${repo_root}/sdn-js/package.json" \
-    "${repo_root}/sdn-js/ui/index.html" \
-    "${repo_root}/sdn-js/ui/vite.config.mts" \
-    "${repo_root}/sdn-js/ui/src" \
-    "${repo_root}/sdn-js/src"
-  then
-    echo "Staging hosted SDN UI from the embedded dashboard..."
-    sh "${repo_root}/deployment/scripts/stage-admin-ui.sh" "${repo_root}" >/dev/null
-  fi
 }
 
 ensure_webui_build() {
@@ -262,7 +243,6 @@ admin:
   totp_required: false
   tls_mode: ${dev_tls_mode}
   tls_cache_dir: "${storage_path}/tls"
-  frontend_path: "${frontend_path}"
 ${webui_yaml}
 ${wallet_ui_yaml}
 ${ipfs_api_yaml}
@@ -296,7 +276,6 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 ensure_sdn_js_dependencies
-ensure_sdn_ui_build
 ensure_webui_build
 
 echo "Kubo runs inside the node: RPC ${ipfs_api_url}, gateway ${ipfs_gateway_url} (port 0 = the node picks one and logs it)"

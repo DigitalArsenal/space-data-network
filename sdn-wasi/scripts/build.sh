@@ -55,6 +55,7 @@ else
     cd "$PROJECT_DIR"
 
     GOOS=wasip1 GOARCH=wasm go build \
+        -trimpath \
         -o "$OUTPUT_DIR/sdn-wasi.wasm" \
         -ldflags="-s -w" \
         ./cmd/sdn-wasi
@@ -67,10 +68,19 @@ else
     log "Built (Go command mode): $OUTPUT_DIR/sdn-wasi.wasm ($WASM_SIZE)"
 fi
 
+# Verify no personal host build paths leaked into the compiled WASM binary.
+if command -v strings &> /dev/null; then
+    LEAKS=$(strings "$OUTPUT_DIR/sdn-wasi.wasm" | grep -E '/(Users|home)/[A-Za-z0-9._-]+/' | grep -Ev '/(Users|home)/(runner|user|username|you|me|name|example|shared|Shared)/' || true)
+    if [ -n "$LEAKS" ]; then
+        echo "$LEAKS" | head -n 10 >&2
+        error "Host home path leaked into $OUTPUT_DIR/sdn-wasi.wasm"
+    fi
+fi
+
 # Optimize with wasm-opt if available
 if command -v wasm-opt &> /dev/null; then
     log "Optimizing with wasm-opt..."
-    wasm-opt -O3 "$OUTPUT_DIR/sdn-wasi.wasm" -o "$OUTPUT_DIR/sdn-wasi.opt.wasm"
+    wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int "$OUTPUT_DIR/sdn-wasi.wasm" -o "$OUTPUT_DIR/sdn-wasi.opt.wasm"
     OPT_SIZE=$(ls -lh "$OUTPUT_DIR/sdn-wasi.opt.wasm" | awk '{print $5}')
     log "Optimized: $OUTPUT_DIR/sdn-wasi.opt.wasm ($OPT_SIZE)"
 else

@@ -27,7 +27,6 @@ admin:
   session_expiry: 24h
   totp_required: false
   tls_enabled: false
-  frontend_path: /var/lib/spacedatanetwork/frontend
   admin_ui_path: /opt/spacedatanetwork/admin-ui
   webui_path: /opt/spacedatanetwork/webui
   ipfs_api_url: http://127.0.0.1:5002

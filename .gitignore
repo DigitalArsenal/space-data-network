@@ -126,6 +126,8 @@ deployment/generated/
 data/
 wallet-ui-dist/
 hd-wallet-wasi.wasm
+sdn-wasi/sdn-wasi.wasm
+sdn-wasi/dist/
 deployment/wallet-wasm/staged/wallet-wasm/*
 !deployment/wallet-wasm/staged/wallet-wasm/.gitkeep
 deployment/wallet-wasm/staged/wallet-ui/*

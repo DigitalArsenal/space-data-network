@@ -316,7 +316,6 @@ admin:
   session_expiry: 24h
   totp_required: false
   tls_enabled: false
-  frontend_path: /opt/spacedatanetwork/admin-ui
   admin_ui_path: /opt/spacedatanetwork/admin-ui
   webui_path: /opt/spacedatanetwork/webui
 

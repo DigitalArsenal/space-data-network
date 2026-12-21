@@ -42,14 +42,14 @@
       "producer": "npm --prefix packages/sdn-updater-module run build",
       "pluginId": "org.spacedatanetwork.updater",
       "version": "0.2.0",
-      "inputsSha256": "d57e81114ac0db290bc07e7ca67962dbc77a798595cd0b108ad18a2b1b633ec5",
+      "inputsSha256": "2dbf769eb3b1dc10f48542ff38c314686ead9aee616c1c85eed20d88164aefc8",
       "inputCount": 31,
       "file": "packages/sdn-updater-module/dist/isomorphic/module.wasm",
-      "bytes": 3814481,
-      "sha256": "f6e5c3ed566cb82377dd6780c36f3e00e86246d5f130209fc91c2cabb5f5b95a",
+      "bytes": 2590921,
+      "sha256": "94400f762b71139a4a062a5e9b47b0c36eea50114d1682f1d32e299dbe672259",
       "hasRecTrailer": true,
-      "canonicalBytes": 658721,
-      "canonicalSha256": "7111e57711abaef864e7eb300a3be36e9f9a2ae48c244ba518e99849b4524d30"
+      "canonicalBytes": 162025,
+      "canonicalSha256": "7331786408b7328c6244872c6ae884e07b582b38b9a4f21756b3a5ee97eedddc"
     }
   }
 }
