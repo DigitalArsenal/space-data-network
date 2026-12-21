@@ -233,6 +233,8 @@ type Node struct {
 	updateFleet *updateFleet
 	// updateSubscriber is the update lane's feed check, once started.
 	updateSubscriber atomic.Pointer[UpdateSignalSubscriber]
+	// flowConfigMu serializes updates and YAML persistence of Flows.Services[].Config.
+	flowConfigMu sync.Mutex
 	// bootstrapIDs are the peer ids of network.bootstrap (bootstrapPeerIDs).
 	bootstrapIDsOnce sync.Once
 	bootstrapIDs     map[peer.ID]bool
@@ -2811,6 +2813,9 @@ const (
 // scheduler drives their timer triggers. The host contributes timers +
 // capability hostcalls only; every ingest decision lives in the wasm flow.
 func (n *Node) startFlowServices() error {
+	if n.plugins != nil {
+		n.plugins.SetRuntimeConfigPersister(n.persistFlowServiceConfig)
+	}
 	services := n.config.Flows.Services
 	if len(services) == 0 {
 		return nil

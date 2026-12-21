@@ -301,18 +301,114 @@ func (sf *ServiceFlow) FlowRef() string {
 	return sf.flowRef
 }
 
-// Config returns a shallow copy of the flow service's node-config map.
+func cloneConfigMap(in map[string]interface{}) map[string]interface{} {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]interface{}, len(in))
+	for k, v := range in {
+		switch typed := v.(type) {
+		case []interface{}:
+			cp := make([]interface{}, len(typed))
+			copy(cp, typed)
+			out[k] = cp
+		case []string:
+			cp := make([]string, len(typed))
+			copy(cp, typed)
+			out[k] = cp
+		case map[string]interface{}:
+			out[k] = cloneConfigMap(typed)
+		default:
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// Config returns a copy of the flow service's node-config map.
 func (sf *ServiceFlow) Config() map[string]interface{} {
 	sf.mu.Lock()
 	defer sf.mu.Unlock()
 	if sf.deps.NodeCtx == nil || len(sf.deps.NodeCtx.Config) == 0 {
 		return nil
 	}
-	out := make(map[string]interface{}, len(sf.deps.NodeCtx.Config))
-	for k, v := range sf.deps.NodeCtx.Config {
-		out[k] = v
+	return cloneConfigMap(sf.deps.NodeCtx.Config)
+}
+
+// RuntimeConfig implements plugins.RuntimeConfigReconciler.
+func (sf *ServiceFlow) RuntimeConfig() map[string]interface{} {
+	return sf.Config()
+}
+
+func (sf *ServiceFlow) pinnedIntervalsLocked() map[string]string {
+	var out map[string]string
+	for _, trigger := range sf.triggers {
+		if !trigger.IntervalPinned || trigger.IntervalMs <= 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string)
+		}
+		out[trigger.TriggerID] = (time.Duration(trigger.IntervalMs) * time.Millisecond).String()
 	}
 	return out
+}
+
+// ApplyRuntimeConfig implements plugins.RuntimeConfigReconciler by replacing
+// the flow service's generic config map and hot-reloading its WASM runtime in
+// place without losing pinned trigger intervals.
+func (sf *ServiceFlow) ApplyRuntimeConfig(_ context.Context, cfg map[string]interface{}) (map[string]interface{}, error) {
+	sf.mu.Lock()
+	if sf.closed {
+		sf.mu.Unlock()
+		return nil, fmt.Errorf("flow service %q is closed", sf.programID)
+	}
+	ref := sf.flowRef
+	intervals := sf.pinnedIntervalsLocked()
+	newDeps := sf.deps
+	baseCtx := modulert.NodeContext{}
+	if sf.deps.NodeCtx != nil {
+		baseCtx = *sf.deps.NodeCtx
+	}
+	baseCtx.Config = cloneConfigMap(cfg)
+	newDeps.NodeCtx = &baseCtx
+	sf.mu.Unlock()
+
+	fresh, err := LoadFlowService(ref, intervals, newDeps)
+	if err != nil {
+		return nil, fmt.Errorf("reload flow service %q config: %w", sf.programID, err)
+	}
+
+	sf.mu.Lock()
+	if sf.closed {
+		sf.mu.Unlock()
+		_ = fresh.Close()
+		return nil, fmt.Errorf("flow service %q closed during config reload", sf.programID)
+	}
+	if sf.inst != nil {
+		sf.inst.rt.Release()
+		sf.inst = nil
+	}
+	sf.manifest = fresh.manifest
+	sf.aot = fresh.aot
+	sf.triggers = fresh.triggers
+	sf.egress = fresh.egress
+	sf.runBytes = fresh.runBytes
+	sf.pages = fresh.pages
+	sf.deps = fresh.deps
+	sf.contentHash = fresh.contentHash
+	if sf.releaseAfterRun {
+		if fresh.inst != nil {
+			fresh.inst.rt.Release()
+		}
+		sf.inst = nil
+	} else {
+		sf.inst = fresh.inst
+	}
+	applied := cloneConfigMap(sf.deps.NodeCtx.Config)
+	sf.mu.Unlock()
+	log.Infof("Flow service %q config reloaded in place (%d keys)", sf.programID, len(applied))
+	return applied, nil
 }
 
 // HotReload replaces the running timer flow's WASM artifact, topology,
@@ -329,15 +425,18 @@ func (sf *ServiceFlow) HotReload(flowRef string, intervals map[string]string, cf
 	if ref == "" {
 		ref = sf.flowRef
 	}
+	if intervals == nil {
+		intervals = sf.pinnedIntervalsLocked()
+	}
 	newDeps := sf.deps
 	if cfg != nil {
 		baseCtx := modulert.NodeContext{}
 		if sf.deps.NodeCtx != nil {
 			baseCtx = *sf.deps.NodeCtx
 		}
-		merged := make(map[string]interface{}, len(baseCtx.Config)+len(cfg))
-		for k, v := range baseCtx.Config {
-			merged[k] = v
+		merged := cloneConfigMap(baseCtx.Config)
+		if merged == nil {
+			merged = make(map[string]interface{}, len(cfg))
 		}
 		for k, v := range cfg {
 			merged[k] = v
@@ -1306,6 +1405,7 @@ func (sf *ServiceFlow) RuntimeDescriptor() plugins.RuntimeModuleDescriptor {
 			Name:         sf.programID,
 			PluginFamily: "FLOW",
 		},
+		Config: sf.Config(),
 	}
 	if sf.manifest != nil {
 		descriptor.Manifest.Name = sf.manifest.Name

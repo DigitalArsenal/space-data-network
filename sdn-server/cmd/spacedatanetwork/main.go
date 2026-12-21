@@ -5601,6 +5601,8 @@ func handleModuleRuntimeMutation(mgr *plugins.Manager) http.HandlerFunc {
 		}
 
 		switch kind {
+		case "config":
+			handleModuleRuntimeConfig(w, r, mgr, moduleID)
 		case "options":
 			if r.Method != http.MethodPatch && r.Method != http.MethodPost {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -5723,11 +5725,11 @@ func parseModuleRuntimeMutationPath(pathValue string) (moduleID, kind, key strin
 		return "", "", "", false
 	}
 	kind = strings.TrimSpace(parts[1])
-	if kind != "options" && kind != "actions" && kind != "inputs" && kind != "history" && kind != "schedules" {
+	if kind != "options" && kind != "actions" && kind != "inputs" && kind != "history" && kind != "schedules" && kind != "config" {
 		return "", "", "", false
 	}
 	moduleID = strings.TrimSpace(decodedModuleID)
-	if kind == "inputs" || kind == "history" {
+	if kind == "inputs" || kind == "history" || kind == "config" {
 		if len(parts) != 2 || moduleID == "" {
 			return "", "", "", false
 		}
