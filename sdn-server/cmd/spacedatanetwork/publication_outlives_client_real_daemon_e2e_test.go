@@ -75,8 +75,8 @@ func TestPublicationOutlivesClientRealDaemons(t *testing.T) {
 		}
 	}
 	shards, _ := filepath.Glob(filepath.Join(omm, "shards", "*.fbshard"))
-	if len(shards) != 3 {
-		t.Fatalf("%d shard files after the publication, want its 3: %v", len(shards), shards)
+	if len(shards) != 0 {
+		t.Fatalf("%d duplicate shard files left on disk after publication (want 0, single copy in Kubo): %v", len(shards), shards)
 	}
 
 	// A second request while the publication runs waits for it.

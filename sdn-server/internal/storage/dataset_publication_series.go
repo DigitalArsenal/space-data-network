@@ -1040,8 +1040,10 @@ func (s *FlatSQLStore) RemoveDatasetPublicationRowFiles(outputDir, schemaName st
 // content half of the name also covers legacy file names whose query half
 // differs (datasetPublicationShardPathForRepair).
 type livePublicationFiles struct {
-	shards  map[string]bool
-	indexes map[string]bool
+	shards    map[string]bool
+	indexes   map[string]bool
+	shardRows map[string][]DatasetShardPublication
+	indexRows map[string][]DatasetShardPublication
 	// rows is how many publication rows of the schema the set was built from.
 	rows int
 }
@@ -1067,17 +1069,26 @@ func contentHalf(stem string) string {
 }
 
 func (s *FlatSQLStore) liveDatasetPublicationFiles(schemaName string) (livePublicationFiles, error) {
-	live := livePublicationFiles{shards: map[string]bool{}, indexes: map[string]bool{}}
+	live := livePublicationFiles{
+		shards:    map[string]bool{},
+		indexes:   map[string]bool{},
+		shardRows: map[string][]DatasetShardPublication{},
+		indexRows: map[string][]DatasetShardPublication{},
+	}
 	rows, err := s.ListDatasetShardPublicationsForProfile(DatasetPublicationQueryProfile, schemaName)
 	if err != nil {
 		return live, err
 	}
 	for _, row := range rows {
 		if len(row.ShardSHA256) >= 16 {
-			live.shards[row.ShardSHA256[:16]] = true
+			h := row.ShardSHA256[:16]
+			live.shards[h] = true
+			live.shardRows[h] = append(live.shardRows[h], row)
 		}
 		if len(row.IndexSHA256) >= 16 {
-			live.indexes[row.IndexSHA256[:16]] = true
+			h := row.IndexSHA256[:16]
+			live.indexes[h] = true
+			live.indexRows[h] = append(live.indexRows[h], row)
 		}
 	}
 	live.rows = len(rows)
@@ -1093,7 +1104,7 @@ func isPublicationTempFile(sub, name string) bool {
 	switch sub {
 	case "shards":
 		return strings.HasPrefix(name, ".export-") || (strings.HasPrefix(name, ".") && strings.Contains(name, ".tmp-"))
-	case "indexes":
+	case "indexes", "manifests":
 		return strings.HasPrefix(name, ".") && strings.Contains(name, ".tmp-")
 	case "car":
 		return strings.HasPrefix(name, "shard-group-") && strings.HasSuffix(name, ".car.tmp")
@@ -1114,15 +1125,18 @@ type DatasetPublicationFileSweep struct {
 }
 
 // SweepDatasetPublicationFiles removes files in outputDir/<schema> that no
-// longer serve anything and are older than minAge (the age guard keeps an
-// export still in flight, whose row is not written yet, untouched):
+// longer serve anything (or are duplicate copies of content verified held in
+// the node's local IPFS repository, stack #3251) and are older than minAge
+// (the age guard keeps an export still in flight, whose row is not written
+// yet, untouched):
 //
 //   - car/shard-group-*.car: every bundle is pinned in kubo when it is built;
 //     the local file is a staging copy.
-//   - shards/*.fbshard, indexes/*.index.json or *.index.fb: files whose content hash no
-//     remaining publication row of the schema names (windows overwritten by a
-//     later series and rows retention retired). A schema with no publication
-//     row keeps them all (NoRows).
+//   - shards/*.fbshard, indexes/*.index.json or *.index.fb: files whose
+//     content hash no remaining publication row of the schema names, OR whose
+//     referencing rows are all verified held in full in the local IPFS
+//     repository (single-copy publication storage). A schema with no
+//     publication row keeps them all (NoRows).
 //   - the temporary files of a write that never renamed its file into place
 //     (isPublicationTempFile).
 //
@@ -1141,6 +1155,56 @@ func (s *FlatSQLStore) SweepDatasetPublicationFiles(outputDir, schemaName string
 	if err != nil {
 		return sweep, err
 	}
+	hasKubo := s.HasPublicationContent()
+	heldCache := map[string]int64{}
+	heldSize := func(cid string) int64 {
+		cid = strings.TrimSpace(cid)
+		if !hasKubo || cid == "" {
+			return -1
+		}
+		if size, ok := heldCache[cid]; ok {
+			return size
+		}
+		size, held := s.PublicationContentHeld(cid)
+		if !held {
+			heldCache[cid] = -1
+			return -1
+		}
+		heldCache[cid] = size
+		return size
+	}
+	shardHeldInKubo := func(hash16 string) bool {
+		if !hasKubo {
+			return false
+		}
+		rows := live.shardRows[hash16]
+		if len(rows) == 0 {
+			return false
+		}
+		for _, row := range rows {
+			size := heldSize(row.ShardCID)
+			if size < 0 || (row.ByteCount > 0 && size != row.ByteCount) {
+				return false
+			}
+		}
+		return true
+	}
+	indexHeldInKubo := func(hash16 string) bool {
+		if !hasKubo {
+			return false
+		}
+		rows := live.indexRows[hash16]
+		if len(rows) == 0 {
+			return false
+		}
+		for _, row := range rows {
+			if heldSize(row.IndexCID) <= 0 {
+				return false
+			}
+		}
+		return true
+	}
+
 	schemaDir := filepath.Join(outputDir, datasetPublicationPathComponent(sweep.SchemaName))
 	result := DatasetPublicationRetentionResult{}
 	for _, sub := range []string{"car", "shards", "indexes"} {
@@ -1160,6 +1224,10 @@ func (s *FlatSQLStore) SweepDatasetPublicationFiles(outputDir, schemaName string
 			if keep[path] {
 				continue
 			}
+			info, err := entry.Info()
+			if err != nil || now.Sub(info.ModTime()) < minAge {
+				continue
+			}
 			switch {
 			case isPublicationTempFile(sub, name):
 			case sub != "car" && live.rows == 0:
@@ -1170,18 +1238,85 @@ func (s *FlatSQLStore) SweepDatasetPublicationFiles(outputDir, schemaName string
 					continue
 				}
 			case sub == "shards":
-				if !strings.HasSuffix(name, ".fbshard") || live.referenced(path) {
+				if !strings.HasSuffix(name, ".fbshard") {
+					continue
+				}
+				if live.referenced(path) && !shardHeldInKubo(contentHalf(strings.TrimSuffix(name, ".fbshard"))) {
 					continue
 				}
 			case sub == "indexes":
-				if (!strings.HasSuffix(name, ".index.json") && !strings.HasSuffix(name, ".index.fb")) || live.referenced(path) {
+				var stem string
+				switch {
+				case strings.HasSuffix(name, ".index.json"):
+					stem = strings.TrimSuffix(name, ".index.json")
+				case strings.HasSuffix(name, ".index.fb"):
+					stem = strings.TrimSuffix(name, ".index.fb")
+				default:
+					continue
+				}
+				if live.referenced(path) && !indexHeldInKubo(contentHalf(stem)) {
 					continue
 				}
 			}
-			info, err := entry.Info()
-			if err != nil || now.Sub(info.ModTime()) < minAge {
-				continue
-			}
+			result.removeFile(path)
+		}
+	}
+	sweep.FilesRemoved = result.FilesRemoved
+	sweep.BytesRemoved = result.BytesRemoved
+	return sweep, nil
+}
+
+// SweepDatasetPublicationManifestFiles removes staged .dpm files under
+// outputDir/manifests older than minAge whose exact content is verified held
+// in the local IPFS repository (stack #3251), plus stale temp files.
+func (s *FlatSQLStore) SweepDatasetPublicationManifestFiles(outputDir string, minAge time.Duration, now time.Time, keep map[string]bool) (DatasetPublicationFileSweep, error) {
+	sweep := DatasetPublicationFileSweep{SchemaName: "manifests"}
+	outputDir = strings.TrimSpace(outputDir)
+	if outputDir == "" {
+		return sweep, nil
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	dir := filepath.Join(outputDir, "manifests")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return sweep, nil
+		}
+		return sweep, fmt.Errorf("read %s: %w", dir, err)
+	}
+	hasKubo := s.HasPublicationContent()
+	result := DatasetPublicationRetentionResult{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		path := filepath.Join(dir, name)
+		if keep[path] {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		if isPublicationTempFile("manifests", name) {
+			result.removeFile(path)
+			continue
+		}
+		if !hasKubo || !strings.HasSuffix(name, ".dpm") {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		manifestCID, err := DatasetManifestCID(data)
+		if err != nil {
+			continue
+		}
+		if size, held := s.PublicationContentHeld(manifestCID); held && size == int64(len(data)) {
 			result.removeFile(path)
 		}
 	}

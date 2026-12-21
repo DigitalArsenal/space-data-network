@@ -2,7 +2,6 @@ package api
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -1610,19 +1609,9 @@ func (h *ChannelHandler) restoreNativeStreamSnapshotFromPublication(parsed chann
 	if h == nil || h.store == nil {
 		return channels.NativeStreamSnapshot{}, false
 	}
-	shardPath, err := h.store.DatasetPublicationShardPath(publication)
-	if err != nil {
-		return channels.NativeStreamSnapshot{}, false
-	}
-	shardBytes, err := os.ReadFile(shardPath)
+	shardBytes, err := h.store.ReadDatasetPublicationShard(publication)
 	if err != nil || len(shardBytes) == 0 {
 		return channels.NativeStreamSnapshot{}, false
-	}
-	if expected := strings.TrimSpace(publication.ShardSHA256); expected != "" {
-		actual := sha256.Sum256(shardBytes)
-		if hex.EncodeToString(actual[:]) != expected {
-			return channels.NativeStreamSnapshot{}, false
-		}
 	}
 	snapshot, err := h.streams.Store(parsed, shardBytes)
 	if err != nil {
