@@ -253,7 +253,6 @@ admin:
   tls_enabled: true
   tls_cert_file: /etc/spacedatanetwork/tls/origin.crt
   tls_key_file: /etc/spacedatanetwork/tls/origin.key
-  homepage_file: /opt/spacedatanetwork/web/index.html
 ```
 
 With admin TLS enabled, the daemon also proxies incoming `Upgrade: websocket`

@@ -57,7 +57,6 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/flowrt"
 	"github.com/spacedatanetwork/sdn-server/internal/flowrt/editor"
-	"github.com/spacedatanetwork/sdn-server/internal/frontend"
 	"github.com/spacedatanetwork/sdn-server/internal/gateway"
 	"github.com/spacedatanetwork/sdn-server/internal/geoip"
 	"github.com/spacedatanetwork/sdn-server/internal/keys"
@@ -2754,13 +2753,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				}()
 			}
 
-			// ----------------------------------------------------------------
-			// Frontend management API (admin-only)
-			// ----------------------------------------------------------------
-			frontendMgr := frontend.NewManager(cfg.Admin.FrontendPath)
-			frontendMgr.RegisterRoutes(adminMux)
-			log.Infof("Frontend manager at %s://%s/api/admin/frontend/ (dir: %s)", adminScheme, adminAddr, cfg.Admin.FrontendPath)
-
 			// Serve favicon.ico directly so root icon requests do not 404.
 			// Prefer the public frontend favicon, then wallet UI favicon, then fallback
 			// to a tiny built-in transparent icon.
@@ -3328,38 +3320,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	nodeStopCtx, cancelNodeStop := context.WithTimeout(context.Background(), nodeDrainTimeout)
 	defer cancelNodeStop()
 	return n.StopContext(nodeStopCtx)
-}
-
-func loadLandingPage(customPath string) ([]byte, error) {
-	if strings.TrimSpace(customPath) == "" {
-		return []byte(defaultFrontendHTML), nil
-	}
-
-	content, err := os.ReadFile(customPath)
-	if err != nil {
-		return nil, fmt.Errorf("read admin.homepage_file %q: %w", customPath, err)
-	}
-	if len(bytes.TrimSpace(content)) == 0 {
-		return nil, fmt.Errorf("admin.homepage_file %q is empty", customPath)
-	}
-	return content, nil
-}
-
-func resolveBuildAssetsDir(homepageFile string) string {
-	path := strings.TrimSpace(homepageFile)
-	if path == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(path), "Build")
-}
-
-func publicHomepageFile(frontendPath string, homepageFile string) string {
-	// homepage_file is a legacy single-file override. frontend_path supersedes it,
-	// so preserve the documented behavior and fall back to the embedded landing page.
-	if strings.TrimSpace(frontendPath) != "" {
-		return ""
-	}
-	return strings.TrimSpace(homepageFile)
 }
 
 // identityAdvertisesPublicationKey reports whether the node EPM already
@@ -5124,129 +5084,6 @@ func provisionFrontendDir(dir string) error {
 
 //go:embed default_frontend.html
 var defaultFrontendHTML string
-
-// makeFrontendHandler creates a static file server for the public frontend
-// directory with SPA fallback and cross-origin isolation headers for OrbPro.
-func makeFrontendHandler(frontendDir string) (http.Handler, error) {
-	frontendDir = strings.TrimSpace(frontendDir)
-	if frontendDir == "" {
-		return nil, fmt.Errorf("frontend_path is empty")
-	}
-
-	info, err := os.Stat(frontendDir)
-	if err != nil {
-		return nil, fmt.Errorf("frontend_path %q: %w", frontendDir, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("frontend_path %q: not a directory", frontendDir)
-	}
-
-	indexPath := filepath.Join(frontendDir, "index.html")
-	if _, err := os.Stat(indexPath); err != nil {
-		return nil, fmt.Errorf("frontend_path %q: missing index.html: %w", frontendDir, err)
-	}
-
-	fs := http.FileServer(http.Dir(frontendDir))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
-		// Cross-origin isolation for SharedArrayBuffer (required by OrbPro/WASM)
-		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
-		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
-
-		// Serve index.html with injected config for "/" and "/index.html"
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-			injectedHTML, err := loadInjectedFrontendIndex(indexPath)
-			if err != nil {
-				http.Error(w, "frontend unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusOK)
-			if r.Method != http.MethodHead {
-				_, _ = w.Write(injectedHTML)
-			}
-			return
-		}
-
-		// Serve existing files directly
-		clean := path.Clean("/" + r.URL.Path)
-		clean = strings.TrimPrefix(clean, "/")
-		if clean != "" {
-			full := filepath.Join(frontendDir, filepath.FromSlash(clean))
-			if st, err := os.Stat(full); err == nil && !st.IsDir() {
-				w.Header().Set("Cache-Control", "public, max-age=1800")
-				fs.ServeHTTP(w, r)
-				return
-			}
-		}
-
-		// Asset paths (have extension) → 404
-		if ext := path.Ext(r.URL.Path); ext != "" && r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-
-		// SPA fallback — serve injected index.html
-		injectedHTML, err := loadInjectedFrontendIndex(indexPath)
-		if err != nil {
-			http.Error(w, "frontend unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(injectedHTML)
-		}
-	}), nil
-}
-
-func loadInjectedFrontendIndex(indexPath string) ([]byte, error) {
-	indexHTML, err := os.ReadFile(indexPath)
-	if err != nil {
-		return nil, err
-	}
-	return injectFrontendConfig(indexHTML), nil
-}
-
-func makeFrontendSurfaceHandler(frontendHandler http.Handler, _ *auth.Handler, _ bool) http.Handler {
-	return frontendHandler
-}
-
-// injectFrontendConfig injects SDN runtime configuration into index.html.
-// This adds a <script> block before the closing </head> tag with the node's
-// IPFS peer info so the frontend can connect over libp2p for key exchange.
-// Plugin key exchange happens over encrypted IPFS/libp2p, NOT HTTP.
-func injectFrontendConfig(html []byte) []byte {
-	configScript := []byte(`<script>window.__SDN_CONFIG__={apiBase:"/api/v1",serverBaseUrl:window.location.origin,ipfsDashboardUrl:"/webui/"};</script>`)
-	// Try to inject before </head>
-	if idx := bytes.Index(html, []byte("</head>")); idx >= 0 {
-		result := make([]byte, 0, len(html)+len(configScript))
-		result = append(result, html[:idx]...)
-		result = append(result, configScript...)
-		result = append(result, html[idx:]...)
-		return result
-	}
-	// Fallback: prepend to the whole document
-	return append(configScript, html...)
-}
-
-// loadLandingPageFallback loads a custom landing page or returns the built-in default.
-func loadLandingPageFallback(homepageFile string) []byte {
-	html, err := loadLandingPage(homepageFile)
-	if err != nil {
-		if strings.TrimSpace(homepageFile) != "" {
-			log.Warnf("Falling back to built-in landing page: %v", err)
-		}
-		return []byte(defaultFrontendHTML)
-	}
-	return html
-}
 
 // handleLibp2pJS serves a JavaScript module with the node's raw IP, peer ID,
 // and ws:// multiaddr injected at request time. Browsers can load this script
