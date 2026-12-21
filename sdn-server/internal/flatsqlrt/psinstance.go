@@ -219,6 +219,19 @@ type PSConfig struct {
 	// OnFailure runs once, on its own goroutine, when a service thread traps
 	// or hangs. The instance is already fenced (revoked) when it runs.
 	OnFailure func(*PSInstance, error)
+	// Tier, when set, is attached to the instance's own store before the
+	// engine opens a file, and detached before its host I/O is revoked
+	// (stack #3224). It needs a private store (Store nil).
+	Tier TierAttacher
+}
+
+// TierAttacher is a remote tier's host side (internal/remotepages).
+// AttachStore runs once the store is open and before the engine opens any
+// file; DetachStore runs once the engine has stopped, before the store's
+// host I/O is revoked, and must stop every use of the store.
+type TierAttacher interface {
+	AttachStore(*NativeStore) error
+	DetachStore(*NativeStore)
 }
 
 var (
@@ -332,7 +345,11 @@ func OpenPSInstance(cfg PSConfig) (*PSInstance, error) {
 		}
 		p.ownStore = true
 	}
+	tierAttached := false
 	cleanup := func() {
+		if tierAttached {
+			cfg.Tier.DetachStore(p.store)
+		}
 		if p.mod != nil {
 			p.mod.Release()
 		}
@@ -345,6 +362,17 @@ func OpenPSInstance(cfg PSConfig) (*PSInstance, error) {
 		if p.ownStore {
 			p.store.Release()
 		}
+	}
+	if cfg.Tier != nil {
+		if !p.ownStore {
+			cleanup()
+			return nil, errors.New("flatsqlrt: a remote tier needs the instance's own store")
+		}
+		if err := cfg.Tier.AttachStore(p.store); err != nil {
+			cleanup()
+			return nil, err
+		}
+		tierAttached = true
 	}
 	if p.io, err = NewNativeHostIO(p.store, cfg.Role.ioClass(), cfg.FDBudget, cfg.MaxHandles); err != nil {
 		cleanup()
@@ -936,6 +964,10 @@ func (p *PSInstance) finishStop(deadline time.Duration) error {
 	left := p.mod.WaitThreads(time.Now().Add(deadline))
 	if left > 0 {
 		left = p.mod.InterruptThreads(time.Now().Add(time.Second))
+	}
+	if p.cfg.Tier != nil {
+		// Parked callers are refused and the tier stops using the store.
+		p.cfg.Tier.DetachStore(p.store)
 	}
 	p.io.Revoke()
 	p.io.ReleaseParked()

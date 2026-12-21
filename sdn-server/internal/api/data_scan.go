@@ -58,9 +58,10 @@ func (h *DataQueryHandler) handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	refusedBefore := h.store.RemoteTierRefusals()
 	page, records, err := datasync.ScanPage(h.store, req, datasync.MaxSyncChunkLimit)
 	if err != nil {
-		writeFailure(w, err)
+		writeFailure(w, h.store.RemoteTierError(err, refusedBefore))
 		return
 	}
 	hdr := w.Header()

@@ -1370,6 +1370,18 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// stats sources[]/data index recover. Behind the same admin wall.
 			storeAdminAPI := api.NewStoreAdminHandler(n.Store())
 			storeAdminAPI.RegisterRoutes(adminMux)
+			// The remote tier's state (storage.remote, stack #3224): only a
+			// node with one has the route.
+			if tier := n.Store().RemoteTier(); tier != nil {
+				tierHealth := api.RemoteTierHealthHandler(tier)
+				adminMux.HandleFunc(api.RemoteTierHealthPath, func(w http.ResponseWriter, r *http.Request) {
+					gateAdminOnlyHandler(w, r, tierHealth, authHandler, cfg.Admin.RequireAuth)
+				})
+				tierAction := api.RemoteTierActionHandler(tier)
+				adminMux.HandleFunc(api.RemoteTierHealthPath+"/", func(w http.ResponseWriter, r *http.Request) {
+					gateAdminOnlyHandler(w, r, tierAction, authHandler, cfg.Admin.RequireAuth)
+				})
+			}
 			log.Infof("Store maintenance API at %s://%s/api/v1/admin/store/hydrate", adminScheme, adminAddr)
 			searchAPI := api.NewSearchHandlerWithOptions(n.Store(), api.SearchHandlerOptions{
 				LiveBackend: newLiveDHTSearchBackend(n),

@@ -133,6 +133,81 @@ int sdn_hio_bench_raw(const char *dir, int threads, int ops, int size, int file_
 // Whether this build has a real implementation (0 on Windows).
 int sdn_hio_supported(void);
 
+// ---- Remote tier (stack #3224) ------------------------------------------------------
+// A store with a tier attached keeps the files it routes (relative path
+// prefix + suffix) in fixed-size chunks that are either RESIDENT (the bytes
+// are in the local file) or EVICTED (a hole in the local file; the bytes are
+// in the remote store). Every read, write and truncate that reaches an
+// EVICTED chunk parks the calling thread until the host (Go) has fetched the
+// chunk back, and refuses with SDN_IO_ERR_IO after a bounded wait: a hole is
+// never returned as zeros. Files the tier does not route take no new path.
+// CONNECTORS ONLY: the tier knows bytes and paths, never frames or records.
+#define SDN_HIO_TC_RESIDENT 0
+#define SDN_HIO_TC_EVICTED 1
+#define SDN_HIO_TC_FETCHING 2
+#define SDN_HIO_TC_EVICTING 3
+
+typedef struct {
+  uint64_t synced;    // bytes [0, synced) were synced at the latest good sync, cut by later truncates
+  uint64_t gen;       // bumps on every truncate, truncating open and unlink
+  uint64_t cut_floor; // the lowest truncate size since the last take (UINT64_MAX: none)
+  uint64_t fail_seq;  // bumps on every failed fetch
+  uint32_t unlinked;  // the path was unlinked (and not created again since)
+  uint32_t cap;       // chunks tracked
+} sdn_hio_tier_info;
+
+typedef struct {
+  uint64_t misses, refused, fetched, fetch_failed, evicted, punched, punch_failed, waits_ns, refused_cuts;
+} sdn_hio_tier_stats;
+
+// Attaches the tier before any instance does I/O. chunk is a multiple of
+// 64 KiB; margin is how far below the synced end a chunk must end to be
+// evictable; wait_ms bounds a parked caller; a chunk written in the last
+// hold_s seconds is not evictable. A truncate that would discard bytes of a
+// chunk that is not local is refused (SDN_IO_ERR_IO). Returns 0 or -1.
+int sdn_hio_tier_attach(sdn_hio_store *st, uint64_t chunk, uint64_t margin, uint32_t wait_ms, uint32_t hold_s,
+                        const char *suffix, const char *const *routes, int nroutes);
+int sdn_hio_tier_attached(sdn_hio_store *st);
+int sdn_hio_tier_routed(sdn_hio_store *st, const char *rel);
+// The file id for rel (created when asked), or -1.
+int32_t sdn_hio_tier_file(sdn_hio_store *st, const char *rel, int create);
+uint32_t sdn_hio_tier_count(sdn_hio_store *st);
+// Copies a file's state; take_cut resets cut_floor. Returns 0 or -1.
+int sdn_hio_tier_info_get(sdn_hio_store *st, uint32_t id, sdn_hio_tier_info *out, char *rel, int relcap, int take_cut);
+// Copies up to n chunk states, sticky bits, pin counts and access seconds. Returns the chunks tracked.
+uint32_t sdn_hio_tier_chunks(sdn_hio_store *st, uint32_t id, uint8_t *state, uint8_t *sticky, uint32_t *atime, uint32_t n);
+// Registers a routed file that exists on disk: its holes become EVICTED
+// chunks and its size counts as synced (the engine's first open of a routed
+// file does the same). Returns the file id or a negative status.
+int32_t sdn_hio_tier_adopt(sdn_hio_store *st, const char *rel);
+// Eviction: begin claims a RESIDENT, unpinned, non-sticky chunk that ends at
+// least margin below the synced end while the file's gen is expect_gen
+// and was not written in the last hold_s seconds (0 claimed, negative
+// refused); end settles it (ok: EVICTED, else RESIDENT).
+int sdn_hio_tier_evict_begin(sdn_hio_store *st, uint32_t id, uint32_t c, uint64_t expect_gen);
+void sdn_hio_tier_evict_end(sdn_hio_store *st, uint32_t id, uint32_t c, int ok);
+// Misses: the host waits for the next chunk to fetch (1 got, 0 timeout, -1 closed) and settles it.
+int sdn_hio_tier_next_miss(sdn_hio_store *st, uint32_t timeout_ms, uint32_t *id, uint32_t *c);
+void sdn_hio_tier_miss_done(sdn_hio_store *st, uint32_t id, uint32_t c, int ok);
+// Marks chunk c of file id sticky (never evicted this run). Returns 0 or -1.
+int sdn_hio_tier_set_sticky(sdn_hio_store *st, uint32_t id, uint32_t c);
+// Makes chunk c of file id local (fetching it when evicted), waiting up to
+// wait_ms. Returns 0 or a status.
+int sdn_hio_tier_fault(sdn_hio_store *st, uint32_t id, uint32_t c, uint32_t wait_ms);
+// Chunks read while booting become sticky (never evicted this run).
+void sdn_hio_tier_set_booting(sdn_hio_store *st, int on);
+void sdn_hio_tier_close(sdn_hio_store *st);
+void sdn_hio_tier_get_stats(sdn_hio_store *st, sdn_hio_tier_stats *out);
+// File access for the host, confined to the root like every other open:
+// pread of [off, off+len); fill writes a fetched chunk and syncs it; punch
+// deallocates a chunk (the file keeps its size); scan reports which chunks of
+// the file are holes or part holes (1) and which hold data (0). Each returns
+// bytes, 0, or a negative SDN_IO_ERR status.
+int64_t sdn_hio_tier_pread(sdn_hio_store *st, const char *rel, void *dst, int64_t len, int64_t off);
+int sdn_hio_tier_fill(sdn_hio_store *st, const char *rel, const void *src, int64_t len, int64_t off);
+int sdn_hio_tier_punch(sdn_hio_store *st, const char *rel, int64_t off, int64_t len);
+int64_t sdn_hio_tier_scan(sdn_hio_store *st, const char *rel, uint64_t chunk, uint8_t *holes, uint32_t n);
+
 #ifdef __cplusplus
 }
 #endif

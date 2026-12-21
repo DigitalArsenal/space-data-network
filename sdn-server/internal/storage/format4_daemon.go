@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqldrv"
+	"github.com/spacedatanetwork/sdn-server/internal/remotepages"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format2"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format4"
@@ -96,6 +97,23 @@ type format4Daemon struct {
 	// derived is what the reads derive from the engine's counters, kept
 	// under its counter-state stamp (f4Keep).
 	derived f4Derived
+
+	// tier is the remote tier (storage.remote; nil: none). The engine's
+	// quota counts logical stream sizes, which include the chunks held only
+	// remotely, so the quota it is given is the node's plus those bytes.
+	tier        *remotepages.Manager
+	quotaBase   atomic.Int64
+	tierEvicted atomic.Int64
+}
+
+// applyQuota hands the engine the node's quota widened by the bytes the
+// remote tier holds (a tiered store only).
+func (d *format4Daemon) applyQuota() error {
+	base := d.quotaBase.Load()
+	if base > 0 {
+		base += d.tierEvicted.Load()
+	}
+	return d.api().SetQuota(base)
 }
 
 // f4Derived holds the totals and summaries the daemon derives from the
@@ -333,6 +351,10 @@ func format4CreateMode(basePath string) (format4.CreateMode, error) {
 // engine's capability). Tests set it to exercise a layout-2 build.
 var format4StampedLayout = versioninfo.MaxStoreLayout
 
+// RemoteTierStateDir is the remote tier's local state under storage.path
+// (stack #3224): the record of files with chunks held only remotely.
+const RemoteTierStateDir = "remote-tier"
+
 // newFormat4Store is NewFlatSQLStore on store format 5.
 func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig) (*FlatSQLStore, error) {
 	if err := os.MkdirAll(basePath, 0o700); err != nil {
@@ -345,11 +367,21 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 	opened := false
 	defer func() {
 		if !opened {
+			if cfg.remoteTier != nil {
+				cfg.remoteTier.Close()
+			}
 			_ = lock.release()
 		}
 	}()
 	if err := migrateStore5Locked(context.Background(), basePath); err != nil {
 		return nil, err
+	}
+	if cfg.remoteTier == nil {
+		// A store whose files still have chunks only in an object store does
+		// not open without the tier that holds them.
+		if err := remotepages.CheckUnconfigured(filepath.Join(basePath, RemoteTierStateDir)); err != nil {
+			return nil, err
+		}
 	}
 	mode, err := format4CreateMode(basePath)
 	if err != nil {
@@ -383,10 +415,29 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 		CompileOnMiss:       format4CompileOnMiss,
 	}
 	d.opt.OnFailure = d.onFailure
+	if cfg.remoteTier != nil {
+		d.tier = cfg.remoteTier
+		d.opt.Tier = cfg.remoteTier
+		d.quotaBase.Store(cfg.quotaBytes)
+		cfg.remoteTier.OnEvicted(func(n int64) {
+			d.tierEvicted.Store(n)
+			if d.engine.Load() == nil {
+				return // the open sets the quota once the engine is up
+			}
+			if err := d.applyQuota(); err != nil {
+				log.Warnf("format 5: widen the quota by the %d bytes held remotely: %v", n, err)
+			}
+		})
+		cfg.remoteTier.Start()
+	}
 	engineStart := time.Now()
 	api, err := format4OpenEngine(ctx, d.opt)
 	if err != nil {
 		cancel()
+		if d.tier != nil && d.tier.RefusedEver() > 0 {
+			// Safe (nothing was cut), but the open needs the object store.
+			return nil, fmt.Errorf("format 5: open the engine: %w: the open reads chunks held only in the remote store, which did not answer (%v); the node starts once it does", remotepages.ErrColdReadRefused, err)
+		}
 		return nil, fmt.Errorf("format 5: open the engine: %w", err)
 	}
 	d.engine.Store(&format4Engine{api})
@@ -503,7 +554,11 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 	}
 	if cfg.quotaBytes > 0 {
 		d.quotaBytes = cfg.quotaBytes
-		if err := d.api().SetQuota(cfg.quotaBytes); err != nil {
+		set := func() error { return d.api().SetQuota(cfg.quotaBytes) }
+		if d.tier != nil {
+			set = d.applyQuota
+		}
+		if err := set(); err != nil {
 			return fail(fmt.Errorf("format 5: set the quota: %w", err))
 		}
 	}
@@ -520,6 +575,9 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 		return fail(err)
 	}
 	store.startEnginePoisonWatch()
+	if d.tier != nil {
+		d.tier.BootDone()
+	}
 	opened = true
 	return store, nil
 }
@@ -725,7 +783,11 @@ func (d *format4Daemon) onFailure(err error) {
 			api, err := format4OpenEngine(d.ctx, d.opt)
 			if err == nil {
 				if d.quotaBytes > 0 {
-					if qerr := api.SetQuota(d.quotaBytes); qerr != nil {
+					q := d.quotaBytes
+					if d.tier != nil {
+						q += d.tierEvicted.Load()
+					}
+					if qerr := api.SetQuota(q); qerr != nil {
 						log.Warnf("format 5: reapply quota after reopen: %v", qerr)
 					}
 				}
@@ -767,7 +829,11 @@ func (d *format4Daemon) close() error {
 	defer d.reopenMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), format4CloseDeadline)
 	defer cancel()
-	return d.api().Close(ctx)
+	err := d.api().Close(ctx)
+	if d.tier != nil {
+		d.tier.Close()
+	}
+	return err
 }
 
 // ReclaimEmptyFeed removes the on-disk .db and .fsdata stream files of a
@@ -775,7 +841,7 @@ func (d *format4Daemon) close() error {
 // still holds any live record or has no stream file on disk, it returns
 // immediately without touching the engine.
 func (s *FlatSQLStore) ReclaimEmptyFeed(ctx context.Context, schemaName, providerID, sourceName string) (format4.PruneResult, error) {
-	if s == nil || s.f4 == nil || s.closed.Load() {
+	if s == nil || s.f4 == nil || s.f4.tier != nil || s.closed.Load() {
 		return format4.PruneResult{}, nil
 	}
 	b, ok := s.rb.(format4Backend)

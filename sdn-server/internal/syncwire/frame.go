@@ -12,6 +12,7 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/QRP"
 
 	"github.com/spacedatanetwork/sdn-server/internal/datasync"
+	"github.com/spacedatanetwork/sdn-server/internal/remotepages"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
@@ -163,6 +164,10 @@ func Classify(err error) Failure {
 		return Failure{QRPStatusError, "not_authorized", http.StatusForbidden, 0}
 	case errors.Is(err, ErrBusy):
 		return Failure{QRPStatusBusy, "busy", http.StatusTooManyRequests, 30 * time.Second}
+	case errors.Is(err, remotepages.ErrColdReadRefused):
+		// Records held only in the remote tier's object store, which did not
+		// answer in time (stack #3224); the local store is intact.
+		return Failure{QRPStatusCold, "remote_tier_unavailable", http.StatusServiceUnavailable, 30 * time.Second}
 	}
 	return Failure{QRPStatusError, "bad_request", http.StatusBadRequest, 0}
 }

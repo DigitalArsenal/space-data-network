@@ -59,6 +59,8 @@ type P4Config struct {
 	// OnFailure runs once, on its own goroutine, when a service thread traps
 	// or hangs, or a control call poisons the instance. It is fenced by then.
 	OnFailure func(*P4Instance, error)
+	// Tier routes files of the instance's store to a remote tier (nil: off).
+	Tier TierAttacher
 }
 
 // The format-4 instance's default share of the process's file descriptors.
@@ -154,7 +156,7 @@ func OpenP4Instance(cfg P4Config) (*P4Instance, error) {
 		Role: PSRoleWriter, ABI: PSABIP4,
 		Wasm: cfg.Wasm, AOTCacheDir: cfg.AOTCacheDir, AOTPrefix: P4ThreadsAOTPrefix, CompileOnMiss: cfg.CompileOnMiss,
 		Store: cfg.Store, StoreRoot: cfg.StoreRoot, FDBudget: cfg.FDBudget, MaxThreads: cfg.MaxThreads,
-		InitConfig: cfg.InitConfig, ControlBudget: cfg.ControlBudget,
+		InitConfig: cfg.InitConfig, ControlBudget: cfg.ControlBudget, Tier: cfg.Tier,
 		HeartbeatStale: -1, // the engine has no heartbeat words: a hang is a control-call budget or a trap
 		OnFailure: func(_ *PSInstance, cause error) {
 			if cfg.OnFailure != nil {

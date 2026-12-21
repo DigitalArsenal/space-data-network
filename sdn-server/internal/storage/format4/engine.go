@@ -67,6 +67,9 @@ type Options struct {
 	// unanswered this long while no QUOTA_GC or REBUILD runs (0:
 	// DefaultWriteHang; negative: never). OnFailure then runs as for a trap.
 	WriteHang time.Duration
+	// Tier routes files of the engine's own store to a remote tier (nil:
+	// off; stack #3224). It cannot be combined with Store.
+	Tier flatsqlrt.TierAttacher
 }
 
 // The request bounds. The node calls the engine with the store's lifetime
@@ -357,7 +360,7 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 				"(a format-4 registration the store conversion kept); removed it from the type catalog, which a layout-2 store "+
 				"cannot open with it listed (stack #1563)", r.Spec, r.Identifier)
 		}
-		if opt.Store == nil {
+		if opt.Store == nil && opt.Tier == nil {
 			if pruned, err := PruneEmptyAndRetiredFeeds(engineRoot); err != nil {
 				log.Warnf("format 5: empty/retired feed stream sweep failed (continuing open): %v", err)
 			} else if pruned.EmptyFeedsPruned > 0 || pruned.RetiredGensPruned > 0 {
@@ -385,7 +388,7 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 		RequiredCapabilities: required,
 		Wasm:                 wasm, AOTCacheDir: opt.AOTCacheDir, CompileOnMiss: opt.CompileOnMiss,
 		Store: opt.Store, StoreRoot: root, FDBudget: fdBudget, InitConfig: encodeConfig(engineRoot, opt),
-		ControlBudget: opt.ControlBudget,
+		ControlBudget: opt.ControlBudget, Tier: opt.Tier,
 		OnFailure: func(_ *flatsqlrt.P4Instance, cause error) {
 			e.fence(cause)
 			if opt.OnFailure != nil {
