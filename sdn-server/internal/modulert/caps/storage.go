@@ -15,6 +15,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/modulert/hostops"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
@@ -647,6 +648,51 @@ func logIngestRefusal(response []byte) []byte {
 	return response
 }
 
+// validateStorageIngestBounds enforces the HostOps StorageIngestParams string
+// length limits loudly with the offending field named so oversized metadata
+// (such as CITATION > 255 bytes) is refused rather than silently truncated or
+// dropped (stack #189).
+func validateStorageIngestBounds(schema string, tags storage.SourceTags, sourcePeer string, p map[string]interface{}) error {
+	checks := []struct {
+		field string
+		value string
+		limit int
+	}{
+		{"SCHEMA", schema, hostops.StorageIngestParamsSCHEMAMaxLength},
+		{"PROVIDER_ID", tags.ProviderID, hostops.StorageIngestParamsPROVIDER_IDMaxLength},
+		{"SOURCE_NAME", tags.SourceName, hostops.StorageIngestParamsSOURCE_NAMEMaxLength},
+		{"BATCH_ID", tags.BatchID, hostops.StorageIngestParamsBATCH_IDMaxLength},
+		{"SOURCE_URL", tags.SourceURL, hostops.StorageIngestParamsSOURCE_URLMaxLength},
+		{"CONTENT_KEY_ID", tags.ContentKeyID, hostops.StorageIngestParamsCONTENT_KEY_IDMaxLength},
+		{"SOURCE_PEER", sourcePeer, hostops.StorageIngestParamsSOURCE_PEERMaxLength},
+		{"LICENSE", tags.License, hostops.StorageIngestParamsLICENSEMaxLength},
+		{"LICENSE_URL", tags.LicenseURL, hostops.StorageIngestParamsLICENSE_URLMaxLength},
+		{"CITATION", tags.Citation, hostops.StorageIngestParamsCITATIONMaxLength},
+	}
+	if archive, ok := p["archive"].(map[string]interface{}); ok {
+		if src, ok := archive["source"].(string); ok {
+			checks = append(checks, struct {
+				field string
+				value string
+				limit int
+			}{"ARCHIVE_SOURCE", src, hostops.StorageIngestParamsARCHIVE_SOURCEMaxLength})
+		}
+		if name, ok := archive["name"].(string); ok {
+			checks = append(checks, struct {
+				field string
+				value string
+				limit int
+			}{"ARCHIVE_NAME", name, hostops.StorageIngestParamsARCHIVE_NAMEMaxLength})
+		}
+	}
+	for _, c := range checks {
+		if len(c.value) > c.limit {
+			return fmt.Errorf("%s is %d bytes; limit is %d — refusing batch rather than truncating", c.field, len(c.value), c.limit)
+		}
+	}
+	return nil
+}
+
 func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str func(string) string) []byte {
 	// POLICY: a data_proxy never ingests (stack #2360). Provisioning already
 	// refuses a data_proxy that declares storage_ingest; this holds even if a
@@ -688,6 +734,9 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		return errCapJSON("provider_id, source_name and batch_id are required for provenance attribution")
 	}
 	sourcePeer := str("source_peer")
+	if err := validateStorageIngestBounds(schema, tags, sourcePeer, p); err != nil {
+		return refuseCapJSON("storage.ingest_with_source", err.Error())
+	}
 	if sourcePeer == "" {
 		sourcePeer = "module:" + s.producerID
 	}

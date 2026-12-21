@@ -8,6 +8,7 @@ package caps
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	piv "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PIV"
+	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
+	"github.com/spacedatanetwork/sdn-server/internal/modulert/hostops"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
@@ -328,6 +332,147 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		strconv.Itoa(len(batchStream))+" 2 deadbeefcafef00d"; got != want {
 		t.Fatalf("p2p.latest_dataset (inline, then DELIVER Ref):\n got  %q\n want %q (FILE_ID %s)", got, want, fileID)
 	}
+
+	// #189: oversized storage.ingest_with_source metadata (CITATION > 255, or an aligned
+	// StorageIngestParams / Provenance string whose length byte exceeds its bound) must be
+	// refused loudly with the offending field named, never silently truncated or dropped.
+	bridge := modulert.NewHostBridge(nodeCtx, []string{"storage_ingest"})
+	bridge.RegisterCapHandler("storage", storageFactory(nil, bridge))
+	oversizedCitation, _ := json.Marshal(map[string]any{
+		"schema":      "OMM.fbs",
+		"provider_id": "typed-test",
+		"source_name": "oversized-citation",
+		"batch_id":    "batch-oversized-citation",
+		"citation":    strings.Repeat("c", hostops.StorageIngestParamsCITATIONMaxLength+5),
+		"records":     base64.StdEncoding.EncodeToString(stream),
+	})
+	resp := bridge.Dispatch("storage.ingest_with_source", oversizedCitation)
+	var envelope struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(resp, &envelope); err != nil {
+		t.Fatalf("decode oversized citation refusal: %v (%s)", err, resp)
+	}
+	if envelope.OK || !strings.Contains(envelope.Error.Message, "CITATION") || !strings.Contains(envelope.Error.Message, "255") {
+		t.Fatalf("oversized CITATION must refuse loudly naming CITATION and 255, got: %s", resp)
+	}
+	if rows, err := store.QueryByIndexedFields("OMM.fbs", "", nil, "", 10); err != nil || len(rows) != 0 {
+		t.Fatalf("oversized CITATION batch must store 0 records, got %d (%v)", len(rows), err)
+	}
+
+	// Typed $PIV StorageIngestParams with SCHEMA length byte exceeding its 64-byte bound.
+	paramsBuf, err := hostops.Write("StorageIngestParams", map[string]any{
+		"SCHEMA":      "OMM.fbs",
+		"PROVIDER_ID": "typed-test",
+		"SOURCE_NAME": "oversized-schema",
+		"BATCH_ID":    "batch-oversized-schema",
+	})
+	if err != nil {
+		t.Fatalf("hostops.Write StorageIngestParams: %v", err)
+	}
+	paramsBuf[hostops.StorageIngestParamsSCHEMAOffset] = hostops.StorageIngestParamsSCHEMAMaxLength + 10
+	pivRespBytes := bridge.DispatchTyped(buildTestPIVRequest("storage.ingest_with_source", []testPIVInput{
+		{port: "params", root: "StorageIngestParams", aligned: true, bytes: paramsBuf},
+		{port: "records", bytes: stream},
+	}))
+	pivResp := piv.GetRootAsPIV(pivRespBytes, 0).Response(nil)
+	if pivResp == nil || pivResp.Status() != piv.EnumValuespivStatus["FAILED"] ||
+		string(pivResp.ErrorCode()) != "too-large" || !strings.Contains(string(pivResp.ErrorMessage()), "StorageIngestParams.SCHEMA") {
+		t.Fatalf("oversized StorageIngestParams.SCHEMA must fail too-large naming field, got status=%v code=%q msg=%q",
+			pivResp.Status(), pivResp.ErrorCode(), pivResp.ErrorMessage())
+	}
+
+	// Typed $PIV Provenance list with PARSER_VERSION length byte exceeding its 64-byte bound.
+	validParams, err := hostops.Write("StorageIngestParams", map[string]any{
+		"SCHEMA":      "OMM.fbs",
+		"PROVIDER_ID": "typed-test",
+		"SOURCE_NAME": "oversized-prov",
+		"BATCH_ID":    "batch-oversized-prov",
+	})
+	if err != nil {
+		t.Fatalf("hostops.Write valid StorageIngestParams: %v", err)
+	}
+	provBuf, err := hostops.WriteList("Provenance", []map[string]any{{"PARSER_VERSION": "1.0.0"}})
+	if err != nil {
+		t.Fatalf("hostops.WriteList Provenance: %v", err)
+	}
+	provBuf[hostops.ProvenancePARSER_VERSIONOffset] = hostops.ProvenancePARSER_VERSIONMaxLength + 10
+	provRespBytes := bridge.DispatchTyped(buildTestPIVRequest("storage.ingest_with_source", []testPIVInput{
+		{port: "params", root: "StorageIngestParams", aligned: true, bytes: validParams},
+		{port: "provenance", root: "Provenance", aligned: true, bytes: provBuf},
+		{port: "records", bytes: stream},
+	}))
+	provResp := piv.GetRootAsPIV(provRespBytes, 0).Response(nil)
+	if provResp == nil || provResp.Status() != piv.EnumValuespivStatus["FAILED"] ||
+		string(provResp.ErrorCode()) != "too-large" || !strings.Contains(string(provResp.ErrorMessage()), "Provenance[0].PARSER_VERSION") {
+		t.Fatalf("oversized Provenance.PARSER_VERSION must fail too-large naming field, got status=%v code=%q msg=%q",
+			provResp.Status(), provResp.ErrorCode(), provResp.ErrorMessage())
+	}
+}
+
+type testPIVInput struct {
+	port, root string
+	aligned    bool
+	bytes      []byte
+}
+
+func buildTestPIVRequest(method string, inputs []testPIVInput) []byte {
+	var arena []byte
+	type laid struct {
+		in     testPIVInput
+		offset uint32
+	}
+	placed := make([]laid, 0, len(inputs))
+	for _, in := range inputs {
+		for len(arena)%8 != 0 {
+			arena = append(arena, 0)
+		}
+		placed = append(placed, laid{in: in, offset: uint32(len(arena))})
+		arena = append(arena, in.bytes...)
+	}
+	b := flatbuffers.NewBuilder(256 + len(arena))
+	methodOff := b.CreateString(method)
+	arenaOff := b.CreateByteVector(arena)
+	tabs := make([]flatbuffers.UOffsetT, 0, len(placed))
+	for _, p := range placed {
+		portOff := b.CreateString(p.in.port)
+		var typeRefOff flatbuffers.UOffsetT
+		if p.in.aligned {
+			schemaOff := b.CreateString("HostOps.fbs")
+			rootOff := b.CreateString(p.in.root)
+			piv.FlatBufferTypeRefStart(b)
+			piv.FlatBufferTypeRefAddSchemaName(b, schemaOff)
+			piv.FlatBufferTypeRefAddRootType(b, rootOff)
+			typeRefOff = piv.FlatBufferTypeRefEnd(b)
+		}
+		piv.TABStart(b)
+		piv.TABAddPortId(b, portOff)
+		piv.TABAddOffset(b, p.offset)
+		piv.TABAddSize(b, uint32(len(p.in.bytes)))
+		if p.in.aligned {
+			piv.TABAddWireFormat(b, piv.EnumValuespayloadWireFormat["ALIGNED_BINARY"])
+			piv.TABAddTypeRef(b, typeRefOff)
+		}
+		tabs = append(tabs, piv.TABEnd(b))
+	}
+	piv.PIVRequestStartInputsVector(b, len(tabs))
+	for i := len(tabs) - 1; i >= 0; i-- {
+		b.PrependUOffsetT(tabs[i])
+	}
+	inputsOff := b.EndVector(len(tabs))
+	piv.PIVRequestStart(b)
+	piv.PIVRequestAddMethodId(b, methodOff)
+	piv.PIVRequestAddInputs(b, inputsOff)
+	piv.PIVRequestAddPayloadArena(b, arenaOff)
+	reqOff := piv.PIVRequestEnd(b)
+	piv.PIVStart(b)
+	piv.PIVAddRequest(b, reqOff)
+	piv.FinishPIVBuffer(b, piv.PIVEnd(b))
+	return b.FinishedBytes()
 }
 
 // storedLicense reads the licence terms recorded for the batch t_ingest stored.
