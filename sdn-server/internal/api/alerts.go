@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/spacedatanetwork/sdn-server/internal/ops"
@@ -24,17 +25,30 @@ const AlertsStatusPath = "/api/v1/status/alerts"
 // asks); "degraded" is how the body says something is wrong without making a
 // load balancer take the node out of rotation for a failing CelesTrak lane.
 type healthBody struct {
-	Status string     `json:"status"`
-	Alerts ops.Counts `json:"alerts"`
+	Status  string         `json:"status"`
+	Alerts  ops.Counts     `json:"alerts"`
+	Storage *HealthStorage `json:"storage,omitempty"`
 }
 
 // HealthHandler serves the anonymous liveness surface with the alert summary
 // folded in. A nil registry reports a plain healthy node.
 func HealthHandler(alerts *ops.Registry) http.HandlerFunc {
+	return HealthHandlerWithStorage(alerts, nil)
+}
+
+// HealthHandlerWithStorage serves /health and /api/v1/health with live free
+// disk and Kubo repository size reporting alongside the alert counts
+// (stack #3252). storageProbe runs before alerts.Snapshot so disk warnings and
+// floor breaches appear immediately in status and alert counts.
+func HealthHandlerWithStorage(alerts *ops.Registry, storageProbe func(context.Context) *HealthStorage) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
+		}
+		var storageHealth *HealthStorage
+		if storageProbe != nil {
+			storageHealth = storageProbe(r.Context())
 		}
 		snapshot := alerts.Snapshot()
 		w.Header().Set("Cache-Control", "no-store")
@@ -43,7 +57,11 @@ func HealthHandler(alerts *ops.Registry) http.HandlerFunc {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-		writeJSON(w, http.StatusOK, healthBody{Status: snapshot.Status, Alerts: snapshot.Counts})
+		writeJSON(w, http.StatusOK, healthBody{
+			Status:  snapshot.Status,
+			Alerts:  snapshot.Counts,
+			Storage: storageHealth,
+		})
 	}
 }
 

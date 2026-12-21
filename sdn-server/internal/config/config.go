@@ -924,6 +924,12 @@ type PublishingConfig struct {
 	// DefaultQuotaBytes is the per-peer storage quota (default: 100MB).
 	DefaultQuotaBytes int64 `yaml:"default_quota_bytes"`
 
+	// MinFreeDiskBytes refuses new HTTP publishes and dataset publications
+	// when free disk on the node's storage or Kubo volume falls below this
+	// floor (reads stay unaffected; stack #3252). 0 falls back to
+	// ingest.min_free_disk_gb if set, else the built-in 5 GiB default.
+	MinFreeDiskBytes int64 `yaml:"min_free_disk_bytes,omitempty"`
+
 	// MinTrustLevel is the minimum peer trust level for publishing (default: "standard").
 	MinTrustLevel string `yaml:"min_trust_level"`
 

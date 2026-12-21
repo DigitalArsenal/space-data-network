@@ -93,6 +93,10 @@ const (
 	// KindPublicationFailed: one of this node's own dataset publications
 	// (subject: its lane) failed or was cut before it completed.
 	KindPublicationFailed = "publication_failed"
+	// KindDiskLow: free disk on the node's storage or Kubo volume dropped
+	// below the 15% warning threshold (warning) or below the publish floor
+	// (error, refusing new publishes while keeping reads up; stack #3252).
+	KindDiskLow = "disk_low"
 )
 
 // Severities. Two levels only: something an operator should look at, and

@@ -512,6 +512,15 @@ func (n *Node) APIURL() string { return n.apiURL }
 // GatewayURL is the gateway base URL, empty when no gateway is served.
 func (n *Node) GatewayURL() string { return n.gatewayURL }
 
+// RepoSizeBytes returns the current storage usage of the in-process Kubo
+// repository in bytes (stack #3252).
+func (n *Node) RepoSizeBytes(ctx context.Context) (uint64, error) {
+	if n == nil || n.ipfs == nil || n.ipfs.Repo == nil {
+		return 0, errors.New("kubo repository not initialized")
+	}
+	return n.ipfs.Repo.GetStorageUsage(ctx)
+}
+
 // Stop closes the node (host, DHT, repository) and waits for the HTTP
 // servers, which end with it.
 func (n *Node) Stop() error {

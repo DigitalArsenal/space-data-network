@@ -368,11 +368,12 @@ func runStatus(cmd *cobra.Command) error {
 // FlatBuffer whatever Accept says, so every daemon was reported unhealthy.
 const daemonHealthPath = "/api/v1/health"
 
-// daemonHealthBody is /api/v1/health: {"status":"ok|degraded","alerts":{…}}.
+// daemonHealthBody is /api/v1/health: {"status":"ok|degraded","alerts":{…},"storage":{…}}.
 // "degraded" means operational alerts are active; the daemon is serving.
 type daemonHealthBody struct {
-	Status string     `json:"status"`
-	Alerts ops.Counts `json:"alerts"`
+	Status  string             `json:"status"`
+	Alerts  ops.Counts         `json:"alerts"`
+	Storage *api.HealthStorage `json:"storage,omitempty"`
 }
 
 func writeDaemonStatus(ctx context.Context, out io.Writer, baseURL string) error {
@@ -418,6 +419,13 @@ func writeDaemonStatus(ctx context.Context, out io.Writer, baseURL string) error
 		fmt.Fprintln(out, "daemon_status=unhealthy")
 		fmt.Fprintln(out, "data_health=unhealthy")
 		writeStatusDetail(out, "data_status", health.Status)
+	}
+	if health.Storage != nil {
+		fmt.Fprintf(out, "free_disk_bytes=%d\n", health.Storage.FreeDiskBytes)
+		fmt.Fprintf(out, "free_disk_percent=%.2f\n", health.Storage.FreeDiskPercent)
+		if health.Storage.KuboRepoBytes != nil {
+			fmt.Fprintf(out, "kubo_repo_bytes=%d\n", *health.Storage.KuboRepoBytes)
+		}
 	}
 	return nil
 }
@@ -1130,6 +1138,32 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		log.Infof("Listening on: %s", addr)
 	}
 
+	// Free-disk and Kubo repository monitor + publish floor gate (stack #3252).
+	// Shared across /health, HTTP publish routes, local publish lane, and
+	// dataset publications; reads never gate on it.
+	diskGuard := api.NewDiskHealthGuard(api.DiskHealthConfig{
+		Paths:            []string{cfg.Storage.Path, n.KuboRepoPath()},
+		MinFreeDiskBytes: api.ResolvePublishMinFreeDiskBytes(cfg.Publishing.MinFreeDiskBytes, cfg.Ingest.MinFreeDiskGB),
+		WarnFreePercent:  api.DefaultDiskWarnFreePercent,
+		Alerts:           n.Alerts(),
+		KuboRepoSize:     n.KuboRepoSizeBytes,
+	})
+	if diskGuard != nil {
+		diskGuard.Evaluate(ctx)
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					diskGuard.Evaluate(ctx)
+				}
+			}
+		}()
+	}
+
 	// Start admin server if enabled
 	var adminServer *http.Server
 	// The node's dataset publication service, stopped before the store
@@ -1407,6 +1441,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				)
 				publicationService.SetChannelRecorder(channelAPI)
 				publicationService.SetPinPolicy(pins)
+				publicationService.SetDiskGuard(diskGuard)
 				// storage.private_schemas refuses a private schema's
 				// publication before anything is pinned;
 				// storage.public_epm_providers admits organization $EPM
@@ -2239,6 +2274,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					publishAPI.SetLogService(n.LogService())
 					publishAPI.SetRecordBlockstore(recordBlockstore(cfg, pins))
 					publishAPI.SetOnPublished(n.BroadcastPublishedRecord)
+					publishAPI.SetDiskGuard(diskGuard)
 					publishAPI.RegisterRoutes(adminMux)
 					log.Infof("Publish API available at %s://%s/api/v1/data/publish/", adminScheme, adminAddr)
 				}
@@ -2334,6 +2370,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				publishAPI.SetLogService(n.LogService())
 				publishAPI.SetRecordBlockstore(recordBlockstore(cfg, pins))
 				publishAPI.SetOnPublished(n.BroadcastPublishedRecord)
+				publishAPI.SetDiskGuard(diskGuard)
 				publishAPI.RegisterUnauthenticatedRoutes(adminMux, n.PeerID().String())
 				log.Infof("Publish API available without authentication at %s://%s/api/v1/data/publish/", adminScheme, adminAddr)
 			}
@@ -2776,6 +2813,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				requireAuth:  cfg.Admin.RequireAuth,
 				authHandler:  authHandler,
 				alerts:       n.Alerts(),
+				diskGuard:    diskGuard,
 			})
 			// Third surface for the same registry: one gauge series per
 			// (kind, severity), read live at scrape time.
@@ -3067,6 +3105,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		localQuotas := api.NewStorageQuotaManager(n.Store(), cfg.Publishing.DefaultQuotaBytes)
 		localPublishAPI := api.NewPublishHandler(n.Store(), n.Validator(), localQuotas, &cfg.Publishing, nil)
 		localPublishAPI.SetLogService(n.LogService())
+		localPublishAPI.SetDiskGuard(diskGuard)
 		localPublishAPI.RegisterLocalLaneRoutes(localMux, n.PeerID().String())
 
 		// GET /api/v1/stats on the lane too: the pipeline's completeness gate

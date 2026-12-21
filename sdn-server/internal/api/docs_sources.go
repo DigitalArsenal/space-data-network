@@ -52,7 +52,7 @@ func sourcesRouteDecls() []staticRouteDecl {
 	alertSchema := openAPIObj{
 		"type": "object",
 		"properties": openAPIObj{
-			"kind":       openAPIObj{"type": "string", "description": "lane_failing | publication_rejected | flow_capability_denied | engine_poisoned | engine_rebuilding | update_failed"},
+			"kind":       openAPIObj{"type": "string", "description": "lane_failing | publication_rejected | flow_capability_denied | engine_poisoned | engine_rebuilding | update_failed | disk_low"},
 			"subject":    openAPIObj{"type": "string", "description": "What is failing: an app id, a producer peer id, a plugin id, or empty for a node-wide condition."},
 			"severity":   openAPIObj{"type": "string", "description": "warning | error"},
 			"since":      openAPIObj{"type": "string", "format": "date-time", "description": "When the alert first went active; a repeat does not reset it."},
@@ -73,6 +73,19 @@ func sourcesRouteDecls() []staticRouteDecl {
 				"type":        "object",
 				"description": "Active alerts by severity. Counts only: the anonymous probe never sees a subject.",
 				"properties":  openAPIObj{"error": openAPIObj{"type": "integer"}, "warning": openAPIObj{"type": "integer"}},
+			},
+			"storage": openAPIObj{
+				"type":        "object",
+				"description": "Free disk and Kubo repository size (numeric only; warning below 15% free, new publishes refused below the configured floor).",
+				"properties": openAPIObj{
+					"free_disk_bytes":             openAPIObj{"type": "integer"},
+					"total_disk_bytes":            openAPIObj{"type": "integer"},
+					"free_disk_percent":           openAPIObj{"type": "number"},
+					"warn_free_disk_percent":      openAPIObj{"type": "number"},
+					"publish_min_free_disk_bytes": openAPIObj{"type": "integer"},
+					"publish_blocked":             openAPIObj{"type": "boolean"},
+					"kubo_repo_bytes":             openAPIObj{"type": "integer"},
+				},
 			},
 		},
 	}

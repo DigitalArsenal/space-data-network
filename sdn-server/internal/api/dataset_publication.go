@@ -241,6 +241,8 @@ func (h *DatasetPublicationHandler) handlePublish(w http.ResponseWriter, r *http
 			// The node is stopping or restarting for an update: retryable.
 			w.Header().Set("Retry-After", "60")
 			status = http.StatusServiceUnavailable
+		} else if PublishRefusedLowDisk(err) {
+			status = http.StatusInsufficientStorage
 		}
 		writeError(w, status, err.Error())
 		return
@@ -355,7 +357,8 @@ type ConcreteDatasetPublicationService struct {
 	// runs is the running publications (dataset_publication_runs.go), shared
 	// by the per-request copies.
 	runs   *publicationRuns
-	alerts *ops.Registry
+	alerts    *ops.Registry
+	diskGuard *DiskHealthGuard
 	// privacy is storage.private_schemas and storage.public_epm_providers
 	// (dataset_publication_privacy.go). Nil: no privacy refusal here.
 	privacy *config.StorageConfig
@@ -411,6 +414,13 @@ func (s *ConcreteDatasetPublicationService) SetChannelRecorder(recorder DatasetP
 	}
 }
 
+// SetDiskGuard binds the free-disk publish floor guard (stack #3252).
+func (s *ConcreteDatasetPublicationService) SetDiskGuard(guard *DiskHealthGuard) {
+	if s != nil {
+		s.diskGuard = guard
+	}
+}
+
 // PublishDatasetUpdate exports a dataset window, pins shard/index/DPM to IPFS,
 // builds a signed PNM, and announces it over SDN pub/sub.
 func (s *ConcreteDatasetPublicationService) PublishDatasetUpdate(ctx context.Context, req DatasetPublicationRequest) (*DatasetPublicationResult, error) {
@@ -431,6 +441,11 @@ func (s *ConcreteDatasetPublicationService) PublishDatasetUpdate(ctx context.Con
 	}
 	if s.outputDir == "" {
 		return nil, fmt.Errorf("dataset publication output dir is required")
+	}
+	if s.diskGuard != nil {
+		if err := s.diskGuard.RequirePublishSpace("dataset publication"); err != nil {
+			return nil, err
+		}
 	}
 	return s.runDatasetPublication(ctx, req, func(ctx context.Context) (*DatasetPublicationResult, error) {
 		return s.publishDatasetUpdateRun(ctx, req)
