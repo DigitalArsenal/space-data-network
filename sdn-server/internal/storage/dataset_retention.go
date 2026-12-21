@@ -118,10 +118,14 @@ func (s *FlatSQLStore) laneBatchStates(schemaName, providerID, sourceName string
 }
 
 // OlderLaneBatches names a lane's current batch — the newest one fully
-// servable here — and every ledger batch older than it, newest first. A batch
-// newer than the current one (an import still landing, or one whose files
-// never arrived) is in neither, so nothing that touches the older batches
-// can disturb it. ok=false when no batch is servable.
+// servable here — and every ledger batch older than it, newest first. Up to
+// UnservableLaneGCKeepBatches newer batches ahead of the current one stay
+// untouched (imports still landing), while older stale unservable batches are
+// included in older so their cached publication files and pins do not grow
+// without bound. When no batch is servable, the newest
+// UnservableLaneGCKeepBatches batches are kept and any older batches are
+// returned for file/pin cleanup (stack #3250); ok=false when nothing is older
+// than the kept window.
 func (s *FlatSQLStore) OlderLaneBatches(schemaName, providerID, sourceName string) (current string, older []string, ok bool, err error) {
 	states, err := s.laneBatchStates(schemaName, providerID, sourceName)
 	if err != nil {
@@ -131,10 +135,21 @@ func (s *FlatSQLStore) OlderLaneBatches(schemaName, providerID, sourceName strin
 		if !state.servable {
 			continue
 		}
+		if i > UnservableLaneGCKeepBatches {
+			for _, stale := range states[UnservableLaneGCKeepBatches:i] {
+				older = append(older, stale.id)
+			}
+		}
 		for _, o := range states[i+1:] {
 			older = append(older, o.id)
 		}
 		return state.id, older, true, nil
+	}
+	if len(states) > UnservableLaneGCKeepBatches {
+		for _, o := range states[UnservableLaneGCKeepBatches:] {
+			older = append(older, o.id)
+		}
+		return states[0].id, older, true, nil
 	}
 	return "", nil, false, nil
 }

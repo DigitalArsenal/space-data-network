@@ -626,7 +626,7 @@ func (s *FlatSQLStore) removePublicationFiles(schemaName, providerID, sourceName
 	}
 	keepFiles := make(map[string]bool, 4)
 	for _, pub := range pubs {
-		if pub.BatchID != keepBatch {
+		if pub.BatchID != keepBatch && (only == nil || only[pub.BatchID]) {
 			continue
 		}
 		if shardPath, err := s.DatasetPublicationShardPath(pub); err == nil {
