@@ -13,21 +13,19 @@ import (
 // its legacy key with no sealed-transport key (owner 2026-10-09: "it shouldn't
 // lose the encryption key, even for a mac").
 //
-// Pin: hd-wallet-wasm 2.1.2, dist/hd-wallet-wasi.wasm, byte for byte the
-// module hd-wallet's own release build published to npm (gitHead e862d42,
-// tag v2.1.2). 2.1.x signs every ECDSA signature over one hash; the identity
-// derivation this module serves the node is unchanged from 2.0.29, which the
-// local Mac nodes' HD identities were made with. An on-disk copy still wins
-// (node.findHDWalletWasmPath); this is the last fallback.
+// Pin: hd-wallet-wasm 2.6.1, dist/hd-wallet-wasi.wasm, byte for byte the
+// module hd-wallet's own release build published to npm (tag v2.6.1, matching
+// sdn-js/package.json). An on-disk copy still wins (node.findHDWalletWasmPath);
+// this is the last fallback.
 //
 //go:embed hd-wallet-wasi.wasm
 var hdWalletWasiWasm []byte
 
 const (
 	// HDWalletWasiPackage is the npm package the embedded module comes from.
-	HDWalletWasiPackage = "hd-wallet-wasm@2.1.2"
+	HDWalletWasiPackage = "hd-wallet-wasm@2.6.1"
 	// HDWalletWasiSHA256 is the sha256 of the embedded hd-wallet-wasi.wasm.
-	HDWalletWasiSHA256 = "a62f264058ea5839fc443d425a2f1685398cbe972788bf5052d398ffcf67e308"
+	HDWalletWasiSHA256 = "3b7ff8feabfcce8637dc7306639ebbec6be8ec6e084b4f4800585426843709e1"
 )
 
 // EmbeddedHDWalletWasm returns the embedded module's bytes, or nil when they do

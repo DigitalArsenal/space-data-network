@@ -2372,11 +2372,6 @@ type AdminConfig struct {
 	// Override with SDN_ADMIN_UI_PATH env var or set explicitly in config.
 	AdminUIPath string `yaml:"admin_ui_path"`
 
-	// HomepageFile is an optional single-file HTML app served at "/" and "/index.html".
-	// Deprecated: use frontend_path instead. If frontend_path is set, this is ignored.
-	// If empty, the built-in default landing page is served.
-	HomepageFile string `yaml:"homepage_file"`
-
 	// WebuiPath is the filesystem path to an IPFS WebUI build directory (webui/build).
 	// When set, the IPFS WebUI is served at "/webui".
 	// If empty, the admin panel uses the built-in admin UI and /webui is not mounted.
@@ -2567,7 +2562,6 @@ func Default() *Config {
 			TLSHosts:          nil,
 			FrontendPath:      "",
 			AdminUIPath:       "",
-			HomepageFile:      "",
 			WebuiPath:         "",
 			IPFSAPIURL:        DefaultIPFSAPIURL,
 			WalletUIPath:      "",
