@@ -99,6 +99,63 @@ func isRecordView(t reflect.Type) bool {
 	return ok && f.Type == reflect.TypeOf([]byte(nil))
 }
 
+// stringFieldBound describes one bounded aligned string field so Read/ReadList
+// can refuse length bytes that exceed the schema bound rather than silently
+// truncating inside __decodeString (stack #189).
+type stringFieldBound struct {
+	name        string
+	offset      int
+	presenceBit int
+	maxLength   int
+}
+
+var alignedStringBounds = map[string][]stringFieldBound{
+	"StorageIngestParams": {
+		{"SCHEMA", StorageIngestParamsSCHEMAOffset, StorageIngestParamsSCHEMAPresenceBit, StorageIngestParamsSCHEMAMaxLength},
+		{"PROVIDER_ID", StorageIngestParamsPROVIDER_IDOffset, StorageIngestParamsPROVIDER_IDPresenceBit, StorageIngestParamsPROVIDER_IDMaxLength},
+		{"SOURCE_NAME", StorageIngestParamsSOURCE_NAMEOffset, StorageIngestParamsSOURCE_NAMEPresenceBit, StorageIngestParamsSOURCE_NAMEMaxLength},
+		{"BATCH_ID", StorageIngestParamsBATCH_IDOffset, StorageIngestParamsBATCH_IDPresenceBit, StorageIngestParamsBATCH_IDMaxLength},
+		{"SOURCE_URL", StorageIngestParamsSOURCE_URLOffset, StorageIngestParamsSOURCE_URLPresenceBit, StorageIngestParamsSOURCE_URLMaxLength},
+		{"CONTENT_KEY_ID", StorageIngestParamsCONTENT_KEY_IDOffset, StorageIngestParamsCONTENT_KEY_IDPresenceBit, StorageIngestParamsCONTENT_KEY_IDMaxLength},
+		{"SOURCE_PEER", StorageIngestParamsSOURCE_PEEROffset, StorageIngestParamsSOURCE_PEERPresenceBit, StorageIngestParamsSOURCE_PEERMaxLength},
+		{"LICENSE", StorageIngestParamsLICENSEOffset, StorageIngestParamsLICENSEPresenceBit, StorageIngestParamsLICENSEMaxLength},
+		{"LICENSE_URL", StorageIngestParamsLICENSE_URLOffset, StorageIngestParamsLICENSE_URLPresenceBit, StorageIngestParamsLICENSE_URLMaxLength},
+		{"CITATION", StorageIngestParamsCITATIONOffset, StorageIngestParamsCITATIONPresenceBit, StorageIngestParamsCITATIONMaxLength},
+		{"ARCHIVE_SOURCE", StorageIngestParamsARCHIVE_SOURCEOffset, StorageIngestParamsARCHIVE_SOURCEPresenceBit, StorageIngestParamsARCHIVE_SOURCEMaxLength},
+		{"ARCHIVE_NAME", StorageIngestParamsARCHIVE_NAMEOffset, StorageIngestParamsARCHIVE_NAMEPresenceBit, StorageIngestParamsARCHIVE_NAMEMaxLength},
+	},
+	"Provenance": {
+		{"SOURCE_URL", ProvenanceSOURCE_URLOffset, ProvenanceSOURCE_URLPresenceBit, ProvenanceSOURCE_URLMaxLength},
+		{"ETAG", ProvenanceETAGOffset, ProvenanceETAGPresenceBit, ProvenanceETAGMaxLength},
+		{"LAST_MODIFIED", ProvenanceLAST_MODIFIEDOffset, ProvenanceLAST_MODIFIEDPresenceBit, ProvenanceLAST_MODIFIEDMaxLength},
+		{"CONTENT_TYPE", ProvenanceCONTENT_TYPEOffset, ProvenanceCONTENT_TYPEPresenceBit, ProvenanceCONTENT_TYPEMaxLength},
+		{"PARSER", ProvenancePARSEROffset, ProvenancePARSERPresenceBit, ProvenancePARSERMaxLength},
+		{"PARSER_VERSION", ProvenancePARSER_VERSIONOffset, ProvenancePARSER_VERSIONPresenceBit, ProvenancePARSER_VERSIONMaxLength},
+		{"SOURCE_SHA256", ProvenanceSOURCE_SHA256Offset, ProvenanceSOURCE_SHA256PresenceBit, ProvenanceSOURCE_SHA256MaxLength},
+		{"NORMALIZED_SHA256", ProvenanceNORMALIZED_SHA256Offset, ProvenanceNORMALIZED_SHA256PresenceBit, ProvenanceNORMALIZED_SHA256MaxLength},
+	},
+	"ProvenanceAttribute": {
+		{"NAME", ProvenanceAttributeNAMEOffset, ProvenanceAttributeNAMEPresenceBit, ProvenanceAttributeNAMEMaxLength},
+		{"VALUE", ProvenanceAttributeVALUEOffset, ProvenanceAttributeVALUEPresenceBit, ProvenanceAttributeVALUEMaxLength},
+	},
+}
+
+func validateAlignedStringBounds(name string, bytes []byte, offset int, where string) error {
+	bounds, ok := alignedStringBounds[name]
+	if !ok {
+		return nil
+	}
+	for _, b := range bounds {
+		if b.presenceBit >= 0 && !__readPresence(bytes, offset, b.presenceBit) {
+			continue
+		}
+		if rawLen := int(bytes[offset+b.offset]); rawLen > b.maxLength {
+			return fmt.Errorf("hostops: %s.%s: %d bytes exceed the record's %d-byte limit (refused, not truncated)", where, b.name, rawLen, b.maxLength)
+		}
+	}
+	return nil
+}
+
 // Read reads one record of type name from bytes (exactly its size).
 func Read(name string, bytes []byte) (map[string]any, error) {
 	t, err := Record(name)
@@ -107,6 +164,9 @@ func Read(name string, bytes []byte) (map[string]any, error) {
 	}
 	if len(bytes) != t.Size {
 		return nil, fmt.Errorf("hostops: %s is %d bytes, the frame %d", name, t.Size, len(bytes))
+	}
+	if err := validateAlignedStringBounds(name, bytes, 0, name); err != nil {
+		return nil, err
 	}
 	return readView(reflect.ValueOf(t.View(bytes, 0))), nil
 }
@@ -121,7 +181,10 @@ func ReadList(name string, bytes []byte) ([]map[string]any, error) {
 		return nil, fmt.Errorf("hostops: list of %s is %d bytes, not a whole number of %d-byte records", name, len(bytes), t.Size)
 	}
 	out := make([]map[string]any, 0, len(bytes)/t.Size)
-	for offset := 0; offset < len(bytes); offset += t.Size {
+	for i, offset := 0, 0; offset < len(bytes); i, offset = i+1, offset+t.Size {
+		if err := validateAlignedStringBounds(name, bytes, offset, fmt.Sprintf("%s[%d]", name, i)); err != nil {
+			return nil, err
+		}
 		out = append(out, readView(reflect.ValueOf(t.View(bytes, offset))))
 	}
 	return out, nil

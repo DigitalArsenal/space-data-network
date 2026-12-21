@@ -30,6 +30,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/typedfb/flownotice"
+	"github.com/spacedatanetwork/sdn-server/internal/typedfb/ingestresult"
 	"github.com/spacedatanetwork/sdn-server/internal/typedfb/timertick"
 	"github.com/spacedatanetwork/sdn-server/internal/wasmrt"
 	"github.com/spacedatanetwork/sdn-server/plugins"
@@ -1159,12 +1160,26 @@ func readNodeRunDigest(rt *FlowRuntime) []nodeRunOutcome {
 // maxRunRefusalBytes bounds the refusal reason the node logs and keeps.
 const maxRunRefusalBytes = 512
 
-// runRefusalReason is why a run refused, in the flow's own words: the REASON
-// of the FlowNotice (FNTC) its egress carried, when a node of the run refused
-// or the notice is of kind Missing (stack #1516: the catalog builder's control
-// step says why in that notice, and the node used to keep only its length).
-// A Missing notice is preferred; the text is cut at maxRunRefusalBytes on a
-// UTF-8 boundary. Empty when the run did not refuse or no notice says why.
+// ingestResultRefusal returns the REFUSED message carried by a typed
+// IngestResult (INGR) frame, or "" when raw is not a refused IngestResult.
+func ingestResultRefusal(raw []byte) (reason string) {
+	if len(raw) < 8 || !ingestresult.IngestResultBufferHasIdentifier(raw) {
+		return ""
+	}
+	defer func() {
+		if recover() != nil {
+			reason = ""
+		}
+	}()
+	return strings.TrimSpace(string(ingestresult.GetRootAsIngestResult(raw, 0).Refused()))
+}
+
+// runRefusalReason is why a run refused, in the flow's own words: the REFUSED
+// text of any IngestResult (INGR) frame (e.g. a metadata field like CITATION
+// exceeding its aligned bound; stack #189) or the REASON of a FlowNotice (FNTC)
+// its egress carried when a node refused or the notice is of kind Missing
+// (stack #1516). Cut at maxRunRefusalBytes on a UTF-8 boundary. Empty when the
+// run did not refuse or no frame says why.
 func runRefusalReason(digest []nodeRunOutcome, frames [][]byte) string {
 	refused := false
 	for _, node := range digest {
@@ -1173,8 +1188,13 @@ func runRefusalReason(digest []nodeRunOutcome, frames [][]byte) string {
 			break
 		}
 	}
+	var ingestRefusals []string
 	reason := ""
 	for _, raw := range frames {
+		if text := ingestResultRefusal(raw); text != "" {
+			ingestRefusals = append(ingestRefusals, text)
+			continue
+		}
 		if !flownotice.FlowNoticeBufferHasIdentifier(raw) {
 			continue
 		}
@@ -1190,6 +1210,9 @@ func runRefusalReason(digest []nodeRunOutcome, frames [][]byte) string {
 		if refused && reason == "" {
 			reason = text
 		}
+	}
+	if reason == "" && len(ingestRefusals) > 0 {
+		reason = strings.Join(ingestRefusals, "; ")
 	}
 	if len(reason) > maxRunRefusalBytes {
 		cut := maxRunRefusalBytes
@@ -1341,6 +1364,10 @@ func (sf *ServiceFlow) retrievalDiagnosis(runErr error) error {
 		return fmt.Errorf("node(s) refused: %s", refusedText)
 	case len(refused) > 0:
 		return fmt.Errorf("run completed but landed no batch; node(s) refused: %s", refusedText)
+	case refusal != "" && !stores:
+		return fmt.Errorf("refused: %s", refusal)
+	case refusal != "":
+		return fmt.Errorf("run completed but landed no batch; refused: %s", refusal)
 	case !stores:
 		return ErrNothingToStore
 	case !sf.Retrieves():

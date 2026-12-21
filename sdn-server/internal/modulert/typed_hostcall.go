@@ -73,10 +73,14 @@ func (hb *HostBridge) DispatchTyped(payload []byte) (response []byte) {
 	}()
 	call, err := decodeTypedCall(payload)
 	if err != nil {
+		log.Warnf("typed hostcall refused: %v", err)
 		return encodeTypedFailure(err)
 	}
 	answer, err := hb.answerTyped(call)
 	if err != nil {
+		if call.op == "storage.ingest_with_source" {
+			log.Warnf("typed hostcall %s failed: %v", call.op, err)
+		}
 		return encodeTypedFailure(err)
 	}
 	out, err := encodeTypedAnswer(call, answer)
@@ -124,6 +128,9 @@ func decodeTypedCall(payload []byte) (*typedCall, error) {
 				}
 				record, err := hostops.Read(root, frame)
 				if err != nil {
+					if strings.Contains(err.Error(), "exceed") {
+						return nil, typedErr("too-large", "%s: %v", op, err)
+					}
 					return nil, typedErr("invalid-params", "%s: %v", op, err)
 				}
 				call.params = record
@@ -135,6 +142,9 @@ func decodeTypedCall(payload []byte) (*typedCall, error) {
 				}
 				list, err := hostops.ReadList(root, frame)
 				if err != nil {
+					if strings.Contains(err.Error(), "exceed") {
+						return nil, typedErr("too-large", "%s: %v", op, err)
+					}
 					return nil, typedErr("invalid-params", "%s: %v", op, err)
 				}
 				call.lists[port] = list
