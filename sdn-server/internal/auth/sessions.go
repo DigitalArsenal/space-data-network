@@ -26,8 +26,9 @@ type Session struct {
 	TrustLevel peers.TrustLevel `json:"trust_level"`
 	CreatedAt  time.Time        `json:"created_at"`
 	ExpiresAt  time.Time        `json:"expires_at"`
-	IPAddress  string           `json:"ip_address,omitempty"`
-	UserAgent  string           `json:"user_agent,omitempty"`
+	IPAddress       string `json:"ip_address,omitempty"`
+	UserAgent       string `json:"user_agent,omitempty"`
+	RevocationEpoch uint64 `json:"revocation_epoch,omitempty"`
 
 	// SignedRequest marks a session that was NOT read from the session store:
 	// it was minted for one request by signed-request admission
@@ -65,18 +66,25 @@ func (ss *SessionStore) initDB() error {
 			expires_at INTEGER NOT NULL,
 			ip_address TEXT,
 			user_agent TEXT,
-			revoked INTEGER DEFAULT 0
+			revoked INTEGER DEFAULT 0,
+			revocation_epoch INTEGER NOT NULL DEFAULT 0
 		)
 	`)
 	if err != nil {
 		return err
 	}
+	_, _ = ss.db.Exec(`ALTER TABLE sessions ADD COLUMN revocation_epoch INTEGER NOT NULL DEFAULT 0`)
 	_, err = ss.db.Exec(`CREATE INDEX IF NOT EXISTS idx_sessions_xpub ON sessions(xpub)`)
 	return err
 }
 
 // CreateSession generates a new session token and stores it.
 func (ss *SessionStore) CreateSession(xpub string, trust peers.TrustLevel, ip, ua string, ttl time.Duration) (string, error) {
+	return ss.CreateSessionWithEpoch(xpub, trust, ip, ua, ttl, 0)
+}
+
+// CreateSessionWithEpoch generates a new session token bound to revocationEpoch (#3358).
+func (ss *SessionStore) CreateSessionWithEpoch(xpub string, trust peers.TrustLevel, ip, ua string, ttl time.Duration, revocationEpoch uint64) (string, error) {
 	tokenBytes := make([]byte, sessionTokenLength)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return "", fmt.Errorf("failed to generate session token: %w", err)
@@ -87,8 +95,8 @@ func (ss *SessionStore) CreateSession(xpub string, trust peers.TrustLevel, ip, u
 	expiresAt := now.Add(ttl)
 
 	_, err := ss.db.Exec(
-		"INSERT INTO sessions (token, xpub, trust_level, created_at, expires_at, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		hashToken(token), xpub, int(trust), now.Unix(), expiresAt.Unix(), ip, ua,
+		"INSERT INTO sessions (token, xpub, trust_level, created_at, expires_at, ip_address, user_agent, revocation_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		hashToken(token), xpub, int(trust), now.Unix(), expiresAt.Unix(), ip, ua, int64(revocationEpoch),
 	)
 	if err != nil {
 		return "", fmt.Errorf("failed to create session: %w", err)
@@ -103,12 +111,13 @@ func (ss *SessionStore) ValidateSession(token string) (*Session, error) {
 	var trust int
 	var createdAt, expiresAt int64
 	var revoked int
+	var revocationEpoch int64
 
 	tokenHash := hashToken(token)
 	err := ss.db.QueryRow(
-		"SELECT token, xpub, trust_level, created_at, expires_at, ip_address, user_agent, revoked FROM sessions WHERE token = ?",
+		"SELECT token, xpub, trust_level, created_at, expires_at, ip_address, user_agent, revoked, revocation_epoch FROM sessions WHERE token = ?",
 		tokenHash,
-	).Scan(&s.Token, &s.XPub, &trust, &createdAt, &expiresAt, &s.IPAddress, &s.UserAgent, &revoked)
+	).Scan(&s.Token, &s.XPub, &trust, &createdAt, &expiresAt, &s.IPAddress, &s.UserAgent, &revoked, &revocationEpoch)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("session not found")
@@ -122,6 +131,7 @@ func (ss *SessionStore) ValidateSession(token string) (*Session, error) {
 	}
 
 	s.TrustLevel = peers.TrustLevel(trust)
+	s.RevocationEpoch = uint64(revocationEpoch)
 	s.CreatedAt = time.Unix(createdAt, 0)
 	s.ExpiresAt = time.Unix(expiresAt, 0)
 

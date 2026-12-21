@@ -7,10 +7,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/spacedatanetwork/sdn-server/internal/peers"
 )
 
 // SESSION-KEY DELEGATION — how a browser signs every sealed ($RPC) command
@@ -166,7 +169,41 @@ func (h *Handler) DelegatedWallet(sessionPub ed25519.PublicKey) (ed25519.PublicK
 	if !ok || !d.expiresAt.After(time.Now()) {
 		return nil, false, false
 	}
-	return d.wallet, h.isNodeRootSigningKey(d.wallet), true
+	isRoot := h.isNodeRootSigningKey(d.wallet)
+	// Re-evaluate live user revocation state on every delegated session check (#3358).
+	if !isRoot && h.userStore != nil {
+		u, err := h.userStore.GetUserBySigningPubKey(hex.EncodeToString(d.wallet))
+		if err != nil || u == nil || u.Revoked || u.TrustLevel <= peers.Untrusted {
+			h.RevokeDelegation(sessionPub)
+			return nil, false, false
+		}
+	}
+	return d.wallet, isRoot, true
+}
+
+// enforceLiveUserState re-evaluates users.trust_level, revoked flag, and
+// revocation_epoch on every authenticated cookie request (#3358).
+func (h *Handler) enforceLiveUserState(session *Session, rawToken string) (*Session, error) {
+	if session == nil || h.userStore == nil {
+		return session, nil
+	}
+	// Node root sessions are always authorized by the node's own key.
+	if rootID := h.NodeRootIdentity(); rootID != nil && strings.EqualFold(strings.TrimSpace(session.XPub), strings.TrimSpace(rootID.XPub)) {
+		return session, nil
+	}
+	u, err := h.userStore.GetUser(session.XPub)
+	if err != nil {
+		return nil, fmt.Errorf("re-evaluate user trust: %w", err)
+	}
+	if u == nil || u.Revoked || u.TrustLevel <= peers.Untrusted || u.RevocationEpoch > session.RevocationEpoch {
+		if h.sessions != nil && rawToken != "" {
+			_ = h.sessions.RevokeSession(rawToken)
+		}
+		return nil, fmt.Errorf("session revoked by live user state")
+	}
+	session.TrustLevel = u.TrustLevel
+	session.RevocationEpoch = u.RevocationEpoch
+	return session, nil
 }
 
 // RevokeDelegation ends sessionPub's delegation (sign-out), here and in

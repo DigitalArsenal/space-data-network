@@ -1196,7 +1196,11 @@ func (h *Handler) sessionFromRequestStrict(r *http.Request) (*Session, error) {
 	}
 	cookie, err := r.Cookie("sdn_wallet_session")
 	if err == nil {
-		return h.sessions.ValidateSession(cookie.Value)
+		session, vErr := h.sessions.ValidateSession(cookie.Value)
+		if vErr != nil {
+			return nil, vErr
+		}
+		return h.enforceLiveUserState(session, cookie.Value)
 	}
 	session, signedErr := h.sessionFromSignedRequest(r)
 	if signedErr == nil {

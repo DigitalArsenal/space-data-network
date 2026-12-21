@@ -1088,11 +1088,13 @@
       "name": "Space Data Network node",
       "category": "network",
       "tagline": "Publish, find and exchange space data peer to peer",
-      "summary": "An open-source full and backbone routing node that publishes, finds and exchanges space data peer to peer over IPFS/libp2p, with pinned-only DHT announcements, 30-day TTL peer identity caching, lease-authenticated binary $QRP account routing, tiered relay admission, and no central server. One command installs it.",
+      "summary": "An open-source full and backbone routing node that publishes, finds and exchanges space data peer to peer over IPFS/libp2p, with pinned-only DHT announcements, 30-day TTL peer identity caching, lease-authenticated binary $QRP account routing, multi-node org primary + signed IPFS Merkle-DAG cluster autosync, pluggable storage and high-rate streaming backends, tiered relay admission, and no central server. One command installs it.",
       "capabilities": [
         "Peer-to-peer exchange of Space Data Standards records",
         "Kubo pinned-only DHT announce (Provide.Strategy=pinned) paired with a dedicated 30-day TTL local peer $EPM CID cache and unified GCKeep pin protection",
         "Lease-authenticated binary $QRP account routing backbone (/space-data-network/account-routing/1.0.0) with invite-in-link pre-enrollment and ordered fallback home nodes",
+        "Org cluster autosync: elected primary writer with monotonic fencing terms, signed Org IPFS Merkle-DAG read replicas, point-to-point X25519+ML-KEM-768 credstore secret distribution with eviction rotation, and fail-closed live user/session revocation",
+        "Pluggable storage & access backends (Kubo, R2/S3 SigV4, CDN Gateway HTTP 206 Partial Content, Google Drive drive.file scope with daily quota guard, peer full nodes) and Tier 2/3 high-rate streaming control/data-plane separation",
         "Tiered anonymous vs authenticated org circuit-relay quotas, ConnMgr authenticated peer protection, GossipSub peer scoring, real-IP /p2p/ proxy rate limiting, and non-blocking /ws broadcast queues",
         "No central server",
         "One-line install",
@@ -1104,13 +1106,14 @@
         "SDS QRP",
         "SDS ACL",
         "SDS PIN",
-        "SDS PNM"
+        "SDS PNM",
+        "SDS DPM"
       ],
       "access": "free",
       "delivery": "node",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/network.html",
-      "evidence": "https://spacedatanetwork.org/install.sh (200); release v1.0.5-beta.70; sdn-server (Phase B1 #3357: internal/epm/ttl_store.go, internal/routing/{lease,invite,backbone}.go, internal/kubo/node.go, internal/node/{node,relay_service,peer_admission_policy}.go, internal/api/ws.go)",
+      "evidence": "https://spacedatanetwork.org/install.sh (200); release v1.0.5-beta.70; sdn-server (Phase B1 #3357: internal/epm/ttl_store.go, internal/routing/{lease,invite,backbone}.go, internal/kubo/node.go, internal/node/{node,relay_service,peer_admission_policy}.go, internal/api/ws.go; Phase B2 #3358: internal/cluster/{writer,dag_sync,secret_sync}.go, internal/storage/{pluggable_backends,streaming_plane}.go, internal/auth/{userstore,sessions,handler,delegation}.go)",
       "plan": "free"
     },
     {
