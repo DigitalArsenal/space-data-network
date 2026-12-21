@@ -2345,9 +2345,11 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "CBT:ENDGAME"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/intercept-endgame 0.1.0, com.digitalarsenal.analysis.intercept-endgame; modules 7ecd74d62, PR #501, stack #3405); verified against Bar-Shalom IMM, Zarchan 6e Ch. 2/6/8, Gurney 1943, Lloyd 1998 and Kinney-Graham 1985 with 19/19 byte-identical Chromium headless shell === Native WasmEdge parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/intercept-endgame 0.1.0, com.digitalarsenal.analysis.intercept-endgame; modules 25e3d2765 / 06a7e195b, PR #501/#503, stack #3405/#3418/#3430); published live on sdn.spaceaware.io (/.well-known/sdn/modules.pmm, ML-DSA-65 verified) and wired into SpaceAware-UI CBT:ENDGAME (SpaceAware-UI#870, 0d12a882) and OrbPro Sandcastle intercept-endgame (OrbPro#436, 92031859a8); verified against Bar-Shalom IMM, Zarchan 6e Ch. 2/6/8, Gurney 1943, Lloyd 1998 and Kinney-Graham 1985 with 19/19 byte-identical Chromium headless shell === Native WasmEdge parity; deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS)",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local tactical IMM tracking, 3D guided intercept simulation and proximity-fuze blast/fragmentation endgame lethality"
@@ -5171,6 +5173,7 @@
     "ANL:DUAL-MODE PROPULSION",
     "ANL:P2P OPS",
     "CBT:WAR ROOM",
+    "CBT:ENDGAME",
     "PLN:REPORT"
   ],
   "notListed": [
