@@ -19,11 +19,8 @@ func exportOrdinaryDatasetRecords(outputDir string, filter IndexedRecordQuery, r
 		return nil, fmt.Errorf("no records match export query")
 	}
 
-	queryJSON, err := canonicalQueryJSON(filter)
-	if err != nil {
-		return nil, err
-	}
-	querySHA := sha256Hex(queryJSON)
+	queryText := canonicalExportQuery(filter)
+	querySHA := sha256Hex(queryText)
 
 	shard := bytes.Buffer{}
 	indexRecords := make([]DatasetExportIndexRecord, 0, len(records))
@@ -111,7 +108,7 @@ func exportOrdinaryDatasetRecords(outputDir string, filter IndexedRecordQuery, r
 	return &DatasetExport{
 		SchemaName:     filter.SchemaName,
 		RecordCount:    len(records),
-		CanonicalQuery: string(queryJSON),
+		CanonicalQuery: string(queryText),
 		QuerySHA256:    querySHA,
 		ResultSHA256:   shardSHA,
 		ShardPath:      shardPath,

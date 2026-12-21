@@ -2485,6 +2485,10 @@ type SourceTags struct {
 	LicenseURL        string `json:"LicenseURL,omitempty"`
 	Citation          string `json:"Citation,omitempty"`
 	ShareAlike        bool   `json:"ShareAlike,omitempty"`
+	HTTPETag          string `json:"-"`
+	HTTPLastModified  string `json:"-"`
+	RetrievedAt       string `json:"-"`
+	ParserVersion     string `json:"-"`
 }
 
 // SourceTagQuery filters stored records by source tags.

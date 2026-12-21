@@ -507,6 +507,20 @@ var typedAdapters = map[string]typedAdapter{
 				for k, v := range provenance[0] {
 					document[strings.ToLower(k)] = v
 				}
+				if v := strings.TrimSpace(str(provenance[0]["ETAG"])); v != "" {
+					request["http_etag"] = v
+				}
+				if v := strings.TrimSpace(str(provenance[0]["LAST_MODIFIED"])); v != "" {
+					request["http_last_modified"] = v
+				}
+				if ms := integer(provenance[0]["RETRIEVED_MS"]); ms > 0 {
+					request["retrieved_at"] = time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
+				}
+				if v := strings.TrimSpace(str(provenance[0]["PARSER_VERSION"])); v != "" {
+					request["parser_version"] = v
+				} else if v := strings.TrimSpace(str(provenance[0]["PARSER"])); v != "" {
+					request["parser_version"] = v
+				}
 			}
 			body, err := json.Marshal(document)
 			if err != nil {

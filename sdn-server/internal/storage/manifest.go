@@ -440,7 +440,7 @@ func VerifyDatasetPublicationReplay(ctx context.Context, store *FlatSQLStore, op
 	if query == nil {
 		return nil, fmt.Errorf("DPM missing query binding")
 	}
-	filter, err := indexedRecordQueryFromCanonicalJSON(query.CANONICAL_QUERY())
+	filter, err := ParseCanonicalExportQuery(query.CANONICAL_QUERY())
 	if err != nil {
 		return nil, fmt.Errorf("parse canonical query: %w", err)
 	}
@@ -792,7 +792,7 @@ func RegisterMaterializedDatasetPublication(ctx context.Context, store *FlatSQLS
 	}
 	var filter IndexedRecordQuery
 	if query := manifest.QUERY(nil); query != nil && len(query.CANONICAL_QUERY()) > 0 {
-		if parsed, parseErr := indexedRecordQueryFromCanonicalJSON(query.CANONICAL_QUERY()); parseErr == nil {
+		if parsed, parseErr := ParseCanonicalExportQuery(query.CANONICAL_QUERY()); parseErr == nil {
 			filter = parsed
 		}
 	}
@@ -902,7 +902,7 @@ func datasetShardPublicationFromMaterialized(pnmBytes []byte, manifest *dpm.DPM,
 			querySHA256 = strings.TrimSpace(string(query.QUERY_SHA256()))
 			resultSHA256 = strings.TrimSpace(string(query.RESULT_SHA256()))
 			if len(query.CANONICAL_QUERY()) > 0 {
-				if parsed, err := indexedRecordQueryFromCanonicalJSON(query.CANONICAL_QUERY()); err == nil {
+				if parsed, err := ParseCanonicalExportQuery(query.CANONICAL_QUERY()); err == nil {
 					filter = parsed
 				}
 			}
@@ -1037,15 +1037,19 @@ func recordManifestSourceBatchLicenses(store *FlatSQLStore, manifest *dpm.DPM, s
 			continue
 		}
 		license := SourceBatchLicense{
-			SchemaName: schemaName,
-			ProviderID: providerID,
-			SourceName: string(source.SOURCE_NAME()),
-			BatchID:    string(source.SOURCE_SHA256()),
-			License:    string(source.LICENSE()),
-			LicenseURL: string(source.LICENSE_URL()),
-			Citation:   string(source.CITATION()),
+			SchemaName:       schemaName,
+			ProviderID:       providerID,
+			SourceName:       string(source.SOURCE_NAME()),
+			BatchID:          string(source.SOURCE_SHA256()),
+			License:          string(source.LICENSE()),
+			LicenseURL:       string(source.LICENSE_URL()),
+			Citation:         string(source.CITATION()),
+			HTTPETag:         string(source.HTTP_ETAG()),
+			HTTPLastModified: string(source.HTTP_LAST_MODIFIED()),
+			RetrievedAt:      string(source.RETRIEVED_AT()),
+			ParserVersion:    string(source.PARSER_VERSION()),
 		}
-		if license.IsEmpty() {
+		if !license.HasMetadata() {
 			continue
 		}
 		if err := store.UpsertSourceBatchLicense(license); err != nil {
@@ -2241,63 +2245,6 @@ func verifyFileCIDAndHash(label, path, expectedCID, expectedSHA string) (string,
 		return "", 0, fmt.Errorf("%s SHA-256 does not match expected hash", label)
 	}
 	return localSHA, byteCount, nil
-}
-
-func indexedRecordQueryFromCanonicalJSON(data []byte) (IndexedRecordQuery, error) {
-	var payload struct {
-		SchemaName          string  `json:"schemaName"`
-		Day                 string  `json:"day,omitempty"`
-		NoradCatID          *uint32 `json:"noradCatId,omitempty"`
-		EntityID            string  `json:"entityId,omitempty"`
-		ObjectType          string  `json:"objectType,omitempty"`
-		OpsStatusCode       string  `json:"opsStatusCode,omitempty"`
-		ActivePayloads      bool    `json:"activePayloads,omitempty"`
-		CAReadyResidentSet  bool    `json:"caReadyResidentSet,omitempty"`
-		From                string  `json:"from,omitempty"`
-		To                  string  `json:"to,omitempty"`
-		ProviderID          string  `json:"providerId,omitempty"`
-		SourceName          string  `json:"sourceName,omitempty"`
-		BatchID             string  `json:"batchId,omitempty"`
-		Limit               int     `json:"limit,omitempty"`
-		Offset              int     `json:"offset,omitempty"`
-		AllowLargeResultSet bool    `json:"allowLargeResultSet,omitempty"`
-		OrderByCID          bool    `json:"orderByCid,omitempty"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return IndexedRecordQuery{}, err
-	}
-	filter := IndexedRecordQuery{
-		SchemaName:          payload.SchemaName,
-		Day:                 payload.Day,
-		NoradCatID:          payload.NoradCatID,
-		EntityID:            payload.EntityID,
-		ObjectType:          payload.ObjectType,
-		OpsStatusCode:       payload.OpsStatusCode,
-		ActivePayloads:      payload.ActivePayloads,
-		CAReadyResidentSet:  payload.CAReadyResidentSet,
-		ProviderID:          payload.ProviderID,
-		SourceName:          payload.SourceName,
-		BatchID:             payload.BatchID,
-		Limit:               payload.Limit,
-		Offset:              payload.Offset,
-		AllowLargeResultSet: payload.AllowLargeResultSet,
-		OrderByCID:          payload.OrderByCID,
-	}
-	if payload.From != "" {
-		from, err := time.Parse(time.RFC3339Nano, payload.From)
-		if err != nil {
-			return IndexedRecordQuery{}, fmt.Errorf("parse from: %w", err)
-		}
-		filter.From = &from
-	}
-	if payload.To != "" {
-		to, err := time.Parse(time.RFC3339Nano, payload.To)
-		if err != nil {
-			return IndexedRecordQuery{}, fmt.Errorf("parse to: %w", err)
-		}
-		filter.To = &to
-	}
-	return filter, nil
 }
 
 func readManifestBytes(path string) ([]byte, error) {

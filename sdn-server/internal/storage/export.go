@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -387,11 +389,8 @@ func ExportDatasetRecords(outputDir string, filter IndexedRecordQuery, records [
 		return nil, fmt.Errorf("no records match export query")
 	}
 
-	queryJSON, err := canonicalQueryJSON(filter)
-	if err != nil {
-		return nil, err
-	}
-	querySHA := sha256Hex(queryJSON)
+	queryText := canonicalExportQuery(filter)
+	querySHA := sha256Hex(queryText)
 
 	if err := os.MkdirAll(filepath.Join(outputDir, "shards"), 0700); err != nil {
 		return nil, err
@@ -541,7 +540,7 @@ func ExportDatasetRecords(outputDir string, filter IndexedRecordQuery, records [
 	return &DatasetExport{
 		SchemaName:     filter.SchemaName,
 		RecordCount:    len(records),
-		CanonicalQuery: string(queryJSON),
+		CanonicalQuery: string(queryText),
 		QuerySHA256:    querySHA,
 		ResultSHA256:   shardSHA,
 		ShardPath:      shardPath,
@@ -634,67 +633,174 @@ func isActiveCatalogOpsStatus(status string) bool {
 	}
 }
 
-func canonicalQueryJSON(filter IndexedRecordQuery) ([]byte, error) {
-	payload := struct {
-		PublicationCutoff          uint64   `json:"publicationCutoff,omitempty"`
-		PublicationSourceCutoff    uint64   `json:"publicationSourceCutoff,omitempty"`
-		PublicationSourceSequences []uint64 `json:"publicationSourceSequences,omitempty"`
-		SchemaName                 string   `json:"schemaName"`
-		Day                        string   `json:"day,omitempty"`
-		NoradCatID                 *uint32  `json:"noradCatId,omitempty"`
-		EntityID                   string   `json:"entityId,omitempty"`
-		ObjectType                 string   `json:"objectType,omitempty"`
-		OpsStatusCode              string   `json:"opsStatusCode,omitempty"`
-		ActivePayloads             bool     `json:"activePayloads,omitempty"`
-		CAReadyResidentSet         bool     `json:"caReadyResidentSet,omitempty"`
-		From                       string   `json:"from,omitempty"`
-		To                         string   `json:"to,omitempty"`
-		ProviderID                 string   `json:"providerId,omitempty"`
-		SourceName                 string   `json:"sourceName,omitempty"`
-		BatchID                    string   `json:"batchId,omitempty"`
-		Limit                      int      `json:"limit,omitempty"`
-		Offset                     int      `json:"offset,omitempty"`
-		AllowLargeResultSet        bool     `json:"allowLargeResultSet,omitempty"`
-		OrderByCID                 bool     `json:"orderByCid,omitempty"`
-	}{
-		SchemaName:          filter.SchemaName,
-		Day:                 filter.Day,
-		NoradCatID:          filter.NoradCatID,
-		EntityID:            filter.EntityID,
-		ObjectType:          filter.ObjectType,
-		OpsStatusCode:       filter.OpsStatusCode,
-		ActivePayloads:      filter.ActivePayloads,
-		CAReadyResidentSet:  filter.CAReadyResidentSet,
-		ProviderID:          filter.ProviderID,
-		SourceName:          filter.SourceName,
-		BatchID:             filter.BatchID,
-		Limit:               filter.Limit,
-		Offset:              filter.Offset,
-		AllowLargeResultSet: filter.AllowLargeResultSet,
-		OrderByCID:          filter.OrderByCID,
-	}
-	if filter.Selection != nil {
-		payload.PublicationCutoff = filter.Selection.Cutoff
-		payload.PublicationSourceCutoff = filter.Selection.SourceCutoff
-		if filter.Selection.Batch != "" {
-			payload.PublicationSourceSequences = filter.Selection.SourceSequences
+// canonicalExportQuery encodes an IndexedRecordQuery as deterministic
+// non-JSON canonical query text (key=value pairs in fixed alphabetical order,
+// URL-percent-encoded, omitting empty/zero fields) for DPM.QUERY.CANONICAL_QUERY
+// (SDS DPMQueryBinding canonical query text, stack #2368).
+func canonicalExportQuery(filter IndexedRecordQuery) []byte {
+	pairs := make([]string, 0, 20)
+	addStr := func(k, v string) {
+		if v != "" {
+			pairs = append(pairs, k+"="+url.QueryEscape(v))
 		}
 	}
+	addBool := func(k string, v bool) {
+		if v {
+			pairs = append(pairs, k+"=true")
+		}
+	}
+	addInt := func(k string, v int) {
+		if v != 0 {
+			pairs = append(pairs, k+"="+strconv.Itoa(v))
+		}
+	}
+	addUint64 := func(k string, v uint64) {
+		if v != 0 {
+			pairs = append(pairs, k+"="+strconv.FormatUint(v, 10))
+		}
+	}
+	// Fixed alphabetical key order for byte-deterministic QUERY_SHA256.
+	addBool("activePayloads", filter.ActivePayloads)
+	addBool("allowLargeResultSet", filter.AllowLargeResultSet)
+	addStr("batchId", filter.BatchID)
+	addBool("caReadyResidentSet", filter.CAReadyResidentSet)
+	addStr("day", filter.Day)
+	addStr("entityId", filter.EntityID)
 	if filter.From != nil {
-		payload.From = filter.From.UTC().Format(time.RFC3339Nano)
+		addStr("from", filter.From.UTC().Format(time.RFC3339Nano))
 	}
+	addInt("limit", filter.Limit)
+	if filter.NoradCatID != nil {
+		pairs = append(pairs, "noradCatId="+strconv.FormatUint(uint64(*filter.NoradCatID), 10))
+	}
+	addStr("objectType", filter.ObjectType)
+	addInt("offset", filter.Offset)
+	addStr("opsStatusCode", filter.OpsStatusCode)
+	addBool("orderByCid", filter.OrderByCID)
+	addStr("providerId", filter.ProviderID)
+	if filter.Selection != nil {
+		addUint64("publicationCutoff", filter.Selection.Cutoff)
+		addUint64("publicationSourceCutoff", filter.Selection.SourceCutoff)
+		if filter.Selection.Batch != "" && len(filter.Selection.SourceSequences) > 0 {
+			seqs := make([]string, len(filter.Selection.SourceSequences))
+			for i, s := range filter.Selection.SourceSequences {
+				seqs[i] = strconv.FormatUint(s, 10)
+			}
+			addStr("publicationSourceSequences", strings.Join(seqs, ","))
+		}
+	}
+	addStr("schemaName", filter.SchemaName)
+	addStr("sourceName", filter.SourceName)
 	if filter.To != nil {
-		payload.To = filter.To.UTC().Format(time.RFC3339Nano)
+		addStr("to", filter.To.UTC().Format(time.RFC3339Nano))
 	}
-	return json.Marshal(payload)
+	return []byte(strings.Join(pairs, "&"))
+}
+
+// ParseCanonicalExportQuery parses canonical query text produced by
+// canonicalExportQuery back into an IndexedRecordQuery. JSON text is refused
+// (zero backward compatibility; stack #2368).
+func ParseCanonicalExportQuery(data []byte) (IndexedRecordQuery, error) {
+	raw := strings.TrimSpace(string(data))
+	if raw == "" {
+		return IndexedRecordQuery{}, fmt.Errorf("canonical query is empty")
+	}
+	if strings.HasPrefix(raw, "{") {
+		return IndexedRecordQuery{}, fmt.Errorf("canonical query must be canonical query text, not JSON")
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return IndexedRecordQuery{}, fmt.Errorf("parse canonical query: %w", err)
+	}
+	var filter IndexedRecordQuery
+	for k, vals := range values {
+		if len(vals) == 0 {
+			continue
+		}
+		v := vals[0]
+		switch k {
+		case "schemaName":
+			filter.SchemaName = v
+		case "day":
+			filter.Day = v
+		case "noradCatId":
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse noradCatId: %w", err)
+			}
+			u := uint32(n)
+			filter.NoradCatID = &u
+		case "entityId":
+			filter.EntityID = v
+		case "objectType":
+			filter.ObjectType = v
+		case "opsStatusCode":
+			filter.OpsStatusCode = v
+		case "activePayloads":
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse activePayloads: %w", err)
+			}
+			filter.ActivePayloads = b
+		case "caReadyResidentSet":
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse caReadyResidentSet: %w", err)
+			}
+			filter.CAReadyResidentSet = b
+		case "from":
+			t, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse from: %w", err)
+			}
+			filter.From = &t
+		case "to":
+			t, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse to: %w", err)
+			}
+			filter.To = &t
+		case "providerId":
+			filter.ProviderID = v
+		case "sourceName":
+			filter.SourceName = v
+		case "batchId":
+			filter.BatchID = v
+		case "limit":
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse limit: %w", err)
+			}
+			filter.Limit = n
+		case "offset":
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse offset: %w", err)
+			}
+			filter.Offset = n
+		case "allowLargeResultSet":
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse allowLargeResultSet: %w", err)
+			}
+			filter.AllowLargeResultSet = b
+		case "orderByCid":
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse orderByCid: %w", err)
+			}
+			filter.OrderByCID = b
+		case "publicationCutoff", "publicationSourceCutoff", "publicationSourceSequences":
+			// Publication selection cutoffs are binding metadata, not replay query filters.
+		default:
+			return IndexedRecordQuery{}, fmt.Errorf("unknown canonical query parameter %q", k)
+		}
+	}
+	return filter, nil
 }
 
 func hashCanonicalQuery(filter IndexedRecordQuery) (string, error) {
-	data, err := canonicalQueryJSON(filter)
-	if err != nil {
-		return "", err
-	}
-	return sha256Hex(data), nil
+	return sha256Hex(canonicalExportQuery(filter)), nil
 }
 
 func writeImmutableExportFile(path string, data []byte) error {
