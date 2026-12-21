@@ -494,6 +494,65 @@ func (b format4Backend) reconcileSourceBatch(result SourceBatchReconcileResult) 
 	return b.f4Supersede(result)
 }
 
+func (b format4Backend) previewSupersedeSourceBatches(result DatasetSupersedeResult, countOrphans bool) (DatasetSupersedeResult, []string, bool, error) {
+	if err := b.closed(); err != nil {
+		return result, nil, false, err
+	}
+	typ, err := f4Type(result.SchemaName)
+	if err != nil {
+		return result, nil, false, err
+	}
+	lanes, err := b.f4Lanes(typ)
+	if err != nil {
+		return result, nil, false, err
+	}
+	retiredSet := make(map[string]struct{})
+	keepExists := false
+	for _, l := range lanes {
+		if l.Records <= 0 || l.Provider != result.ProviderID || l.Source != result.SourceName {
+			continue
+		}
+		if l.Batch == result.KeepBatch {
+			keepExists = true
+			continue
+		}
+		result.TagsDeleted += l.Records
+		retiredSet[l.Batch] = struct{}{}
+	}
+	if countOrphans && keepExists && result.TagsDeleted > 0 {
+		allHead, err := b.d.api().Head(b.d.ctx, format4.Query{
+			Type: typ,
+			Lane: f4Lane(result.ProviderID, result.SourceName, "", "", ""),
+		})
+		if errors.Is(err, format4.ErrNoType) {
+			allHead = format4.Head{}
+			err = nil
+		}
+		if err != nil {
+			return result, nil, false, err
+		}
+		keepHead, err := b.d.api().Head(b.d.ctx, format4.Query{
+			Type: typ,
+			Lane: f4Lane(result.ProviderID, result.SourceName, result.KeepBatch, "", ""),
+		})
+		if errors.Is(err, format4.ErrNoType) {
+			keepHead = format4.Head{}
+			err = nil
+		}
+		if err != nil {
+			return result, nil, false, err
+		}
+		if allHead.N > keepHead.N {
+			result.RecordsDeleted = allHead.N - keepHead.N
+		}
+	}
+	retired := make([]string, 0, len(retiredSet))
+	for batchID := range retiredSet {
+		retired = append(retired, batchID)
+	}
+	return result, retired, keepExists, nil
+}
+
 func (b format4Backend) supersedeSourceBatches(result DatasetSupersedeResult, started time.Time) (DatasetSupersedeResult, error) {
 	r, err := b.f4Supersede(SourceBatchReconcileResult{SchemaName: result.SchemaName, ProviderID: result.ProviderID,
 		SourceName: result.SourceName, KeepBatch: result.KeepBatch, Apply: true})
