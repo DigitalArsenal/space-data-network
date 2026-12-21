@@ -2997,6 +2997,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// another detected node's name is forwarded there, so one
 			// wildcard name serves every node through this one.
 			secured := adminSecurityMiddleware(api.SourceRecordsCacheDefaults(http.HandlerFunc(wall), sourceStore), tlsManager.Mode(), publicAPIRequest)
+			n.RegisterSourceTransport(secured, publicAPIRequest)
 			siteHTTP := serveSiteOverLibp2p(n.Host(), secured, publicAPIRequest, strings.TrimPrefix(nodeSiteURL(n.PeerID()), "https://"))
 			defer siteHTTP.Close()
 			gateway := &siteGateway{

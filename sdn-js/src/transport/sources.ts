@@ -35,6 +35,19 @@ export {
   verifyStreamSignature,
 } from './stream-signature.js';
 export type { VerifiedStream } from './stream-signature.js';
+export {
+  SOURCE_PROTOCOL_ID,
+  Libp2pSourceTransport,
+  encodeSourceProtocolRequest,
+  decodeSourceProtocolResponse,
+} from './libp2p-sources.js';
+export type {
+  Libp2pSourceDialer,
+  Libp2pSourceTransportOptions,
+  SourceProtocolHeader,
+  SourceProtocolRequest,
+  SourceProtocolResponse,
+} from './libp2p-sources.js';
 
 /** The transport surface a SourceClient needs (HttpTransport.request). */
 export interface SourceTransport {
