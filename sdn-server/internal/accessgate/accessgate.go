@@ -38,6 +38,8 @@ var DefaultPublic = []string{
 	"/api/v1/cellular/",
 	"POST /api/v1/cellular/aggregate",
 	"/api/v1/data/index",
+	"/api/v1/data/entities",
+	"/api/v1/data/entities/",
 	"/api/v1/channels/",
 	"POST /api/v1/compute/invoke",
 	// spaceaware.io marketplace, sdn-js storefront client, payment webhook.
