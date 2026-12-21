@@ -369,7 +369,7 @@ async function schemaCounts() {
   return Object.fromEntries(catalog.schemas.map((s) => [s.name, s.record_count]));
 }
 
-const sources = new client.SourceClient(new client.HttpTransport(admin));
+let sources = null;
 // One live query, retried once on an upstream failure; an upstream that stays unreachable is SKIP.
 const upstreamTrouble = (e) => e?.code === "upstream-failed" || e?.status === 502 || e?.status === 504 || /fetch failed|ECONN|ETIMEDOUT|ENOTFOUND/i.test(String(e?.message));
 async function live(fn) {
@@ -418,6 +418,9 @@ let failed = null;
 const ledger = [];
 try {
   await poll("/api/node/info", async () => (await fetch(`${admin}/api/node/info`).catch(() => null))?.ok, 240_000);
+  const { publisher_key: publisherKey } = await fetch(`${admin}/api/v1/id`).then((r) => r.json());
+  assert.ok(publisherKey, "GET /api/v1/id missing publisher_key");
+  sources = new client.SourceClient(new client.HttpTransport(admin), { publisherKey });
   // The records routes answer once the store's engine is warm (503 before): probed with a request each module
   // refuses before planning any upstream request (an unknown parameter).
   for (const id of Object.keys(SOURCES)) {

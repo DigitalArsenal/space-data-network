@@ -32,14 +32,12 @@
 //   8. the node injects no conditional header into a data_proxy's upstream GETs (its URL ledger is for ingest), though
 //      the fake upstream sends ETags and answers a matching If-None-Match with a bodiless 304;
 //   9. after a restart the first $DSR write supersedes the one held from the last run (one left) and is announced;
-//  10. the stream signature through a caching edge (a loopback CDN) in front of the node (stack #2414). sdn-js
+//  10. the stream signature through a caching edge (a loopback CDN) in front of the node (stack #2414, #2494). sdn-js
 //      SourceClient, given the node's publisher key, verifies a page. The edge's cached replay of it 1.5 s later still
-//      verifies, with the node's original signing time. One flipped record byte, a stripped trailer and the page cached
-//      for another request-target are refused. Verification is opt-in during the rollout: a SourceClient given no key
-//      reads the same 3 records, unverified, both from this signed node (its trailer dropped) and from the edge with the
-//      trailer stripped, which is byte for byte an unsigned node's answer; a signed error answer still throws its
-//      SourceQueryError. A conditional GET matching the page ETag is a 304: no body, so no trailer, and sdn-js reads it
-//      as not modified. The signature's cross-protocol separation is cmd/stream-signature-e2e.
+//      verifies, with the node's original signing time. One flipped record byte, a stripped trailer, the page cached for
+//      another request-target, and a SourceClient given no key (reading either a signed answer or an unsigned answer)
+//      are refused. A conditional GET matching the page ETag is a 304: no body, so no trailer, and sdn-js reads it as
+//      not modified. The signature's cross-protocol separation is cmd/stream-signature-e2e.
 //
 // Standalone (builds the node from this checkout when SDN_NODE_BINARY is unset):
 //   node scripts/source-proxy-node.e2e.mjs
@@ -729,26 +727,16 @@ try {
       await attempt(() => viaEdge.querySource("test-proxy", { SCHEMA_NAME: "OMM", LIMIT: 2 }));
       swapFrom = `${RECORDS}?${client.sourceRecordsQuery({ SCHEMA_NAME: "OMM", LIMIT: 2 })}`;
       const swapped = await through("swap", () => viaEdge.querySource("test-proxy", page3));
-      check(tampered === "StreamSignatureError signature" && stripped === "StreamSignatureError unsigned" &&
-          swapped === "StreamSignatureError target",
-        `refused, given the publisher key: one flipped record byte (${tampered}), the trailer stripped (${stripped}), the ` +
-          `LIMIT=2 page served for LIMIT=3 (${swapped})`);
-      // No key: verification is opt-in until the rollout requires it. The same records from the signed node, and from
-      // the edge with the trailer stripped (an unsigned node's answer, byte for byte); a signed error is still an error.
       const keylessNode = new client.SourceClient(new client.HttpTransport(admin));
       const keylessEdge = new client.SourceClient(new client.HttpTransport(`http://127.0.0.1:${edge.address().port}`));
-      const keylessSigned = await attempt(() => keylessNode.querySource("test-proxy", page3));
-      edgeMode = "strip";
-      const keylessUnsigned = await attempt(() => keylessEdge.querySource("test-proxy", page3));
-      edgeMode = "pass";
-      const keylessError = await attempt(() => keylessNode.querySource("test-proxy", { SCHEMA_NAME: "SPW", LIMIT: 3 }));
-      const sameRecords = (r) => r.records?.length === 3 && r.records.every((rec, i) => same(rec, upstreamRoots[i]));
-      check(keylessSigned.page?.RECORD_COUNT === 3 && sameRecords(keylessSigned) && keylessSigned.signedAtMs === null &&
-          keylessUnsigned.page?.RECORD_COUNT === 3 && sameRecords(keylessUnsigned) && keylessUnsigned.signedAtMs === null &&
-          keylessError.error?.name === "SourceQueryError" && keylessError.error.code === "not-found",
-        `a SourceClient given no publisher key reads unverified: the signed node ${outcome(keylessSigned)}, trailer dropped, ` +
-          `records byte for byte (signedAtMs ${keylessSigned.signedAtMs}); an unsigned answer ${outcome(keylessUnsigned)}, ` +
-          `records byte for byte; another schema ${outcome(keylessError)}`);
+      const keylessSigned = outcome(await attempt(() => keylessNode.querySource("test-proxy", page3)));
+      const keylessUnsigned = await through("strip", () => keylessEdge.querySource("test-proxy", page3));
+      check(tampered === "StreamSignatureError signature" && stripped === "StreamSignatureError unsigned" &&
+          swapped === "StreamSignatureError target" && keylessSigned === "StreamSignatureError key" &&
+          keylessUnsigned === "StreamSignatureError key",
+        `refused: one flipped record byte (${tampered}), the trailer stripped (${stripped}), the LIMIT=2 page served for ` +
+          `LIMIT=3 (${swapped}), a SourceClient given no publisher key on a signed answer (${keylessSigned}) and on an ` +
+          `unsigned answer (${keylessUnsigned})`);
     } finally {
       await new Promise((ok) => edge.close(ok));
     }

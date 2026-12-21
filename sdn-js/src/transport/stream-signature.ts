@@ -159,24 +159,3 @@ export function verifyStreamSignature(
   }
   return { covered: body.subarray(0, last), signedAtMs };
 }
-
-/**
- * The bytes before an answer's `$SSG` trailer, NOT verified: a client that
- * holds no publisher key reads a signed node's answer and an unsigned node's
- * alike (the whole body when the last frame is not a `$SSG`). A malformed
- * frame walk is left to the records decoder.
- */
-export function withoutStreamSignature(body: Uint8Array): Uint8Array {
-  const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
-  let last = -1;
-  for (let at = 0; at < body.byteLength; ) {
-    if (at + 4 > body.byteLength) return body;
-    const size = view.getUint32(at, true);
-    if (size === 0 || at + 4 + size > body.byteLength) return body;
-    last = at;
-    at += 4 + size;
-  }
-  if (last < 0) return body;
-  const trailer = body.subarray(last + 4);
-  return trailer.byteLength >= 8 && SSG.bufferHasIdentifier(new flatbuffers.ByteBuffer(trailer)) ? body.subarray(0, last) : body;
-}
