@@ -579,6 +579,11 @@ export {
   encodeSourceRecordsRequest,
   decodeSourceRecordsPage,
   decodeSourceMetadata,
+  // Libp2p request/response transport for proxied sources (/sdn/source/1, stack #2388).
+  SOURCE_PROTOCOL_ID,
+  Libp2pSourceTransport,
+  encodeSourceProtocolRequest,
+  decodeSourceProtocolResponse,
   // The node's signature on a records answer (stack #2414).
   DEFAULT_MAX_SIGNATURE_AGE_MS,
   STREAM_SIGNATURE_DOMAIN,
@@ -590,6 +595,11 @@ export type {
   SourceClientOptions,
   VerifiedStream,
   SourceTransport,
+  Libp2pSourceDialer,
+  Libp2pSourceTransportOptions,
+  SourceProtocolHeader,
+  SourceProtocolRequest,
+  SourceProtocolResponse,
   SourceRecordsRequest,
   SourceRecordsFilter,
   SourceRecordsPage,
