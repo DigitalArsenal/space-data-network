@@ -70,6 +70,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -178,6 +179,144 @@ type supersedeChunkResult struct {
 	tags    int64
 	records int64
 	held    time.Duration
+}
+
+// PreviewSupersedeSourceBatches computes the exact tag-instance and
+// record-eviction counts that SupersedeSourceBatches would apply without
+// mutating the store (stack #2986). keepExists reports whether keepBatch tags
+// at least one live record in (schemaName, providerID, sourceName), including
+// when every record in keepBatch was already present under an earlier batch.
+func (s *FlatSQLStore) PreviewSupersedeSourceBatches(schemaName, providerID, sourceName, keepBatch string, countOrphans bool) (DatasetSupersedeResult, []string, bool, error) {
+	result := DatasetSupersedeResult{
+		SchemaName: strings.TrimSpace(schemaName),
+		ProviderID: strings.TrimSpace(providerID),
+		SourceName: strings.TrimSpace(sourceName),
+		KeepBatch:  strings.TrimSpace(keepBatch),
+	}
+	if s == nil {
+		return result, nil, false, errors.New("store is required")
+	}
+	if result.SchemaName == "" {
+		return result, nil, false, errors.New("schema name is required")
+	}
+	if result.ProviderID == "" {
+		return result, nil, false, errors.New("provider id is required")
+	}
+	if result.SourceName == "" {
+		return result, nil, false, errors.New("source name is required")
+	}
+	if result.KeepBatch == "" {
+		return result, nil, false, errors.New("keep batch is required")
+	}
+	if _, err := sds.SchemaNameToTable(result.SchemaName); err != nil {
+		return result, nil, false, fmt.Errorf("invalid schema name: %w", err)
+	}
+
+	if b, ok := s.rb.(format4Backend); ok {
+		res, retired, keepExists, err := b.previewSupersedeSourceBatches(result, countOrphans)
+		sort.Strings(retired)
+		return res, retired, keepExists, err
+	}
+	if s.rb != nil {
+		// Partitioned backend without format4 direct hook (format 2): read
+		// per-batch replica stats across all tag instances.
+		stats, err := s.LocalReplicaStats(LocalReplicaStatsQuery{
+			SchemaName: result.SchemaName,
+			ProviderID: result.ProviderID,
+			SourceName: result.SourceName,
+		})
+		if err != nil {
+			return result, nil, false, err
+		}
+		retiredSet := make(map[string]struct{})
+		keepExists := false
+		for _, st := range stats {
+			if st.LocalRows <= 0 {
+				continue
+			}
+			if st.BatchID == result.KeepBatch {
+				keepExists = true
+				continue
+			}
+			result.TagsDeleted += st.LocalRows
+			retiredSet[st.BatchID] = struct{}{}
+		}
+		if countOrphans && keepExists && result.TagsDeleted > 0 {
+			rec, err := s.ReconcileSourceBatch(result.SchemaName, result.ProviderID, result.SourceName, result.KeepBatch, false)
+			if err != nil {
+				return result, nil, false, err
+			}
+			result.TagsDeleted = rec.Matched
+			result.RecordsDeleted = rec.Deleted
+		}
+		retired := make([]string, 0, len(retiredSet))
+		for batchID := range retiredSet {
+			retired = append(retired, batchID)
+		}
+		sort.Strings(retired)
+		return result, retired, keepExists, nil
+	}
+
+	// Format 1: count directly over every tag instance in sdn_record_source_tags.
+	defer s.lockRead("PreviewSupersedeSourceBatches")()
+	if err := s.closedErr(); err != nil {
+		return result, nil, false, err
+	}
+	rows, err := s.db.Query(`
+		SELECT batch_id, COUNT(*)
+		FROM sdn_record_source_tags
+		WHERE schema_name = ? AND provider_id = ? AND source_name = ?
+		GROUP BY batch_id
+	`, result.SchemaName, result.ProviderID, result.SourceName)
+	if err != nil {
+		return result, nil, false, fmt.Errorf("preview superseded batches: %w", err)
+	}
+	retiredSet := make(map[string]struct{})
+	keepExists := false
+	for rows.Next() {
+		var batchID string
+		var count int64
+		if err := rows.Scan(&batchID, &count); err != nil {
+			rows.Close()
+			return result, nil, false, err
+		}
+		if count <= 0 {
+			continue
+		}
+		if batchID == result.KeepBatch {
+			keepExists = true
+			continue
+		}
+		result.TagsDeleted += count
+		retiredSet[batchID] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return result, nil, false, err
+	}
+	rows.Close()
+
+	if countOrphans && keepExists && result.TagsDeleted > 0 {
+		if err := s.db.QueryRow(`
+			SELECT COUNT(DISTINCT t.cid)
+			FROM sdn_record_source_tags t
+			WHERE t.schema_name = ? AND t.provider_id = ? AND t.source_name = ? AND t.batch_id <> ?
+			  AND NOT EXISTS (
+				SELECT 1 FROM sdn_record_source_tags keep
+				WHERE keep.schema_name = t.schema_name AND keep.cid = t.cid
+				  AND NOT (keep.provider_id = ? AND keep.source_name = ? AND keep.batch_id <> ?)
+			  )
+		`, result.SchemaName, result.ProviderID, result.SourceName, result.KeepBatch,
+			result.ProviderID, result.SourceName, result.KeepBatch).Scan(&result.RecordsDeleted); err != nil {
+			return result, nil, false, fmt.Errorf("preview orphaned records: %w", err)
+		}
+	}
+	retired := make([]string, 0, len(retiredSet))
+	for batchID := range retiredSet {
+		retired = append(retired, batchID)
+	}
+	sort.Strings(retired)
+	return result, retired, keepExists, nil
 }
 
 // SupersedeSourceBatches evicts every batch EXCEPT keepBatch for one

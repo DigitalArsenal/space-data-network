@@ -37,7 +37,6 @@ package api
 // security middleware also rejects foreign-origin cookie-authenticated writes.
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -57,7 +56,6 @@ const (
 	storeHydrateRoute   = "/api/v1/admin/store/hydrate"
 	storeSupersedeRoute = "/api/v1/admin/store/supersede"
 	storeAdminMaxBody   = 16 << 10
-	storePreviewPage    = 5000
 )
 
 type storeSupersedeRequest struct {
@@ -257,58 +255,18 @@ func validateStoreSupersedeRequest(req storeSupersedeRequest) error {
 }
 
 // previewStoreSupersede computes the same logical tag and orphan-record result
-// as SupersedeSourceBatches without writing. The per-CID count includes every
-// source tag for the schema, so records shared with a kept or unrelated lane
-// are not reported as deletions.
+// as SupersedeSourceBatches without writing, inspecting every (cid, batch_id)
+// tag instance rather than one deduplicated metadata row per CID (stack #2986).
 func previewStoreSupersede(store *storage.FlatSQLStore, req storeSupersedeRequest, countOrphans bool) (storage.DatasetSupersedeResult, []string, bool, error) {
-	result := storage.DatasetSupersedeResult{
-		SchemaName: req.Schema,
-		ProviderID: req.ProviderID,
-		SourceName: req.SourceName,
-		KeepBatch:  req.KeepBatch,
+	result, retiredList, keepExists, err := store.PreviewSupersedeSourceBatches(
+		req.Schema, req.ProviderID, req.SourceName, req.KeepBatch, countOrphans,
+	)
+	if err != nil {
+		return result, nil, false, err
 	}
-	staleTagsByCID := make(map[string]int64)
-	retired := make(map[string]struct{})
-	keepExists := false
-
-	for offset := 0; ; offset += storePreviewPage {
-		records, err := store.QueryRawRecordMetadata(context.Background(), storage.RawRecordQuery{
-			SchemaName: req.Schema,
-			ProviderID: req.ProviderID,
-			SourceName: req.SourceName,
-			Limit:      storePreviewPage,
-			Offset:     offset,
-		})
-		if err != nil {
-			return result, nil, false, err
-		}
-		for _, record := range records {
-			if record.SourceTags.BatchID == req.KeepBatch {
-				keepExists = true
-				continue
-			}
-			result.TagsDeleted++
-			staleTagsByCID[record.CID]++
-			retired[record.SourceTags.BatchID] = struct{}{}
-		}
-		if len(records) < storePreviewPage {
-			break
-		}
-	}
-
-	if countOrphans {
-		for cid, staleTags := range staleTagsByCID {
-			totalTags, err := store.CountRawRecords(storage.RawRecordQuery{
-				SchemaName: req.Schema,
-				CID:        cid,
-			})
-			if err != nil {
-				return result, nil, false, err
-			}
-			if totalTags == staleTags {
-				result.RecordsDeleted++
-			}
-		}
+	retired := make(map[string]struct{}, len(retiredList))
+	for _, batchID := range retiredList {
+		retired[batchID] = struct{}{}
 	}
 
 	filesDeleted, fileBatches, err := previewSupersedePublicationFiles(store, req)
