@@ -5,9 +5,9 @@
  *
  * Verifies:
  *   1. All 7 default $THP threat lanes (ACCESS_TIER=OPEN, ($SCHEMA_FILE_ID, RECORD_ID)
- *      companion refs, NOT_PUBLIC jammer power + what-if template, Ed25519 signed),
+ *      companion refs, NOT_PUBLIC jammer power + what-if template, ML-DSA-65 signed since #1652),
  *      stored into FlatSQL over /api/v1/data/publish/batch/THP.fbs, scanned back
- *      via POST /api/v1/data/scan ($QRP), and Ed25519 verified (including tamper rejection).
+ *      via POST /api/v1/data/scan ($QRP), and ML-DSA-65 verified (including tamper rejection).
  *   2. Unauthenticated & unsubscribed ("free") callers hitting POST /api/v1/compute/invoke
  *      fail closed with HTTP 402, X-SDN-Compute-Fallback: browser-local, and
  *      $QRP{ERROR_CODE="subscription_required"}, followed by local Node WASM fallback.
@@ -18,6 +18,15 @@
  *   4. Real libp2p /space-data-network/compute-invoke/1.0.0 protocol stream via SDNNode:
  *      unsubscribed peer fails closed ($QRP subscription_required) and subscribed peer
  *      receives byte-identical $TMX frames.
+ *
+ * Space weather (stack #3348, space-data-network-modules#500): threat-matrix (phenomenology 6) and
+ * coa-synthesizer read Kp, Dst, F10.7 and its 81-day average only from the $SPW records on port "spw"
+ * and the $SWS series on "space_weather", never from configuration. Every run here is handed the
+ * recorded records of its window, read in place from the archive by the modules checkout's
+ * scripts/e2e/lib/space-weather-records.mjs: GFZ's observed $SPW days and WDC Kyoto's hourly Dst for
+ * the 2026-10-10 storm (18:00-20:00 UTC). Without them the local module refuses (missing-space-weather).
+ * Run it on a modules checkout with its dependencies (SDN_MODULES_DIR) and the archive (SDN_ARCHIVE,
+ * default /opt/data/sdn-archive).
  */
 
 import assert from 'node:assert/strict';
@@ -30,6 +39,12 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// The run's window: two hours of the 2026-10-10 geomagnetic storm, whose records the archive holds.
+const WINDOW_START_ISO = '2026-10-10T18:00:00Z';
+const WINDOW_START_S = Date.parse(WINDOW_START_ISO) / 1000;
+const WINDOW_END_S = WINDOW_START_S + 2 * 3600;
+const WINDOW_END_ISO = new Date(WINDOW_END_S * 1000).toISOString().replace('.000Z', 'Z');
+const SPACE_WEATHER_LIB = 'scripts/e2e/lib/space-weather-records.mjs';
 const SDN_JS_ENTRY = path.join(ROOT_DIR, 'sdn-js/dist/index.mjs');
 
 if (!fs.existsSync(SDN_JS_ENTRY)) {
@@ -168,7 +183,7 @@ function encodeSiteRecord(id, latDeg, lonDeg, altM, siteType = SiteType.SATELLIT
 
 function encodeCdmRecord({
   messageId = 'cdm-m6-target',
-  tca = '2025-01-01T01:30:00Z',
+  tca = new Date((WINDOW_START_S + 5400) * 1000).toISOString().replace('.000Z', 'Z'),
   missKm = 0.15,
   pc = 2e-2,
   norad1 = 61001,
@@ -299,6 +314,7 @@ function hasRequiredModules(dir) {
     'analysis/coa-synthesizer/dist/isomorphic/module.wasm',
     'analysis/radiation-belts/dist/isomorphic/module.wasm',
     'analysis/radiation-effects/dist/isomorphic/module.wasm',
+    SPACE_WEATHER_LIB,
   ];
   return dir && required.every((rel) => fs.existsSync(path.join(dir, rel)));
 }
@@ -420,8 +436,23 @@ function stagePluginRoot(pluginRoot, modulesDir) {
   return hashes;
 }
 
+// The node's session sign-in still takes the wallet's Ed25519 signing key (the server's /api/auth/challenge wants a
+// 32-byte Ed25519 client_pubkey_hex, as the dashboard's wallet sends); since #1652 deriveIdentity's signingKey is
+// ML-DSA-65, so a user here carries the Ed25519 key of the same seed and signing path as well.
+async function walletUser(account) {
+  const seed = new Uint8Array(crypto.randomBytes(64));
+  const identity = await sdn.deriveIdentity(seed, account);
+  const sessionKey = await sdn.deriveEd25519KeyPair(seed, sdn.buildSigningPath(account));
+  return { ...identity, sessionKey };
+}
+
+function ed25519SignChallenge(privateKey, message) {
+  const pkcs8 = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(privateKey.subarray(0, 32))]);
+  return crypto.sign(null, message, crypto.createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' }));
+}
+
 async function signInWalletSession(baseUrl, identity) {
-  const pubHex = Buffer.from(identity.signingKey.publicKey).toString('hex');
+  const pubHex = Buffer.from(identity.sessionKey.publicKey).toString('hex');
   const chResp = await fetch(`${baseUrl}/api/auth/challenge`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -434,8 +465,7 @@ async function signInWalletSession(baseUrl, identity) {
   assert.equal(chResp.status, 200, `auth challenge failed (${chResp.status})`);
   const chJson = await chResp.json();
   const challengeRaw = Buffer.from(chJson.challenge, 'base64');
-  const sig = await sdn.sign(identity.signingKey.privateKey, new Uint8Array(challengeRaw));
-  const sigHex = Buffer.from(sig).toString('hex');
+  const sigHex = ed25519SignChallenge(identity.sessionKey.privateKey, challengeRaw).toString('hex');
 
   const verResp = await fetch(`${baseUrl}/api/auth/verify`, {
     method: 'POST',
@@ -488,11 +518,23 @@ async function main() {
     await sdn.initHDWallet();
 
     const thpPublisher = await sdn.deriveIdentity(crypto.randomBytes(64), 0);
-    const freeUser = await sdn.deriveIdentity(crypto.randomBytes(64), 1);
-    const paidUser = await sdn.deriveIdentity(crypto.randomBytes(64), 2);
-    const adminUser = await sdn.deriveIdentity(crypto.randomBytes(64), 3);
+    const freeUser = await walletUser(1);
+    const paidUser = await walletUser(2);
+    const adminUser = await walletUser(3);
 
     const { dir: modulesDir } = resolveModulesDir(tmpRoot);
+    // The window's recorded space weather, as the modules read it (ports "spw" and "space_weather").
+    const weatherLib = await import(pathToFileURL(path.join(modulesDir, SPACE_WEATHER_LIB)).href);
+    const weather = weatherLib.realRecords(WINDOW_START_S * 1000, WINDOW_END_S * 1000);
+    const weatherInputs = [
+      ...weather.spwRecords.map((payload) => ({ portId: 'spw', schemaName: 'SPW.fbs', fileIdentifier: '$SPW', rootType: 'SPW', payload })),
+      ...weather.spaceWeather.map((payload) => ({ portId: 'space_weather', schemaName: 'SWS.fbs', fileIdentifier: '$SWS', rootType: 'SWS', payload })),
+    ];
+    const windowWeather = weatherLib.expectedWindow(weather, WINDOW_START_S * 1000, WINDOW_END_S * 1000);
+    console.log(
+      `space weather ${WINDOW_START_ISO}..${WINDOW_END_ISO}: ${weather.rows.length} GFZ $SPW days, ${weather.dst.length} Kyoto Dst samples ` +
+        `(Kp ${windowWeather.kp}, Dst ${windowWeather.dstNt} nT, F10.7 ${windowWeather.f107}, F10.7A ${windowWeather.f107Avg.toFixed(1)})`,
+    );
     const daemonBin = resolveOrBuildDaemonBinary(tmpRoot);
 
     const homeDir = path.join(tmpRoot, 'home');
@@ -514,9 +556,10 @@ async function main() {
     const baseUrl = `http://127.0.0.1:${adminPort}`;
     const configPath = path.join(tmpRoot, 'config.yaml');
 
-    const freePubHex = Buffer.from(freeUser.signingKey.publicKey).toString('hex');
-    const paidPubHex = Buffer.from(paidUser.signingKey.publicKey).toString('hex');
-    const adminPubHex = Buffer.from(adminUser.signingKey.publicKey).toString('hex');
+    // The node binds each user's Ed25519 sign-in key (config signing_pubkey_hex is a 32-byte Ed25519 key).
+    const freePubHex = Buffer.from(freeUser.sessionKey.publicKey).toString('hex');
+    const paidPubHex = Buffer.from(paidUser.sessionKey.publicKey).toString('hex');
+    const adminPubHex = Buffer.from(adminUser.sessionKey.publicKey).toString('hex');
     const yaml = [
       'mode: full',
       'network:',
@@ -626,21 +669,21 @@ async function main() {
     // [1/4] Signed $THP Threat Lanes (all 7 phenomenologies) -> FlatSQL -> Verify
     // =========================================================================
     const thpLanes = await sdn.buildDefaultThreatProfileRecords({
-      timestamp: '2025-01-01T00:00:00Z',
+      timestamp: WINDOW_START_ISO,
       signingPrivateKey: thpPublisher.signingKey.privateKey,
     });
     assert.equal(thpLanes.length, 7, 'Must build all 7 default $THP threat lanes');
     const categories = new Set();
     for (const lane of thpLanes) {
       assert.equal(lane.accessTier, thpAccessTier.OPEN, `${lane.thpId} must have ACCESS_TIER=OPEN`);
-      assert.equal(lane.signed, true, `${lane.thpId} must be Ed25519 signed`);
+      assert.equal(lane.signed, true, `${lane.thpId} must be ML-DSA-65 signed`);
       categories.add(lane.category);
       const unpacked = sdn.decodeThreatProfileRecord(lane.bytes);
       assert.ok(unpacked.LINKED_SCHEMA && unpacked.LINKED_RECORD_ID, `${lane.thpId} must reference companion record`);
       assert.ok(unpacked.ADDITIONAL_REFS.length >= 1, `${lane.thpId} must include ADDITIONAL_REFS`);
       const v = await sdn.verifyThreatProfileSignature(lane.bytes, thpPublisher.signingKey.publicKey);
       assert.equal(v.valid, true, `${lane.thpId} signature must verify`);
-      assert.equal(v.signatureLength, 64);
+      assert.equal(v.signatureLength, 3309, `${lane.thpId} must carry one ML-DSA-65 signature (3309 bytes)`);
     }
     assert.deepEqual(
       categories,
@@ -729,8 +772,8 @@ async function main() {
     const pop = tmHost.populateEphemerisGrid({
       propagatorId: 'propagator/sdn-ap',
       catalogRevision: 'm6-e2e-rev1',
-      windowStart: 1735689600,
-      windowEnd: 1735689600 + 2 * 3600,
+      windowStart: WINDOW_START_S,
+      windowEnd: WINDOW_END_S,
       stepS: 600,
       frame: 'TEME',
       records: [
@@ -759,13 +802,11 @@ async function main() {
       target_scope: 'M6-E2E',
       propagator_id: 'propagator/sdn-ap',
       propagator_kind: 1,
-      start_unix_s: 1735689600,
+      start_unix_s: WINDOW_START_S,
       threads: 1,
       max_chunks: 3,
       max_asset_buckets: 2,
       norad_ids: [61001, 61002],
-      kp: 7.5,
-      dst_nt: -220.0,
       sep_pfu_10mev: 1200.0,
       deterministic: true,
       measure_wall_time: false,
@@ -774,8 +815,8 @@ async function main() {
     const tmxReqBytes = encodeTmxRequestRecord({
       requestId: 'm6-req-1',
       noradIds: [61001, 61002],
-      windowStart: '2025-01-01T00:00:00Z',
-      windowEnd: '2025-01-01T02:00:00Z',
+      windowStart: WINDOW_START_ISO,
+      windowEnd: WINDOW_END_ISO,
       thpIds: thpLanes.map((l) => l.thpId),
     });
     const cdmBytes = encodeCdmRecord({});
@@ -796,6 +837,7 @@ async function main() {
       { portId: 'cdms', schemaName: 'CDM.fbs', fileIdentifier: '$CDM', rootType: 'CDM', payload: cdmBytes },
       { portId: 'sites', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: siteBytes },
       { portId: 'gateways', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: gatewayBytes },
+      ...weatherInputs,
     ];
 
     const tmWasmBytes = new Uint8Array(
@@ -828,6 +870,10 @@ async function main() {
       .filter((o) => o.portId === 'matrix')
       .map((o) => o.payload);
     assert.equal(localTmxFrames.length, 3, 'Local threat-matrix must produce 3 progressive $TMX chunks');
+    const withoutWeather = (list) => list.filter((inp) => inp.portId !== 'spw' && inp.portId !== 'space_weather');
+    const tmNoWeather = await tmHarness.invoke({ methodId: 'assess_threat_matrix', inputs: toSdkInputs(withoutWeather(assessInputs)) });
+    assert.notEqual(tmNoWeather.statusCode, 0, 'threat-matrix must refuse phenomenology 6 without the $SPW / $SWS records');
+    assert.match(tmNoWeather.errorMessage ?? '', weatherLib.MISSING_SPACE_WEATHER);
 
     // =========================================================================
     // [2/4] Fail-Closed 402 + X-SDN-Compute-Fallback: browser-local + WASM Fallback
@@ -965,6 +1011,7 @@ async function main() {
       { portId: 'cdms', schemaName: 'CDM.fbs', fileIdentifier: '$CDM', rootType: 'CDM', payload: cdmBytes },
       { portId: 'sites', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: siteBytes },
       { portId: 'gateways', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: gatewayBytes },
+      ...weatherInputs,
     ];
     const hydratedTmRes = await sdn.invokeRemoteCompute({
       baseUrl,
@@ -1011,6 +1058,7 @@ async function main() {
       })),
       { portId: 'grid', schemaName: 'SCR.fbs', fileIdentifier: '$SCR', rootType: 'SCR', payload: scrBytes },
       { portId: 'cdms', schemaName: 'CDM.fbs', fileIdentifier: '$CDM', rootType: 'CDM', payload: cdmBytes },
+      ...weatherInputs,
     ];
 
     const localSynth = await coaHarness.invoke({
@@ -1018,6 +1066,9 @@ async function main() {
       inputs: toSdkInputs(synthInputs),
     });
     assert.equal(localSynth.statusCode, 0, `Local synthesize_coas failed: ${localSynth.errorMessage}`);
+    const synthNoWeather = await coaHarness.invoke({ methodId: 'synthesize_coas', inputs: toSdkInputs(withoutWeather(synthInputs)) });
+    assert.notEqual(synthNoWeather.statusCode, 0, 'synthesize_coas must refuse without the $SPW / $SWS records');
+    assert.match(synthNoWeather.errorMessage ?? '', weatherLib.MISSING_SPACE_WEATHER);
     const localSynthOutputs = localSynth.outputs.map((o) => o.payload);
     assert.ok(
       localSynthOutputs.some((b) => sdn.extractFlatBufferFileIdentifier(b) === '$COA') &&
@@ -1052,6 +1103,7 @@ async function main() {
       { portId: 'grid', schemaName: 'SCR.fbs', fileIdentifier: '$SCR', rootType: 'SCR', payload: scrBytes },
       { portId: 'cdms', schemaName: 'CDM.fbs', fileIdentifier: '$CDM', rootType: 'CDM', payload: cdmBytes },
       { portId: 'coa', schemaName: 'COA.fbs', fileIdentifier: '$COA', rootType: 'COA', payload: firstCoaFrame },
+      ...weatherInputs,
     ];
 
     const localEval = await coaHarness.invoke({
@@ -1171,7 +1223,7 @@ async function main() {
     // 5c. $THP ACCESS_TIER = COMMERCIAL (rejected for unsubscribed caller, allowed for analysis)
     //     and GOVERNMENT (rejected for analysis unless allowlisted).
     const commercialThpLanes = await sdn.buildDefaultThreatProfileRecords({
-      timestamp: '2025-01-01T00:00:00Z',
+      timestamp: WINDOW_START_ISO,
       signingPrivateKey: thpPublisher.signingKey.privateKey,
       accessTierOverride: thpAccessTier.COMMERCIAL,
     });
@@ -1189,6 +1241,7 @@ async function main() {
       { portId: 'cdms', schemaName: 'CDM.fbs', fileIdentifier: '$CDM', rootType: 'CDM', payload: cdmBytes },
       { portId: 'sites', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: siteBytes },
       { portId: 'gateways', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: gatewayBytes },
+      ...weatherInputs,
     ];
 
     const freeCommercialRes = await sdn.invokeRemoteCompute({
@@ -1213,7 +1266,7 @@ async function main() {
     assert.equal(paidCommercialRes.rawFrames.length, 3);
 
     const govThpLanes = await sdn.buildDefaultThreatProfileRecords({
-      timestamp: '2025-01-01T00:00:00Z',
+      timestamp: WINDOW_START_ISO,
       signingPrivateKey: thpPublisher.signingKey.privateKey,
       accessTierOverride: thpAccessTier.GOVERNMENT,
     });
@@ -1231,6 +1284,7 @@ async function main() {
       { portId: 'cdms', schemaName: 'CDM.fbs', fileIdentifier: '$CDM', rootType: 'CDM', payload: cdmBytes },
       { portId: 'sites', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: siteBytes },
       { portId: 'gateways', schemaName: 'SIT.fbs', fileIdentifier: '$SIT', rootType: 'SIT', payload: gatewayBytes },
+      ...weatherInputs,
     ];
     const paidGovRes = await sdn.invokeRemoteCompute({
       baseUrl,
