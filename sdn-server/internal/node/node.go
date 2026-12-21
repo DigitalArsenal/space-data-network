@@ -975,6 +975,10 @@ func (n *Node) init() error {
 	if err != nil {
 		return err
 	}
+	kuboRemote, err := n.openKuboRemoteBlocks(n.config.Storage.KuboRemote, privKey)
+	if err != nil {
+		return fmt.Errorf("failed to configure Kubo R2 blockstore: %w", err)
+	}
 	n.kubo, err = kubo.Start(n.ctx, kubo.Config{
 		RepoPath:    kuboRepoPath(n.config),
 		Key:         privKey,
@@ -993,7 +997,8 @@ func (n *Node) init() error {
 		GCKeep: func() ([]string, error) {
 			return n.kuboGCKeepCIDs()
 		},
-		Logf: log.Infof,
+		RemoteBlocks: kuboRemote,
+		Logf:         log.Infof,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to start the node's Kubo: %w", err)

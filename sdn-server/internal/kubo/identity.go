@@ -1,6 +1,7 @@
 package kubo
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -25,6 +26,25 @@ type identityRepo struct {
 	key      crypto.PrivKey
 	id       peer.ID
 	settings func(*config.Config)
+	r2Blocks *R2BlockStore
+}
+
+func (r *identityRepo) Datastore() repo.Datastore {
+	if r.r2Blocks != nil {
+		return r.r2Blocks
+	}
+	return r.Repo.Datastore()
+}
+
+func (r *identityRepo) GetStorageUsage(ctx context.Context) (uint64, error) {
+	base, err := r.Repo.GetStorageUsage(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if r.r2Blocks != nil {
+		base += r.r2Blocks.CacheResidentBytes()
+	}
+	return base, nil
 }
 
 func (r *identityRepo) Config() (*config.Config, error) {
