@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -225,9 +226,60 @@ func SignModulePublishRequest(req *ModulePublishRequest, signerXPub string, sign
 	return nil
 }
 
-// VerifyModulePublishRequest checks the request's wallet signature and confirms
-// the signer is an admin in the provider's local auth store.
+// MaxModulePublishClockSkew bounds the freshness window for signed
+// module-publish.v1 requests so intercepted requests cannot be replayed
+// indefinitely.
+const (
+	MaxModulePublishClockSkew  = 5 * time.Minute
+	modulePublishReplayTTL     = 2 * MaxModulePublishClockSkew
+	maxModulePublishReplayKeys = 4096
+)
+
+var (
+	modulePublishReplayMu   sync.Mutex
+	modulePublishReplaySeen = make(map[string]time.Time)
+)
+
+func claimModulePublishNonce(signerXPub, nonce string, now time.Time) bool {
+	key := strings.ToLower(strings.TrimSpace(signerXPub)) + "|" + strings.TrimSpace(nonce)
+	modulePublishReplayMu.Lock()
+	defer modulePublishReplayMu.Unlock()
+
+	for k, exp := range modulePublishReplaySeen {
+		if !now.Before(exp) {
+			delete(modulePublishReplaySeen, k)
+		}
+	}
+	if exp, exists := modulePublishReplaySeen[key]; exists && now.Before(exp) {
+		return false
+	}
+	if len(modulePublishReplaySeen) >= maxModulePublishReplayKeys {
+		// Evict oldest expiring entry to keep cache strictly bounded.
+		var oldestKey string
+		var oldestExp time.Time
+		for k, exp := range modulePublishReplaySeen {
+			if oldestKey == "" || exp.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = exp
+			}
+		}
+		if oldestKey != "" {
+			delete(modulePublishReplaySeen, oldestKey)
+		}
+	}
+	modulePublishReplaySeen[key] = now.Add(modulePublishReplayTTL)
+	return true
+}
+
+// VerifyModulePublishRequest checks the request's wallet signature, enforces
+// timestamp freshness and single-use nonce anti-replay, and confirms the
+// signer is an admin in the provider's local auth store.
 func VerifyModulePublishRequest(req ModulePublishRequest, authorizer ModulePublishAuthorizer) error {
+	return VerifyModulePublishRequestAt(req, authorizer, time.Now())
+}
+
+// VerifyModulePublishRequestAt verifies req against an explicit clock now.
+func VerifyModulePublishRequestAt(req ModulePublishRequest, authorizer ModulePublishAuthorizer, now time.Time) error {
 	got := strings.TrimSpace(req.SignatureHex)
 	if got == "" {
 		return errors.New("signature_hex is required")
@@ -245,6 +297,14 @@ func VerifyModulePublishRequest(req ModulePublishRequest, authorizer ModulePubli
 	signerXPub := strings.TrimSpace(req.SignerXPub)
 	if signerXPub == "" {
 		return errors.New("signer_xpub is required")
+	}
+	if req.IssuedAtMs <= 0 {
+		return errors.New("issued_at_ms is required")
+	}
+	issuedAt := time.UnixMilli(req.IssuedAtMs)
+	skew := now.Sub(issuedAt)
+	if skew < -MaxModulePublishClockSkew || skew > MaxModulePublishClockSkew {
+		return fmt.Errorf("module publish request timestamp outside ±%s freshness window", MaxModulePublishClockSkew)
 	}
 	principal, err := authorizer(signerXPub)
 	if err != nil {
@@ -269,6 +329,9 @@ func VerifyModulePublishRequest(req ModulePublishRequest, authorizer ModulePubli
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pubKey), payload, gotBytes) {
 		return errors.New("module publish signature mismatch")
+	}
+	if !claimModulePublishNonce(signerXPub, req.Nonce, now) {
+		return errors.New("module publish nonce replay detected")
 	}
 	return nil
 }

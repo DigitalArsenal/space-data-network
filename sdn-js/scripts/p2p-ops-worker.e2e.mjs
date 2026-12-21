@@ -304,7 +304,23 @@ const aliceDigest = bytesToHex(await aliceClient.crdt.stateDigest());
 const bobDigest = bytesToHex(await bobClient.crdt.stateDigest());
 assert.equal(aliceDigest, bobDigest, "CRDT state digests must converge identically across peers");
 
-// 2d. NTP-compensated $PRS clock sync (< 150 ms drift bound)
+// 2d. NTP-compensated $PRS clock sync (< 150 ms drift bound) + unsigned clock spoof rejection
+{
+  const spoofedPrs = encodeClockPRS({
+    roomId: "ops-room-alpha",
+    authorPubkey: alicePubHex,
+    timestampMs: BigInt(Date.now()),
+    clockSeq: 9999n,
+    wallAnchorUtcMs: BigInt(Date.now()),
+    simEpochTaiMs: 9999999999999n,
+    driftBoundMs: 1,
+    isClockAuthority: true,
+    simSpeed: 500,
+    animating: true,
+  });
+  await bobClient.ingestDataChannelFrame(bobClient.presenceTopic, spoofedPrs, "attacker");
+  assert.equal(bobClocks.length, 0, "unsigned raw $PRS clock spoof must be rejected (#3370)");
+}
 for (let seq = 1n; seq <= 5n; seq++) {
   const probeNonce = seq * 1000n;
   bobClient.clockSync.recordProbeSent(probeNonce.toString(16), Date.now() - 24);
@@ -386,7 +402,9 @@ function buildDVAFrame(platform, fmt, requestedTier, revoked, withEvidence) {
   const eAlg = b.createString("x25519-ml-kem-768");
   const dSign = DVA.createDelegatedSigningPubkeyVector(b, new Uint8Array(32));
   const dEnc = DVA.createDelegatedEncryptionPubkeyVector(b, new Uint8Array(32));
-  const hw = withEvidence ? DVA.createHardwareP256PubkeyVector(b, new Uint8Array(65)) : 0;
+  const hwBytes = new Uint8Array(65);
+  hwBytes[0] = 0x04;
+  const hw = withEvidence ? DVA.createHardwareP256PubkeyVector(b, hwBytes) : 0;
   const blob = withEvidence ? DVA.createAttestationBlobVector(b, new Uint8Array([1, 2, 3, 4])) : 0;
   const nonce = withEvidence ? DVA.createAttestationNonceVector(b, new Uint8Array(32)) : 0;
   DVA.startDVA(b);
@@ -408,11 +426,21 @@ function buildDVAFrame(platform, fmt, requestedTier, revoked, withEvidence) {
   return b.asUint8Array().slice();
 }
 
-const hwTier = evaluateDVATrustTier(
-  buildDVAFrame(dvaPlatform.APPLE_SECURE_ENCLAVE, dvaAttestationFormat.APPLE_APP_ATTEST_CBOR, 5, false, true),
+const hwUnverifiedFrame = buildDVAFrame(
+  dvaPlatform.APPLE_SECURE_ENCLAVE,
+  dvaAttestationFormat.APPLE_APP_ATTEST_CBOR,
+  5,
+  false,
+  true,
 );
-assert.equal(hwTier.hardwareAttested, true);
-assert.equal(hwTier.effectiveMaxTrustTier, 5);
+// Phase 0 (#3370 / T-07): unverified raw attestation blob MUST fail closed to Tier 4.
+const hwUnverifiedTier = evaluateDVATrustTier(hwUnverifiedFrame);
+assert.equal(hwUnverifiedTier.hardwareAttested, false);
+assert.equal(hwUnverifiedTier.effectiveMaxTrustTier, 4);
+// Only an explicitly verified cryptographic attestation unlocks Tier 5.
+const hwVerifiedTier = evaluateDVATrustTier(hwUnverifiedFrame, { verifiedHardwareAttestation: true });
+assert.equal(hwVerifiedTier.hardwareAttested, true);
+assert.equal(hwVerifiedTier.effectiveMaxTrustTier, 5);
 const swTier = evaluateDVATrustTier(
   buildDVAFrame(dvaPlatform.SOFTWARE, dvaAttestationFormat.NONE, 5, false, false),
 );
@@ -420,6 +448,7 @@ assert.equal(swTier.hardwareAttested, false);
 assert.equal(swTier.effectiveMaxTrustTier, 4);
 const revTier = evaluateDVATrustTier(
   buildDVAFrame(dvaPlatform.ANDROID_STRONGBOX, dvaAttestationFormat.ANDROID_KEY_ATTEST_X509, 5, true, true),
+  { verifiedHardwareAttestation: true },
 );
 assert.equal(revTier.effectiveMaxTrustTier, -1);
 

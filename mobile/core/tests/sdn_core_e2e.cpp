@@ -196,10 +196,12 @@ int main(int argc, char **argv) {
     std::cerr << "verify hardware DVA returned: " << st_hw << " (" << sdn_status_string(st_hw) << ")\n";
   }
   require(st_hw == SDN_OK, "verify hardware DVA");
-  require(ev_hw.hardware_attested && ev_hw.effective_max_trust_tier == 5 && ev_hw.signatures_verified, "hardware DVA Tier 5");
+  // Phase 0 (#3370 / T-07): unverified raw attestation blob MUST fail closed to Tier 4.
+  require(!ev_hw.hardware_attested && ev_hw.effective_max_trust_tier == 4 && ev_hw.signatures_verified,
+          "unverified raw DVA blob must fail closed to Tier 4");
   write_file(out_dir, "dva_hw_tier5.bin", dva_hw.data, dva_hw.len);
 
-  // Android StrongBox hardware attestation -> Tier 5
+  // Android StrongBox with unverified blob also fails closed to Tier 4 until verified.
   sdn_dva_build_params_t sb_params = hw_params;
   sb_params.delegation_id = "dva-android-strongbox-002";
   sb_params.device_id = "pixel-10-pro-strongbox";
@@ -210,8 +212,34 @@ int main(int argc, char **argv) {
   require(sdn_dva_build_signed(&sb_params, &dva_sb) == SDN_OK, "build StrongBox DVA");
   sdn_dva_eval_t ev_sb{};
   require(sdn_dva_verify_and_evaluate(dva_sb.data, dva_sb.len, now_ms, true, &ev_sb) == SDN_OK, "verify StrongBox DVA");
-  require(ev_sb.hardware_attested && ev_sb.effective_max_trust_tier == 5, "StrongBox DVA Tier 5");
+  require(!ev_sb.hardware_attested && ev_sb.effective_max_trust_tier == 4, "unverified StrongBox blob capped at Tier 4");
   write_file(out_dir, "dva_strongbox_tier5.bin", dva_sb.data, dva_sb.len);
+
+  // Phase 0 (#3370): forged length-only ML-DSA-65 signature MUST NEVER return SDN_OK.
+  {
+    std::vector<uint8_t> fake_pq_pub(1952, 0x42);
+    std::vector<uint8_t> fake_pq_sig(3309, 0xAA);
+    const std::string fake_pq_hex = sdn::core::to_hex_lower(fake_pq_pub.data(), fake_pq_pub.size());
+    sdn_dva_build_params_t pq_forged = hw_params;
+    pq_forged.delegation_id = "dva-forged-mldsa";
+    pq_forged.root_pubkey_hex = fake_pq_hex.c_str();
+    pq_forged.signing_algorithm = "ml-dsa-65";
+    pq_forged.root_signature_algorithm = "ml-dsa-65";
+    pq_forged.delegated_signing_pubkey = fake_pq_pub.data();
+    pq_forged.delegated_signing_pubkey_len = fake_pq_pub.size();
+    pq_forged.root_ed25519_seed = nullptr;
+    pq_forged.device_ed25519_seed = nullptr;
+    pq_forged.precomputed_root_sig = fake_pq_sig.data();
+    pq_forged.precomputed_root_sig_len = fake_pq_sig.size();
+    pq_forged.precomputed_device_sig = fake_pq_sig.data();
+    pq_forged.precomputed_device_sig_len = fake_pq_sig.size();
+    sdn_buffer_t dva_pq_forged{};
+    require(sdn_dva_build_signed(&pq_forged, &dva_pq_forged) == SDN_OK, "build forged ML-DSA DVA");
+    sdn_dva_eval_t ev_pq{};
+    sdn_status_t st_pq = sdn_dva_verify_and_evaluate(dva_pq_forged.data, dva_pq_forged.len, now_ms, true, &ev_pq);
+    require(st_pq == SDN_ERR_UNSUPPORTED_ALG, "forged ML-DSA-65 without verifier must fail closed");
+    sdn_buffer_free(&dva_pq_forged);
+  }
 
   // Software-backed device requesting Tier 5 -> strictly capped at Tier 4
   sdn_dva_build_params_t sw_params = hw_params;
@@ -231,17 +259,25 @@ int main(int argc, char **argv) {
   require(!ev_sw.hardware_attested && ev_sw.effective_max_trust_tier == 4, "software DVA capped at Tier 4");
   write_file(out_dir, "dva_sw_tier4.bin", dva_sw.data, dva_sw.len);
 
-  // Instant monotonic revocation of hardware device without rotating root key
+  // Instant monotonic revocation of device without rotating root key + equal-seq un-revoke block
   sdn_buffer_t dva_rev{};
   require(sdn_dva_revoke(dva_hw.data, dva_hw.len, now_ms + 5000ULL, "DEVICE_LOST", root_seed, &dva_rev) == SDN_OK, "revoke DVA");
+  sdn_dva_build_params_t eq_unrevoke_params = hw_params;
+  eq_unrevoke_params.revision_seq = 2;
+  eq_unrevoke_params.revoked = false;
+  sdn_buffer_t dva_eq_unrevoke{};
+  require(sdn_dva_build_signed(&eq_unrevoke_params, &dva_eq_unrevoke) == SDN_OK, "build equal-seq non-revoked DVA");
+
   sdn_dva_registry_t *reg = sdn_dva_registry_create();
   sdn_dva_eval_t ev_reg{};
   require(sdn_dva_registry_apply(reg, dva_hw.data, dva_hw.len, now_ms, true, &ev_reg) == SDN_OK, "apply rev 1");
-  require(ev_reg.effective_max_trust_tier == 5, "registry rev 1 Tier 5");
+  require(ev_reg.effective_max_trust_tier == 4, "registry rev 1 fail-closed Tier 4");
   require(sdn_dva_registry_apply(reg, dva_rev.data, dva_rev.len, now_ms + 5000ULL, true, &ev_reg) == SDN_OK, "apply rev 2");
   require(ev_reg.revoked && ev_reg.revision_seq == 2 && ev_reg.effective_max_trust_tier == -1, "revoked Tier -1");
-  // Replay of stale rev 1 MUST be rejected (anti-rollback)
+  // Replay of stale rev 1 AND equal-seq non-revoked rev 2 MUST both be rejected (anti-rollback)
   require(sdn_dva_registry_apply(reg, dva_hw.data, dva_hw.len, now_ms + 6000ULL, true, &ev_reg) == SDN_ERR_STALE_REVISION, "stale rev rejected");
+  require(sdn_dva_registry_apply(reg, dva_eq_unrevoke.data, dva_eq_unrevoke.len, now_ms + 6000ULL, true, &ev_reg) == SDN_ERR_STALE_REVISION, "equal-seq un-revoke rejected");
+  sdn_buffer_free(&dva_eq_unrevoke);
   sdn_dva_registry_destroy(reg);
   write_file(out_dir, "dva_revoked.bin", dva_rev.data, dva_rev.len);
 

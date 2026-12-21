@@ -34,6 +34,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/chainsig"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/readbudget"
 	"github.com/spacedatanetwork/sdn-server/internal/vcard"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -560,6 +561,7 @@ type Service struct {
 	identityAttestation *IdentityAttestation
 	onPeerEPMStored     func(peer.ID, []byte)
 	cidFetcher          func(context.Context, string) ([]byte, error)
+	pnmBudget           *readbudget.Budget
 
 	mu sync.RWMutex
 }
@@ -1700,16 +1702,25 @@ func (s *Service) rebuildEPMLocked() error {
 		log.Warnf("Failed to build identity attestation: %v", err)
 	}
 
-	// Timestamp for the EPM signature.
+	// Timestamp and algorithm for the EPM signature.
 	signatureTimestamp := time.Now().Unix()
+	signatureAlgorithm := ""
+	switch {
+	case s.pq != nil:
+		signatureAlgorithm = PQSigningAlgorithm
+	case s.identity != nil && s.identity.SigningPrivKey != nil:
+		signatureAlgorithm = "ed25519"
+	case len(s.runtimeSigningKey) == ed25519.PrivateKeySize:
+		signatureAlgorithm = "ed25519"
+	}
 
-	unsigned, err := s.buildEPMBytesLocked("", signatureTimestamp)
+	unsigned, err := s.buildEPMBytesLocked("", signatureAlgorithm, signatureTimestamp)
 	if err != nil {
 		return err
 	}
 
 	signatureHex := ""
-	if s.pq != nil || s.identity != nil || len(s.runtimeSigningKey) == ed25519.PrivateKeySize {
+	if signatureAlgorithm != "" {
 		payload, err := EPMSigningPayload(unsigned)
 		if err != nil {
 			return fmt.Errorf("derive EPM signing payload: %w", err)
@@ -1731,23 +1742,29 @@ func (s *Service) rebuildEPMLocked() error {
 		}
 	}
 	if signatureHex == "" {
+		if len(unsigned) > MaxEPMSize {
+			return fmt.Errorf("EPM size %d exceeds MaxEPMSize %d", len(unsigned), MaxEPMSize)
+		}
 		s.epmBytes = unsigned
 		return nil
 	}
 
-	signed, err := s.buildEPMBytesLocked(signatureHex, signatureTimestamp)
+	signed, err := s.buildEPMBytesLocked(signatureHex, signatureAlgorithm, signatureTimestamp)
 	if err != nil {
 		return err
+	}
+	if len(signed) > MaxEPMSize {
+		return fmt.Errorf("EPM size %d exceeds MaxEPMSize %d", len(signed), MaxEPMSize)
 	}
 	s.epmBytes = signed
 	return nil
 }
 
 // buildEPMBytesLocked serializes the node EPM wire bytes with the given
-// signature (hex, empty for the unsigned pre-image pass) and signature
-// timestamp. Caller must hold s.mu. The output is deterministic for a fixed
-// service state, signature, and timestamp.
-func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp int64) ([]byte, error) {
+// signature (hex, empty for the unsigned pre-image pass), signature algorithm,
+// and signature timestamp. Caller must hold s.mu. The output is deterministic
+// for a fixed service state, signature, algorithm, and timestamp.
+func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm string, signatureTimestamp int64) ([]byte, error) {
 	builder := flatbuffers.NewBuilder(2048)
 
 	p := s.profile
@@ -1867,24 +1884,21 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	// FIRST signing key (§21 binds a card's sign alias, the first signing
 	// key, to SIGNATURE); the hybrid encryption key follows it.
 	if s.pq != nil {
-		account := s.pq.Account
 		for _, slot := range []struct {
-			pub     []byte
-			alg     string
-			purpose pqcrypto.Purpose
-			kind    EPM.KeyType
+			pub  []byte
+			alg  string
+			kind EPM.KeyType
 		}{
-			{s.pq.AuthPublicKey, PQSigningAlgorithm, pqcrypto.PurposeAuthentication, EPM.KeyTypeSigning},
-			{s.pq.EncryptionPublic, PQEncryptionAlgorithm, pqcrypto.PurposeEncryption, EPM.KeyTypeEncryption},
+			{s.pq.AuthPublicKey, PQSigningAlgorithm, EPM.KeyTypeSigning},
+			{s.pq.EncryptionPublic, PQEncryptionAlgorithm, EPM.KeyTypeEncryption},
 		} {
 			pubOff := builder.CreateString(hex.EncodeToString(slot.pub))
 			addrTypeOff := builder.CreateString(slot.alg)
 			algOff := builder.CreateString(slot.alg)
-			pathOff := builder.CreateString(pqKeyAddress(account, slot.purpose))
+			// §21 (2026-08-19): literal published keys only — omit XPUB/KEY_ADDRESS.
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, pubOff)
 			EPM.CryptoKeyAddADDRESS_TYPE(builder, addrTypeOff)
-			EPM.CryptoKeyAddKEY_ADDRESS(builder, pathOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, slot.kind)
 			EPM.CryptoKeyAddALGORITHM(builder, algOff)
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
@@ -1892,30 +1906,17 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	}
 
 	if s.identity != nil {
-		// The Ed25519 key that produces the EPM self-signature (and PNM and
-		// dataset-publication signatures) comes FIRST. §21 binds a card's
-		// sign alias, the record's first signing key, to the record's
-		// SIGNATURE, so the first signing key has to be the one that signs;
-		// with a secp256k1 key ahead of it no QR card could be checked
-		// against its record (owner 2026-10-07: "resign them all"). It rides
-		// the wire because VerifyEPMSignature and the directory's Ed25519-key
-		// lookup read it from KEYS.
-		//
-		// XPUB IS DELIBERATELY ABSENT HERE (owner report 2026-07-29, task
-		// sdn-vcf-duplicate-sign-alias). XPUB on a CryptoKey is an ASSERTION,
-		// "PUBLIC_KEY is BIP-32 CKDpub-derivable from XPUB at KEY_ADDRESS",
-		// and it is false for this key twice over: the key is Ed25519
-		// (SLIP-10, which has no public derivation at all) and its path is
-		// all-hardened (m/44'/0'/0'/0'/0').
+		// §21 literal-key publication profile (2026-08-19): every published
+		// CryptoKey carries literal PUBLIC_KEY and ALGORITHM, never private
+		// XPUB, KEY_ADDRESS, or KEY_PATH derivation topology.
 		if s.identity.SigningPubKey != nil {
 			if sigPubBytes, err := s.identity.SigningPubKey.Raw(); err == nil && len(sigPubBytes) > 0 {
 				ed25519PubOff := builder.CreateString(hex.EncodeToString(sigPubBytes))
-				ed25519AddrTypeOff := builder.CreateString("ed25519")
-				ed25519PathOff := builder.CreateString(s.identity.SigningKeyPath)
+				ed25519AlgOff := builder.CreateString("ed25519")
 				EPM.CryptoKeyStart(builder)
 				EPM.CryptoKeyAddPUBLIC_KEY(builder, ed25519PubOff)
-				EPM.CryptoKeyAddADDRESS_TYPE(builder, ed25519AddrTypeOff)
-				EPM.CryptoKeyAddKEY_ADDRESS(builder, ed25519PathOff)
+				EPM.CryptoKeyAddADDRESS_TYPE(builder, ed25519AlgOff)
+				EPM.CryptoKeyAddALGORITHM(builder, ed25519AlgOff)
 				EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
 				keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 			}
@@ -1923,59 +1924,37 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 
 		// §18: the operator-editable SIGNING PATH / ENCRYPTION PATH. Empty
 		// falls back to this node's defaults; a set path is derived AT that
-		// path so the published key and the published path always agree.
+		// path, publishing only the literal PUBLIC_KEY on the wire (§21).
 		signPath, encPath := EffectiveKeyPaths(s.profile, s.identity.Account)
 		if derived, ok := derivePublicIdentityKeysAtPaths(s.xpub, signPath, encPath); ok {
-			xpubOff := builder.CreateString(derived.XPub)
-			addrTypeOff := builder.CreateString("secp256k1")
+			secpAlgOff := builder.CreateString("secp256k1")
 
 			signingPubOff := builder.CreateString(derived.SigningPublicKey)
-			signingPathOff := builder.CreateString(derived.SigningKeyPath)
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, signingPubOff)
-			EPM.CryptoKeyAddXPUB(builder, xpubOff)
-			EPM.CryptoKeyAddADDRESS_TYPE(builder, addrTypeOff)
-			EPM.CryptoKeyAddKEY_ADDRESS(builder, signingPathOff)
+			EPM.CryptoKeyAddADDRESS_TYPE(builder, secpAlgOff)
+			EPM.CryptoKeyAddALGORITHM(builder, secpAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 
 			encryptionPubOff := builder.CreateString(derived.EncryptionPublicKey)
-			encryptionPathOff := builder.CreateString(derived.EncryptionKeyPath)
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, encryptionPubOff)
-			EPM.CryptoKeyAddXPUB(builder, xpubOff)
-			EPM.CryptoKeyAddADDRESS_TYPE(builder, addrTypeOff)
-			EPM.CryptoKeyAddKEY_ADDRESS(builder, encryptionPathOff)
+			EPM.CryptoKeyAddADDRESS_TYPE(builder, secpAlgOff)
+			EPM.CryptoKeyAddALGORITHM(builder, secpAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeEncryption)
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
-
-			// ONE ENCRYPTION PATH (owner rule). The card advertises exactly one
-			// encryption key: the secp256k1 key above, at a NON-hardened path
-			// below the account, so a holder of the XPUB can re-derive it with
-			// BIP-32 CKDpub and verify the advertised bytes. The identity's
-			// X25519 key lives at a HARDENED path and is therefore structurally
-			// underivable from an xpub — advertising it would put an
-			// unverifiable key on the card. It is deliberately NOT emitted.
-			//
-			// This costs no decryptability: nothing reads an encryption key back
-			// OUT of an EPM. Every consumer takes the X25519 PRIVATE key straight
-			// from the local identity (license.PluginRegistry.DecryptBundle,
-			// deliveryclient.UnwrapContentKey), so envelopes already wrapped to it
-			// still open. New wraps target the secp256k1 key, which the ECIES
-			// one-to-many primitive already supports (channelkeys.Member accepts
-			// secp256k1 compressed as well as X25519).
 		} else {
 			// Identity key (secp256k1) for provider descriptor and direct EPM parsing.
 			identityPubBytes, _ := s.identity.IdentityPubKey.Raw()
 			identityPubHex := hex.EncodeToString(identityPubBytes)
 			identityPubOff := builder.CreateString(identityPubHex)
-			identityAddrTypeOff := builder.CreateString("secp256k1")
-			identityPathOff := builder.CreateString(s.identity.IdentityKeyPath)
+			secpAlgOff := builder.CreateString("secp256k1")
 
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, identityPubOff)
-			EPM.CryptoKeyAddADDRESS_TYPE(builder, identityAddrTypeOff)
-			EPM.CryptoKeyAddKEY_ADDRESS(builder, identityPathOff)
+			EPM.CryptoKeyAddADDRESS_TYPE(builder, secpAlgOff)
+			EPM.CryptoKeyAddALGORITHM(builder, secpAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
 			identityKeyOff := EPM.CryptoKeyEnd(builder)
 			keyOffsets = append(keyOffsets, identityKeyOff)
@@ -1983,53 +1962,25 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 			// Encryption key (X25519)
 			encPubHex := hex.EncodeToString(s.identity.EncryptionPub)
 			encPubOff := builder.CreateString(encPubHex)
-			encAddrTypeOff := builder.CreateString("x25519")
-			encPathOff := builder.CreateString(s.identity.EncryptionKeyPath)
+			x25519AlgOff := builder.CreateString("x25519")
 
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, encPubOff)
-			EPM.CryptoKeyAddADDRESS_TYPE(builder, encAddrTypeOff)
-			EPM.CryptoKeyAddKEY_ADDRESS(builder, encPathOff)
+			EPM.CryptoKeyAddADDRESS_TYPE(builder, x25519AlgOff)
+			EPM.CryptoKeyAddALGORITHM(builder, x25519AlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeEncryption)
 			encKeyOff := EPM.CryptoKeyEnd(builder)
 			keyOffsets = append(keyOffsets, encKeyOff)
 		}
 	}
-	// LICENSING GRANT VERIFIER KEY (m/44'/0'/N'/2'/0'). Owner ruling
-	// 2026-08-07, graph/tasks/sdn-grant-verifier-key-domain-separation.md.
-	//
-	// It MUST ride the EPM: a client that resolves this node's provider
-	// descriptor harvests every ml-dsa-65 Signing key here into
-	// `trustedGrantVerifierPublicKeys` (sdn-js server-descriptor.ts) and
-	// then refuses any grant whose GRANT_VERIFIER_PUBKEY is not in that
-	// set. Splitting the grant key off the identity signing key WITHOUT
-	// advertising it here would turn every grant failure from
-	// "invalid signature" into "invalid verifier" — still broken.
-	//
-	// Advertising it is safe and is the whole point of the hardened path:
-	// this is the public half of a fully hardened SLIP-0010 child, so it
-	// discloses nothing about the parent or any sibling, and the fleet
-	// update/publisher root is NOT what is published here.
-	//
-	// It carries NO XPUB, deliberately and for the same reason the Ed25519
-	// identity signing key above carries none: XPUB on a CryptoKey asserts
-	// public CKDpub-derivability, which is false for an all-hardened
-	// SLIP-10 Ed25519 path. That absence is also what keeps this key OFF
-	// the vCard and the QR — the alias projection emits a path alias only
-	// for entries that are publicly derivable (vcard.go, owner report
-	// 2026-07-29) — which is the required outcome here.
-	//
-	// The verifier is the 1,952-byte ML-DSA-65 key of the grant seed (#1652);
-	// sdn-js trusts only a Signing key whose ADDRESS_TYPE names "ml-dsa-65".
 	if s.identity != nil && s.identity.GrantSigningPrivKey != nil && strings.TrimSpace(s.identity.GrantSigningKeyPath) != "" {
 		if grantPubBytes, err := s.identity.GrantVerifierPublicKey(); err == nil && len(grantPubBytes) == pqcrypto.MLDSA65PublicKeySize {
 			grantPubOff := builder.CreateString(hex.EncodeToString(grantPubBytes))
-			grantAddrTypeOff := builder.CreateString("ml-dsa-65")
-			grantPathOff := builder.CreateString(s.identity.GrantSigningKeyPath)
+			grantAlgOff := builder.CreateString("ml-dsa-65")
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, grantPubOff)
-			EPM.CryptoKeyAddADDRESS_TYPE(builder, grantAddrTypeOff)
-			EPM.CryptoKeyAddKEY_ADDRESS(builder, grantPathOff)
+			EPM.CryptoKeyAddADDRESS_TYPE(builder, grantAlgOff)
+			EPM.CryptoKeyAddALGORITHM(builder, grantAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 		}
@@ -2038,17 +1989,12 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	if len(s.runtimeSigningKey) == ed25519.PrivateKeySize {
 		pub := s.runtimeSigningKey.Public().(ed25519.PublicKey)
 		pubOff := builder.CreateString(hex.EncodeToString(pub))
-		addrTypeOff := builder.CreateString("ed25519")
-		path := strings.TrimSpace(s.runtimeSigningPath)
-		if path == "" {
-			path = "sdn/runtime-signing"
-		}
-		pathOff := builder.CreateString(path)
+		edAlgOff := builder.CreateString("ed25519")
 
 		EPM.CryptoKeyStart(builder)
 		EPM.CryptoKeyAddPUBLIC_KEY(builder, pubOff)
-		EPM.CryptoKeyAddADDRESS_TYPE(builder, addrTypeOff)
-		EPM.CryptoKeyAddKEY_ADDRESS(builder, pathOff)
+		EPM.CryptoKeyAddADDRESS_TYPE(builder, edAlgOff)
+		EPM.CryptoKeyAddALGORITHM(builder, edAlgOff)
 		EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
 		keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 	}
@@ -2121,6 +2067,10 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	if signatureHex != "" {
 		signatureOff = builder.CreateString(signatureHex)
 	}
+	var signatureAlgOff flatbuffers.UOffsetT
+	if signatureAlgorithm != "" {
+		signatureAlgOff = builder.CreateString(signatureAlgorithm)
+	}
 
 	// Build EPM table
 	EPM.EPMStart(builder)
@@ -2172,6 +2122,9 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureTimestamp in
 	}
 	if signatureOff != 0 {
 		EPM.EPMAddSIGNATURE(builder, signatureOff)
+	}
+	if signatureAlgOff != 0 {
+		EPM.EPMAddSIGNATURE_ALGORITHM(builder, signatureAlgOff)
 	}
 	EPM.EPMAddSIGNATURE_TIMESTAMP(builder, signatureTimestamp)
 	if chainProofsOff != 0 {

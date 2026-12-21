@@ -139,28 +139,60 @@ void compute_dva_signing_digest(const DVA *rec, uint8_t out_digest[32]) {
       out_digest);
 }
 
-bool is_hardware_attested_dva(const DVA *rec) {
+std::mutex g_verifier_mu;
+sdn_pq_verify_fn g_pq_verify = nullptr;
+void *g_pq_ctx = nullptr;
+sdn_dva_attestation_verify_fn g_attestation_verify = nullptr;
+void *g_attestation_ctx = nullptr;
+
+bool is_hardware_attested_dva(const DVA *rec, uint64_t now_unix_ms) {
   const auto *blob = rec->ATTESTATION_BLOB();
   const auto *hw_key = rec->HARDWARE_P256_PUBKEY();
   const auto *nonce = rec->ATTESTATION_NONCE();
-  if (!blob || blob->size() == 0 || !hw_key || hw_key->size() == 0 || !nonce || nonce->size() < 16) {
+  if (!blob || blob->size() == 0 || !hw_key || hw_key->size() != 65 ||
+      hw_key->Get(0) != 0x04 || !nonce || nonce->size() < 16) {
     return false;
   }
   const auto platform = rec->PLATFORM();
   const auto fmt = rec->ATTESTATION_FORMAT();
+  bool supported_pair = false;
   switch (platform) {
     case dvaPlatform::APPLE_SECURE_ENCLAVE:
-      return fmt == dvaAttestationFormat::APPLE_APP_ATTEST_CBOR;
+      supported_pair = (fmt == dvaAttestationFormat::APPLE_APP_ATTEST_CBOR);
+      break;
     case dvaPlatform::ANDROID_STRONGBOX:
-      return fmt == dvaAttestationFormat::ANDROID_KEY_ATTEST_X509;
+      supported_pair = (fmt == dvaAttestationFormat::ANDROID_KEY_ATTEST_X509);
+      break;
     case dvaPlatform::TPM2:
-      return fmt == dvaAttestationFormat::TPM2_QUOTE;
+      supported_pair = (fmt == dvaAttestationFormat::TPM2_QUOTE);
+      break;
     case dvaPlatform::HARDWARE_TOKEN:
-      return fmt == dvaAttestationFormat::WEBAUTHN_ATTESTATION ||
-             fmt == dvaAttestationFormat::TPM2_QUOTE;
+      supported_pair = (fmt == dvaAttestationFormat::WEBAUTHN_ATTESTATION ||
+                        fmt == dvaAttestationFormat::TPM2_QUOTE);
+      break;
     default:
       return false;
   }
+  if (!supported_pair) return false;
+
+  sdn_dva_attestation_verify_fn verify_fn = nullptr;
+  void *verify_ctx = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_verifier_mu);
+    verify_fn = g_attestation_verify;
+    verify_ctx = g_attestation_ctx;
+  }
+  // Fail closed to Tier <= 4 unless a cryptographic platform attestation
+  // verifier validates the X.509/CBOR chain + nonce binding (#3370).
+  if (!verify_fn) return false;
+  return verify_fn(
+      static_cast<sdn_dva_platform_t>(platform),
+      static_cast<sdn_dva_attestation_format_t>(fmt),
+      blob->data(), blob->size(),
+      hw_key->data(), hw_key->size(),
+      nonce->data(), nonce->size(),
+      now_unix_ms,
+      verify_ctx);
 }
 
 sdn_status_t verify_sig_alg(
@@ -178,15 +210,25 @@ sdn_status_t verify_sig_alg(
     if (pub_len != 32 || sig_len != 64) return SDN_ERR_BAD_ROOT_SIGNATURE;
     return ed25519_verify_raw(pub, msg, 32, sig) ? SDN_OK : SDN_ERR_BAD_ROOT_SIGNATURE;
   }
-  if (alg.empty() || alg == "ml-dsa-65" || alg == "mldsa65") {
-    // Structural length check for FIPS 204 ML-DSA-65 (verification delegated
-    // to host PQ verifier when present; Ed25519 performs full native verify).
-    if (pub_len != 1952 || sig_len != 3309) return SDN_ERR_BAD_ROOT_SIGNATURE;
-    return SDN_OK;
-  }
-  if (alg == "ml-dsa-87" || alg == "mldsa87") {
-    if (pub_len != 2592 || sig_len != 4627) return SDN_ERR_BAD_ROOT_SIGNATURE;
-    return SDN_OK;
+  if (alg.empty() || alg == "ml-dsa-65" || alg == "mldsa65" ||
+      alg == "ml-dsa-87" || alg == "mldsa87") {
+    const std::string canon_alg =
+        (alg == "ml-dsa-87" || alg == "mldsa87") ? "ml-dsa-87" : "ml-dsa-65";
+    const size_t want_pub = (canon_alg == "ml-dsa-87") ? 2592 : 1952;
+    const size_t want_sig = (canon_alg == "ml-dsa-87") ? 4627 : 3309;
+    if (pub_len != want_pub || sig_len != want_sig) return SDN_ERR_BAD_ROOT_SIGNATURE;
+    sdn_pq_verify_fn pq_fn = nullptr;
+    void *pq_ctx = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(g_verifier_mu);
+      pq_fn = g_pq_verify;
+      pq_ctx = g_pq_ctx;
+    }
+    // Fail closed (#3370): never accept ML-DSA signatures on length alone.
+    if (!pq_fn) return SDN_ERR_UNSUPPORTED_ALG;
+    return pq_fn(canon_alg.c_str(), pub, pub_len, msg, 32, sig, sig_len, pq_ctx)
+               ? SDN_OK
+               : SDN_ERR_BAD_ROOT_SIGNATURE;
   }
   return SDN_ERR_UNSUPPORTED_ALG;
 }
@@ -417,6 +459,18 @@ sdn_status_t sdn_dva_revoke(
   return sdn_dva_build_signed(&p, out_revoked_dva_frame);
 }
 
+void sdn_dva_set_verifiers(
+    sdn_pq_verify_fn pq_verify,
+    void *pq_ctx,
+    sdn_dva_attestation_verify_fn attestation_verify,
+    void *attestation_ctx) {
+  std::lock_guard<std::mutex> lock(sdn::core::g_verifier_mu);
+  sdn::core::g_pq_verify = pq_verify;
+  sdn::core::g_pq_ctx = pq_ctx;
+  sdn::core::g_attestation_verify = attestation_verify;
+  sdn::core::g_attestation_ctx = attestation_ctx;
+}
+
 sdn_status_t sdn_dva_verify_and_evaluate(
     const uint8_t *dva_frame,
     size_t dva_len,
@@ -464,7 +518,7 @@ sdn_status_t sdn_dva_verify_and_evaluate(
     sdn_status_t rrc = sdn::core::verify_sig_alg(
         root_alg, root_pub.data(), root_pub.size(), digest,
         rsig ? rsig->data() : nullptr, rsig ? rsig->size() : 0);
-    if (rrc != SDN_OK) return SDN_ERR_BAD_ROOT_SIGNATURE;
+    if (rrc != SDN_OK) return rrc == SDN_ERR_UNSUPPORTED_ALG ? SDN_ERR_UNSUPPORTED_ALG : SDN_ERR_BAD_ROOT_SIGNATURE;
 
     if (!rec->REVOKED()) {
       const auto *dsig = rec->DEVICE_COUNTERSIGNATURE();
@@ -473,7 +527,7 @@ sdn_status_t sdn_dva_verify_and_evaluate(
           sdn::core::str_or_empty(rec->SIGNING_ALGORITHM()),
           dpub->data(), dpub->size(), digest,
           dsig ? dsig->data() : nullptr, dsig ? dsig->size() : 0);
-      if (drc != SDN_OK) return SDN_ERR_BAD_DEVICE_SIGNATURE;
+      if (drc != SDN_OK) return drc == SDN_ERR_UNSUPPORTED_ALG ? SDN_ERR_UNSUPPORTED_ALG : SDN_ERR_BAD_DEVICE_SIGNATURE;
 
       if (now_unix_ms > 0) {
         if (rec->NOT_BEFORE_MS() > 0 && now_unix_ms < rec->NOT_BEFORE_MS()) return SDN_ERR_EXPIRED;
@@ -484,7 +538,7 @@ sdn_status_t sdn_dva_verify_and_evaluate(
   }
 
   const bool revoked = rec->REVOKED();
-  const bool hw_attested = sdn::core::is_hardware_attested_dva(rec);
+  const bool hw_attested = sdn::core::is_hardware_attested_dva(rec, now_unix_ms);
   const uint8_t requested = std::min<uint8_t>(5, rec->MAX_TRUST_TIER());
   const int8_t effective = revoked
                                ? static_cast<int8_t>(-1)
@@ -528,8 +582,17 @@ sdn_status_t sdn_dva_registry_apply(
   std::lock_guard<std::mutex> lock(registry->mu);
   const std::string dev_id(ev.device_id);
   auto it = registry->device_revisions.find(dev_id);
-  if (it != registry->device_revisions.end() && ev.revision_seq < it->second) {
-    return SDN_ERR_STALE_REVISION;
+  if (it != registry->device_revisions.end()) {
+    if (ev.revision_seq < it->second) {
+      return SDN_ERR_STALE_REVISION;
+    }
+    if (ev.revision_seq == it->second) {
+      auto prev_it = registry->active_devices.find(dev_id);
+      const bool prev_revoked = (prev_it != registry->active_devices.end() && prev_it->second.revoked);
+      if (!ev.revoked || prev_revoked) {
+        return SDN_ERR_STALE_REVISION;
+      }
+    }
   }
   registry->device_revisions[dev_id] = ev.revision_seq;
   registry->active_devices[dev_id] = ev;

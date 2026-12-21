@@ -219,6 +219,7 @@ func buildAccountEPMBytes(profile *Profile, subjectKeyHex, issuerKeyHex, signatu
 	if signatureOff != 0 {
 		EPM.EPMAddSIGNATURE(builder, signatureOff)
 	}
+	EPM.EPMAddSIGNATURE_ALGORITHM(builder, ed25519AlgOff)
 	EPM.EPMAddSIGNATURE_TIMESTAMP(builder, signatureTimestamp)
 	epmOff := EPM.EPMEnd(builder)
 

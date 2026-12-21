@@ -271,8 +271,11 @@ func (pp *PaymentProcessor) GenerateInvoice(ctx context.Context, buyerPeerID, pr
 func (pp *PaymentProcessor) CreateStripeInvoice(ctx context.Context, inv *Invoice, customerID string) (string, error) {
 	secret := strings.TrimSpace(os.Getenv("STRIPE_SECRET_KEY"))
 	if secret == "" {
+		if !devPaymentsEnabled() {
+			return "", fmt.Errorf("STRIPE_SECRET_KEY is not configured")
+		}
 		stubID := "in_stub_" + uuid.New().String()[:8]
-		log.Infof("CreateStripeInvoice (stub): invoice=%s customer=%s stub_id=%s", inv.InvoiceID, customerID, stubID)
+		log.Infof("CreateStripeInvoice (dev stub): invoice=%s customer=%s stub_id=%s", inv.InvoiceID, customerID, stubID)
 		return stubID, nil
 	}
 

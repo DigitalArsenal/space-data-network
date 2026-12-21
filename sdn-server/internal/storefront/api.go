@@ -29,11 +29,12 @@ func devPaymentsEnabled() bool {
 
 // APIHandler provides HTTP handlers for the storefront API
 type APIHandler struct {
-	service  *Service
-	catalog  *Catalog
-	delivery *DeliveryService
-	payment  *PaymentProcessor
-	trust    *TrustScorer
+	service     *Service
+	catalog     *Catalog
+	delivery    *DeliveryService
+	payment     *PaymentProcessor
+	trust       *TrustScorer
+	authEnabled bool
 }
 
 // NewAPIHandler creates a new API handler
@@ -50,6 +51,7 @@ func NewAPIHandler(service *Service, catalog *Catalog, delivery *DeliveryService
 // RegisterRoutes registers the storefront HTTP routes on a mux.
 // authHandler may be nil (auth disabled), in which case all routes are open.
 func (h *APIHandler) RegisterRoutes(mux *http.ServeMux, authHandler *auth.Handler) {
+	h.authEnabled = authHandler != nil
 	// Helper to wrap with auth at a given trust level (no-op if authHandler is nil)
 	requireAuth := func(minTrust peers.TrustLevel, handler http.HandlerFunc) http.HandlerFunc {
 		if authHandler == nil {
@@ -198,6 +200,9 @@ func (h *APIHandler) handleInvoiceByID(w http.ResponseWriter, r *http.Request) {
 func (h *APIHandler) handleListings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
+		if !h.requireWriteSession(w, r) {
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 		var listing Listing
 		if err := json.NewDecoder(r.Body).Decode(&listing); err != nil {
@@ -212,6 +217,13 @@ func (h *APIHandler) handleListings(w http.ResponseWriter, r *http.Request) {
 		if len(listing.Pricing) == 0 {
 			http.Error(w, "at least one pricing tier is required", http.StatusBadRequest)
 			return
+		}
+		if session := auth.SessionFromContext(r.Context()); session != nil {
+			providerID, ok := authorizeStorefrontPeerQuery(w, r, listing.ProviderPeerID, "provider_peer_id")
+			if !ok {
+				return
+			}
+			listing.ProviderPeerID = providerID
 		}
 		if err := h.service.CreateListing(r.Context(), &listing); err != nil {
 			http.Error(w, "failed to create listing", http.StatusInternalServerError)
@@ -335,6 +347,21 @@ func (h *APIHandler) handleListingByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, listing)
 
 	case http.MethodDelete:
+		if !h.requireWriteSession(w, r) {
+			return
+		}
+		existing, err := h.service.GetListing(r.Context(), listingID)
+		if err != nil {
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		if existing == nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if _, ok := authorizeStorefrontPeerQuery(w, r, existing.ProviderPeerID, "provider_peer_id"); !ok {
+			return
+		}
 		if err := h.service.store.UpdateListingActive(listingID, false); err != nil {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
@@ -342,16 +369,21 @@ func (h *APIHandler) handleListingByID(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 
 	case http.MethodPatch:
+		if !h.requireWriteSession(w, r) {
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 		var updates Listing
 		if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		// Fetch existing and apply updates, simplified
 		existing, err := h.service.GetListing(r.Context(), listingID)
 		if err != nil || existing == nil {
 			http.Error(w, "listing not found", http.StatusNotFound)
+			return
+		}
+		if _, ok := authorizeStorefrontPeerQuery(w, r, existing.ProviderPeerID, "provider_peer_id"); !ok {
 			return
 		}
 		if updates.Title != "" {
@@ -359,6 +391,10 @@ func (h *APIHandler) handleListingByID(w http.ResponseWriter, r *http.Request) {
 		}
 		if updates.Description != "" {
 			existing.Description = updates.Description
+		}
+		if err := h.service.store.UpdateListingMetadata(existing); err != nil {
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
 		}
 		writeJSON(w, http.StatusOK, existing)
 
@@ -402,6 +438,13 @@ func (h *APIHandler) handleCreatePurchase(w http.ResponseWriter, r *http.Request
 	if strings.TrimSpace(req.TierName) == "" {
 		http.Error(w, "tier_name is required", http.StatusBadRequest)
 		return
+	}
+	if session := auth.SessionFromContext(r.Context()); session != nil {
+		buyerID, ok := authorizeStorefrontPeerQuery(w, r, req.BuyerPeerID, "buyer_peer_id")
+		if !ok {
+			return
+		}
+		req.BuyerPeerID = buyerID
 	}
 
 	if err := h.service.CreatePurchaseRequest(r.Context(), &req); err != nil {
@@ -448,6 +491,9 @@ func (h *APIHandler) handlePurchaseByID(w http.ResponseWriter, r *http.Request) 
 	}
 	if purchase == nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !authorizeStorefrontAnyParty(w, r, purchase.BuyerPeerID, purchase.ProviderPeerID) {
 		return
 	}
 	writeJSON(w, http.StatusOK, purchase)
@@ -517,6 +563,18 @@ func (h *APIHandler) handlePurchaseAudit(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	purchase, err := h.service.store.GetPurchaseRequest(requestID)
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if purchase == nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !authorizeStorefrontAnyParty(w, r, purchase.BuyerPeerID, purchase.ProviderPeerID) {
+		return
+	}
 	events, err := h.service.store.GetPaymentAuditEvents(requestID)
 	if err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -538,6 +596,18 @@ func (h *APIHandler) handlePurchaseAudit(w http.ResponseWriter, r *http.Request,
 func (h *APIHandler) handleConfirmPayment(w http.ResponseWriter, r *http.Request, requestID string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	purchase, err := h.service.store.GetPurchaseRequest(requestID)
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if purchase == nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if _, ok := authorizeStorefrontPeerQuery(w, r, purchase.BuyerPeerID, "buyer_peer_id"); !ok {
 		return
 	}
 
@@ -655,6 +725,9 @@ func (h *APIHandler) handlePayWithCredits(w http.ResponseWriter, r *http.Request
 		http.Error(w, "purchase not found", http.StatusNotFound)
 		return
 	}
+	if _, ok := authorizeStorefrontPeerQuery(w, r, purchase.BuyerPeerID, "buyer_peer_id"); !ok {
+		return
+	}
 	if purchase.Status == PurchaseStatusCompleted && purchase.GrantID != "" {
 		grant, err := h.service.store.GetGrant(purchase.GrantID)
 		if err == nil && grant != nil {
@@ -692,6 +765,18 @@ func (h *APIHandler) handlePayWithFiat(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "fiat payments not configured", http.StatusServiceUnavailable)
 		return
 	}
+	purchase, err := h.service.store.GetPurchaseRequest(requestID)
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if purchase == nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if _, ok := authorizeStorefrontPeerQuery(w, r, purchase.BuyerPeerID, "buyer_peer_id"); !ok {
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 8*1024)
 	var body FiatGatewayRequest
@@ -700,6 +785,7 @@ func (h *APIHandler) handlePayWithFiat(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	body.RequestID = requestID
+	body.BuyerPeerID = purchase.BuyerPeerID
 
 	result, err := h.payment.CreateFiatPaymentIntent(r.Context(), &body)
 	if err != nil {
@@ -818,6 +904,9 @@ func (h *APIHandler) handleGrantByID(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if !authorizeStorefrontAnyParty(w, r, grant.BuyerPeerID, grant.ProviderPeerID) {
+		return
+	}
 	writeJSON(w, http.StatusOK, grant)
 }
 
@@ -874,6 +963,23 @@ func (h *APIHandler) handleReviewByID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(parts) > 1 && parts[1] == "respond" {
+		review, err := h.service.store.GetReview(reviewID)
+		if err != nil {
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		if review == nil {
+			http.Error(w, "review not found", http.StatusNotFound)
+			return
+		}
+		listing, err := h.service.GetListing(r.Context(), review.ListingID)
+		if err != nil || listing == nil {
+			http.Error(w, "listing not found", http.StatusNotFound)
+			return
+		}
+		if _, ok := authorizeStorefrontPeerQuery(w, r, listing.ProviderPeerID, "provider_peer_id"); !ok {
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8*1024)
 		var body struct {
 			Response string `json:"response"`
@@ -907,6 +1013,9 @@ func (h *APIHandler) handleCredits(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
+		if _, ok := authorizeStorefrontPeerQuery(w, r, body.PeerID, "peerId"); !ok {
+			return
+		}
 		// Stub: return payment target for credits purchase
 		writeJSON(w, http.StatusOK, map[string]string{
 			"paymentTarget": "sdn-credits-payment-address",
@@ -914,7 +1023,10 @@ func (h *APIHandler) handleCredits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	peerID := parts[0]
+	peerID, ok := authorizeStorefrontPeerQuery(w, r, parts[0], "peerId")
+	if !ok {
+		return
+	}
 
 	if len(parts) > 1 && parts[1] == "transactions" {
 		limit := queryInt(r, "limit", 50)
@@ -1146,6 +1258,35 @@ func (h *APIHandler) handleAdminDashboard(w http.ResponseWriter, r *http.Request
 }
 
 // Helper functions
+
+func (h *APIHandler) requireWriteSession(w http.ResponseWriter, r *http.Request) bool {
+	if !h.authEnabled {
+		return true
+	}
+	if auth.SessionFromContext(r.Context()) == nil {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+func authorizeStorefrontAnyParty(w http.ResponseWriter, r *http.Request, peerA, peerB string) bool {
+	session := auth.SessionFromContext(r.Context())
+	if session == nil {
+		return true
+	}
+	if session.TrustLevel >= peers.Admin {
+		return true
+	}
+	if strings.TrimSpace(peerA) != "" && session.XPub == strings.TrimSpace(peerA) {
+		return true
+	}
+	if strings.TrimSpace(peerB) != "" && session.XPub == strings.TrimSpace(peerB) {
+		return true
+	}
+	http.Error(w, "forbidden: cannot access another peer's storefront data", http.StatusForbidden)
+	return false
+}
 
 func authorizeStorefrontPeerQuery(w http.ResponseWriter, r *http.Request, requestedPeerID string, fieldName string) (string, bool) {
 	requestedPeerID = strings.TrimSpace(requestedPeerID)

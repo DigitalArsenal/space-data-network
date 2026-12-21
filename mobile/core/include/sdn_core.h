@@ -186,6 +186,38 @@ sdn_status_t sdn_dva_revoke(
     const uint8_t root_ed25519_seed[32],
     sdn_buffer_t *out_revoked_dva_frame);
 
+/* Optional cryptographic verifier hooks for host-provided ML-DSA and platform
+ * X.509/CBOR hardware attestation verification. When NULL (default), ML-DSA
+ * fails closed with SDN_ERR_UNSUPPORTED_ALG (never length-only) and hardware
+ * attestation fails closed to effective_max_trust_tier <= 4. */
+typedef bool (*sdn_pq_verify_fn)(
+    const char *algorithm,
+    const uint8_t *pub,
+    size_t pub_len,
+    const uint8_t *msg,
+    size_t msg_len,
+    const uint8_t *sig,
+    size_t sig_len,
+    void *user_ctx);
+
+typedef bool (*sdn_dva_attestation_verify_fn)(
+    sdn_dva_platform_t platform,
+    sdn_dva_attestation_format_t format,
+    const uint8_t *attestation_blob,
+    size_t attestation_blob_len,
+    const uint8_t *hardware_p256_pubkey,
+    size_t hardware_p256_pubkey_len,
+    const uint8_t *attestation_nonce,
+    size_t attestation_nonce_len,
+    uint64_t now_unix_ms,
+    void *user_ctx);
+
+void sdn_dva_set_verifiers(
+    sdn_pq_verify_fn pq_verify,
+    void *pq_ctx,
+    sdn_dva_attestation_verify_fn attestation_verify,
+    void *attestation_ctx);
+
 sdn_status_t sdn_dva_verify_and_evaluate(
     const uint8_t *dva_frame,
     size_t dva_len,

@@ -88,7 +88,10 @@ func (s *Store) GetUsageSummary(buyerPeerID, listingID string, from, to time.Tim
 func (pp *PaymentProcessor) ReportStripeUsageRecord(ctx context.Context, subscriptionItemID string, quantity uint64, timestamp int64) error {
 	secret := strings.TrimSpace(os.Getenv("STRIPE_SECRET_KEY"))
 	if secret == "" {
-		log.Infof("ReportStripeUsageRecord (stub): item=%s quantity=%d ts=%d", subscriptionItemID, quantity, timestamp)
+		if !devPaymentsEnabled() {
+			return fmt.Errorf("STRIPE_SECRET_KEY is not configured")
+		}
+		log.Infof("ReportStripeUsageRecord (dev stub): item=%s quantity=%d ts=%d", subscriptionItemID, quantity, timestamp)
 		return nil
 	}
 

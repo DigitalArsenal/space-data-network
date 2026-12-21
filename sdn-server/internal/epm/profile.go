@@ -80,13 +80,14 @@ func EncodeProfileEPM(profile *Profile) ([]byte, error) {
 		profile = &Profile{}
 	}
 	scratch := &Service{profile: profile}
-	return scratch.buildEPMBytesLocked("", 0)
+	return scratch.buildEPMBytesLocked("", "", 0)
 }
 
-// MaxNodePhotoBytes bounds the node's photo. It rides the signed $EPM every
-// resolving peer fetches, so it stays small: the dashboard sends a 256 px
-// JPEG of at most 24 KB.
-const MaxNodePhotoBytes = 64 << 10
+// MaxNodePhotoBytes bounds the node's raw photo bytes. Because base64 encoding
+// expands the image by ~33% and the photo rides inside the signed $EPM alongside
+// PQ ML-DSA-65 / X25519+ML-KEM-768 keys and proofs within MaxEPMSize (64 KiB),
+// capping the raw image at 32 KiB prevents self-DoS on epm-exchange.
+const MaxNodePhotoBytes = 32 << 10
 
 // maxNodePhotoEdge bounds either side of the photo in pixels.
 const maxNodePhotoEdge = 2048

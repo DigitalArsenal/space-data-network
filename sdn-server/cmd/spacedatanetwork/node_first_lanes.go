@@ -54,7 +54,28 @@ func registerNodeFirstReadLanes(mux *http.ServeMux, n *node.Node, requireAuth bo
 		edgeStore, err = trust.NewStoreWithFlatSQL(flat)
 		if err != nil {
 			log.Warnf("Trust edge store unavailable: %v", err)
-		} else if heldGraph, loadErr := edgeStore.LoadGraph(); loadErr != nil {
+		} else if heldGraph, loadErr := edgeStore.LoadVerifiedGraph(func(rec trust.EdgeRecord) bool {
+			if rec.ProviderPeerID == "" || rec.ProviderPeerID != rec.Truster || len(rec.ProviderSignature) == 0 {
+				return false
+			}
+			payload, err := trust.EdgeSigningPayload(rec)
+			if err != nil {
+				return false
+			}
+			if trusterID, err := peer.Decode(rec.Truster); err == nil {
+				if pub, pkErr := trusterID.ExtractPublicKey(); pkErr == nil && pub != nil {
+					if ok, vErr := pub.Verify(payload, rec.ProviderSignature); vErr == nil && ok {
+						return true
+					}
+				}
+			}
+			if profile := heldNodeEPM(n, rec.ProviderPeerID); len(profile) > 0 {
+				if epm.VerifyEPMSignature(profile) == nil && epm.VerifyDetachedSignature(profile, payload, rec.ProviderSignature) == nil {
+					return true
+				}
+			}
+			return false
+		}); loadErr != nil {
 			log.Warnf("Stored trust graph unavailable: %v", loadErr)
 		} else {
 			graph = heldGraph

@@ -48,7 +48,8 @@ do {
         deviceEd25519Seed: devSeed
     )
     let evalHw = try dvaManager.applyToRegistry(dvaFrame: hwFrame, nowUnixMs: nowMs)
-    expect(evalHw.hardwareAttested && evalHw.effectiveMaxTrustTier == 5, "Apple SE DVA must be Tier 5")
+    // Phase 0 (#3370 / T-07): unverified raw attestation blob must fail closed to Tier 4.
+    expect(!evalHw.hardwareAttested && evalHw.effectiveMaxTrustTier == 4, "Unverified raw DVA blob must fail closed to Tier 4")
 
     let revFrame = try dvaManager.revokeDevice(
         existingDvaFrame: hwFrame,

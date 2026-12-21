@@ -224,15 +224,17 @@ func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 		return fmt.Errorf("invalid EPM signature: %w", err)
 	}
 	epmPeerID, peerIDErr := PeerIDFromEPM(epmData)
-	if target == "" && peerIDErr == nil && epmPeerID != "" {
-		if decoded, err := peer.Decode(epmPeerID); err == nil {
-			target = decoded
-		}
+	if peerIDErr != nil || epmPeerID == "" {
+		return errors.New("EPM missing required peer ID in MULTIFORMAT_ADDRESS")
 	}
 	if target == "" {
-		return errors.New("cannot resolve peer ID for EPM")
+		decoded, err := peer.Decode(epmPeerID)
+		if err != nil {
+			return fmt.Errorf("invalid peer ID %q in EPM: %w", epmPeerID, err)
+		}
+		target = decoded
 	}
-	if peerIDErr == nil && epmPeerID != "" && epmPeerID != target.String() {
+	if epmPeerID != target.String() {
 		return fmt.Errorf("EPM advertises peer %s, expected %s", epmPeerID, target.String())
 	}
 	if s.registry == nil {
