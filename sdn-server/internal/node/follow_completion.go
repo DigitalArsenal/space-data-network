@@ -74,8 +74,9 @@ const (
 type followCompletionLane struct {
 	mu sync.Mutex
 	// running: a goroutine is asking after an import; fresh: another import
-	// landed while it ran, so it starts its waits again.
+	// landed while it ran, so it wakes at once and starts its waits again.
 	running, fresh bool
+	wake           chan struct{}
 	// nextAsk and wait pace the catch-up's asks.
 	nextAsk time.Time
 	wait    time.Duration
@@ -99,7 +100,7 @@ func (l *followCompletionLane) firstTime(message string) bool {
 }
 
 func (n *Node) followCompletionState(key FollowKey) *followCompletionLane {
-	state, _ := n.followCompletions.LoadOrStore(key, &followCompletionLane{})
+	state, _ := n.followCompletions.LoadOrStore(key, &followCompletionLane{wake: make(chan struct{}, 1)})
 	return state.(*followCompletionLane)
 }
 
@@ -119,6 +120,10 @@ func (n *Node) followedPublicationHeld(from peer.ID, schema, providerID, sourceN
 	if state.running {
 		state.fresh = true
 		state.mu.Unlock()
+		select {
+		case state.wake <- struct{}{}:
+		default:
+		}
 		return
 	}
 	state.running = true
@@ -158,6 +163,10 @@ func (n *Node) askCompletionAfterImport(from peer.ID, key FollowKey, state *foll
 		case <-n.ctx.Done():
 			timer.Stop()
 			return
+		case <-state.wake:
+			timer.Stop()
+			wait = followCompletionFirstWait
+			continue
 		case <-timer.C:
 		}
 		wait = min(wait*2, followCompletionQuickMax)
@@ -357,11 +366,12 @@ func (n *Node) takeProducerCompletion(ctx context.Context, from peer.ID, key Fol
 		if !stated.wanted {
 			continue
 		}
+		var alreadyRecorded bool
 		var recordErr error
 		if stated.split {
 			recordErr = fmt.Errorf("%w: its rows state different totals", storage.ErrDatasetPublicationCompletionMisstated)
 		} else {
-			_, recordErr = n.store.RecordFollowedDatasetPublicationCompletion(lane, id.batchID, id.revision, stated.total, stated.windows)
+			alreadyRecorded, recordErr = n.store.RecordFollowedDatasetPublicationCompletion(lane, id.batchID, id.revision, stated.total, stated.windows)
 		}
 		switch {
 		case recordErr == nil:
@@ -370,6 +380,11 @@ func (n *Node) takeProducerCompletion(ctx context.Context, from peer.ID, key Fol
 			}
 			log.Infof("Recorded the completion %s states for %s %s/%s batch %q: revision %s, %d record(s) in %d window(s), every window held",
 				from.ShortString(), key.Schema, key.ProviderID, key.SourceName, id.batchID, id.revision, stated.total, len(stated.windows))
+			if !alreadyRecorded && id.batchID != "" && (n.host == nil || from != n.host.ID()) {
+				// Re-evaluate retention now that the batch's completion is
+				// verified (needed when the final window filled its limit).
+				n.applyLaneRetention(key.Schema, key.ProviderID, key.SourceName, storage.RetainCandidate{BatchID: id.batchID}, nil)
+			}
 		case errors.Is(recordErr, storage.ErrDatasetPublicationWindowsNotHeld):
 			// Said once for each state of a revision (how many windows it
 			// still waits for).

@@ -1092,6 +1092,9 @@ func (h *SyncHandler) toggleSubscription(key laneKey, subscribe bool, retentionW
 		h.deps.Channels.subscriptions.Unsubscribe(parsed)
 	case retentionWord != "":
 		h.deps.Channels.subscriptions.SubscribeWithRetention(parsed, retentionWord)
+		if h.deps.OnRetentionChange != nil {
+			h.deps.OnRetentionChange()
+		}
 	default:
 		h.deps.Channels.subscriptions.Subscribe(parsed)
 	}
@@ -1118,6 +1121,9 @@ func (h *SyncHandler) setRetention(w http.ResponseWriter, key laneKey, word stri
 			WriteErrorFrame(w, http.StatusBadRequest, "bad_request", "That standard cannot take a default rule.", 0)
 			return
 		}
+		if h.deps.OnRetentionChange != nil {
+			h.deps.OnRetentionChange()
+		}
 		h.writeLanes(w, SyncFilter{Schema: key.schema}, http.StatusAccepted)
 		return
 	}
@@ -1134,6 +1140,9 @@ func (h *SyncHandler) setRetention(w http.ResponseWriter, key laneKey, word stri
 		return
 	}
 	subscriptions.SetLaneRetention(parsed, word)
+	if h.deps.OnRetentionChange != nil {
+		h.deps.OnRetentionChange()
+	}
 	h.writeLanes(w, SyncFilter{Schema: key.schema, ProviderID: key.providerID, SourceName: key.sourceName, Exact: true}, http.StatusAccepted)
 }
 
