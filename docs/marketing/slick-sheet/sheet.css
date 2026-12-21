@@ -24,6 +24,33 @@ img, svg { display: block; max-width: 100%; }
 .ss-bleed img { width: 100%; height: 384px; object-fit: cover; }
 .ss-bleed.ss-hero-rf img { height: 383px; }
 .ss-bleed.ss-hero-sim img { height: 340px; }
+.ss-bleed.ss-hero-res img { height: 296px; }
+/* Side-by-side architecture comparison on dark Page 1 */
+.ss-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+.ss-card { padding: 12px 14px 13px; border-radius: 9px; background: #111114; border: 1px solid #2e2e34; display: flex; flex-direction: column; }
+.ss-card-good { border-color: rgba(245, 165, 36, .5); background: #12110e; }
+.ss-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ss-card h3 { font-size: 13px; color: #f5f5f7; }
+.ss-tag { font-size: 9.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #ff8080; }
+.ss-card-good .ss-tag { color: #5cff9d; }
+.ss-card svg { width: 100%; height: auto; margin-top: 8px; border-radius: 5px; }
+.ss-points { list-style: none; margin-top: 9px; display: grid; gap: 5px; }
+.ss-points li { font-size: 11px; line-height: 1.38; color: var(--text-2); padding-left: 14px; position: relative; }
+.ss-points li::before { content: "×"; position: absolute; left: 0; color: #ff7373; font-weight: 700; }
+.ss-card-good .ss-points li::before { content: "✓"; color: #5cff9d; }
+/* Balanced vertical rhythm on Page 2 of the security & resilience sheet */
+.ss-res-p2 .ss-top { padding-top: 22px; padding-bottom: 16px; }
+.ss-res-p2 h2 { font-size: 18.5px; }
+.ss-res-p2 .ss-suite { margin-top: 9px; }
+.ss-res-p2 .ss-ways p { font-size: 11.2px; line-height: 1.4; }
+.ss-res-p2 .ss-block { margin-top: 17px; }
+.ss-res-p2 .ss-tight .ss-row { margin-top: 9px; grid-template-columns: 222px minmax(0, 1fr); gap: 0 20px; }
+.ss-res-p2 .ss-row h3 { font-size: 13px; }
+.ss-res-p2 .ss-row p { font-size: 11.4px; line-height: 1.43; }
+.ss-res-p2 .ss-end { padding-top: 12px; }
+.ss-res-p2 .ss-end h2 { font-size: 15.5px; }
+.ss-res-p2 .ss-end p { font-size: 11.4px; line-height: 1.42; }
+.ss-res-p2 .ss-foot { padding-top: 9px; padding-bottom: 16px; }
 .ss-bleed figcaption { padding-top: 7px; padding-bottom: 12px; font-size: 10.5px; line-height: 1.4; color: var(--muted); }
 .ss-fill { flex: 1; padding-top: 8px; }
 .ss-block { margin-top: 20px; }
@@ -35,12 +62,6 @@ img, svg { display: block; max-width: 100%; }
 .ss-screen img { width: 100%; height: 104px; object-fit: cover; border-radius: 3px; }
 .ss-laptop i { display: block; height: 8px; border-radius: 1px 1px 9px 9px; background: linear-gradient(#c7c7cc, #7c7c82); }
 .ss-laptop p { margin-top: 7px; font-size: 12px; color: var(--text-2); }
-/* Three architectural pillars under a diagram */
-.ss-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
-.ss-pillars > div { padding-top: 9px; border-top: 1px solid var(--line); }
-.ss-pillars h3 { font-size: 12.5px; color: #f5f5f7; }
-.ss-pillars p { margin-top: 3px; font-size: 11px; line-height: 1.42; color: var(--text-2); }
-.ss-row code, .ss-block code { font: 11px var(--font-mono); }
 /* The suite: a scene with its name and contents underneath */
 .ss-suite { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; margin-top: 11px; list-style: none; }
 .ss-suite img { width: 100%; height: 94px; object-fit: cover; background: #000; }
@@ -91,10 +112,14 @@ img, svg { display: block; max-width: 100%; }
   .ss-brand { gap: 8px; } .ss-brand img { width: 26px; height: 26px; } .ss-wordmark { font-size: 15px; }
   .ss-sheet h1 { font-size: 30px; }
   .ss-sheet + .ss-sheet { padding-top: 26px; } .ss-sheet + .ss-sheet .ss-top { display: none; }
-  .ss-bleed img, .ss-bleed.ss-hero-rf img, .ss-bleed.ss-hero-sim img { height: 260px; }
+  .ss-bleed img, .ss-bleed.ss-hero-rf img, .ss-bleed.ss-hero-sim img, .ss-bleed.ss-hero-res img { height: 260px; }
   .ss-fill { padding-bottom: 28px; }
   .ss-flow { display: none; }
-  .ss-laptops, .ss-pillars, .ss-suite, .ss-suite.ss-four, .ss-sum, .ss-two { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .ss-laptops, .ss-suite, .ss-suite.ss-four, .ss-sum, .ss-two, .ss-compare { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .ss-points li { font-size: 13.5px; line-height: 1.48; }
+  .ss-res-p2 .ss-tight .ss-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ss-res-p2 .ss-ways p, .ss-res-p2 .ss-row p { font-size: 14px; line-height: 1.5; }
+  .ss-res-p2 .ss-row h3 { font-size: 16px; }
   .ss-laptops { margin-top: 18px; }
   .ss-suite img, .ss-more .ss-suite img { height: auto; } .ss-screen img, .ss-sum img { height: 170px; }
   .ss-sum { gap: 8px; } .ss-sum span { line-height: 1; }
