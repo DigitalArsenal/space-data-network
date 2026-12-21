@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -94,8 +93,8 @@ func DecodeDatasetCatalog(raw []byte, publicKey crypto.PubKey, publisher string,
 		return DatasetCatalogEntry{}, errors.New("dataset manifest file identity differs from query schema")
 	}
 	// A filtered page is not a replacement for a provider's source catalog.
-	var scope storage.IndexedRecordQuery
-	if err := json.Unmarshal(query.CANONICAL_QUERY(), &scope); err != nil || scope.SchemaName != entry.SchemaName || scope.ProviderID != entry.ProviderID || scope.SourceName != entry.SourceName || scope.Offset != 0 || scope.Day != "" || scope.NoradCatID != nil || scope.EntityID != "" || scope.ObjectType != "" || scope.OpsStatusCode != "" || scope.ActivePayloads || scope.CAReadyResidentSet || scope.From != nil || scope.To != nil {
+	scope, err := storage.ParseCanonicalExportQuery(query.CANONICAL_QUERY())
+	if err != nil || scope.SchemaName != entry.SchemaName || scope.ProviderID != entry.ProviderID || scope.SourceName != entry.SourceName || scope.Offset != 0 || scope.Day != "" || scope.NoradCatID != nil || scope.EntityID != "" || scope.ObjectType != "" || scope.OpsStatusCode != "" || scope.ActivePayloads || scope.CAReadyResidentSet || scope.From != nil || scope.To != nil {
 		return DatasetCatalogEntry{}, errors.New("dataset catalog requires an unfiltered source publication")
 	}
 	if _, err := StandardCodeFromSchemaName(entry.SchemaName); err != nil {

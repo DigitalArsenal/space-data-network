@@ -572,10 +572,10 @@ func (m *MigrationSource) LaneRecount(schema string, tables []LegacyTable) ([]So
 	return out, nil
 }
 
-// Licenses returns every source-batch license.
+// Licenses returns every source-batch license and retrieval provenance row.
 func (m *MigrationSource) Licenses() ([]SourceBatchLicense, error) {
 	rows, err := m.s.db.Query(`SELECT schema_name, provider_id, source_name, batch_id, license, license_url, citation,
-		share_alike, updated_at FROM sdn_source_batch_license`)
+		share_alike, http_etag, http_last_modified, retrieved_at, parser_version, updated_at FROM sdn_source_batch_license`)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +585,7 @@ func (m *MigrationSource) Licenses() ([]SourceBatchLicense, error) {
 		var l SourceBatchLicense
 		var share int64
 		if err := rows.Scan(&l.SchemaName, &l.ProviderID, &l.SourceName, &l.BatchID, &l.License, &l.LicenseURL,
-			&l.Citation, &share, &l.UpdatedAt); err != nil {
+			&l.Citation, &share, &l.HTTPETag, &l.HTTPLastModified, &l.RetrievedAt, &l.ParserVersion, &l.UpdatedAt); err != nil {
 			return nil, err
 		}
 		l.ShareAlike = share != 0

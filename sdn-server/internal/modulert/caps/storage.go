@@ -721,10 +721,14 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		// host never infers it from config, because only the module knows
 		// which upstream document it actually pulled. Carried through to
 		// DPMSourceBatch LICENSE / LICENSE_URL / CITATION on publication.
-		License:    str("license"),
-		LicenseURL: str("license_url"),
-		Citation:   str("citation"),
-		ShareAlike: capBool(p, "share_alike"),
+		License:          str("license"),
+		LicenseURL:       str("license_url"),
+		Citation:         str("citation"),
+		ShareAlike:       capBool(p, "share_alike"),
+		HTTPETag:         str("http_etag"),
+		HTTPLastModified: str("http_last_modified"),
+		RetrievedAt:      str("retrieved_at"),
+		ParserVersion:    str("parser_version"),
 		// The HOST supplies the producer identity. It is deliberately not
 		// read from the payload: a module must not be able to attribute its
 		// writes to another node.

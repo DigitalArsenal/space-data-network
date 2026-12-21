@@ -255,8 +255,9 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		provenance.SourceURL != "https://example.test/omm.csv" || provenance.HTTPStatus != 200 || len(provenance.ETag) != 200 || len(provenance.Parser) != 100 || provenance.Count != 2 {
 		t.Fatalf("provenance document: %s", body)
 	}
-	if license := storedLicense(t, store); len(license) != 128 {
-		t.Fatalf("stored LICENSE is %d bytes (%q), want the 128 the module sent", len(license), license)
+	if license := storedLicense(t, store); len(license.License) != 128 || len(license.HTTPETag) != 200 || len(license.ParserVersion) != 100 {
+		t.Fatalf("stored batch metadata: license=%dB etag=%dB parserVersion=%dB (want 128/200/100)",
+			len(license.License), len(license.HTTPETag), len(license.ParserVersion))
 	}
 
 	// SQL values in FlatSQL's tagged encoding: a null, bytes, a 300-byte string and an i64 beyond 2^53 reach the real
@@ -475,12 +476,12 @@ func buildTestPIVRequest(method string, inputs []testPIVInput) []byte {
 	return b.FinishedBytes()
 }
 
-// storedLicense reads the licence terms recorded for the batch t_ingest stored.
-func storedLicense(t *testing.T, store *storage.FlatSQLStore) string {
+// storedLicense reads the licence and provenance metadata recorded for the batch t_ingest stored.
+func storedLicense(t *testing.T, store *storage.FlatSQLStore) storage.SourceBatchLicense {
 	t.Helper()
 	license, ok, err := store.SourceBatchLicenseFor("OMM.fbs", "typed-test", "typed-src", "typed-batch-1")
 	if err != nil || !ok {
 		t.Fatalf("batch licence: %v (found %v)", err, ok)
 	}
-	return license.License
+	return license
 }

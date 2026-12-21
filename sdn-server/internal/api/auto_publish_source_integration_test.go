@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +45,18 @@ func TestAutoPublisherSourceReplaysAllRawHashBatchesAfterStartup(t *testing.T) {
 		NCD.NCDAddSOURCE_SHA256(builder, hash)
 		NCD.NCDAddSOURCE_BYTE_LENGTH(builder, uint64(len(resource)))
 		NCD.FinishNCDBuffer(builder, NCD.NCDEnd(builder))
-		tags := storage.SourceTags{ProviderID: provider, SourceName: source, BatchID: digest, ContentKeyID: "public", ProducerPeerID: "fixture-producer", License: "CC0-1.0"}
+		tags := storage.SourceTags{
+			ProviderID:       provider,
+			SourceName:       source,
+			BatchID:          digest,
+			ContentKeyID:     "public",
+			ProducerPeerID:   "fixture-producer",
+			License:          "CC0-1.0",
+			HTTPETag:         `"etag-` + digest[:8] + `"`,
+			HTTPLastModified: "Mon, 21 Dec 2026 00:00:00 GMT",
+			RetrievedAt:      "2026-12-21T00:00:05Z",
+			ParserVersion:    "dsn-now/0.1.1",
+		}
 		if _, err := store.StoreWithSourceTags("NCD.fbs", builder.FinishedBytes(), tags.ProducerPeerID, nil, tags); err != nil {
 			t.Fatal(err)
 		}
@@ -88,6 +100,18 @@ func TestAutoPublisherSourceReplaysAllRawHashBatchesAfterStartup(t *testing.T) {
 		t.Fatalf("source publication omitted stored batches: %+v", result)
 	}
 	manifest := DPM.GetRootAsDPM(pinned[result.ManifestCID], 0)
+	queryBinding := manifest.QUERY(nil)
+	if queryBinding == nil {
+		t.Fatal("manifest missing QUERY binding")
+	}
+	canonicalQuery := string(queryBinding.CANONICAL_QUERY())
+	if strings.HasPrefix(strings.TrimSpace(canonicalQuery), "{") {
+		t.Fatalf("DPM CANONICAL_QUERY must be canonical query text, not JSON: %s", canonicalQuery)
+	}
+	parsedQuery, err := storage.ParseCanonicalExportQuery([]byte(canonicalQuery))
+	if err != nil || parsedQuery.SchemaName != "NCD.fbs" || parsedQuery.ProviderID != provider || parsedQuery.SourceName != source {
+		t.Fatalf("ParseCanonicalExportQuery(%q): %+v err=%v", canonicalQuery, parsedQuery, err)
+	}
 	if manifest.SOURCESLength() != len(wantHashes) {
 		t.Fatalf("manifest source batches=%d, want %d", manifest.SOURCESLength(), len(wantHashes))
 	}
@@ -97,7 +121,16 @@ func TestAutoPublisherSourceReplaysAllRawHashBatchesAfterStartup(t *testing.T) {
 		if !manifest.SOURCES(&batch, i) || !wantHashes[string(batch.SOURCE_SHA256())] || string(batch.LICENSE()) != "CC0-1.0" {
 			t.Fatal("manifest replaced raw-hash batch provenance")
 		}
-		seenHashes[string(batch.SOURCE_SHA256())] = true
+		digest := string(batch.SOURCE_SHA256())
+		wantETag := `"etag-` + digest[:8] + `"`
+		if string(batch.HTTP_ETAG()) != wantETag ||
+			string(batch.HTTP_LAST_MODIFIED()) != "Mon, 21 Dec 2026 00:00:00 GMT" ||
+			string(batch.RETRIEVED_AT()) != "2026-12-21T00:00:05Z" ||
+			string(batch.PARSER_VERSION()) != "dsn-now/0.1.1" {
+			t.Fatalf("DPMSourceBatch provenance missing: etag=%q lastMod=%q retrievedAt=%q parserVersion=%q",
+				batch.HTTP_ETAG(), batch.HTTP_LAST_MODIFIED(), batch.RETRIEVED_AT(), batch.PARSER_VERSION())
+		}
+		seenHashes[digest] = true
 	}
 	if len(seenHashes) != len(wantHashes) {
 		t.Fatal("manifest duplicated a source batch")
@@ -130,6 +163,12 @@ func TestAutoPublisherSourceReplaysAllRawHashBatchesAfterStartup(t *testing.T) {
 	for _, row := range rows {
 		if hash := string(NCD.GetRootAsNCD(row.Data, 0).SOURCE_SHA256()); !wantHashes[hash] {
 			t.Fatalf("source descriptor digest changed: %s", hash)
+		}
+	}
+	for digest := range wantHashes {
+		meta, found, err := consumer.SourceBatchLicenseFor("NCD.fbs", provider, source, digest)
+		if err != nil || !found || meta.HTTPETag != `"etag-`+digest[:8]+`"` || meta.RetrievedAt != "2026-12-21T00:00:05Z" || meta.ParserVersion != "dsn-now/0.1.1" {
+			t.Fatalf("consumer did not preserve imported DPM provenance for %s: found=%v meta=%+v err=%v", digest, found, meta, err)
 		}
 	}
 }
