@@ -973,7 +973,7 @@
         "SOL:FIREBALLS & NEOS"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "Landed 2026-10-15 (multi-body rounds 3-4): OrbPro scene.bodies/setCentralBody (OrbPro eff2b00a9b), modules propagator/solar-system-bodies, data-source/lowell-astorb, naif-kernels, body-imagery, keplerian-reference 1.8.2 (modules d8b7fb1d), console SOLAR SYSTEM search group, Center chip and settings (SpaceAware-UI 608ed18, landed in dae4edd); clean-build checks 2026-10-15: nav 19/19 clicks centered with imagery, 1e22 m and back from pitch -0.15/-0.6/-1.2/+0.3, ACC drawn 0.056 arcsec, D9 cutoff, phone. Not on spaceaware.io until the console is republished (publish hold 2026-10-15).",
+      "evidence": "Landed 2026-10-15 (multi-body rounds 3-4): OrbPro scene.bodies/setCentralBody (OrbPro eff2b00a9b), modules propagator/solar-system-bodies, data-source/lowell-astorb, naif-kernels, body-imagery, keplerian-reference 1.8.2 (modules d8b7fb1d), console SOLAR SYSTEM search group, Center chip and settings (SpaceAware-UI 608ed18, landed in dae4edd); clean-build checks 2026-10-15: nav 19/19 clicks centered with imagery, 1e22 m and back from pitch -0.15/-0.6/-1.2/+0.3, ACC drawn 0.056 arcsec, D9 cutoff, phone. Not on spaceaware.io until the console is republished (publish hold 2026-10-15); data-proxy/lasco 0.1.0 (com.digitalarsenal.data-proxy.lasco, modules 173925e, PR #508, stack #3410: pointer-only SOHO LASCO C2/C3 coronagraph $SDI pass-through at /api/v1/source/lasco/records via Helioviewer API v2 + NASA/GSFC SO_OR_PRE GCRF observer state with verbatim FITS WCS, IMAGE_URL and SHA-256 IMAGE_DIGEST, zero image bytes stored on SDN; WCS Sun center within 0.0035 px C2 / 0.00074 px C3 of JPL Horizons sun-earth-l1; ML-DSA-65 signed, browser === WasmEdge; not yet mounted on sdn.spaceaware.io or published to live modules.pmm).",
       "plan": "free"
     },
     {
@@ -4454,6 +4454,26 @@
       "licenseClass": "Reproducible"
     },
     {
+      "id": "soho-lasco-coronagraph",
+      "name": "SOHO LASCO C2/C3 coronagraph frame metadata (Helioviewer proxy)",
+      "provider": "ESA/NASA SOHO LASCO Consortium, Helioviewer Project & NASA/GSFC",
+      "url": "https://api.helioviewer.org/v2/",
+      "data": "SOHO LASCO C2 and C3 coronagraph frame metadata as canonical SDS $SDI records carrying verbatim FITS WCS headers, DETECTOR/FILTER/POLAR, DATE-OBS/EXPTIME, NASA/GSFC GCRF observer state (SO_OR_PRE), and upstream IMAGE_URL plus SHA-256 IMAGE_DIGEST (pointer-only pass-through; zero image bytes stored on SDN).",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/lasco/records ($SDI); $DSR at /api/v1/source/lasco",
+      "via": [
+        "data-proxy/lasco",
+        "flows/lasco-proxy",
+        "flows/lasco-probe"
+      ],
+      "modules": [
+        "solar-system"
+      ],
+      "terms": "Public domain (ESA/NASA SOHO LASCO; NASA/GSFC predictive orbit; Helioviewer API v2); credited to ESA/NASA SOHO/LASCO and Helioviewer",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://soho.nascom.nasa.gov/data/data.html"
+    },
+    {
       "id": "iau-usgs-body-features",
       "name": "IAU/USGS Planetary & Lunar Major Surface Features",
       "provider": "IAU/USGS Working Group for Planetary System Nomenclature & NASA NSSDCA",
@@ -5363,6 +5383,10 @@
     {
       "key": "module:rf-passive-yield",
       "reason": "com.digitalarsenal.analysis.rf-passive-yield evaluates Butterworth/Chebyshev passive RF filter S-parameters, Cohn dissipation loss, correlated tolerance and thermal drift Monte Carlo yield, and thin-film vs. discrete manufacturing break-even economics into $PCE (#2202); development/qualification solver, not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:track-codec",
+      "reason": "com.orbpro.track-codec 0.2.0 (space-data-network-closed-modules#83, stack #1311) is a restricted closed TRK2 v2 bounded-error ADS-B/AIS track compression and landing-airport assessment module over $ETS/$TFN, pinned to policy=allowlist in deployment/license/grant-policy.json (ENTITLED, never open on SDN). Not yet admitted to the live host-01 modules.pmm catalog or wired to SpaceAware console cards."
     }
   ],
   "plannedCapabilities": [
