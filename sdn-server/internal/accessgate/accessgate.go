@@ -40,6 +40,7 @@ var DefaultPublic = []string{
 	"/api/v1/data/index",
 	"/api/v1/data/entities",
 	"/api/v1/data/entities/",
+	"/api/v1/data/publish/capabilities",
 	"/api/v1/channels/",
 	"/api/v1/compute/modules",
 	"POST /api/v1/compute/invoke",

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -407,9 +408,16 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 	if incomplete != nil {
 		response["catalog_generation_errors"] = []string{incomplete.Error()}
 	}
+	w.Header().Set("X-SDN-Schema", schema)
+	w.Header().Set("X-SDN-Record-ID", cid)
+	exposeHeaders := "X-SDN-Schema, X-SDN-Record-ID"
 	if published := h.publishToIPFS(r.Context(), schema, cid, data); published != nil {
 		response["ipfs"] = published
+		w.Header().Set("X-SDN-IPFS-Pinned", strconv.FormatBool(published.Pinned))
+		w.Header().Set("X-SDN-IPFS-Provided", strconv.FormatBool(published.Provided))
+		exposeHeaders += ", X-SDN-IPFS-Pinned, X-SDN-IPFS-Provided"
 	}
+	w.Header().Set("Access-Control-Expose-Headers", exposeHeaders)
 	if h.onPublished != nil {
 		h.onPublished(schema, data)
 	}

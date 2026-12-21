@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/datasync"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
@@ -50,6 +52,20 @@ type DataQueryHandler struct {
 	// entities is the head-stamped keyed index for /api/v1/data/entities*
 	// (data_entities.go).
 	entities entityIndexState
+	// publishingCfg, validator and blockFetcher back /api/v1/data/publish/capabilities
+	// and IPFS blockstore fallback on /api/v1/data/records/{schema}/{cid} (stack #2805).
+	publishingCfg *config.PublishingConfig
+	validator     *sds.Validator
+	blockFetcher  RecordBlockFetcher
+}
+
+// SetPublishingCapabilities wires the node's publishing configuration, SDS
+// validator, and optional IPFS blockstore fetcher for open-lane capability
+// discovery and cross-node CID record retrieval (stack #2805).
+func (h *DataQueryHandler) SetPublishingCapabilities(cfg *config.PublishingConfig, validator *sds.Validator, blockFetcher RecordBlockFetcher) {
+	h.publishingCfg = cfg
+	h.validator = validator
+	h.blockFetcher = blockFetcher
 }
 
 // NewDataQueryHandler creates a new data query handler with a RAM-only index
@@ -108,7 +124,64 @@ func (h *DataQueryHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/data/scan", h.handleScan)
 	mux.HandleFunc("/api/v1/data/query", h.handleDataQuery)
 	mux.HandleFunc("/api/v1/data/local-replica-stats", h.handleLocalReplicaStats)
+	mux.HandleFunc("/api/v1/data/publish/capabilities", h.handlePublishCapabilities)
 	mux.HandleFunc("/api/v1/data/records/", h.handleRawRecord)
+}
+
+// handlePublishCapabilities reports this node's open-publishing and IPFS
+// record-lane capabilities as a pure $QRP projection page (zero JSON) so
+// cross-origin clients can choose a capable node without failing preflights
+// (stack #2805).
+func (h *DataQueryHandler) handlePublishCapabilities(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		WriteErrorFrame(w, http.StatusMethodNotAllowed, "method_not_allowed", "publish capabilities takes GET", 0)
+		return
+	}
+	cols := []qrpCol{
+		{Name: "schema_name", Type: colString},
+		{Name: "open_publish", Type: colBool},
+		{Name: "ipfs_publish", Type: colBool},
+		{Name: "require_signature", Type: colBool},
+		{Name: "max_record_bytes", Type: colInt64, Unit: "B"},
+	}
+	var rows [][]qrpVal
+	if h.publishingCfg != nil && h.publishingCfg.Enabled {
+		maxBytes := openMaxRecordBytesFor(h.publishingCfg)
+		seen := make(map[string]struct{}, len(h.publishingCfg.OpenSchemas))
+		for _, raw := range h.publishingCfg.OpenSchemas {
+			schema := strings.TrimSpace(raw)
+			if schema == "" {
+				continue
+			}
+			key := strings.ToLower(schema)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			if !isSchemaAllowedInPublishing(h.publishingCfg, schema) {
+				continue
+			}
+			if h.store != nil && h.store.IsPrivateSchema(schema) {
+				continue
+			}
+			ipfsEnabled := h.blockFetcher != nil && listed(h.publishingCfg.IPFSSchemas, schema)
+			requireSig := listed(h.publishingCfg.RequireValidSignatureSchemas, schema)
+			rows = append(rows, []qrpVal{
+				textVal(schema),
+				boolVal(true),
+				boolVal(ipfsEnabled),
+				boolVal(requireSig),
+				intVal(maxBytes),
+			})
+		}
+	}
+	writeTablePage(w, qrpTable{
+		Status:     QRPStatusOk,
+		Columns:    cols,
+		Rows:       rows,
+		TotalCount: uint64(len(rows)),
+		AsOfMs:     time.Now().UnixMilli(),
+	})
 }
 
 func (h *DataQueryHandler) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -492,6 +565,36 @@ func (h *DataQueryHandler) handleRawRecord(w http.ResponseWriter, r *http.Reques
 
 	record, err := h.store.GetRawRecord(schemaName, recordID)
 	if err != nil {
+		// Cross-node IPFS blockstore fallback for schemas listed in
+		// publishing.ipfs_schemas: verify exact CIDv1 hash + schema match
+		// before serving bytes retrieved over Bitswap/Kubo (stack #2805).
+		if h.publishingCfg != nil && listed(h.publishingCfg.IPFSSchemas, schemaName) && h.blockFetcher != nil {
+			fetchCtx, cancel := context.WithTimeout(r.Context(), recordBlockTimeout)
+			data, fetchErr := h.blockFetcher.GetRecordBlock(fetchCtx, recordID, openMaxRecordBytesFor(h.publishingCfg))
+			cancel()
+			if fetchErr == nil && len(data) > 0 && storage.ComputeCID(data) == recordID {
+				valid := true
+				if h.validator != nil {
+					if decision, routeErr := h.validator.RouteBuffer(schemaName, data); routeErr != nil || decision.MismatchError() != nil {
+						valid = false
+					} else if valErr := h.validator.Validate(r.Context(), decision.Schema, data); valErr != nil {
+						valid = false
+					}
+				}
+				if valid {
+					w.Header().Set("Content-Type", "application/x-flatbuffers")
+					w.Header().Set("X-SDN-Schema", schemaName)
+					w.Header().Set("X-SDN-Record-ID", recordID)
+					w.Header().Set("X-SDN-Source", "ipfs-blockstore")
+					w.Header().Set("Access-Control-Expose-Headers", "X-SDN-Schema, X-SDN-Record-ID, X-SDN-Peer-ID, X-SDN-Source")
+					w.WriteHeader(http.StatusOK)
+					if r.Method != http.MethodHead {
+						_, _ = w.Write(data)
+					}
+					return
+				}
+			}
+		}
 		WriteErrorFrame(w, http.StatusNotFound, "not_found", err.Error(), 0)
 		return
 	}
@@ -499,7 +602,8 @@ func (h *DataQueryHandler) handleRawRecord(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("X-SDN-Schema", schemaName)
 	w.Header().Set("X-SDN-Record-ID", record.CID)
 	w.Header().Set("X-SDN-Peer-ID", record.PeerID)
-	w.Header().Set("Access-Control-Expose-Headers", "X-SDN-Schema, X-SDN-Record-ID, X-SDN-Peer-ID")
+	w.Header().Set("X-SDN-Source", "local-store")
+	w.Header().Set("Access-Control-Expose-Headers", "X-SDN-Schema, X-SDN-Record-ID, X-SDN-Peer-ID, X-SDN-Source")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(record.Data)

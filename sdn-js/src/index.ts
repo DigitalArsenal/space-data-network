@@ -663,6 +663,28 @@ export type {
   ComputeInvokeResult,
 } from './compute-offload';
 export {
+  PUBLISH_CAPABILITIES_PATH,
+  OPEN_PUBLISH_PATH_PREFIX,
+  RAW_RECORD_PATH_PREFIX,
+  DEFAULT_OPEN_MAX_RECORD_BYTES,
+  computeRawRecordCidV1,
+  listOpenPublishCapabilities,
+  selectOpenPublishNodes,
+  publishOpenRecord,
+  readOpenRecordByCid,
+} from './open-share';
+export type {
+  OpenPublishSchemaCapability,
+  NodeOpenPublishCapabilities,
+  ListOpenPublishCapabilitiesOptions,
+  OpenShareAttempt,
+  SelectedOpenPublishNode,
+  PublishOpenRecordOptions,
+  PublishOpenRecordResult,
+  ReadOpenRecordByCidOptions,
+  ReadOpenRecordByCidResult,
+} from './open-share';
+export {
   IDENTITY_SEED_LENGTH,
   loadOrCreateIdentity,
 } from './node-identity';

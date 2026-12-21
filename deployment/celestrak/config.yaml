@@ -88,6 +88,13 @@ ingest:
 # fail-closed like the RFB lane; absent = nothing ships, so the source is
 # named deliberately.
 publishing:
+  # Open bounded $REC share lane (#2805): sealed scenario links (<= 1 MiB,
+  # 30/min node-wide cap) stored locally and pinned as CIDv1 raw blocks in Kubo.
+  enabled: true
+  open_schemas: ["REC.fbs"]
+  ipfs_schemas: ["REC.fbs"]
+  open_max_record_bytes: 1048576
+  open_publishes_per_minute: 30
   auto_publish:
     - schema: RFB.fbs
       source_name: satnogs-db
