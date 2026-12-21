@@ -132,7 +132,7 @@
     "@noble/post-quantum": "0.7.1",
     "flatbuffers": "^25.9.23",
     "flatc-wasm": "26.2.1",
-    "flatsql": "3.12.26",
+    "flatsql": "3.12.27",
     "helia": "7.1.12",
     "idb": "^8.0.0",
     "libp2p": "^3.3.11",
