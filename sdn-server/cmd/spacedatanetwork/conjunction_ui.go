@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/auth"
+	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/modulesign"
 	"github.com/spacedatanetwork/sdn-server/internal/node"
 	"github.com/spacedatanetwork/sdn-server/internal/vcard"
@@ -86,16 +87,10 @@ var dashboardCSPRaw string
 //go:embed embedded/fonts/*.woff2
 var dashboardFonts embed.FS
 
-// flatsqlBrowserWasm is the browser build of the FlatSQL engine (the same
-// engine core the node runs under WasmEdge). The dashboard's local FlatSQL
-// window is created from it: the node hands over raw record frames, the
-// browser engine projects them. build-dashboard.mjs regenerates it from the
-// flatsql pin on every embed build (embed == pin), so it is never hand-edited.
-// The node serves it signed (browserEngine).
+// flatsqlBrowserRuntime holds the same-origin browser worker module scripts
+// that host the unified FlatSQL engine (served directly from
+// flatsqlrt.P4ThreadsWasm() so the node embeds one single pinned engine copy).
 //
-//go:embed embedded/sdn-js/flatsql.wasm
-var flatsqlBrowserWasm []byte
-
 //go:embed embedded/sdn-js/runtime/*
 var flatsqlBrowserRuntime embed.FS
 
@@ -240,17 +235,22 @@ type browserEngine struct {
 
 func (e *browserEngine) artifact() ([]byte, string) {
 	e.once.Do(func() {
+		wasm := flatsqlrt.P4ThreadsWasm()
+		if len(wasm) == 0 {
+			log.Errorf("Dashboard engine not served: %v", flatsqlrt.ErrNoP4Artifact)
+			return
+		}
 		signer, err := modulesign.NewSigner(e.node.PublicationSeed(), e.node.PeerID().String(), modulesign.NewAuditLog(modulesign.DefaultAuditPath()))
 		if err != nil {
 			log.Errorf("Dashboard engine not served: %v", err)
 			return
 		}
-		signed, err := signer.Sign(modulesign.Request{Artifact: flatsqlBrowserWasm, Requester: "node:dashboard-engine"})
+		signed, err := signer.Sign(modulesign.Request{Artifact: wasm, Requester: "node:dashboard-engine"})
 		if err != nil {
 			log.Errorf("Dashboard engine not served: signing failed: %v", err)
 			return
 		}
-		body, err := modulesign.Artifact(flatsqlBrowserWasm, signed.Entry)
+		body, err := modulesign.Artifact(wasm, signed.Entry)
 		if err != nil {
 			log.Errorf("Dashboard engine not served: %v", err)
 			return

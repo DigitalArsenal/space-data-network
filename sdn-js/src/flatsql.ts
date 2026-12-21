@@ -1,6 +1,6 @@
 type FlatSQLWASIURL = string | URL;
 
-const DEFAULT_WASI_RELATIVE_PATH = '../wasm/flatsql-wasi.wasm';
+const DEFAULT_WASI_RELATIVE_PATH = './flatsql.wasm';
 
 let cachedWASIModule: Promise<Uint8Array> | null = null;
 let cachedDefaultWASIURL: URL | null = null;
@@ -65,7 +65,7 @@ async function loadFlatSQLWASI(url: URL): Promise<Uint8Array> {
 
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`Failed to load flatsql-wasi.wasm: ${response.status}`);
+    throw new Error(`Failed to load flatsql.wasm: ${response.status}`);
   }
 
   return new Uint8Array(await response.arrayBuffer());

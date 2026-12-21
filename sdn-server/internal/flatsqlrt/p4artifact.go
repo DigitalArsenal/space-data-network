@@ -30,9 +30,9 @@ var p4ThreadsWasm []byte
 
 const (
 	// P4ThreadsPackage is the npm release the artifact comes from.
-	P4ThreadsPackage = "flatsql@3.12.26"
+	P4ThreadsPackage = "flatsql@3.12.27"
 	// P4ThreadsGitHead is that release's gitHead (flatsql main).
-	P4ThreadsGitHead = "4fb963a33867e8459afec7ad2f3e6b1b2ec7067f"
+	P4ThreadsGitHead = "b677b233817d03d3fb925411b62ffb779af12f2c"
 	// P4ThreadsSHA256 is the artifact's sha256 (the package's integrity.json):
 	// the release pin.
 	P4ThreadsSHA256 = versioninfo.P4EngineSHA256
