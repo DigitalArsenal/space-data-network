@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
-	"github.com/spacedatanetwork/sdn-server/internal/ingest"
 	"github.com/spacedatanetwork/sdn-server/internal/modulert"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
@@ -717,7 +716,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		guardPaths = append(guardPaths, s.rawRoot)
 	}
 	for _, path := range guardPaths {
-		free, err := ingest.AvailableDiskBytes(existingDirOrParent(path))
+		free, err := storage.FreeDiskBytes(existingDirOrParent(path))
 		if err != nil {
 			return refuseCapJSON("storage.ingest_with_source",
 				"free-disk check failed for "+path+": "+err.Error())
