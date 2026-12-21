@@ -72,6 +72,12 @@ type RecordBlockstore interface {
 	ProvideOnce(ctx context.Context, cid string) error
 }
 
+// RecordBlockFetcher retrieves raw CIDv1 record blocks from the node's IPFS
+// blockstore (or Bitswap peers) when a record is not present in local storage.
+type RecordBlockFetcher interface {
+	GetRecordBlock(ctx context.Context, cid string, maxBytes int64) ([]byte, error)
+}
+
 type openKeyBucket struct {
 	limiter  *rate.Limiter
 	lastSeen time.Time
@@ -137,11 +143,27 @@ func (h *PublishHandler) isIPFSSchema(schema string) bool {
 	return listed(h.cfg.IPFSSchemas, schema)
 }
 
-func (h *PublishHandler) openMaxRecordBytes() int64 {
-	if h.cfg.OpenMaxRecordBytes > 0 {
-		return int64(h.cfg.OpenMaxRecordBytes)
+func isSchemaAllowedInPublishing(cfg *config.PublishingConfig, schema string) bool {
+	if cfg == nil || len(cfg.AllowedSchemas) == 0 {
+		return true
+	}
+	for _, allowed := range cfg.AllowedSchemas {
+		if strings.EqualFold(strings.TrimSpace(allowed), schema) {
+			return true
+		}
+	}
+	return false
+}
+
+func openMaxRecordBytesFor(cfg *config.PublishingConfig) int64 {
+	if cfg != nil && cfg.OpenMaxRecordBytes > 0 {
+		return int64(cfg.OpenMaxRecordBytes)
 	}
 	return defaultOpenMaxRecordBytes
+}
+
+func (h *PublishHandler) openMaxRecordBytes() int64 {
+	return openMaxRecordBytesFor(h.cfg)
 }
 
 func (h *PublishHandler) openLimiterFor() *rate.Limiter {

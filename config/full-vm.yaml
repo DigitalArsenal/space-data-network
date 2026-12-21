@@ -35,5 +35,14 @@ setup:
   token_expiry: 10m
   data_path: /var/lib/spacedatanetwork/data
 
+# Open bounded $REC share lane (#2805): sealed scenario links (<= 1 MiB,
+# 30/min node-wide cap) stored locally and pinned as CIDv1 raw blocks in Kubo.
+publishing:
+  enabled: true
+  open_schemas: ["REC.fbs"]
+  ipfs_schemas: ["REC.fbs"]
+  open_max_record_bytes: 1048576
+  open_publishes_per_minute: 30
+
 tor:
   enabled: false

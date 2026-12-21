@@ -1336,6 +1336,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// (lanes.named_only; default: the beyond-Earth lanes).
 			dataAPI.SetNamedOnlyLanes(cfg.Lanes.NamedOnly)
 			dataAPI.SetStoragePrivacy(cfg.Storage)
+			dataAPI.SetPublishingCapabilities(&cfg.Publishing, n.Validator(), recordBlockFetcher(cfg))
 			// The resolved-sources lane names publishers from the signed
 			// profiles this node holds: its own, and the registry copies the
 			// EPM exchange fetched from peers it met.
