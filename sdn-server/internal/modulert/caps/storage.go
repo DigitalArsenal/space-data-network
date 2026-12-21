@@ -931,6 +931,13 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		result["provenance"] = provPath
 	}
 
+	// Record on the run context that at least one ingest batch landed, so
+	// flowrt does not diagnose idle lanes on a multi-lane flow as "landed no
+	// batch" (stack #2367).
+	if s.bridge != nil {
+		modulert.RecordRunIngest(s.bridge.InvocationContext())
+	}
+
 	// Book the batch in the node's operational ledger (internal/sourcemetrics).
 	// Observation only: the host records THAT a provenance-tagged batch landed
 	// for this source, never what it meant.

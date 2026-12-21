@@ -724,6 +724,38 @@ func (s *Store) closeAttemptSucceededAt(appID, why string, attempt AttemptStamp)
 	log.Infof("Retrieval attempt for %s: %s", appID, why)
 }
 
+// noBatchDiagnosisError is implemented by diagnoses that only explain why a
+// retrieval attempt landed no batch (such as idle lanes on a multi-lane flow
+// or a dead mirror when another mirror landed). When a batch already landed
+// and cleared consecutive_failures to 0, such a diagnosis is discarded rather
+// than booking a failure and doubling the debounce window (stack #2367).
+type noBatchDiagnosisError interface {
+	NoBatchDiagnosis() bool
+}
+
+func isNoBatchDiagnosis(err error) bool {
+	var d noBatchDiagnosisError
+	return errors.As(err, &d) && d.NoBatchDiagnosis()
+}
+
+func (s *Store) attemptFailures(appID string) (int, bool) {
+	if s == nil || s.db == nil {
+		return 0, false
+	}
+	appID = strings.TrimSpace(appID)
+	if appID == "" {
+		return 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var failures int
+	if err := s.db.QueryRow(
+		`SELECT consecutive_failures FROM app_attempts WHERE app_id = ?`, appID).Scan(&failures); err != nil {
+		return 0, false
+	}
+	return failures, true
+}
+
 // AdmitManualRun admits an operator's manual run (dashboard Run now, `apps
 // run`). Only the provider's minimum interval holds it back; the failure
 // backoff, a penalty for the lane's own failures, does not (RetrievalDue).
@@ -740,6 +772,12 @@ func (s *Store) AdmitManualRun(appID string, baseHours float64) (finish func(run
 	s.RecordAttempt(appID)
 	return func(runErr error) {
 		if runErr != nil {
+			if isNoBatchDiagnosis(runErr) {
+				if failures, ok := s.attemptFailures(appID); ok && failures == 0 {
+					s.closeAttemptSucceeded(appID, "manual run succeeded; failure streak and backoff cleared")
+					return
+				}
+			}
 			s.RecordAttemptOutcome(appID, runErr)
 			return
 		}
@@ -905,8 +943,11 @@ func (s *Store) RecordAttemptOutcome(appID string, runErr error) {
 		log.Infof("Retrieval attempt for %s: cancelled", appID)
 		return
 	}
-	if failures == 0 && runErr == nil {
+	if failures == 0 && (runErr == nil || isNoBatchDiagnosis(runErr)) {
 		// A batch landed and already cleared the streak: nothing to explain.
+		// A no-batch diagnosis (e.g. idle lanes on a multi-lane flow or a 502
+		// from one mirror when another landed) only explains a standing streak
+		// and must never re-fail an attempt after a batch landed (stack #2367).
 		return
 	}
 

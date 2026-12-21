@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // RunFaults collects what a host capability saw fail during one flow run that
@@ -57,4 +58,43 @@ func (f *RunFaults) Err() error {
 		return nil
 	}
 	return errors.New(strings.Join(f.faults, "; "))
+}
+
+// RunIngests counts how many batches the host's storage_ingest capability
+// landed during one flow run (stack #2367). It lets flowrt distinguish a
+// clean partial-lane run that stored at least one batch from a starved run
+// that stored nothing.
+type RunIngests struct {
+	count atomic.Int64
+}
+
+type runIngestsKey struct{}
+
+// WithRunIngests returns a context that carries a fresh ingest counter for
+// one run, and the counter.
+func WithRunIngests(ctx context.Context) (context.Context, *RunIngests) {
+	ingests := &RunIngests{}
+	return context.WithValue(ctx, runIngestsKey{}, ingests), ingests
+}
+
+// RecordRunIngest notes that a storage ingest batch landed on the run that
+// ctx belongs to. It reports whether ctx carries a counter.
+func RecordRunIngest(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	ingests, ok := ctx.Value(runIngestsKey{}).(*RunIngests)
+	if !ok || ingests == nil {
+		return false
+	}
+	ingests.count.Add(1)
+	return true
+}
+
+// Count returns how many batches landed during the run.
+func (r *RunIngests) Count() int64 {
+	if r == nil {
+		return 0
+	}
+	return r.count.Load()
 }
