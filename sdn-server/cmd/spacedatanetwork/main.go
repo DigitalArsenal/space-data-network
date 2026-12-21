@@ -4219,7 +4219,7 @@ func applyPublicAPICORSHeaders(header http.Header, origin string) {
 	}
 	header.Set("Access-Control-Allow-Origin", allowedOrigin)
 	header.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-	header.Set("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization")
+	header.Set("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-SDN-Module-Id")
 	header.Set("Vary", "Origin")
 }
 
