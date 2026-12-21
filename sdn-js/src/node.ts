@@ -245,6 +245,8 @@ export interface SDNConfig {
   storageQueryProfiles?: EngineEpochQueryProfilesConfig;
   /** Private key for auth challenge signing (32 bytes Ed25519 seed) */
   privateKey?: Uint8Array;
+  /** Optional raw 32-byte secp256k1 identity private key for deterministic PeerID */
+  identityPrivateKey?: Uint8Array;
   /** Full HD wallet-derived identity (secp256k1 for PeerID + Ed25519 for auth) */
   identity?: DerivedIdentity;
   /** Enable relay load probing for load balancing (default: true) */
@@ -422,8 +424,12 @@ export class SDNNode {
         // /wss unconditionally, which is exactly what `filters.all` supplied.
         webSockets(),
         webTransport(),
-        webRTCDirect(),
-        webRTC(),
+        // Dedicated Web Workers lack `RTCPeerConnection` in Chromium/WebKit/Firefox
+        // (#3360, T-01). Only register @libp2p/webrtc transports on threads that
+        // expose RTCPeerConnection; workers pair with WindowWebRTCProxy instead.
+        ...(typeof globalThis.RTCPeerConnection === "function"
+          ? [webRTCDirect(), webRTC()]
+          : []),
         circuitRelayTransport(),
       ],
       connectionEncrypters: [noise()],
@@ -467,6 +473,9 @@ export class SDNNode {
       if (!this.privateKey) {
         this.privateKey = this.config.identity.signingKey.privateKey;
       }
+    } else if (this.config.identityPrivateKey && this.config.identityPrivateKey.length === 32) {
+      const privateKeyBytes = marshalSecp256k1PrivateKey(this.config.identityPrivateKey);
+      libp2pOpts.privateKey = privateKeyFromProtobuf(privateKeyBytes);
     }
 
     // Initialize libp2p
@@ -1161,6 +1170,13 @@ export class SDNNode {
     if (this.libp2p) {
       await this.libp2p.stop();
     }
+  }
+
+  /**
+   * Get the underlying libp2p host (used by dedicated worker Helia/Bitswap attachment).
+   */
+  getLibp2p(): Libp2p | null {
+    return this.libp2p;
   }
 
   /**
