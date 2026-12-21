@@ -1792,6 +1792,55 @@ type StorageConfig struct {
 	// S3-compatible object store (Cloudflare R2) so the local disk holds only
 	// a bounded cache of them (stack #3224). Absent: nothing changes.
 	Remote *RemoteStorageConfig `yaml:"remote,omitempty"`
+
+	// KuboRemote backs the in-process Kubo blockstore (/blocks/) with an
+	// S3-compatible object store (Cloudflare R2) and a bounded local disk
+	// cache so Kubo blocks do not exhaust host disk space (stack #3225,
+	// #3190). Metadata (/pins, /local, /provider) stays local. Absent:
+	// Kubo uses its local flatfs blockstore unchanged.
+	KuboRemote *KuboRemoteConfig `yaml:"kubo_remote,omitempty"`
+}
+
+// KuboRemoteConfig is storage.kubo_remote (stack #3225, #3190). Credentials
+// come only from the node credential store by lane id, never from YAML.
+type KuboRemoteConfig struct {
+	Endpoint string `yaml:"endpoint"`         // https://<account>.r2.cloudflarestorage.com
+	Region   string `yaml:"region,omitempty"` // "auto" (R2) when empty
+	Bucket   string `yaml:"bucket"`
+	Prefix   string `yaml:"prefix,omitempty"` // key prefix in the bucket (default "kubo")
+	// CredentialLane names the node credential store lane holding the access
+	// key (username) and secret key (secret).
+	CredentialLane string `yaml:"credential_lane"`
+	// CacheBytes bounds the local disk block cache under the Kubo repo
+	// (default 2 GiB when 0). Evicting from the cache never deletes from R2;
+	// only Kubo GC deletes unpinned blocks from R2.
+	CacheBytes int64 `yaml:"cache_bytes,omitempty"`
+	// Timeout bounds each S3/R2 object request (default 30s).
+	Timeout string `yaml:"timeout,omitempty"`
+}
+
+func (k *KuboRemoteConfig) validate() error {
+	if k == nil {
+		return nil
+	}
+	if strings.TrimSpace(k.Endpoint) == "" || strings.TrimSpace(k.Bucket) == "" {
+		return fmt.Errorf("endpoint and bucket are required")
+	}
+	if u, err := url.Parse(k.Endpoint); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return fmt.Errorf("endpoint must be an http(s) URL")
+	}
+	if strings.TrimSpace(k.CredentialLane) == "" {
+		return fmt.Errorf("credential_lane is required")
+	}
+	if k.CacheBytes < 0 {
+		return fmt.Errorf("cache_bytes must be >= 0")
+	}
+	if k.Timeout != "" {
+		if d, err := time.ParseDuration(k.Timeout); err != nil || d <= 0 {
+			return fmt.Errorf("timeout must be a positive duration")
+		}
+	}
+	return nil
 }
 
 // RemoteStorageConfig is storage.remote (stack #3224). The local files stay
@@ -2806,6 +2855,9 @@ func (c *Config) validate() error {
 	}
 	if err := c.Storage.Remote.validate(); err != nil {
 		return fmt.Errorf("storage.remote: %w", err)
+	}
+	if err := c.Storage.KuboRemote.validate(); err != nil {
+		return fmt.Errorf("storage.kubo_remote: %w", err)
 	}
 	return nil
 }

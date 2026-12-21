@@ -12,6 +12,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/credstore"
+	"github.com/spacedatanetwork/sdn-server/internal/kubo"
 	"github.com/spacedatanetwork/sdn-server/internal/remotepages"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
@@ -79,4 +80,70 @@ func (n *Node) openRemoteTier(rc *config.RemoteStorageConfig, privKey crypto.Pri
 		StateDir:    filepath.Join(n.config.Storage.Path, storage.RemoteTierStateDir),
 		Logf:        log.Infof,
 	})
+}
+
+// openKuboRemoteBlocks builds the optional Kubo R2 blockstore config from
+// storage.kubo_remote (stack #3225, #3190). Credentials come only from the
+// node credential store by lane id and are never read from YAML or logged.
+func (n *Node) openKuboRemoteBlocks(kc *config.KuboRemoteConfig, privKey crypto.PrivKey) (*kubo.RemoteBlocksConfig, error) {
+	if kc == nil {
+		return nil, nil
+	}
+	if err := credstore.ValidateLaneID(kc.CredentialLane); err != nil {
+		return nil, fmt.Errorf("storage.kubo_remote.credential_lane: %w", err)
+	}
+	raw, err := privKey.Raw()
+	if err != nil {
+		return nil, err
+	}
+	store, err := credstore.OpenStore(n.config.Storage.Path, n.config, raw)
+	if err != nil {
+		return nil, fmt.Errorf("open the credential store for kubo_remote: %w", err)
+	}
+	lane := kc.CredentialLane
+	var mu sync.Mutex
+	var cached remotepages.Credentials
+	var cachedAt time.Time
+	creds := func() (remotepages.Credentials, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if cached.AccessKeyID != "" && time.Since(cachedAt) < remoteTierCredsTTL {
+			return cached, nil
+		}
+		c, err := store.Reveal(lane)
+		if errors.Is(err, credstore.ErrNotConfigured) {
+			return remotepages.Credentials{}, fmt.Errorf("credential lane %s holds no credential", lane)
+		}
+		if err != nil {
+			return remotepages.Credentials{}, fmt.Errorf("credential lane %s is unreadable", lane)
+		}
+		cached = remotepages.Credentials{AccessKeyID: c.Username, Secret: remotepages.Secret(c.Secret.Reveal())}
+		cachedAt = time.Now()
+		return cached, nil
+	}
+	timeout := kubo.DefaultKuboRemoteTimeout
+	if kc.Timeout != "" {
+		if d, err := time.ParseDuration(kc.Timeout); err == nil && d > 0 {
+			timeout = d
+		}
+	}
+	return &kubo.RemoteBlocksConfig{
+		Endpoint:    kc.Endpoint,
+		Region:      kc.Region,
+		Bucket:      kc.Bucket,
+		Prefix:      kc.Prefix,
+		Credentials: creds,
+		CacheBytes:  kc.CacheBytes,
+		Timeout:     timeout,
+		Logf:        log.Infof,
+	}, nil
+}
+
+// KuboRemoteBlocks returns the R2-backed Kubo blockstore tier when
+// storage.kubo_remote is configured, or nil otherwise.
+func (n *Node) KuboRemoteBlocks() *kubo.R2BlockStore {
+	if n == nil || n.kubo == nil {
+		return nil
+	}
+	return n.kubo.RemoteBlocks()
 }

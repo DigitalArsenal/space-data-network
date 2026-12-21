@@ -1383,6 +1383,18 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					gateAdminOnlyHandler(w, r, tierAction, authHandler, cfg.Admin.RequireAuth)
 				})
 			}
+			// The R2-backed Kubo blockstore tier (storage.kubo_remote, stack #3225):
+			// registered only when configured.
+			if kuboTier := n.KuboRemoteBlocks(); kuboTier != nil {
+				kuboHealth := api.KuboRemoteTierHealthHandler(kuboTier)
+				adminMux.HandleFunc(api.KuboRemoteTierPath, func(w http.ResponseWriter, r *http.Request) {
+					gateAdminOnlyHandler(w, r, kuboHealth, authHandler, cfg.Admin.RequireAuth)
+				})
+				kuboAction := api.KuboRemoteTierActionHandler(kuboTier)
+				adminMux.HandleFunc(api.KuboRemoteTierPath+"/", func(w http.ResponseWriter, r *http.Request) {
+					gateAdminOnlyHandler(w, r, kuboAction, authHandler, cfg.Admin.RequireAuth)
+				})
+			}
 			log.Infof("Store maintenance API at %s://%s/api/v1/admin/store/hydrate", adminScheme, adminAddr)
 			searchAPI := api.NewSearchHandlerWithOptions(n.Store(), api.SearchHandlerOptions{
 				LiveBackend: newLiveDHTSearchBackend(n),

@@ -151,14 +151,19 @@ type Config struct {
 	// besides the pins: the publications the node's store names as still in
 	// use. An error skips the collection. Nil keeps the pins alone.
 	GCKeep func() ([]string, error)
+	// RemoteBlocks optionally routes Kubo /blocks/... to an S3-compatible
+	// object store (Cloudflare R2) with a bounded local disk cache (stack
+	// #3225, #3190). Nil keeps Kubo's local flatfs blockstore unchanged.
+	RemoteBlocks *RemoteBlocksConfig
 	// Logf receives node events; nil discards them.
 	Logf func(format string, args ...any)
 }
 
 // Node is a running in-process Kubo node.
 type Node struct {
-	ipfs       *core.IpfsNode
-	apiURL     string
+	ipfs         *core.IpfsNode
+	r2Blocks     *R2BlockStore
+	apiURL       string
 	gatewayURL string
 	served     sync.WaitGroup
 	stopOnce   sync.Once
@@ -278,7 +283,20 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 			k.Provide.DHT.ResumeEnabled = config.False
 		}
 	}
-	repo := &identityRepo{Repo: r, key: cfg.Key, id: id, settings: settings}
+	var r2Blocks *R2BlockStore
+	if cfg.RemoteBlocks != nil {
+		var r2Err error
+		r2Blocks, r2Err = newR2BlockStore(r.Datastore(), cfg.RepoPath, *cfg.RemoteBlocks)
+		if r2Err != nil {
+			r.Close()
+			closeAll(apiLis)
+			closeAll(gatewayLis)
+			return nil, r2Err
+		}
+		cfg.Logf("Kubo R2 blockstore enabled: bucket=%s prefix=%s cache_budget=%dB",
+			r2Blocks.client.Bucket, r2Blocks.prefix, r2Blocks.cache.maxBytes)
+	}
+	repo := &identityRepo{Repo: r, key: cfg.Key, id: id, settings: settings, r2Blocks: r2Blocks}
 
 	node, err := core.NewNode(ctx, &core.BuildCfg{
 		Online:    true,
@@ -300,7 +318,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("kubo: node came up as %s, want the node identity %s", node.Identity, id)
 	}
 
-	n := &Node{ipfs: node, gcGate: newGCGate()}
+	n := &Node{ipfs: node, r2Blocks: r2Blocks, gcGate: newGCGate()}
 	cctx := commands.Context{
 		ConfigRoot: cfg.RepoPath,
 		ReqLog:     &commands.ReqLog{},
@@ -520,6 +538,15 @@ func (n *Node) APIURL() string { return n.apiURL }
 
 // GatewayURL is the gateway base URL, empty when no gateway is served.
 func (n *Node) GatewayURL() string { return n.gatewayURL }
+
+// RemoteBlocks returns the R2-backed blockstore tier when storage.kubo_remote
+// is configured, or nil when Kubo runs on local flatfs alone (stack #3225).
+func (n *Node) RemoteBlocks() *R2BlockStore {
+	if n == nil {
+		return nil
+	}
+	return n.r2Blocks
+}
 
 // RepoSizeBytes returns the current storage usage of the in-process Kubo
 // repository in bytes (stack #3252).
