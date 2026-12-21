@@ -1335,6 +1335,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// The unfiltered bulk lists leave out the named-only lanes
 			// (lanes.named_only; default: the beyond-Earth lanes).
 			dataAPI.SetNamedOnlyLanes(cfg.Lanes.NamedOnly)
+			dataAPI.SetStoragePrivacy(cfg.Storage)
 			// The resolved-sources lane names publishers from the signed
 			// profiles this node holds: its own, and the registry copies the
 			// EPM exchange fetched from peers it met.
@@ -4090,6 +4091,10 @@ func isPublicReadAPIPath(path string) bool {
 		"/api/v1/ready",
 		// Anonymous per-record index page for explicitly selected schemas.
 		"/api/v1/data/index",
+		// Anonymous keyed entity directory ($EPM Organization + linked $SIT;
+		// stack #3229), honoring storage.private_schemas and
+		// storage.public_epm_providers.
+		"/api/v1/data/entities",
 		"/sdn/libp2p.js",
 		"/api/v1/id",
 		"/api/v1/version",
@@ -4153,6 +4158,7 @@ func isPublicReadAPIPath(path string) bool {
 
 	return strings.HasPrefix(path, "/artifacts/") ||
 		strings.HasPrefix(path, "/api/directory/") ||
+		strings.HasPrefix(path, "/api/v1/data/entities/") ||
 		strings.HasPrefix(path, "/api/v1/docs/") ||
 		// Engine DDL per standard (/api/v1/standards/{CODE}.fbs): the same
 		// text the schema files carry, anonymous like the registry above.

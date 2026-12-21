@@ -43,6 +43,13 @@ type DataQueryHandler struct {
 	// catalog is the current-catalog read's selection and renders
 	// (catalog_current.go).
 	catalog catalogCurrentState
+	// privacy is storage.private_schemas and storage.public_epm_providers
+	// (data_entities.go).
+	privacy    config.StorageConfig
+	hasPrivacy bool
+	// entities is the head-stamped keyed index for /api/v1/data/entities*
+	// (data_entities.go).
+	entities entityIndexState
 }
 
 // NewDataQueryHandler creates a new data query handler with a RAM-only index
@@ -91,6 +98,8 @@ func (h *DataQueryHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(CatalogCurrentPath, h.handleCatalogCurrent)
 	mux.HandleFunc("/api/v1/data/health", h.handleHealth)
 	mux.HandleFunc("/api/v1/data/index", h.handleRecordIndex)
+	mux.HandleFunc("/api/v1/data/entities", h.handleEntities)
+	mux.HandleFunc("/api/v1/data/entities/", h.handleEntities)
 	mux.HandleFunc("/api/v1/data/summary", h.handleSummary)
 	// Resolved sources: summaries joined to signed publisher profiles — the
 	// provenance chips' server lane (sources.go).
