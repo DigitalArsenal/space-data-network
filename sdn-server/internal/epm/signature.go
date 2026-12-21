@@ -126,15 +126,11 @@ func verifyEPMSignaturePrep(epmData []byte) (*EPM.EPM, []byte, []byte, error) {
 
 // verifyEPMSignatureAgainstKeys tries each signing key in the EPM, dispatching on
 // its ALGORITHM (§21: the verifier dispatches on ALGORITHM, never on
-// ADDRESS_TYPE, which is an address-format tag). ed25519 (empty or "ed25519") is
-// the default fast path; secp256k1 signing keys are verified as ECDSA-DER over
-// sha256(payload). Exactly one signing key produced SIGNATURE, so accepting on
-// the first that verifies is correct, and ed25519 is tried first to preserve
-// the 25519 default.
-//
-// Binding to the card's sign-alias key — NOT "any" signing key — is
-// VerifyEPMSignatureBindingKey / verifyEPMSignatureAgainstSignAlias.
+// ADDRESS_TYPE, which is an address-format tag). When EPM.SIGNATURE_ALGORITHM
+// is set, only keys matching that algorithm are accepted; when absent, only
+// classical ed25519 / secp256k1 keys are tried (CANONICAL_SERIALIZATION §6).
 func verifyEPMSignatureAgainstKeys(epmRecord *EPM.EPM, payload, signature []byte) bool {
+	declaredAlg := strings.ToLower(strings.TrimSpace(string(epmRecord.SIGNATURE_ALGORITHM())))
 	key := new(EPM.CryptoKey)
 	for i := 0; i < epmRecord.KEYSLength(); i++ {
 		if !epmRecord.KEYS(key, i) || key.KEY_TYPE() != EPM.KeyTypeSigning {
@@ -144,7 +140,20 @@ func verifyEPMSignatureAgainstKeys(epmRecord *EPM.EPM, payload, signature []byte
 		if err != nil {
 			continue
 		}
-		if verifySignatureForKey(pub, string(key.ALGORITHM()), payload, signature) {
+		keyAlg := strings.ToLower(strings.TrimSpace(string(key.ALGORITHM())))
+		if declaredAlg != "" {
+			effectiveKeyAlg := keyAlg
+			if effectiveKeyAlg == "" {
+				effectiveKeyAlg = "ed25519"
+			}
+			if effectiveKeyAlg != declaredAlg {
+				continue
+			}
+		} else if keyAlg == "ml-dsa-65" || keyAlg == "ml-dsa-87" || keyAlg == "slh-dsa-sha2-256s" {
+			// CANONICAL_SERIALIZATION §6: absent SIGNATURE_ALGORITHM never tries PQ.
+			continue
+		}
+		if verifySignatureForKey(pub, keyAlg, payload, signature) {
 			return true
 		}
 	}
@@ -157,6 +166,7 @@ func verifyEPMSignatureAgainstKeys(epmRecord *EPM.EPM, payload, signature []byte
 // alias); if that key is not signAliasKey, or SIGNATURE does not verify against
 // it, verification fails — no other signing key in the record is ever tried.
 func verifyEPMSignatureAgainstSignAlias(epmRecord *EPM.EPM, payload, signature, signAliasKey []byte) bool {
+	declaredAlg := strings.ToLower(strings.TrimSpace(string(epmRecord.SIGNATURE_ALGORITHM())))
 	key := new(EPM.CryptoKey)
 	for i := 0; i < epmRecord.KEYSLength(); i++ {
 		if !epmRecord.KEYS(key, i) || key.KEY_TYPE() != EPM.KeyTypeSigning {
@@ -169,7 +179,19 @@ func verifyEPMSignatureAgainstSignAlias(epmRecord *EPM.EPM, payload, signature, 
 		if !bytes.Equal(pub, signAliasKey) {
 			return false
 		}
-		return verifySignatureForKey(pub, string(key.ALGORITHM()), payload, signature)
+		keyAlg := strings.ToLower(strings.TrimSpace(string(key.ALGORITHM())))
+		if declaredAlg != "" {
+			effectiveKeyAlg := keyAlg
+			if effectiveKeyAlg == "" {
+				effectiveKeyAlg = "ed25519"
+			}
+			if effectiveKeyAlg != declaredAlg {
+				return false
+			}
+		} else if keyAlg == "ml-dsa-65" || keyAlg == "ml-dsa-87" || keyAlg == "slh-dsa-sha2-256s" {
+			return false
+		}
+		return verifySignatureForKey(pub, keyAlg, payload, signature)
 	}
 	return false
 }
@@ -310,7 +332,12 @@ func canonicalSigningContentFromEPM(epmRecord *EPM.EPM) ([]byte, error) {
 		}
 	}
 
-	content["ENTITY_TYPE"] = epmRecord.ENTITY_TYPE().String()
+	entityTypeName, ok := EPM.EnumNamesEntityType[epmRecord.ENTITY_TYPE()]
+	if !ok || entityTypeName == "" {
+		return nil, fmt.Errorf("%w: unknown ENTITY_TYPE %d", ErrInvalidEPMData, epmRecord.ENTITY_TYPE())
+	}
+	content["ENTITY_TYPE"] = entityTypeName
+	addBytesString(content, "SIGNATURE_ALGORITHM", epmRecord.SIGNATURE_ALGORITHM())
 	if ts := epmRecord.SIGNATURE_TIMESTAMP(); ts != 0 {
 		content["SIGNATURE_TIMESTAMP"] = ts
 	}
@@ -337,6 +364,148 @@ func canonicalSigningContentFromEPM(epmRecord *EPM.EPM) ([]byte, error) {
 		}
 		if len(proofs) > 0 {
 			content["CHAIN_PROOFS"] = proofs
+		}
+	}
+
+	domainProof := new(EPM.DomainProof)
+	if n := epmRecord.DOMAIN_PROOFSLength(); n > 0 {
+		dproofs := make([]map[string]interface{}, 0, n)
+		for i := 0; i < n; i++ {
+			if !epmRecord.DOMAIN_PROOFS(domainProof, i) {
+				continue
+			}
+			entry := make(map[string]interface{})
+			if dn := domainProof.DOMAINSLength(); dn > 0 {
+				domains := make([]string, 0, dn)
+				for j := 0; j < dn; j++ {
+					if v := strings.TrimSpace(string(domainProof.DOMAINS(j))); v != "" {
+						domains = append(domains, v)
+					}
+				}
+				if len(domains) > 0 {
+					entry["DOMAINS"] = domains
+				}
+			}
+			addBytesString(entry, "PUBLIC_KEY", domainProof.PUBLIC_KEY())
+			addBytesString(entry, "KEY_PATH", domainProof.KEY_PATH())
+			addBytesString(entry, "SIGNATURE", domainProof.SIGNATURE())
+			addBytesString(entry, "SIGNED_PAYLOAD", domainProof.SIGNED_PAYLOAD())
+			addBytesString(entry, "ALGORITHM", domainProof.ALGORITHM())
+			addBytesString(entry, "ENCODING", domainProof.ENCODING())
+			if len(entry) > 0 {
+				dproofs = append(dproofs, entry)
+			}
+		}
+		if len(dproofs) > 0 {
+			content["DOMAIN_PROOFS"] = dproofs
+		}
+	}
+
+	// EPM v1.0.13 organization fields: include whenever present so relays
+	// cannot tamper with organization identity, status, roles, contacts,
+	// external identifiers, or logo provenance under a valid signature.
+	addBytesString(content, "ORGANIZATION_ID", epmRecord.ORGANIZATION_ID())
+	addBytesString(content, "PARENT_ORGANIZATION_ID", epmRecord.PARENT_ORGANIZATION_ID())
+	if status := epmRecord.ORGANIZATION_STATUS(); status != 0 {
+		statusName, ok := EPM.EnumNamesepmOrganizationStatus[status]
+		if !ok || statusName == "" {
+			return nil, fmt.Errorf("%w: unknown ORGANIZATION_STATUS %d", ErrInvalidEPMData, status)
+		}
+		content["ORGANIZATION_STATUS"] = statusName
+	}
+	if n := epmRecord.ORGANIZATION_ROLESLength(); n > 0 {
+		roles := make([]string, 0, n)
+		for i := 0; i < n; i++ {
+			r := epmRecord.ORGANIZATION_ROLES(i)
+			if r == 0 {
+				continue
+			}
+			roleName, ok := EPM.EnumNamesepmOrganizationRole[r]
+			if !ok || roleName == "" {
+				return nil, fmt.Errorf("%w: unknown ORGANIZATION_ROLE %d", ErrInvalidEPMData, r)
+			}
+			roles = append(roles, roleName)
+		}
+		if len(roles) > 0 {
+			content["ORGANIZATION_ROLES"] = roles
+		}
+	}
+	addBytesString(content, "WEBSITE", epmRecord.WEBSITE())
+
+	cp := new(EPM.EPMContactPoint)
+	if n := epmRecord.CONTACT_POINTSLength(); n > 0 {
+		cps := make([]map[string]interface{}, 0, n)
+		for i := 0; i < n; i++ {
+			if !epmRecord.CONTACT_POINTS(cp, i) {
+				continue
+			}
+			entry := make(map[string]interface{})
+			if kind := cp.KIND(); kind != 0 {
+				kindName, ok := EPM.EnumNamesepmContactKind[kind]
+				if !ok || kindName == "" {
+					return nil, fmt.Errorf("%w: unknown CONTACT_POINT KIND %d", ErrInvalidEPMData, kind)
+				}
+				entry["KIND"] = kindName
+			}
+			addBytesString(entry, "LABEL", cp.LABEL())
+			addBytesString(entry, "EMAIL", cp.EMAIL())
+			addBytesString(entry, "TELEPHONE", cp.TELEPHONE())
+			addBytesString(entry, "URL", cp.URL())
+			addBytesString(entry, "LANGUAGE", cp.LANGUAGE())
+			addBytesString(entry, "SOURCE_URL", cp.SOURCE_URL())
+			cpAddr := new(EPM.Address)
+			if cp.ADDRESS(cpAddr) != nil {
+				address := make(map[string]interface{})
+				addBytesString(address, "COUNTRY", cpAddr.COUNTRY())
+				addBytesString(address, "REGION", cpAddr.REGION())
+				addBytesString(address, "LOCALITY", cpAddr.LOCALITY())
+				addBytesString(address, "POSTAL_CODE", cpAddr.POSTAL_CODE())
+				addBytesString(address, "STREET", cpAddr.STREET())
+				addBytesString(address, "POST_OFFICE_BOX_NUMBER", cpAddr.POST_OFFICE_BOX_NUMBER())
+				if len(address) > 0 {
+					entry["ADDRESS"] = address
+				}
+			}
+			if len(entry) > 0 {
+				cps = append(cps, entry)
+			}
+		}
+		if len(cps) > 0 {
+			content["CONTACT_POINTS"] = cps
+		}
+	}
+
+	extID := new(EPM.EPMExternalIdentifier)
+	if n := epmRecord.EXTERNAL_IDENTIFIERSLength(); n > 0 {
+		exts := make([]map[string]interface{}, 0, n)
+		for i := 0; i < n; i++ {
+			if !epmRecord.EXTERNAL_IDENTIFIERS(extID, i) {
+				continue
+			}
+			entry := make(map[string]interface{})
+			addBytesString(entry, "REGISTRY", extID.REGISTRY())
+			addBytesString(entry, "RECORD_ID", extID.RECORD_ID())
+			addBytesString(entry, "URL", extID.URL())
+			if len(entry) > 0 {
+				exts = append(exts, entry)
+			}
+		}
+		if len(exts) > 0 {
+			content["EXTERNAL_IDENTIFIERS"] = exts
+		}
+	}
+
+	logoProv := new(EPM.EPMLogoProvenance)
+	if epmRecord.LOGO_PROVENANCE(logoProv) != nil {
+		lp := make(map[string]interface{})
+		addBytesString(lp, "SOURCE_URL", logoProv.SOURCE_URL())
+		addBytesString(lp, "SOURCE_SHA256", logoProv.SOURCE_SHA256())
+		addBytesString(lp, "RETRIEVED_AT", logoProv.RETRIEVED_AT())
+		addBytesString(lp, "LICENSE", logoProv.LICENSE())
+		addBytesString(lp, "ATTRIBUTION", logoProv.ATTRIBUTION())
+		addBytesString(lp, "TRADEMARK_NOTE", logoProv.TRADEMARK_NOTE())
+		if len(lp) > 0 {
+			content["LOGO_PROVENANCE"] = lp
 		}
 	}
 

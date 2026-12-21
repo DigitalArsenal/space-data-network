@@ -565,16 +565,21 @@ type FiatGatewayResult struct {
 
 // StripeWebhookAction describes what a validated webhook means for purchase flow.
 type StripeWebhookAction struct {
-	EventType      string `json:"event_type"`
-	EventID        string `json:"event_id,omitempty"`
-	RequestID      string `json:"request_id,omitempty"`
-	SessionID      string `json:"session_id,omitempty"`
-	SubscriptionID string `json:"subscription_id,omitempty"`
-	CustomerID     string `json:"customer_id,omitempty"`
-	Paid           bool   `json:"paid"`
-	Failed         bool   `json:"failed,omitempty"`
-	FailureReason  string `json:"failure_reason,omitempty"`
-	Processed      bool   `json:"processed,omitempty"`
+	EventType       string `json:"event_type"`
+	EventID         string `json:"event_id,omitempty"`
+	RequestID       string `json:"request_id,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+	PaymentIntentID string `json:"payment_intent_id,omitempty"`
+	SubscriptionID  string `json:"subscription_id,omitempty"`
+	CustomerID      string `json:"customer_id,omitempty"`
+	AmountTotal     uint64 `json:"amount_total,omitempty"`
+	Currency        string `json:"currency,omitempty"`
+	Paid            bool   `json:"paid"`
+	Failed          bool   `json:"failed,omitempty"`
+	Revoke          bool   `json:"revoke,omitempty"`
+	RevokeReason    string `json:"revoke_reason,omitempty"`
+	FailureReason   string `json:"failure_reason,omitempty"`
+	Processed       bool   `json:"processed,omitempty"`
 }
 
 type stripeEvent struct {
@@ -592,8 +597,20 @@ type stripeCheckoutSession struct {
 	Mode              string            `json:"mode"`
 	PaymentStatus     string            `json:"payment_status"`
 	Status            string            `json:"status"`
+	AmountTotal       uint64            `json:"amount_total"`
+	Currency          string            `json:"currency"`
+	PaymentIntent     interface{}       `json:"payment_intent"`
 	Subscription      interface{}       `json:"subscription"`
 	Customer          interface{}       `json:"customer"`
+}
+
+type stripeLifecycleObject struct {
+	ID            string            `json:"id"`
+	Metadata      map[string]string `json:"metadata"`
+	PaymentIntent interface{}       `json:"payment_intent"`
+	Subscription  interface{}       `json:"subscription"`
+	Customer      interface{}       `json:"customer"`
+	Charge        interface{}       `json:"charge"`
 }
 
 type stripeCheckoutResponse struct {
@@ -605,25 +622,61 @@ type stripeCheckoutResponse struct {
 	} `json:"error"`
 }
 
-// CreateFiatPaymentIntent creates a fiat payment intent (Stripe stub)
-// In production, this would integrate with the Stripe API.
+// CreateFiatPaymentIntent creates a server-priced Stripe Checkout session for
+// an existing purchase request. Amount, currency, and pricing terms are derived
+// strictly server-side from the canonical purchase and listing tier; client
+// overrides (amount, currency, stripe_price_id) are rejected.
 func (pp *PaymentProcessor) CreateFiatPaymentIntent(ctx context.Context, req *FiatGatewayRequest) (*FiatGatewayResult, error) {
+	if req == nil {
+		return nil, fmt.Errorf("fiat gateway request is required")
+	}
+	if strings.TrimSpace(req.StripePriceID) != "" {
+		return nil, fmt.Errorf("client-supplied stripe_price_id is not permitted")
+	}
+
+	purchase, listing, tier, err := pp.resolveCheckoutContext(req.RequestID)
+	if err != nil {
+		return nil, err
+	}
+
+	amount := tier.PriceAmount
+	if amount == 0 && purchase != nil {
+		amount = purchase.PaymentAmount
+	}
+	if purchase != nil && purchase.PaymentAmount > 0 && purchase.PaymentAmount != amount {
+		amount = purchase.PaymentAmount
+	}
+	if amount == 0 {
+		return nil, fmt.Errorf("amount must be greater than zero")
+	}
+	if req.Amount > 0 && req.Amount != amount {
+		return nil, fmt.Errorf("requested amount %d does not match canonical price %d", req.Amount, amount)
+	}
+
+	currency := strings.ToLower(strings.TrimSpace(tier.PriceCurrency))
+	if currency == "" && purchase != nil {
+		currency = strings.ToLower(strings.TrimSpace(purchase.PaymentCurrency))
+	}
+	if currency == "" {
+		currency = "usd"
+	}
+	if reqCurrency := strings.ToLower(strings.TrimSpace(req.Currency)); reqCurrency != "" && reqCurrency != currency {
+		return nil, fmt.Errorf("requested currency %q does not match canonical currency %q", reqCurrency, currency)
+	}
+
 	secret := strings.TrimSpace(os.Getenv("STRIPE_SECRET_KEY"))
 	if secret == "" {
-		// Keep local/dev fallback behavior when Stripe is not configured.
+		if !devPaymentsEnabled() {
+			return nil, fmt.Errorf("STRIPE_SECRET_KEY is not configured")
+		}
 		intentID := "pi_stub_" + uuid.New().String()[:8]
-		log.Infof("Created fiat payment intent (stub): %s (amount: %d %s)", intentID, req.Amount, req.Currency)
+		log.Infof("Created fiat payment intent (dev stub): %s (amount: %d %s)", intentID, amount, strings.ToUpper(currency))
 		_ = pp.store.UpdatePurchaseFiatIntent(req.RequestID, intentID)
 		return &FiatGatewayResult{
 			PaymentIntentID: intentID,
 			ClientSecret:    "secret_" + intentID,
 			CheckoutURL:     fmt.Sprintf("https://checkout.stripe.com/pay/%s", intentID),
 		}, nil
-	}
-
-	purchase, listing, tier, err := pp.resolveCheckoutContext(req.RequestID)
-	if err != nil {
-		return nil, err
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
@@ -633,22 +686,6 @@ func (pp *PaymentProcessor) CreateFiatPaymentIntent(ctx context.Context, req *Fi
 		} else {
 			mode = "payment"
 		}
-	}
-
-	amount := req.Amount
-	if amount == 0 && purchase != nil {
-		amount = purchase.PaymentAmount
-	}
-	if amount == 0 {
-		return nil, fmt.Errorf("amount must be greater than zero")
-	}
-
-	currency := strings.ToLower(strings.TrimSpace(req.Currency))
-	if currency == "" && purchase != nil {
-		currency = strings.ToLower(strings.TrimSpace(purchase.PaymentCurrency))
-	}
-	if currency == "" {
-		currency = "usd"
 	}
 
 	successURL := strings.TrimSpace(req.SuccessURL)
@@ -701,23 +738,17 @@ func (pp *PaymentProcessor) CreateFiatPaymentIntent(ctx context.Context, req *Fi
 		values.Set("customer_email", buyerEmail)
 	}
 
-	priceID := strings.TrimSpace(req.StripePriceID)
-	if priceID != "" {
-		values.Set("line_items[0][price]", priceID)
-		values.Set("line_items[0][quantity]", "1")
-	} else {
-		values.Set("line_items[0][price_data][currency]", currency)
-		values.Set("line_items[0][price_data][unit_amount]", strconv.FormatUint(amount, 10))
-		values.Set("line_items[0][price_data][product_data][name]", description)
-		if mode == "subscription" {
-			interval, intervalCount := recurringInterval(tier)
-			values.Set("line_items[0][price_data][recurring][interval]", interval)
-			if intervalCount > 1 {
-				values.Set("line_items[0][price_data][recurring][interval_count]", strconv.Itoa(intervalCount))
-			}
+	values.Set("line_items[0][price_data][currency]", currency)
+	values.Set("line_items[0][price_data][unit_amount]", strconv.FormatUint(amount, 10))
+	values.Set("line_items[0][price_data][product_data][name]", description)
+	if mode == "subscription" {
+		interval, intervalCount := recurringInterval(tier)
+		values.Set("line_items[0][price_data][recurring][interval]", interval)
+		if intervalCount > 1 {
+			values.Set("line_items[0][price_data][recurring][interval_count]", strconv.Itoa(intervalCount))
 		}
-		values.Set("line_items[0][quantity]", "1")
 	}
+	values.Set("line_items[0][quantity]", "1")
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, stripeAPIBase+"/v1/checkout/sessions", strings.NewReader(values.Encode()))
 	if err != nil {
@@ -815,41 +846,60 @@ func (pp *PaymentProcessor) HandleStripeWebhook(ctx context.Context, signatureHe
 	if err := json.Unmarshal(payload, &evt); err != nil {
 		return nil, fmt.Errorf("invalid stripe event payload: %w", err)
 	}
+	if strings.TrimSpace(evt.ID) == "" {
+		return nil, fmt.Errorf("stripe event missing id")
+	}
 
-	action := &StripeWebhookAction{EventID: evt.ID, EventType: evt.Type}
+	action := &StripeWebhookAction{EventID: strings.TrimSpace(evt.ID), EventType: evt.Type}
 
 	switch evt.Type {
-	case "checkout.session.completed", "checkout.session.async_payment_succeeded":
+	case "checkout.session.completed", "checkout.session.async_payment_succeeded",
+		"checkout.session.async_payment_failed", "checkout.session.expired":
 		var session stripeCheckoutSession
 		if err := json.Unmarshal(evt.Data.Object, &session); err != nil {
 			return nil, fmt.Errorf("invalid checkout session payload: %w", err)
 		}
 
 		action.SessionID = session.ID
+		action.PaymentIntentID = asString(session.PaymentIntent)
 		action.SubscriptionID = asString(session.Subscription)
 		action.CustomerID = asString(session.Customer)
+		action.AmountTotal = session.AmountTotal
+		action.Currency = strings.ToUpper(strings.TrimSpace(session.Currency))
 		action.RequestID = strings.TrimSpace(session.ClientReferenceID)
 		if action.RequestID == "" && session.Metadata != nil {
 			action.RequestID = strings.TrimSpace(session.Metadata["request_id"])
 		}
-		action.Paid = session.PaymentStatus == "paid" || session.PaymentStatus == "no_payment_required" || session.Status == "complete"
-
-	case "checkout.session.async_payment_failed", "checkout.session.expired":
-		var session stripeCheckoutSession
-		if err := json.Unmarshal(evt.Data.Object, &session); err != nil {
-			return nil, fmt.Errorf("invalid checkout session payload: %w", err)
+		if evt.Type == "checkout.session.async_payment_failed" || evt.Type == "checkout.session.expired" {
+			action.Failed = true
+			action.FailureReason = evt.Type
+		} else {
+			// Never treat session.Status == "complete" alone as paid: async payment
+			// methods (ACH/SEPA/Boleto) emit completed with payment_status="unpaid".
+			action.Paid = strings.EqualFold(session.PaymentStatus, "paid") || strings.EqualFold(session.PaymentStatus, "no_payment_required")
 		}
 
-		action.SessionID = session.ID
-		action.RequestID = strings.TrimSpace(session.ClientReferenceID)
-		if action.RequestID == "" && session.Metadata != nil {
-			action.RequestID = strings.TrimSpace(session.Metadata["request_id"])
+	case "charge.refunded", "charge.dispute.created",
+		"customer.subscription.deleted", "customer.subscription.paused",
+		"invoice.payment_failed":
+		var obj stripeLifecycleObject
+		if err := json.Unmarshal(evt.Data.Object, &obj); err != nil {
+			return nil, fmt.Errorf("invalid stripe lifecycle payload: %w", err)
 		}
-		action.Failed = true
-		action.FailureReason = evt.Type
+		action.PaymentIntentID = asString(obj.PaymentIntent)
+		action.SubscriptionID = asString(obj.Subscription)
+		if strings.HasPrefix(evt.Type, "customer.subscription.") && action.SubscriptionID == "" {
+			action.SubscriptionID = strings.TrimSpace(obj.ID)
+		}
+		action.CustomerID = asString(obj.Customer)
+		if obj.Metadata != nil {
+			action.RequestID = strings.TrimSpace(obj.Metadata["request_id"])
+		}
+		action.Revoke = true
+		action.RevokeReason = evt.Type
 
 	default:
-		// No purchase action required for other events in this launch phase.
+		// No purchase action required for other events.
 	}
 
 	return action, nil

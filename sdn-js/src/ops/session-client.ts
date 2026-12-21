@@ -78,14 +78,29 @@ export interface OpsSessionClientOptions {
   transport: OpsPubSubTransport;
   channelKeys: ChannelKeys;
   signer: OpsSigner;
-  /** 32-byte Ed25519 seed used for channel chat message envelope signing. */
+  /** 32-byte Ed25519 seed used for channel message envelope signing. */
   channelEd25519Seed: Uint8Array;
   /** Pubkey of the authorized clock master for $PRS timeline sync. */
   clockAuthorityPubkey?: string;
+  /**
+   * Optional 32-byte Ed25519 hex public key expected on the authenticated
+   * channel envelope of $PRS clock heartbeats from the clock authority.
+   */
+  clockAuthorityChannelPubkeyHex?: string;
   /** Optional Store/LightPush fallback when GossipSub mesh drops. */
   resilience?: OpsStoreResilienceAdapter;
   /** Enforce cryptographic signatures on incoming $ORD frames (default true). */
   verifyOrderSignatures?: boolean;
+}
+
+const MAX_SEEN_IDS = 10_000;
+
+function bytesToHexLower(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
 }
 
 export interface OpsSessionClientHandlers {
@@ -107,6 +122,7 @@ export class SDNOpsSessionClient {
   private readonly signer: OpsSigner;
   private readonly channelEd25519Seed: Uint8Array;
   private readonly clockAuthorityPubkey: string;
+  private readonly clockAuthorityChannelPubkeyHex: string;
   private readonly resilience?: OpsStoreResilienceAdapter;
   private readonly verifyOrderSignatures: boolean;
   private readonly handlers: OpsSessionClientHandlers;
@@ -124,9 +140,39 @@ export class SDNOpsSessionClient {
     this.signer = options.signer;
     this.channelEd25519Seed = options.channelEd25519Seed;
     this.clockAuthorityPubkey = (options.clockAuthorityPubkey ?? '').toLowerCase();
+    this.clockAuthorityChannelPubkeyHex = (options.clockAuthorityChannelPubkeyHex ?? '').toLowerCase();
     this.resilience = options.resilience;
     this.verifyOrderSignatures = options.verifyOrderSignatures ?? true;
     this.handlers = handlers;
+  }
+
+  private rememberSeenId(key: string): boolean {
+    if (this.seenIds.has(key)) return false;
+    if (this.seenIds.size >= MAX_SEEN_IDS) {
+      const oldest = this.seenIds.values().next().value;
+      if (oldest !== undefined) this.seenIds.delete(oldest);
+    }
+    this.seenIds.add(key);
+    return true;
+  }
+
+  private async sealRoomFrame(plaintext: Uint8Array): Promise<Uint8Array> {
+    const ctx = this.committedCtxCache || (await this.channelKeys.committedContext());
+    this.committedCtxCache = ctx;
+    return encryptChannelMessage(
+      this.channelKeys.getContentKey(),
+      this.channelEd25519Seed,
+      ctx,
+      this.channelKeys.epoch,
+      plaintext,
+      { timestampMs: Date.now() },
+    );
+  }
+
+  private async openRoomFrame(envelope: Uint8Array) {
+    const ctx = this.committedCtxCache || (await this.channelKeys.committedContext());
+    this.committedCtxCache = ctx;
+    return decryptChannelMessage(this.channelKeys.getContentKey(), envelope, ctx);
   }
 
   get chatTopic(): string {
@@ -292,8 +338,9 @@ export class SDNOpsSessionClient {
       animating: params.animating ?? true,
       loadedScenarioCid: params.loadedScenarioCid,
     });
-    await this.publishWithResilience(this.presenceTopic, frame);
-    return frame;
+    const sealed = await this.sealRoomFrame(frame);
+    await this.publishWithResilience(this.presenceTopic, sealed);
+    return sealed;
   }
 
   async sendWebRTCSignal(params: {
@@ -325,8 +372,9 @@ export class SDNOpsSessionClient {
       pttLeaseMs: params.pttLeaseMs,
       sframeE2Ee: true,
     });
-    await this.publishWithResilience(this.signalTopic, frame);
-    return frame;
+    const sealed = await this.sealRoomFrame(frame);
+    await this.publishWithResilience(this.signalTopic, sealed);
+    return sealed;
   }
 
   async publishLiveCOT(input: Omit<OpsCOTInput, 'roomId' | 'authorPubkey'>): Promise<Uint8Array> {
@@ -335,8 +383,9 @@ export class SDNOpsSessionClient {
       roomId: this.roomId,
       authorPubkey: this.signer.publicKeyHex,
     });
-    await this.publishWithResilience(this.cotTopic, cotFrame);
-    return cotFrame;
+    const sealed = await this.sealRoomFrame(cotFrame);
+    await this.publishWithResilience(this.cotTopic, sealed);
+    return sealed;
   }
 
   private async publishWithResilience(topic: string, frame: Uint8Array): Promise<void> {
@@ -358,12 +407,14 @@ export class SDNOpsSessionClient {
 
   private async dispatchFrame(topic: string, frame: Uint8Array, fromPeer: string): Promise<boolean> {
     if (topic === this.chatTopic) {
-      const ctx = this.committedCtxCache || (await this.channelKeys.committedContext());
-      const opened = await decryptChannelMessage(this.channelKeys.getContentKey(), frame, ctx);
+      let opened;
+      try {
+        opened = await this.openRoomFrame(frame);
+      } catch {
+        return false;
+      }
       const chat = decodeOpsChat(opened.plaintext);
-      const dedupeKey = `cht:${chat.messageId}`;
-      if (this.seenIds.has(dedupeKey)) return false;
-      this.seenIds.add(dedupeKey);
+      if (!this.rememberSeenId(`cht:${chat.messageId}`)) return false;
       this.topicCursors.set(topic, chat.lamportClock.toString());
       this.handlers.onChat?.(chat, fromPeer);
       return true;
@@ -377,7 +428,7 @@ export class SDNOpsSessionClient {
         const ok = await verifyORDSignature(ord);
         if (!ok) return false;
       }
-      this.seenIds.add(dedupeKey);
+      if (!this.rememberSeenId(dedupeKey)) return false;
       this.topicCursors.set(topic, ord.lamportClock.toString());
       let crdtResult: CRDTApplyResult | undefined;
       if (ord.kind === ordKind.SCENARIO_PATCH) {
@@ -401,7 +452,21 @@ export class SDNOpsSessionClient {
     }
 
     if (topic === this.presenceTopic) {
-      const prs = decodeClockPRS(frame);
+      // Authenticate & decrypt room-sealed $PRS envelope (rejects unsigned/spoofed plaintext).
+      let opened;
+      try {
+        opened = await this.openRoomFrame(frame);
+      } catch {
+        return false;
+      }
+      const prs = decodeClockPRS(opened.plaintext);
+      const senderHex = bytesToHexLower(opened.senderPublicKey);
+      if (
+        this.clockAuthorityChannelPubkeyHex !== '' &&
+        senderHex !== this.clockAuthorityChannelPubkeyHex
+      ) {
+        return false;
+      }
       if (
         prs.isClockAuthority &&
         (this.clockAuthorityPubkey === '' || prs.authorPubkey.toLowerCase() === this.clockAuthorityPubkey)
@@ -426,16 +491,26 @@ export class SDNOpsSessionClient {
     }
 
     if (topic === this.signalTopic) {
-      const sig = decodeWRS(frame);
-      const dedupeKey = `wrs:${sig.signalId}`;
-      if (this.seenIds.has(dedupeKey)) return false;
-      this.seenIds.add(dedupeKey);
+      let opened;
+      try {
+        opened = await this.openRoomFrame(frame);
+      } catch {
+        return false;
+      }
+      const sig = decodeWRS(opened.plaintext);
+      if (!this.rememberSeenId(`wrs:${sig.signalId}`)) return false;
       this.handlers.onSignal?.(sig, fromPeer);
       return true;
     }
 
     if (topic === this.cotTopic) {
-      const cot = decodeOpsCOT(frame);
+      let opened;
+      try {
+        opened = await this.openRoomFrame(frame);
+      } catch {
+        return false;
+      }
+      const cot = decodeOpsCOT(opened.plaintext);
       this.handlers.onCot?.(cot, fromPeer);
       return true;
     }

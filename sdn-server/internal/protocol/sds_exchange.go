@@ -211,10 +211,14 @@ func (h *SDSExchangeHandler) SetPrivateReadAuthorizer(fn PeerAuthorizer) {
 }
 
 // mayRead resolves the schema a read may be served from: any valid schema
-// for an authorized peer, otherwise only the canonical public-read schema.
+// for an authorized peer, otherwise only a canonical public-read schema that is
+// not explicitly listed in storage.private_schemas (#3273).
 func (h *SDSExchangeHandler) mayRead(peerID peer.ID, schema string) (string, bool) {
 	if authorizedPeer(h.readAuthorizer, peerID) {
 		return schema, true
+	}
+	if h.store != nil && h.store.IsPrivateSchema(schema) {
+		return "", false
 	}
 	return publicReadSchema(schema)
 }

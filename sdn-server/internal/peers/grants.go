@@ -11,7 +11,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	sdstre "github.com/DigitalArsenal/spacedatastandards.org/lib/go/TRE"
@@ -167,8 +166,6 @@ func (sg SignedGrant) VerifyAt(now time.Time) error {
 	return nil
 }
 
-const treGrantSigningDomain = "SDN-TRE-GRANT-V1\x00"
-
 func (g Grant) treUpdatedAtMs() uint64 {
 	if g.IssuedAt.IsZero() {
 		return 0
@@ -184,25 +181,28 @@ func (g Grant) treDeleted() bool {
 	return g.Level == Never
 }
 
-// canonicalBytes returns the deterministic signing preimage aligned to the
-// canonical SDS $TRE (Trust Edge Record) fields so a signed $TRE FlatBuffer
-// round-trips and self-verifies across runtimes without any custom binary format.
+// canonicalBytes returns the unified deterministic signing preimage shared with
+// internal/trust.EdgeSigningPayload ("SDN-TRUST-EDGE-V1\n") so signed $TRE
+// FlatBuffers verify identically across peers.SignedGrant, internal/trust, and
+// HTTP /api/v1/trust/edges.
 func (g Grant) canonicalBytes() []byte {
 	truster := g.Granter.String()
 	trustee := g.Subject.String()
-	weight := g.Level.EdgeWeight()
-	deleted := byte(0)
-	if g.treDeleted() {
-		deleted = 1
+	payload, err := trust.EdgeSigningPayload(trust.EdgeRecord{
+		EdgeID: trust.EdgeRecordID(truster, trustee),
+		Edge: trust.Edge{
+			Truster:     truster,
+			Trustee:     trustee,
+			Weight:      g.Level.EdgeWeight(),
+			UpdatedAtMs: int64(g.treUpdatedAtMs()),
+		},
+		Deleted:        g.treDeleted(),
+		ProviderPeerID: truster,
+	})
+	if err != nil {
+		return nil
 	}
-	buf := make([]byte, 0, len(treGrantSigningDomain)+4+len(truster)+4+len(trustee)+17)
-	buf = append(buf, treGrantSigningDomain...)
-	buf = appendLP(buf, []byte(truster))
-	buf = appendLP(buf, []byte(trustee))
-	buf = appendUint64(buf, math.Float64bits(weight))
-	buf = appendUint64(buf, g.treUpdatedAtMs())
-	buf = append(buf, deleted)
-	return buf
+	return payload
 }
 
 // MarshalBinary serializes sg as a canonical size-prefixed SDS $TRE FlatBuffer
@@ -293,20 +293,6 @@ func UnmarshalSignedGrant(data []byte) (SignedGrant, error) {
 	}, nil
 }
 
-func appendLP(buf, b []byte) []byte {
-	var lenBuf [4]byte
-	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(b)))
-	buf = append(buf, lenBuf[:]...)
-	buf = append(buf, b...)
-	return buf
-}
-
-func appendUint64(buf []byte, v uint64) []byte {
-	var b [8]byte
-	binary.BigEndian.PutUint64(b[:], v)
-	return append(buf, b[:]...)
-}
-
 // trustEdgeKey identifies a (granter, subject) pair for de-duplication in
 // BuildTrustGraphAt.
 type trustEdgeKey struct {
@@ -324,27 +310,20 @@ func BuildTrustGraph(grants []SignedGrant) (*trust.Graph, int) {
 
 // BuildTrustGraphAt is BuildTrustGraph against an explicit reference time.
 //
-// Only grants that verify — valid Ed25519 signature under the granter's OWN
-// embedded peer-ID public key, unexpired as of now — contribute an edge.
+// Only grants that verify — valid Ed25519/Secp256k1 signature under the
+// granter's OWN embedded peer-ID public key, unexpired as of now — contribute.
 // Anything else (bad/missing signature, ANY tampered field, expired,
-// unknown/never-level, a self-grant, or an edge that would close a cycle in
-// the underlying DAG — see internal/trust.Graph.SetEdge/ErrCycle) is
-// silently dropped and counted in the returned skipped total, so callers
-// can log it without this function needing a logger dependency.
+// a self-grant, stale duplicate, or an edge that would close a cycle in the
+// underlying DAG) is dropped and counted in skipped.
 //
-// Level -> edge mapping (task C4 step 4; reuses the existing
-// TrustLevel.EdgeWeight() classification from trust.go verbatim, so this is
-// always in sync with the PGP ownertrust bucketing used elsewhere):
-//
-//	Never / Untrusted (Unknown)        -> NO edge added (EdgeWeight() == 0)
-//	Limited (Marginal) / Standard      -> MarginalEdgeWeight (0.5) edge
-//	Trusted (Full) / Admin / Ultimate  -> FullEdgeWeight (1.0) edge
-//
-// When multiple valid grants exist for the same (Granter, Subject) pair,
-// the one with the latest IssuedAt wins (last-writer-wins on the edge).
+// When multiple valid grants exist for the same (Granter, Subject) pair, the
+// one with the latest IssuedAt wins — INCLUDING revocations (Level == Never /
+// DELETED=true / weight <= 0), so a newer signed revocation removes an older
+// positive grant regardless of slice order.
 func BuildTrustGraphAt(grants []SignedGrant, now time.Time) (g *trust.Graph, skipped int) {
 	g = trust.NewGraph()
-	applied := make(map[trustEdgeKey]time.Time, len(grants))
+	latest := make(map[trustEdgeKey]SignedGrant, len(grants))
+	order := make([]trustEdgeKey, 0, len(grants))
 	for _, sg := range grants {
 		if err := sg.VerifyAt(now); err != nil {
 			skipped++
@@ -354,18 +333,26 @@ func BuildTrustGraphAt(grants []SignedGrant, now time.Time) (g *trust.Graph, ski
 			skipped++
 			continue
 		}
-		weight := sg.Level.EdgeWeight()
-		if weight <= 0 {
+		key := trustEdgeKey{sg.Granter, sg.Subject}
+		if prev, ok := latest[key]; ok {
+			if !sg.IssuedAt.After(prev.IssuedAt) {
+				skipped++
+				continue
+			}
+			// Newer valid grant supersedes the older one.
 			skipped++
+			latest[key] = sg
 			continue
 		}
-		key := trustEdgeKey{sg.Granter, sg.Subject}
-		if prev, ok := applied[key]; ok && !sg.IssuedAt.After(prev) {
-			// An already-applied grant for this pair is at least as new, so
-			// this one is dropped exactly like any other rejected grant —
-			// count it in skipped too (the doc comment above promises
-			// "anything else ... is silently dropped and counted in the
-			// returned skipped total").
+		latest[key] = sg
+		order = append(order, key)
+	}
+	for _, key := range order {
+		sg := latest[key]
+		weight := sg.Level.EdgeWeight()
+		if weight <= 0 {
+			// Winning grant is an explicit revocation (Never) or Unknown: do
+			// not emit a positive edge in the graph.
 			skipped++
 			continue
 		}
@@ -378,7 +365,6 @@ func BuildTrustGraphAt(grants []SignedGrant, now time.Time) (g *trust.Graph, ski
 			skipped++
 			continue
 		}
-		applied[key] = sg.IssuedAt
 	}
 	return g, skipped
 }

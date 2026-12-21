@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sort"
@@ -73,7 +74,15 @@ func (s *Store) DeleteNode(id string) error {
 // is re-validated through Graph.SetEdge, so a corrupted/cyclic projection fails
 // loudly instead of silently producing a cyclic graph.
 func (s *Store) LoadGraph() (*Graph, error) {
-	return s.loadGraphFlatSQL()
+	return s.loadGraphFlatSQL(nil)
+}
+
+// LoadVerifiedGraph rebuilds the in-memory DAG from persisted $TNR/$TRE
+// records, admitting only edges that satisfy verifyEdge (e.g. valid
+// PROVIDER_SIGNATURE under the truster's identity key). Edges that fail
+// verification are ignored rather than admitted into the live trust graph.
+func (s *Store) LoadVerifiedGraph(verifyEdge func(EdgeRecord) bool) (*Graph, error) {
+	return s.loadGraphFlatSQL(verifyEdge)
 }
 
 func (s *Store) upsertNodeFlatSQL(id string) error {
@@ -180,7 +189,7 @@ func (s *Store) deleteNodeFlatSQL(id string) error {
 	return s.storeTrustNodeRecord(record)
 }
 
-func (s *Store) loadGraphFlatSQL() (*Graph, error) {
+func (s *Store) loadGraphFlatSQL(verifyEdge func(EdgeRecord) bool) (*Graph, error) {
 	nodes, edges, err := s.loadTrustProjection()
 	if err != nil {
 		return nil, err
@@ -208,6 +217,18 @@ func (s *Store) loadGraphFlatSQL() (*Graph, error) {
 		}
 		if _, deleted := deletedNodes[edge.Trustee]; deleted {
 			continue
+		}
+		if verifyEdge != nil {
+			rec := EdgeRecord{
+				EdgeID:            edge.EdgeID,
+				Edge:              edge.Edge,
+				Deleted:           edge.Deleted,
+				ProviderPeerID:    edge.ProviderPeerID,
+				ProviderSignature: append([]byte(nil), edge.ProviderSignature...),
+			}
+			if !verifyEdge(rec) {
+				continue
+			}
 		}
 		activeEdges = append(activeEdges, edge)
 	}
@@ -389,14 +410,29 @@ func encodeTrustNodeRecord(record trustNodeRecord) ([]byte, error) {
 	return builder.FinishedBytes(), nil
 }
 
-func decodeTrustNodeRecord(data []byte) (trustNodeRecord, error) {
+func decodeTrustNodeRecord(data []byte) (out trustNodeRecord, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = trustNodeRecord{}
+			err = fmt.Errorf("malformed TNR record: %v", r)
+		}
+	}()
 	if len(data) == 0 {
 		return trustNodeRecord{}, errors.New("empty TNR record")
 	}
-	if !sdstnr.TNRBufferHasIdentifier(data) {
+	var record *sdstnr.TNR
+	switch {
+	case len(data) >= 12 && sdstnr.SizePrefixedTNRBufferHasIdentifier(data):
+		frameLen := binary.LittleEndian.Uint32(data[:4])
+		if int(frameLen)+4 != len(data) {
+			return trustNodeRecord{}, errors.New("size-prefixed TNR length mismatch")
+		}
+		record = sdstnr.GetSizePrefixedRootAsTNR(data, 0)
+	case len(data) >= 8 && sdstnr.TNRBufferHasIdentifier(data):
+		record = sdstnr.GetRootAsTNR(data, 0)
+	default:
 		return trustNodeRecord{}, errors.New("record is not TNR.fbs")
 	}
-	record := sdstnr.GetRootAsTNR(data, 0)
 	return trustNodeRecord{
 		ID:                strings.TrimSpace(string(record.NODE_ID())),
 		CreatedAtMs:       trustUint64ToInt64(record.CREATED_AT()),
@@ -440,14 +476,29 @@ func encodeTrustEdgeRecord(record trustEdgeRecord) ([]byte, error) {
 	return builder.FinishedBytes(), nil
 }
 
-func decodeTrustEdgeRecord(data []byte) (trustEdgeRecord, error) {
+func decodeTrustEdgeRecord(data []byte) (out trustEdgeRecord, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = trustEdgeRecord{}
+			err = fmt.Errorf("malformed TRE record: %v", r)
+		}
+	}()
 	if len(data) == 0 {
 		return trustEdgeRecord{}, errors.New("empty TRE record")
 	}
-	if !sdstre.TREBufferHasIdentifier(data) {
+	var record *sdstre.TRE
+	switch {
+	case len(data) >= 12 && sdstre.SizePrefixedTREBufferHasIdentifier(data):
+		frameLen := binary.LittleEndian.Uint32(data[:4])
+		if int(frameLen)+4 != len(data) {
+			return trustEdgeRecord{}, errors.New("size-prefixed TRE length mismatch")
+		}
+		record = sdstre.GetSizePrefixedRootAsTRE(data, 0)
+	case len(data) >= 8 && sdstre.TREBufferHasIdentifier(data):
+		record = sdstre.GetRootAsTRE(data, 0)
+	default:
 		return trustEdgeRecord{}, errors.New("record is not TRE.fbs")
 	}
-	record := sdstre.GetRootAsTRE(data, 0)
 	edge := trustEdgeRecord{
 		EdgeID: strings.TrimSpace(string(record.EDGE_ID())),
 		Edge: Edge{

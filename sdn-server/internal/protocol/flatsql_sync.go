@@ -167,10 +167,17 @@ func (h *FlatSQLSyncHandler) authorize(peerID peer.ID, req *syncRequest) error {
 		// A private schema's publications are not public, except a lane of
 		// storage.public_epm_providers, named by its provider (stack
 		// #3271). A request naming no provider is refused for them.
-		if h.privatePublication != nil && h.privatePublication(req.schema, req.providerID) {
-			return fmt.Errorf("%w (%s of provider %s is private)", ErrReadNotAuthorized, strconv.QuoteToASCII(truncateName(req.schema)), strconv.QuoteToASCII(truncateName(req.providerID)))
+		if h.privatePublication != nil {
+			if h.privatePublication(req.schema, req.providerID) {
+				return fmt.Errorf("%w (%s of provider %s is private)", ErrReadNotAuthorized, strconv.QuoteToASCII(truncateName(req.schema)), strconv.QuoteToASCII(truncateName(req.providerID)))
+			}
+		} else if h.store != nil && h.store.IsPrivateSchema(req.schema) {
+			return fmt.Errorf("%w (%s is private)", ErrReadNotAuthorized, strconv.QuoteToASCII(truncateName(req.schema)))
 		}
 		return nil
+	}
+	if h.store != nil && h.store.IsPrivateSchema(req.schema) {
+		return fmt.Errorf("%w (%s is private)", ErrReadNotAuthorized, strconv.QuoteToASCII(truncateName(req.schema)))
 	}
 	canonical, ok := publicReadSchema(req.schema)
 	if !ok {

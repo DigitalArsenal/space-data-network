@@ -116,16 +116,16 @@ func main() {
 	if err != nil {
 		panic(fmt.Errorf("VerifyDVA apple SE failed: %w", err))
 	}
-	if !hw.HardwareAttested || hw.EffectiveMaxTier != peers.Ultimate {
-		panic(fmt.Errorf("expected Apple SE Tier 5 (Ultimate), got hw=%v tier=%v", hw.HardwareAttested, hw.EffectiveMaxTier))
+	if hw.HardwareAttested || hw.EffectiveMaxTier != peers.Admin {
+		panic(fmt.Errorf("unverified raw Apple SE blob must fail closed to Admin (Tier 4), got hw=%v tier=%v", hw.HardwareAttested, hw.EffectiveMaxTier))
 	}
 
 	sb, err := peers.VerifyDVA(mustRead("dva_strongbox_tier5.bin"), now)
 	if err != nil {
 		panic(fmt.Errorf("VerifyDVA Android StrongBox failed: %w", err))
 	}
-	if !sb.HardwareAttested || sb.EffectiveMaxTier != peers.Ultimate {
-		panic(fmt.Errorf("expected StrongBox Tier 5 (Ultimate), got hw=%v tier=%v", sb.HardwareAttested, sb.EffectiveMaxTier))
+	if sb.HardwareAttested || sb.EffectiveMaxTier != peers.Admin {
+		panic(fmt.Errorf("unverified raw StrongBox blob must fail closed to Admin (Tier 4), got hw=%v tier=%v", sb.HardwareAttested, sb.EffectiveMaxTier))
 	}
 
 	sw, err := peers.VerifyDVA(mustRead("dva_sw_tier4.bin"), now)
@@ -188,18 +188,18 @@ const { vectorsDir } = await buildAndTestMobileCore({ skipXcframework: skipXcfw 
 
 console.log("\n==> Cross-runtime parity verification: C++17 SDNCore <-> sdn-js <-> Go");
 
-// 1. $DVA cross-runtime parity in sdn-js evaluateDVATrustTier
+// 1. $DVA cross-runtime parity in sdn-js evaluateDVATrustTier (fail-closed T-07)
 {
   const hw = evaluateDVATrustTier(readVec(vectorsDir, "dva_hw_tier5.bin"));
   assert.equal(hw.delegationId, "dva-ios-se-001");
-  assert.equal(hw.hardwareAttested, true);
+  assert.equal(hw.hardwareAttested, false);
   assert.equal(hw.revoked, false);
-  assert.equal(hw.effectiveMaxTrustTier, 5);
+  assert.equal(hw.effectiveMaxTrustTier, 4);
 
   const sb = evaluateDVATrustTier(readVec(vectorsDir, "dva_strongbox_tier5.bin"));
   assert.equal(sb.delegationId, "dva-android-strongbox-002");
-  assert.equal(sb.hardwareAttested, true);
-  assert.equal(sb.effectiveMaxTrustTier, 5);
+  assert.equal(sb.hardwareAttested, false);
+  assert.equal(sb.effectiveMaxTrustTier, 4);
 
   const sw = evaluateDVATrustTier(readVec(vectorsDir, "dva_sw_tier4.bin"));
   assert.equal(sw.delegationId, "dva-software-003");
@@ -210,7 +210,7 @@ console.log("\n==> Cross-runtime parity verification: C++17 SDNCore <-> sdn-js <
   assert.equal(rev.revoked, true);
   assert.equal(rev.effectiveMaxTrustTier, -1);
 
-  console.log("[PASS] sdn-js evaluateDVATrustTier matched C++17 $DVA frames (Tier 5 / 5 / 4 / -1)");
+  console.log("[PASS] sdn-js evaluateDVATrustTier matched fail-closed C++17 $DVA frames (Tier 4 / 4 / 4 / -1)");
 }
 
 // 2. OPSEC-gated $COT parity between C++17 SDNCore and sdn-js encodeOpsCOT / decodeOpsCOT

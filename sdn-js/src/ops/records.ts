@@ -775,12 +775,26 @@ export function decodeOpsCOT(frame: Uint8Array): DecodedOpsCOT {
   };
 }
 
+export interface EvaluateDVAOptions {
+  /**
+   * Must ONLY be set true after cryptographic verification of the platform
+   * attestation certificate chain (Apple App Attest CBOR x5c + nonce OID, or
+   * Android Key Attestation X.509 StrongBox + challenge OID) against trusted
+   * platform roots. Unverified blobs ALWAYS fail closed to Tier <= 4 (#3370).
+   */
+  verifiedHardwareAttestation?: boolean;
+}
+
 /**
  * Evaluate hardware-attestation Trust Tier cap on a $DVA FlatBuffer, matching
- * Go internal/peers/dva.go (owner ruling 2026-12-20): Tier 5 requires verified
- * hardware enclave evidence; software keys strictly cap at Tier <= 4.
+ * Go internal/peers/dva.go (owner ruling 2026-12-20 / Phase 0 security gate
+ * #3370): Tier 5 requires cryptographically verified hardware enclave evidence;
+ * software, unattested, or unverified-blob devices strictly cap at Tier <= 4.
  */
-export function evaluateDVATrustTier(frame: Uint8Array): VerifiedDVATier {
+export function evaluateDVATrustTier(
+  frame: Uint8Array,
+  options?: EvaluateDVAOptions,
+): VerifiedDVATier {
   const bb = stripOptionalSizePrefix(frame, '$DVA');
   const rec = DVA.getRootAsDVA(bb);
   const platform = rec.PLATFORM();
@@ -789,15 +803,24 @@ export function evaluateDVATrustTier(frame: Uint8Array): VerifiedDVATier {
   const hwKey = rec.hardwareP256PubkeyArray();
   const nonce = rec.attestationNonceArray();
   const hasEvidence =
-    blob !== null && blob.length > 0 && hwKey !== null && hwKey.length > 0 && nonce !== null && nonce.length >= 16;
+    blob !== null &&
+    blob.length > 0 &&
+    hwKey !== null &&
+    hwKey.length === 65 &&
+    hwKey[0] === 0x04 &&
+    nonce !== null &&
+    nonce.length >= 16;
 
-  const hardwareAttested =
+  const supportedPair =
     hasEvidence &&
     ((platform === dvaPlatform.APPLE_SECURE_ENCLAVE && fmt === dvaAttestationFormat.APPLE_APP_ATTEST_CBOR) ||
       (platform === dvaPlatform.ANDROID_STRONGBOX && fmt === dvaAttestationFormat.ANDROID_KEY_ATTEST_X509) ||
       (platform === dvaPlatform.TPM2 && fmt === dvaAttestationFormat.TPM2_QUOTE) ||
       (platform === dvaPlatform.HARDWARE_TOKEN &&
         (fmt === dvaAttestationFormat.WEBAUTHN_ATTESTATION || fmt === dvaAttestationFormat.TPM2_QUOTE)));
+
+  // Fail closed (#3370): raw blob presence alone NEVER grants Tier 5.
+  const hardwareAttested = supportedPair && options?.verifiedHardwareAttestation === true;
 
   const revoked = rec.REVOKED();
   const requested = Math.min(5, rec.MAX_TRUST_TIER());

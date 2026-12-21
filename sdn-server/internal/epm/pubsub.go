@@ -13,10 +13,16 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	mh "github.com/multiformats/go-multihash"
 
+	"github.com/spacedatanetwork/sdn-server/internal/readbudget"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 const pnmSchema = "PNM.fbs"
+
+const (
+	pnmEPMFetchPerMinute = 10
+	pnmEPMFetchBurst     = 20
+)
 
 // TopicPublisher is the interface for publishing to a PubSub topic.
 type TopicPublisher interface {
@@ -109,7 +115,9 @@ func ComputeEPMCID(epmData []byte) (string, error) {
 }
 
 // HandlePNMEPM processes an incoming PNM with FILE_ID="EPM".
-// It verifies the signature and stores the EPM data in the peer registry.
+// It verifies the PNM signature, enforces per-peer CID fetch rate limiting,
+// verifies CID integrity + EPM signature + peer-ID binding, and stores the
+// EPM in the peer registry.
 func (s *Service) HandlePNMEPM(pnmData []byte, fromPeer string) {
 	defer recoverIngress("EPM announcement", fromPeer)
 	if err := verifyPNMBuffer(pnmData); err != nil {
@@ -132,6 +140,38 @@ func (s *Service) HandlePNMEPM(pnmData []byte, fromPeer string) {
 		log.Warn("EPM PNM missing CID")
 		return
 	}
+	pnmSigHex := string(pnm.SIGNATURE())
+	if pnmSigHex == "" {
+		log.Warnf("EPM PNM from %s rejected: missing signature", fromPeer)
+		return
+	}
+	pnmSigBytes, err := decodeHexString(pnmSigHex)
+	if err != nil || len(pnmSigBytes) == 0 {
+		log.Warnf("EPM PNM from %s rejected: invalid signature encoding", fromPeer)
+		return
+	}
+
+	var target peer.ID
+	if fromPeer != "" {
+		decoded, decErr := peer.Decode(fromPeer)
+		if decErr != nil {
+			log.Warnf("EPM PNM rejected: invalid sender peer ID %q", fromPeer)
+			return
+		}
+		target = decoded
+	}
+	if addr := string(pnm.MULTIFORMAT_ADDRESS()); addr != "" && target != "" {
+		expectedSuffix := "/p2p/" + target.String()
+		if addr != expectedSuffix && !hasPeerSuffix(addr, target.String()) {
+			log.Warnf("EPM PNM from %s rejected: MULTIFORMAT_ADDRESS %q does not match sender", fromPeer, addr)
+			return
+		}
+	}
+
+	if retry := s.pnmFetchBudget().Allow(target); retry > 0 {
+		log.Warnf("EPM PNM from %s rate-limited (retry after %s)", fromPeer, retry)
+		return
+	}
 
 	log.Debugf("Received EPM PNM from %s (CID: %s)", fromPeer, epmCIDStr)
 
@@ -151,16 +191,44 @@ func (s *Service) HandlePNMEPM(pnmData []byte, fromPeer string) {
 		log.Warnf("EPM PNM CID mismatch from %s: announced %s, fetched %s", fromPeer, epmCIDStr, computedCID)
 		return
 	}
-	var target peer.ID
-	if fromPeer != "" {
-		if decoded, decErr := peer.Decode(fromPeer); decErr == nil {
-			target = decoded
+	if err := VerifyEPMBuffer(epmData); err != nil {
+		log.Warnf("EPM PNM from %s rejected: malformed EPM buffer: %v", fromPeer, err)
+		return
+	}
+	if err := VerifyDetachedSignature(epmData, []byte(epmCIDStr), pnmSigBytes); err != nil {
+		// Also accept a signature made by the sender's libp2p identity key if
+		// it embeds a recoverable public key matching target.
+		verifiedByPeerKey := false
+		if target != "" {
+			if pub, pkErr := target.ExtractPublicKey(); pkErr == nil && pub != nil {
+				if ok, vErr := pub.Verify([]byte(epmCIDStr), pnmSigBytes); vErr == nil && ok {
+					verifiedByPeerKey = true
+				}
+			}
+		}
+		if !verifiedByPeerKey {
+			log.Warnf("EPM PNM from %s (%s) rejected: invalid PNM signature: %v", fromPeer, epmCIDStr, err)
+			return
 		}
 	}
 	if err := s.VerifyAndStorePeerEPM(target, epmData); err != nil {
 		log.Warnf("EPM PNM verification rejected for %s (%s): %v", fromPeer, epmCIDStr, err)
 		return
 	}
+}
+
+func hasPeerSuffix(addr, peerID string) bool {
+	return addr == "/p2p/"+peerID || addr == "/ipns/"+peerID ||
+		len(addr) > len(peerID)+5 && (addr[len(addr)-len(peerID)-5:] == "/p2p/"+peerID || addr[len(addr)-len(peerID)-6:] == "/ipns/"+peerID)
+}
+
+func (s *Service) pnmFetchBudget() *readbudget.Budget {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pnmBudget == nil {
+		s.pnmBudget = readbudget.New(time.Minute/pnmEPMFetchPerMinute, pnmEPMFetchBurst)
+	}
+	return s.pnmBudget
 }
 
 // StartAutoPublish runs a background goroutine that publishes the EPM

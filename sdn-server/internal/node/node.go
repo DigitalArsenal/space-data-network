@@ -696,12 +696,38 @@ func (n *Node) init() error {
 	n.peerGater = peers.NewTrustedConnectionGater(n.peerRegistry)
 
 	// Hydrate the web-of-trust graph from persisted SDS $TNR/$TRE records in
-	// FlatSQL (#3320), falling back cleanly to an empty graph if storage is not
-	// active or contains no edges yet.
+	// FlatSQL (#3320), verifying PROVIDER_SIGNATURE against the truster's
+	// identity key or verified EPM before admitting any edge.
 	var trustGraph *trust.Graph
 	if n.store != nil {
 		if tStore, tErr := trust.NewStoreWithFlatSQL(n.store); tErr == nil {
-			if loaded, lErr := tStore.LoadGraph(); lErr == nil && loaded != nil {
+			verifyEdge := func(rec trust.EdgeRecord) bool {
+				if rec.ProviderPeerID == "" || rec.ProviderPeerID != rec.Truster || len(rec.ProviderSignature) == 0 {
+					return false
+				}
+				payload, err := trust.EdgeSigningPayload(rec)
+				if err != nil {
+					return false
+				}
+				trusterID, err := peer.Decode(rec.Truster)
+				if err != nil {
+					return false
+				}
+				if pub, pkErr := trusterID.ExtractPublicKey(); pkErr == nil && pub != nil {
+					if ok, vErr := pub.Verify(payload, rec.ProviderSignature); vErr == nil && ok {
+						return true
+					}
+				}
+				if n.peerRegistry != nil {
+					if tp, pErr := n.peerRegistry.GetPeer(trusterID); pErr == nil && tp != nil && len(tp.EPMData) > 0 {
+						if epm.VerifyEPMSignature(tp.EPMData) == nil && epm.VerifyDetachedSignature(tp.EPMData, payload, rec.ProviderSignature) == nil {
+							return true
+						}
+					}
+				}
+				return false
+			}
+			if loaded, lErr := tStore.LoadVerifiedGraph(verifyEdge); lErr == nil && loaded != nil {
 				trustGraph = loaded
 			} else if lErr != nil {
 				log.Warnf("Could not hydrate trust graph from FlatSQL $TNR/$TRE: %v", lErr)

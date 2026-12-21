@@ -136,9 +136,11 @@ func DirectoryRecordJSONFromEPM(epmBytes []byte, fallbackPeerID string) (map[str
 			}
 			entry := make(map[string]any)
 			addLowerString(entry, "public_key", key.PUBLIC_KEY())
-			addLowerString(entry, "xpub", key.XPUB())
-			addLowerString(entry, "key_address", key.KEY_ADDRESS())
+			// §21 (2026-08-19): XPUB, KEY_ADDRESS and KEY_PATH are private/operational
+			// and omitted from published directory projections.
 			addLowerString(entry, "address_type", key.ADDRESS_TYPE())
+			addLowerString(entry, "algorithm", key.ALGORITHM())
+			addLowerString(entry, "encoding", key.ENCODING())
 			switch key.KEY_TYPE() {
 			case EPM.KeyTypeSigning:
 				entry["key_type"] = "signing"

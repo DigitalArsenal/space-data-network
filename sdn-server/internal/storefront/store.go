@@ -1273,7 +1273,8 @@ func (s *Store) CreatePurchaseRequest(req *PurchaseRequest) error {
 	return nil
 }
 
-// UpdatePurchaseStatus updates the status of a purchase request in the index.
+// UpdatePurchaseStatus updates the status of a purchase request in the index
+// and persists the updated canonical $PUR record to FlatSQL.
 func (s *Store) UpdatePurchaseStatus(requestID string, status PurchaseStatus, message string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1292,15 +1293,22 @@ func (s *Store) UpdatePurchaseStatus(requestID string, status PurchaseStatus, me
 		if err != nil {
 			return fmt.Errorf("failed to update purchase status: %w", err)
 		}
-		return nil
+	} else {
+		_, err := s.db.Exec(`
+			UPDATE storefront_purchases SET status = ?, status_message = ?, updated_at = ?
+			WHERE request_id = ?
+		`, status, message, now, requestID)
+		if err != nil {
+			return fmt.Errorf("failed to update purchase status: %w", err)
+		}
 	}
 
-	_, err := s.db.Exec(`
-		UPDATE storefront_purchases SET status = ?, status_message = ?, updated_at = ?
-		WHERE request_id = ?
-	`, status, message, now, requestID)
-	if err != nil {
-		return fmt.Errorf("failed to update purchase status: %w", err)
+	if updated, err := s.getPurchaseRequestByWhereLocked("request_id = ?", requestID); err == nil && updated != nil {
+		if cid, flatErr := s.storeRecordToFlatSQL(SchemaPUR, updated, updated.BuyerPeerID, updated.BuyerSignature); flatErr != nil {
+			log.Warnf("FlatSQL update failed for purchase %s: %v", requestID, flatErr)
+		} else if cid != "" {
+			_, _ = s.db.Exec(`UPDATE storefront_purchases SET cid = ? WHERE request_id = ?`, cid, requestID)
+		}
 	}
 
 	return nil
@@ -1357,7 +1365,7 @@ func (s *Store) GetPaymentAuditEvents(requestID string) ([]*PaymentAuditEvent, e
 func (s *Store) RecordPaymentWebhookEvent(provider, eventID, requestID, eventType string) (bool, error) {
 	eventID = strings.TrimSpace(eventID)
 	if eventID == "" {
-		return true, nil
+		return false, fmt.Errorf("webhook event id is required")
 	}
 
 	s.mu.Lock()
@@ -1376,6 +1384,19 @@ func (s *Store) RecordPaymentWebhookEvent(provider, eventID, requestID, eventTyp
 		return false, fmt.Errorf("failed to read webhook event insert result: %w", err)
 	}
 	return affected == 1, nil
+}
+
+// DeletePaymentWebhookEvent removes an in-flight webhook claim when processing
+// fails transiently so subsequent processor retries are not permanently dropped.
+func (s *Store) DeletePaymentWebhookEvent(eventID string) error {
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM storefront_payment_webhook_events WHERE event_id = ?`, eventID)
+	return err
 }
 
 func (s *Store) CreateCryptoBuyerIntent(intent *CryptoBuyerIntent) error {
@@ -2102,7 +2123,8 @@ func (s *Store) UpdateGrantUsage(grantID string, requestsIncrement, recordsIncre
 	return nil
 }
 
-// UpdateGrantStatus updates the lifecycle status for a grant.
+// UpdateGrantStatus updates the lifecycle status for a grant in both the index
+// and canonical FlatSQL store ($ACL) so revocations survive restarts.
 func (s *Store) UpdateGrantStatus(grantID string, status GrantStatus, note string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2117,7 +2139,57 @@ func (s *Store) UpdateGrantStatus(grantID string, status GrantStatus, note strin
 	if err != nil {
 		return fmt.Errorf("failed to update grant status: %w", err)
 	}
+
+	if updated, err := s.getGrantLocked(grantID); err == nil && updated != nil {
+		if cid, flatErr := s.storeRecordToFlatSQL(SchemaACL, updated, updated.ProviderPeerID, updated.ProviderSignature); flatErr != nil {
+			log.Warnf("FlatSQL update failed for grant %s: %v", grantID, flatErr)
+		} else if cid != "" {
+			_, _ = s.db.Exec(`UPDATE storefront_grants SET cid = ? WHERE grant_id = ?`, cid, grantID)
+		}
+	}
 	return nil
+}
+
+func (s *Store) getGrantLocked(grantID string) (*AccessGrant, error) {
+	var grant AccessGrant
+	var grantedAt, expiresAt, nextRenewal, lastAccess, createdAt, updatedAt int64
+	var fieldStreamPolicyJSON string
+
+	err := s.db.QueryRow(`
+		SELECT grant_id, listing_id, tier_name, buyer_peer_id, buyer_encryption_pubkey,
+			key_algorithm, access_type, rate_limit, max_records_per_request,
+			granted_at, expires_at, status, payment_tx_hash, payment_method,
+			payment_amount, payment_currency, payment_chain, next_renewal,
+			auto_renew, renewal_count, total_requests, total_records,
+			last_access, delivery_topic, created_at, updated_at, notes,
+			provider_signature, provider_peer_id, field_stream_policy
+		FROM storefront_grants WHERE grant_id = ?
+	`, grantID).Scan(
+		&grant.GrantID, &grant.ListingID, &grant.TierName, &grant.BuyerPeerID,
+		&grant.BuyerEncryptionPubkey, &grant.KeyAlgorithm, &grant.AccessType,
+		&grant.RateLimit, &grant.MaxRecordsPerRequest,
+		&grantedAt, &expiresAt, &grant.Status,
+		&grant.PaymentTxHash, &grant.PaymentMethod, &grant.PaymentAmount,
+		&grant.PaymentCurrency, &grant.PaymentChain, &nextRenewal,
+		&grant.AutoRenew, &grant.RenewalCount, &grant.TotalRequests,
+		&grant.TotalRecords, &lastAccess, &grant.DeliveryTopic,
+		&createdAt, &updatedAt, &grant.Notes,
+		&grant.ProviderSignature, &grant.ProviderPeerID, &fieldStreamPolicyJSON,
+	)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get grant: %w", err)
+	}
+	grant.GrantedAt = time.Unix(grantedAt, 0)
+	grant.ExpiresAt = time.Unix(expiresAt, 0)
+	grant.NextRenewal = time.Unix(nextRenewal, 0)
+	grant.LastAccess = time.Unix(lastAccess, 0)
+	grant.CreatedAt = time.Unix(createdAt, 0)
+	grant.UpdatedAt = time.Unix(updatedAt, 0)
+	grant.FieldStreamPolicy = unmarshalGrantFieldStreamPolicy(fieldStreamPolicyJSON)
+	return &grant, nil
 }
 
 // GetPurchaseRequestByGrantID retrieves the purchase request that issued a grant.
@@ -2126,6 +2198,77 @@ func (s *Store) GetPurchaseRequestByGrantID(grantID string) (*PurchaseRequest, e
 	defer s.mu.RUnlock()
 
 	return s.getPurchaseRequestByWhereLocked("grant_id = ?", grantID)
+}
+
+// GetPurchaseRequestByPaymentIntent retrieves a purchase request by Stripe
+// checkout session, payment intent, or subscription reference.
+func (s *Store) GetPurchaseRequestByPaymentIntent(intentOrRef string) (*PurchaseRequest, error) {
+	intentOrRef = strings.TrimSpace(intentOrRef)
+	if intentOrRef == "" {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if req, err := s.getPurchaseRequestByWhereLocked("payment_intent_id = ?", intentOrRef); err != nil || req != nil {
+		return req, err
+	}
+	return s.getPurchaseRequestByWhereLocked("payment_tx_hash = ?", intentOrRef)
+}
+
+// UpdateListingMetadata persists updated title/description fields on a listing.
+func (s *Store) UpdateListingMetadata(listing *Listing) error {
+	if listing == nil || strings.TrimSpace(listing.ListingID) == "" {
+		return fmt.Errorf("listing id is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	listing.UpdatedAt = now
+	_, err := s.db.Exec(`
+		UPDATE storefront_listings
+		SET title = ?, description = ?, updated_at = ?
+		WHERE listing_id = ?
+	`, listing.Title, listing.Description, now.Unix(), listing.ListingID)
+	if err != nil {
+		return fmt.Errorf("failed to update listing metadata: %w", err)
+	}
+	if cid, flatErr := s.storeRecordToFlatSQL(SchemaSTF, listing, listing.ProviderPeerID, listing.Signature); flatErr != nil {
+		log.Warnf("FlatSQL update failed for listing %s: %v", listing.ListingID, flatErr)
+	} else if cid != "" {
+		_, _ = s.db.Exec(`UPDATE storefront_listings SET cid = ? WHERE listing_id = ?`, cid, listing.ListingID)
+	}
+	return nil
+}
+
+// GetReview retrieves a single review by review_id.
+func (s *Store) GetReview(reviewID string) (*Review, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	rows, err := s.db.Query(`
+		SELECT review_id, listing_id, reviewer_peer_id, rating, title, content,
+			quality_metrics, acl_grant_id, verified_purchase, created_at,
+			updated_at, status, helpful_count, not_helpful_count,
+			provider_response, provider_response_at, flagged_count,
+			moderation_notes, reviewer_signature
+		FROM storefront_reviews
+		WHERE review_id = ?
+	`, reviewID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query review: %w", err)
+	}
+	defer rows.Close()
+
+	reviews, err := scanReviewRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(reviews) == 0 {
+		return nil, nil
+	}
+	return reviews[0], nil
 }
 
 // UpsertGroupMember creates or reactivates a private group-member key envelope.

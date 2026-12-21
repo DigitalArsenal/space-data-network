@@ -428,22 +428,33 @@ func (s *Service) CompleteCryptoPayment(ctx context.Context, requestID string, r
 	return grant, nil
 }
 
-// ProcessCreditsPayment processes a payment using SDN credits
+// ProcessCreditsPayment processes a payment using SDN credits.
 func (s *Service) ProcessCreditsPayment(ctx context.Context, requestID string, buyerPeerID string) error {
-	// TODO: Get actual amount from purchase request
-	// For now, simplified implementation
-	amount := uint64(100) // Placeholder
+	purchase, err := s.store.GetPurchaseRequest(requestID)
+	if err != nil {
+		return fmt.Errorf("failed to load purchase request: %w", err)
+	}
+	if purchase == nil {
+		return fmt.Errorf("purchase request not found: %s", requestID)
+	}
+	if strings.TrimSpace(buyerPeerID) != "" && purchase.BuyerPeerID != buyerPeerID {
+		return fmt.Errorf("buyer peer id mismatch for purchase %s", requestID)
+	}
+	amount := purchase.PaymentAmount
+	if amount == 0 {
+		return fmt.Errorf("purchase %s has zero payment amount", requestID)
+	}
 
 	// Atomically check balance and deduct credits in a single SQL UPDATE
 	// to prevent TOCTOU race conditions
-	if err := s.store.AtomicDeductCredits(buyerPeerID, amount); err != nil {
+	if err := s.store.AtomicDeductCredits(purchase.BuyerPeerID, amount); err != nil {
 		return fmt.Errorf("credits payment failed: %w", err)
 	}
 
 	// Update purchase status
 	if err := s.store.UpdatePurchaseStatus(requestID, PurchaseStatusPaymentConfirmed, "Credits deducted"); err != nil {
 		// Refund on failure
-		s.store.UpdateCreditsBalance(buyerPeerID, int64(amount))
+		s.store.UpdateCreditsBalance(purchase.BuyerPeerID, int64(amount))
 		return err
 	}
 
@@ -451,7 +462,7 @@ func (s *Service) ProcessCreditsPayment(ctx context.Context, requestID string, b
 	grant, err := s.IssueGrant(ctx, requestID)
 	if err != nil {
 		// Refund on failure
-		s.store.UpdateCreditsBalance(buyerPeerID, int64(amount))
+		s.store.UpdateCreditsBalance(purchase.BuyerPeerID, int64(amount))
 		return fmt.Errorf("failed to issue grant: %w", err)
 	}
 
@@ -568,21 +579,79 @@ func (s *Service) CompleteStripeCheckout(ctx context.Context, requestID, session
 
 // ApplyStripeWebhookAction applies a validated Stripe webhook exactly once.
 func (s *Service) ApplyStripeWebhookAction(ctx context.Context, action *StripeWebhookAction) (*AccessGrant, error) {
-	if action == nil || strings.TrimSpace(action.RequestID) == "" {
+	if action == nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(action.EventID) == "" {
+		return nil, fmt.Errorf("stripe webhook event id is required")
+	}
+
+	requestID := strings.TrimSpace(action.RequestID)
+	if requestID == "" {
+		for _, ref := range []string{action.PaymentIntentID, action.SubscriptionID, action.SessionID} {
+			if strings.TrimSpace(ref) == "" {
+				continue
+			}
+			if found, err := s.store.GetPurchaseRequestByPaymentIntent(ref); err == nil && found != nil {
+				requestID = found.RequestID
+				action.RequestID = requestID
+				break
+			}
+		}
+	}
+	if requestID == "" {
 		return nil, nil
 	}
 
-	firstSeen, err := s.store.RecordPaymentWebhookEvent("stripe", action.EventID, action.RequestID, action.EventType)
+	firstSeen, err := s.store.RecordPaymentWebhookEvent("stripe", action.EventID, requestID, action.EventType)
 	if err != nil {
 		return nil, err
 	}
 	if !firstSeen {
 		action.Processed = true
-		purchase, err := s.store.GetPurchaseRequest(action.RequestID)
+		purchase, err := s.store.GetPurchaseRequest(requestID)
 		if err == nil && purchase != nil && purchase.GrantID != "" {
 			return s.store.GetGrant(purchase.GrantID)
 		}
 		return nil, err
+	}
+
+	rollbackEvent := func() {
+		_ = s.store.DeletePaymentWebhookEvent(action.EventID)
+	}
+
+	if action.Revoke {
+		reason := strings.TrimSpace(action.RevokeReason)
+		if reason == "" {
+			reason = action.EventType
+		}
+		purchase, err := s.store.GetPurchaseRequest(requestID)
+		if err != nil {
+			rollbackEvent()
+			return nil, fmt.Errorf("failed to load purchase for revocation: %w", err)
+		}
+		if purchase == nil {
+			rollbackEvent()
+			return nil, fmt.Errorf("purchase not found for revocation: %s", requestID)
+		}
+		if purchase.GrantID != "" {
+			if _, err := s.RevokeGrant(ctx, purchase.GrantID, purchase.BuyerPeerID, s.peerID, "Stripe webhook: "+reason); err != nil {
+				rollbackEvent()
+				return nil, fmt.Errorf("failed to revoke grant on stripe webhook: %w", err)
+			}
+		}
+		nextStatus := PurchaseStatusCanceled
+		if strings.Contains(reason, "refund") || strings.Contains(reason, "dispute") {
+			nextStatus = PurchaseStatusRefunded
+		} else if strings.Contains(reason, "failed") {
+			nextStatus = PurchaseStatusFailed
+		}
+		if err := s.store.UpdatePurchaseStatus(requestID, nextStatus, "Stripe revocation: "+reason); err != nil {
+			rollbackEvent()
+			return nil, err
+		}
+		action.Processed = true
+		return nil, nil
 	}
 
 	if action.Failed || strings.Contains(action.EventType, "failed") || strings.Contains(action.EventType, "expired") {
@@ -590,19 +659,43 @@ func (s *Service) ApplyStripeWebhookAction(ctx context.Context, action *StripeWe
 		if msg == "" {
 			msg = action.EventType
 		}
-		if err := s.store.UpdatePurchaseStatus(action.RequestID, PurchaseStatusFailed, "Stripe checkout failed: "+msg); err != nil {
+		if err := s.store.UpdatePurchaseStatus(requestID, PurchaseStatusFailed, "Stripe checkout failed: "+msg); err != nil {
+			rollbackEvent()
 			return nil, err
 		}
-		if err := s.recordPaymentAudit(action.RequestID, PaymentAuditPaymentFailed, s.peerID, action.SessionID, msg, PurchaseStatusFailed); err != nil {
-			log.Warnf("Failed to record Stripe failure audit event for %s: %v", action.RequestID, err)
+		if err := s.recordPaymentAudit(requestID, PaymentAuditPaymentFailed, s.peerID, action.SessionID, msg, PurchaseStatusFailed); err != nil {
+			log.Warnf("Failed to record Stripe failure audit event for %s: %v", requestID, err)
 		}
 		action.Processed = true
 		return nil, nil
 	}
 
 	if action.Paid {
-		grant, err := s.CompleteStripeCheckout(ctx, action.RequestID, action.SessionID, action.SubscriptionID, action.CustomerID)
+		purchase, err := s.store.GetPurchaseRequest(requestID)
 		if err != nil {
+			rollbackEvent()
+			return nil, fmt.Errorf("failed to load purchase request: %w", err)
+		}
+		if purchase == nil {
+			rollbackEvent()
+			return nil, fmt.Errorf("purchase not found: %s", requestID)
+		}
+		if purchase.PaymentAmount > 0 && action.AmountTotal < purchase.PaymentAmount {
+			rollbackEvent()
+			return nil, fmt.Errorf("stripe paid amount %d is less than required purchase amount %d", action.AmountTotal, purchase.PaymentAmount)
+		}
+		if action.Currency != "" && purchase.PaymentCurrency != "" && !strings.EqualFold(action.Currency, purchase.PaymentCurrency) {
+			rollbackEvent()
+			return nil, fmt.Errorf("stripe paid currency %q does not match purchase currency %q", action.Currency, purchase.PaymentCurrency)
+		}
+		if action.PaymentIntentID != "" {
+			_ = s.store.UpdatePurchasePayment(requestID, action.PaymentIntentID, "stripe", action.CustomerID)
+		} else if action.SubscriptionID != "" {
+			_ = s.store.UpdatePurchasePayment(requestID, action.SubscriptionID, "stripe", action.CustomerID)
+		}
+		grant, err := s.CompleteStripeCheckout(ctx, requestID, action.SessionID, action.SubscriptionID, action.CustomerID)
+		if err != nil {
+			rollbackEvent()
 			return nil, err
 		}
 		action.Processed = true
@@ -622,33 +715,7 @@ func (s *Service) IssueGrant(ctx context.Context, requestID string) (*AccessGran
 		return nil, fmt.Errorf("failed to get purchase request: %w", err)
 	}
 	if purchase == nil {
-		// Backward-compatible fallback for older tests/flows that call IssueGrant directly.
-		grant := &AccessGrant{
-			GrantID:        uuid.New().String(),
-			ListingID:      requestID,
-			TierName:       "Basic",
-			BuyerPeerID:    "buyer-" + requestID,
-			AccessType:     AccessTypeOneTime,
-			GrantedAt:      now,
-			Status:         GrantStatusActive,
-			ProviderPeerID: s.peerID,
-			CreatedAt:      now,
-			UpdatedAt:      now,
-		}
-		if s.grantSigningKey != nil {
-			signature, err := s.signGrant(grant)
-			if err != nil {
-				return nil, fmt.Errorf("failed to sign grant: %w", err)
-			}
-			grant.ProviderSignature = signature
-		}
-		if err := s.attachGrantResponse(grant); err != nil {
-			return nil, err
-		}
-		if err := s.store.CreateGrant(grant); err != nil {
-			return nil, fmt.Errorf("failed to store grant: %w", err)
-		}
-		return grant, nil
+		return nil, fmt.Errorf("purchase request not found: %s", requestID)
 	}
 
 	listing, err := s.store.GetListing(purchase.ListingID)
