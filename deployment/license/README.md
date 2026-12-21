@@ -144,6 +144,14 @@ version the catalog row currently holds. To keep a page loaded from the previous
 release working for as long as that release's files stay served, set it to
 `7200` in the node's `grant-policy.json` and restart the node.
 
+A per-module rule may also set `retain_previous_versions` (`0`..`16`, default
+`0`; stack `#2678`) to persist the last *N* superseded encrypted versions of
+that module under `<plugin-root>/<id>/retained/` and keep them grantable across
+both engine ships and daemon restarts. Every retained version inherits the
+module's current grant policy and allowlist (so lockdown or revocation applies
+immediately to all versions), and versions pushed past the *N*-version window
+retire and unpin normally after `retire_superseded_after_seconds`.
+
 Check the live state with the stack probe. It proves a fresh anonymous identity
 for the origin, requests each module over the grant lane, checks the delivered
 bytes against the signed catalog, and exits 0 only when every probed module is

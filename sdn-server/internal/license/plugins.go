@@ -67,6 +67,18 @@ type PluginDependencyRef struct {
 	MaxVersion string `json:"max_version,omitempty"`
 }
 
+// PluginRetainedVersionEntry persists a previously published encrypted version
+// of a module alongside the current catalog entry when the module's
+// grant-policy.json rule enables retain_previous_versions (stack #2678).
+type PluginRetainedVersionEntry struct {
+	Version         string `json:"version"`
+	EncryptedPath   string `json:"encrypted_path"`
+	KeyPath         string `json:"key_path"`
+	SignatureHex    string `json:"signature_hex,omitempty"`
+	SignerPubKeyHex string `json:"signer_pubkey_hex,omitempty"`
+	UploadedAt      string `json:"uploaded_at,omitempty"`
+}
+
 // PluginCatalogEntry describes a plugin bundle and its key material location.
 type PluginCatalogEntry struct {
 	ID                string                `json:"id"`
@@ -90,6 +102,11 @@ type PluginCatalogEntry struct {
 	SignatureHex    string `json:"signature_hex,omitempty"`
 	SignerPubKeyHex string `json:"signer_pubkey_hex,omitempty"`
 	UploadedAt      string `json:"uploaded_at,omitempty"`
+
+	// RetainedVersions holds up to retain_previous_versions superseded encrypted
+	// versions of this module, newest first, so older clients/previews stay
+	// grantable across ships and restarts (stack #2678).
+	RetainedVersions []PluginRetainedVersionEntry `json:"retained_versions,omitempty"`
 }
 
 // PluginDescriptor is safe to return publicly (no key path information).
@@ -145,6 +162,8 @@ type PluginAsset struct {
 	keyPath       string
 	plainPath     string
 
+	retainedVersions []*PluginAsset
+
 	runtimeStatus string
 	statusMessage string
 }
@@ -178,6 +197,12 @@ func (a *PluginAsset) clone() *PluginAsset {
 		cp.AllowedXpubs = append([]string(nil), a.AllowedXpubs...)
 	}
 	cp.Dependencies = cloneDependencies(a.Dependencies)
+	if len(a.retainedVersions) > 0 {
+		cp.retainedVersions = make([]*PluginAsset, len(a.retainedVersions))
+		for i, prev := range a.retainedVersions {
+			cp.retainedVersions[i] = prev.clone()
+		}
+	}
 	return &cp
 }
 
@@ -392,6 +417,14 @@ func LoadPluginRegistry(rootPath string) (*PluginRegistry, error) {
 	return reg, nil
 }
 
+// RootPath returns the absolute plugin root directory for this registry.
+func (r *PluginRegistry) RootPath() string {
+	if r == nil {
+		return ""
+	}
+	return r.rootPath
+}
+
 // Count returns the number of configured plugin assets.
 func (r *PluginRegistry) Count() int {
 	if r == nil {
@@ -441,6 +474,142 @@ func (r *PluginRegistry) Get(id string) (*PluginAsset, bool) {
 	// category into catalog.json.
 	clone.PluginType = r.pluginTypes[normalized]
 	return clone, true
+}
+
+// RetainedVersions returns clones of the module's retained superseded versions,
+// newest first, bounded by grant-policy.json retain_previous_versions (stack #2678).
+// Each returned asset inherits the module's current access policy, allowed
+// xpubs, scope, dependencies, and plugin type so entitlement revocations and
+// lockdowns apply uniformly to every retained version.
+func (r *PluginRegistry) RetainedVersions(id string) []*PluginAsset {
+	if r == nil {
+		return nil
+	}
+	normalized := strings.TrimSpace(id)
+	if normalized == "" {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	current, ok := r.assets[normalized]
+	if !ok || len(current.retainedVersions) == 0 {
+		return nil
+	}
+	limit := r.grantPolicy.RetainPreviousVersions(normalized)
+	if limit <= 0 {
+		return nil
+	}
+	out := make([]*PluginAsset, 0, min(limit, len(current.retainedVersions)))
+	for _, prev := range current.retainedVersions {
+		if prev == nil || prev.Version == current.Version {
+			continue
+		}
+		cp := prev.clone()
+		cp.ID = current.ID
+		cp.RequiredScope = current.RequiredScope
+		cp.ContentType = current.ContentType
+		cp.CacheControl = current.CacheControl
+		cp.AllowedXpubs = append([]string(nil), current.AllowedXpubs...)
+		cp.Dependencies = cloneDependencies(current.Dependencies)
+		cp.MaxGrantTimeoutMs = current.MaxGrantTimeoutMs
+		cp.GrantPolicy = current.GrantPolicy
+		cp.PluginType = r.pluginTypes[normalized]
+		cp.retainedVersions = nil
+		out = append(out, cp)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// IsActiveVersionKeyID reports whether keyID (<moduleID>:<version>) is either
+// the module's current version or one of its policy-retained previous versions.
+func (r *PluginRegistry) IsActiveVersionKeyID(id, keyID string) bool {
+	if r == nil {
+		return false
+	}
+	normalized := strings.TrimSpace(id)
+	keyID = strings.TrimSpace(keyID)
+	if normalized == "" || keyID == "" {
+		return false
+	}
+	asset, ok := r.Get(normalized)
+	if !ok {
+		return false
+	}
+	if normalized+":"+strings.TrimSpace(asset.Version) == keyID {
+		return true
+	}
+	for _, prev := range r.RetainedVersions(normalized) {
+		if normalized+":"+strings.TrimSpace(prev.Version) == keyID {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadEncryptedBundleVersion reads the encrypted bundle bytes for a specific
+// version of id (either current or retained).
+func (r *PluginRegistry) ReadEncryptedBundleVersion(id, version string) ([]byte, *PluginAsset, error) {
+	asset, ok := r.resolveVersionAsset(id, version)
+	if !ok {
+		return nil, nil, os.ErrNotExist
+	}
+	bundlePath := asset.encryptedPath
+	if bundlePath == "" {
+		bundlePath = asset.plainPath
+	}
+	if bundlePath == "" {
+		return nil, nil, fmt.Errorf("plugin %q version %q has no bundle path", id, version)
+	}
+	data, err := os.ReadFile(bundlePath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read plugin %q version %q: %w", id, version, err)
+	}
+	return data, asset, nil
+}
+
+// ReadBundleKeyVersion reads the 96-byte X25519+ML-KEM-768 content key for a
+// specific version of id (either current or retained).
+func (r *PluginRegistry) ReadBundleKeyVersion(id, version string) ([]byte, error) {
+	asset, ok := r.resolveVersionAsset(id, version)
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	raw, err := os.ReadFile(asset.keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("read key material for plugin %q version %q: %w", id, version, err)
+	}
+	key, err := parseBundleKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid key material for plugin %q version %q: %w", id, version, err)
+	}
+	return key, nil
+}
+
+func (r *PluginRegistry) resolveVersionAsset(id, version string) (*PluginAsset, bool) {
+	if r == nil {
+		return nil, false
+	}
+	normalized := strings.TrimSpace(id)
+	version = strings.TrimSpace(version)
+	if normalized == "" || version == "" {
+		return nil, false
+	}
+	current, ok := r.Get(normalized)
+	if !ok {
+		return nil, false
+	}
+	if strings.TrimSpace(current.Version) == version {
+		return current, true
+	}
+	for _, prev := range r.RetainedVersions(normalized) {
+		if strings.TrimSpace(prev.Version) == version {
+			return prev, true
+		}
+	}
+	return nil, false
 }
 
 // ReadEncryptedBundle reads plugin bytes (encrypted or plain).
@@ -647,6 +816,61 @@ func validateCatalogEntry(rootAbs string, entry PluginCatalogEntry) (*PluginAsse
 	asset.keyPath = keyPath
 	asset.BundleSHA256 = sum
 	asset.SizeBytes = info.Size()
+	if len(entry.RetainedVersions) > 0 {
+		seenVersions := map[string]struct{}{asset.Version: {}}
+		for i, prevEntry := range entry.RetainedVersions {
+			prevVersion := strings.TrimSpace(prevEntry.Version)
+			if prevVersion == "" {
+				return nil, fmt.Errorf("retained_versions[%d]: version is required", i)
+			}
+			if _, dup := seenVersions[prevVersion]; dup {
+				continue
+			}
+			prevEncPath, err := resolveRelativePath(rootAbs, prevEntry.EncryptedPath)
+			if err != nil {
+				return nil, fmt.Errorf("retained_versions[%d] (%s) encrypted_path: %w", i, prevVersion, err)
+			}
+			prevKeyPath, err := resolveRelativePath(rootAbs, prevEntry.KeyPath)
+			if err != nil {
+				return nil, fmt.Errorf("retained_versions[%d] (%s) key_path: %w", i, prevVersion, err)
+			}
+			prevInfo, err := os.Stat(prevEncPath)
+			if err != nil {
+				return nil, fmt.Errorf("retained_versions[%d] (%s) stat encrypted_path: %w", i, prevVersion, err)
+			}
+			if prevInfo.IsDir() {
+				return nil, fmt.Errorf("retained_versions[%d] (%s) encrypted_path must be a file", i, prevVersion)
+			}
+			prevSum, err := hashFileSHA256(prevEncPath)
+			if err != nil {
+				return nil, fmt.Errorf("retained_versions[%d] (%s) hash encrypted_path: %w", i, prevVersion, err)
+			}
+			if prevKeyInfo, err := os.Stat(prevKeyPath); err != nil {
+				return nil, fmt.Errorf("retained_versions[%d] (%s) stat key_path: %w", i, prevVersion, err)
+			} else if prevKeyInfo.IsDir() {
+				return nil, fmt.Errorf("retained_versions[%d] (%s) key_path must be a file", i, prevVersion)
+			}
+			seenVersions[prevVersion] = struct{}{}
+			asset.retainedVersions = append(asset.retainedVersions, &PluginAsset{
+				ID:                asset.ID,
+				Version:           prevVersion,
+				RequiredScope:     asset.RequiredScope,
+				ContentType:       asset.ContentType,
+				CacheControl:      asset.CacheControl,
+				BundleSHA256:      prevSum,
+				SizeBytes:         prevInfo.Size(),
+				AllowedXpubs:      append([]string(nil), asset.AllowedXpubs...),
+				Dependencies:      cloneDependencies(asset.Dependencies),
+				MaxGrantTimeoutMs: asset.MaxGrantTimeoutMs,
+				GrantPolicy:       asset.GrantPolicy,
+				SignatureHex:      strings.TrimSpace(prevEntry.SignatureHex),
+				SignerPubKeyHex:   strings.TrimSpace(prevEntry.SignerPubKeyHex),
+				UploadedAt:        strings.TrimSpace(prevEntry.UploadedAt),
+				encryptedPath:     prevEncPath,
+				keyPath:           prevKeyPath,
+			})
+		}
+	}
 	return asset, nil
 }
 
@@ -763,6 +987,68 @@ func (r *PluginRegistry) AddEncryptedPlugin(upload EncryptedPluginUpload) (*Plug
 		return nil, fmt.Errorf("create plugin directory: %w", err)
 	}
 
+	previous := r.assets[id]
+	retainLimit := r.grantPolicy.RetainPreviousVersions(id)
+	var retained []*PluginAsset
+	var prunedDirs []string
+	if retainLimit > 0 && previous != nil {
+		retainedRoot := filepath.Join(pluginDir, "retained")
+		seenVersions := map[string]struct{}{version: {}}
+		if previous.Version != "" && previous.Version != version && previous.encryptedPath != "" && previous.keyPath != "" {
+			prevBundleBytes, err := os.ReadFile(previous.encryptedPath)
+			if err != nil {
+				return nil, fmt.Errorf("snapshot previous bundle for %q %q: %w", id, previous.Version, err)
+			}
+			prevKeyBytes, err := os.ReadFile(previous.keyPath)
+			if err != nil {
+				return nil, fmt.Errorf("snapshot previous key for %q %q: %w", id, previous.Version, err)
+			}
+			prevDir := filepath.Join(retainedRoot, retainedVersionDirName(previous.Version))
+			if err := os.MkdirAll(prevDir, 0700); err != nil {
+				return nil, fmt.Errorf("create retained version dir for %q %q: %w", id, previous.Version, err)
+			}
+			prevEncPath := filepath.Join(prevDir, "bundle.wasm.enc")
+			prevKeyPath := filepath.Join(prevDir, "bundle.key")
+			if err := writeFileAtomic(prevEncPath, prevBundleBytes, 0600); err != nil {
+				return nil, fmt.Errorf("write retained bundle for %q %q: %w", id, previous.Version, err)
+			}
+			if err := writeFileAtomic(prevKeyPath, prevKeyBytes, 0600); err != nil {
+				return nil, fmt.Errorf("write retained key for %q %q: %w", id, previous.Version, err)
+			}
+			snap := previous.clone()
+			snap.encryptedPath = prevEncPath
+			snap.keyPath = prevKeyPath
+			snap.retainedVersions = nil
+			retained = append(retained, snap)
+			seenVersions[previous.Version] = struct{}{}
+		}
+		for _, old := range previous.retainedVersions {
+			if old == nil || old.Version == "" {
+				continue
+			}
+			if _, dup := seenVersions[old.Version]; dup {
+				if old.Version == version && old.encryptedPath != "" {
+					prunedDirs = append(prunedDirs, filepath.Dir(old.encryptedPath))
+				}
+				continue
+			}
+			if len(retained) < retainLimit {
+				snap := old.clone()
+				snap.retainedVersions = nil
+				retained = append(retained, snap)
+				seenVersions[old.Version] = struct{}{}
+			} else if old.encryptedPath != "" {
+				prunedDirs = append(prunedDirs, filepath.Dir(old.encryptedPath))
+			}
+		}
+	} else if previous != nil && len(previous.retainedVersions) > 0 {
+		for _, old := range previous.retainedVersions {
+			if old != nil && old.encryptedPath != "" {
+				prunedDirs = append(prunedDirs, filepath.Dir(old.encryptedPath))
+			}
+		}
+	}
+
 	encryptedPath := filepath.Join(pluginDir, "bundle.wasm.enc")
 	keyPath := filepath.Join(pluginDir, "bundle.key")
 	if err := writeFileAtomic(encryptedPath, upload.EncryptedBundle, 0600); err != nil {
@@ -773,7 +1059,6 @@ func (r *PluginRegistry) AddEncryptedPlugin(upload EncryptedPluginUpload) (*Plug
 	}
 
 	h := sha256.Sum256(upload.EncryptedBundle)
-	previous := r.assets[id]
 	asset := &PluginAsset{
 		ID:                id,
 		Version:           version,
@@ -791,6 +1076,7 @@ func (r *PluginRegistry) AddEncryptedPlugin(upload EncryptedPluginUpload) (*Plug
 		UploadedAt:        uploadedAt,
 		encryptedPath:     encryptedPath,
 		keyPath:           keyPath,
+		retainedVersions:  retained,
 	}
 
 	r.assets[id] = asset
@@ -802,7 +1088,36 @@ func (r *PluginRegistry) AddEncryptedPlugin(upload EncryptedPluginUpload) (*Plug
 		}
 		return nil, err
 	}
+	retainedRoot := filepath.Join(pluginDir, "retained")
+	for _, dir := range prunedDirs {
+		if strings.HasPrefix(filepath.Clean(dir), filepath.Clean(retainedRoot)+string(filepath.Separator)) {
+			_ = os.RemoveAll(dir)
+		}
+	}
 	return asset.clone(), nil
+}
+
+// retainedVersionDirName turns a version string into a collision-free,
+// filesystem-safe directory name under plugins/<id>/retained/.
+func retainedVersionDirName(version string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(version) {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	safe := strings.Trim(b.String(), ".")
+	sum := sha256.Sum256([]byte(version))
+	shortHash := hex.EncodeToString(sum[:6])
+	if safe == "" {
+		return shortHash
+	}
+	if len(safe) > 48 {
+		safe = safe[:48]
+	}
+	return safe + "-" + shortHash
 }
 
 // ChangeAllowedXpubs adds entitle to and removes revoke from the allowed_xpubs
@@ -920,6 +1235,27 @@ func (r *PluginRegistry) saveCatalogLocked() error {
 					return fmt.Errorf("relativize key path for %q: %w", a.ID, err)
 				}
 				entry.KeyPath = rel
+			}
+			for _, prev := range a.retainedVersions {
+				if prev == nil || prev.encryptedPath == "" || prev.keyPath == "" {
+					continue
+				}
+				encRel, err := filepath.Rel(r.rootPath, prev.encryptedPath)
+				if err != nil {
+					return fmt.Errorf("relativize retained encrypted path for %q %q: %w", a.ID, prev.Version, err)
+				}
+				keyRel, err := filepath.Rel(r.rootPath, prev.keyPath)
+				if err != nil {
+					return fmt.Errorf("relativize retained key path for %q %q: %w", a.ID, prev.Version, err)
+				}
+				entry.RetainedVersions = append(entry.RetainedVersions, PluginRetainedVersionEntry{
+					Version:         prev.Version,
+					EncryptedPath:   encRel,
+					KeyPath:         keyRel,
+					SignatureHex:    prev.SignatureHex,
+					SignerPubKeyHex: prev.SignerPubKeyHex,
+					UploadedAt:      prev.UploadedAt,
+				})
 			}
 		}
 		entries = append(entries, entry)

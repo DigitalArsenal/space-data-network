@@ -134,12 +134,18 @@ const GrantPolicyFileName = "grant-policy.json"
 // also be exported on the static cacheable /artifacts/open-grant/ route. When
 // explicitly false, static open-grant export is disabled (403 no-store) while
 // interactive $LCH/$LPF/$LGR module-delivery handshakes remain unaffected.
+//
+// RetainPreviousVersions keeps the last N superseded encrypted versions of a
+// matching module persisted on disk and grantable across publishes and daemon
+// restarts (stack #2678). Zero (the default) keeps only the current version
+// plus the transient retire_superseded_after_seconds grace window.
 type GrantPolicyRule struct {
-	Match             string `json:"match"`
-	Policy            string `json:"policy"`
-	Pinned            bool   `json:"pinned,omitempty"`
-	OpenGrantArtifact *bool  `json:"open_grant_artifact,omitempty"`
-	Note              string `json:"note,omitempty"`
+	Match                  string `json:"match"`
+	Policy                 string `json:"policy"`
+	Pinned                 bool   `json:"pinned,omitempty"`
+	OpenGrantArtifact      *bool  `json:"open_grant_artifact,omitempty"`
+	RetainPreviousVersions int    `json:"retain_previous_versions,omitempty"`
+	Note                   string `json:"note,omitempty"`
 }
 
 // GrantPolicyConfig is the on-disk grant-policy.json format.
@@ -225,6 +231,11 @@ const DefaultRetireSupersededAfter = 10 * time.Minute
 // MaxRetireSupersededAfter is the most grace an operator may give a superseded
 // module version.
 const MaxRetireSupersededAfter = 2 * time.Hour
+
+// MaxRetainPreviousVersions caps how many previous superseded versions a single
+// module rule may retain concurrently on disk and in the licensing runtime
+// (stack #2678).
+const MaxRetainPreviousVersions = 16
 
 // RetireSupersededAfter is the effective grace for superseded versions.
 func (c *GrantPolicyConfig) RetireSupersededAfter() time.Duration {
@@ -352,6 +363,9 @@ func (c *GrantPolicyConfig) Validate() error {
 		}
 		if rule.Pinned && policy != GrantPolicyAllowlist {
 			return fmt.Errorf("modules[%d] (%s): only an %q rule may be pinned, got %q", i, rule.Match, GrantPolicyAllowlist, policy)
+		}
+		if rule.RetainPreviousVersions < 0 || rule.RetainPreviousVersions > MaxRetainPreviousVersions {
+			return fmt.Errorf("modules[%d] (%s): retain_previous_versions must be between 0 and %d, got %d", i, rule.Match, MaxRetainPreviousVersions, rule.RetainPreviousVersions)
 		}
 	}
 	if c.ComputeOffload != nil {
@@ -647,6 +661,23 @@ func (c *GrantPolicyConfig) Resolve(moduleID, catalogPolicy string) ResolvedGran
 		}
 	}
 	return resolved
+}
+
+// RetainPreviousVersions reports how many superseded previous versions of
+// moduleID stay persisted on disk and grantable alongside the current version
+// (stack #2678). Unset or unmatched rules return 0.
+func (c *GrantPolicyConfig) RetainPreviousVersions(moduleID string) int {
+	if c == nil {
+		return 0
+	}
+	rule, _, matched := c.firstRule(strings.TrimSpace(moduleID))
+	if !matched || rule.RetainPreviousVersions <= 0 {
+		return 0
+	}
+	if rule.RetainPreviousVersions > MaxRetainPreviousVersions {
+		return MaxRetainPreviousVersions
+	}
+	return rule.RetainPreviousVersions
 }
 
 // AllowsOpenGrantArtifact reports whether static /artifacts/open-grant/ key
