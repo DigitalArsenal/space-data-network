@@ -271,7 +271,10 @@
         "Operator-built automations block builder for Trigger -> Price -> Decide -> Deliver pipelines over live SDN lanes ($OMM/$CAT/$SIT/$WXA/$ACI/$PNM), with strict zero-delivery dry-run Test Run mode, mandatory per-figure provenance bounds and an immutable SHA-256 IndexedDB Published Versions ledger with isolated drafts, diff summary and rollback (ANL:AUTOMATIONS)",
         "Interactive pure-SVG Graph Builder with 6 general plot types (XY line/scatter, polar Az/El skyplot, grouped bar, interactive 3D scatter cube, 3D surface mesh and marching-squares contour), Station-Keeping deadband/eccentricity/delta-V suite (mission-maneuvers $PCE) and Optimizer Convergence objective/KKT-residual suite (optimizer-core $PCE) with live replay cursor, figure provenance bar and RFC 4180 CSV/SVG export (ANL:GRAPH BUILDER)",
         "Synchronized multi-window Output Workspace with live Parameter Watch and sortable Data Grid over live SDN $OMM/$CAT records (report-parameter-catalog $PCE, CSV and CRC-32 binary SDNR v1 export), 1x1/2x1/2x2 tiling, tab grouping, detached Pop-Out windows over BroadcastChannel, multi-speed replay clock transport and keyframed WebM video recording (ANL:OUTPUT WORKSPACE)",
-        "Side-by-side 4-phase dual-mode shared-tank (chemical + electric) vs chemical-only propulsion comparison over live selected SDN spacecraft, live SDN $SPW space weather and CAM warning parameters (dual-mode-propulsion $PCE) with 1-year drag station-keeping, Clohessy-Wiltshire CAM, reserve-constrained minimum-time slot recovery, maximum remaining-propellant plane change, interactive SVG propellant waterfall and trade charts, figure provenance bar and WebM video export (ANL:DUAL-MODE PROPULSION)"
+        "Side-by-side 4-phase dual-mode shared-tank (chemical + electric) vs chemical-only propulsion comparison over live selected SDN spacecraft, live SDN $SPW space weather and CAM warning parameters (dual-mode-propulsion $PCE) with 1-year drag station-keeping, Clohessy-Wiltshire CAM, reserve-constrained minimum-time slot recovery, maximum remaining-propellant plane change, interactive SVG propellant waterfall and trade charts, figure provenance bar and WebM video export (ANL:DUAL-MODE PROPULSION)",
+        "Relative coordinate frame evaluation across RIC Cartesian, Local Vertical Curvilinear (LVC), RIC Cylindrical and RIC Spherical frames with inertial deputy conversion and HCW propagation via rpo-control WASM (ANL:RELATIVE FRAMES)",
+        "Root-refined star target visibility ($STR from live SDN SKY2000 catalog or custom star fields with ICRS proper motion) with planetary, solar, lunar and bright-star interference windows via com.orbpro.access WASM (ANL:STAR ACCESS)",
+        "Terrain-following mobile ground vehicle creation with geodesic waypoint routes and live clock playback on native OrbPro VehicleEntity (ANL:GROUND VEHICLE)"
       ],
       "standards": [
         "RIC frame",
@@ -280,7 +283,8 @@
         "CCSDS OMM",
         "SDS CMP",
         "SDS PCE",
-        "SDS SPW"
+        "SDS SPW",
+        "SDS STR"
       ],
       "access": "free",
       "delivery": "console",
@@ -293,7 +297,10 @@
         "ANL:AUTOMATIONS",
         "ANL:GRAPH BUILDER",
         "ANL:OUTPUT WORKSPACE",
-        "ANL:DUAL-MODE PROPULSION"
+        "ANL:DUAL-MODE PROPULSION",
+        "ANL:RELATIVE FRAMES",
+        "ANL:STAR ACCESS",
+        "ANL:GROUND VEHICLE"
       ],
       "learnMore": "https://spaceaware.io",
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts; P08 (#745) & P25 (#762) SpaceAware-UI d130adb (pinned sdn f77c8c7): modes/modeCards.ts (ANL:CARPET PLOT CAP-251/STK-135, ANL:MISSION SCRIPT CAP-262, ANL:AUTOMATIONS CAP-324/CS-20), studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts, studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts, studio/AutomationsCard.svelte, studio/automations.svelte.ts, studio/studioWasmBridge.ts; P19 (#756) SpaceAware-UI 129f92e (pinned sdn eeb864d): modes/modeCards.ts (ANL:GRAPH BUILDER CAP-236/241/242, ANL:OUTPUT WORKSPACE CAP-237/238/239/243), workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts, workspace/OutputWorkspaceCard.svelte, workspace/outputSync.svelte.ts, workspace/p19WasmBridge.ts, workspace/plotMath.ts, workspace/popoutWindow.ts, workspace/videoRecorder.ts; CAP-351/OEL-120 (#1349) SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): modes/modeCards.ts (ANL:DUAL-MODE PROPULSION CAP-351/OEL-120), propulsion/DualModePropulsionCard.svelte, propulsion/dualModePropulsion.svelte.ts, propulsion/dualModeWasmBridge.ts, propulsion/dualModeVideoExporter.ts",
@@ -465,7 +472,8 @@
         "US Coast Guard launch and reentry hazard areas at sea (the SOLAR chart and every district's Local Notices to Mariners) as navigation warning volumes, each area with its boundary and every period of its notice text in UTC",
         "Hazard notices linked to the launches they were issued for, with the evidence for each link (named mission, window or backup day, near the pad, on the ascent bearing), its confidence and whether the notice still stands",
         "Launch trajectory estimated from its hazard notices before liftoff: launch azimuth fitted to the linked areas, insertion orbit with one-sigma uncertainty, ascent and the estimated orbit's ground track, each area marked fitted, checked or unused",
-        "Trajectory estimates for every upcoming launch a node holds, answered on request at /api/v1/launch/estimates from every hazard notice source the node serves, computed when asked and never stored"
+        "Trajectory estimates for every upcoming launch a node holds, answered on request at /api/v1/launch/estimates from every hazard notice source the node serves, computed when asked and never stored",
+        "Console launch, airspace hazard volume ($AVL), estimated ascent ($LAM) clock playback and reentry ($RDM) tracking card (TRK:LAUNCHES)"
       ],
       "standards": [
         "SDS CQR",
@@ -485,7 +493,9 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "TRK:LAUNCHES"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
       "evidence": "live modules.pmm com.digitalarsenal.analysis.launch-cola 0.1.0, launch-trajectory 0.1.0, launch-ascent-analysis 0.1.0, reentry-analysis 0.1.0, data-source.launch-schedule 0.1.0; every modules.pmm row named here is ANONYMOUS (live manifest 2026-10-13); source upgrades: analysis/launch-cola 0.3.0 (modules 53d46e374, PR #305, stack #43 / CAP-087: cubic/quintic Hermite $OEM COLA with Brent root refinement and covariance-backed Foster/Chan/Alfano 2D Pc verified on 10/10 published NASA CARA & Alfano 2009 benchmarks, all 13 NASA KSC/45 WS weather LCC rules over $WXF/$PCE -> $ACW, ICAO $AVL NEW/REPLACE/CANCEL NOTAM/NTM supersession and 4-factor Boolean launch-window algebra, ML-DSA-65 signed with 13/13 Chromium===WasmEdge parity; not yet published to live modules.pmm), analysis/launch-ascent 0.2.0 (modules 5a30e0a27, PR #263, stack #1921) and analysis/reentry 0.14.0 (modules fbf18b11d, PR #278, stack #738 / CAP-192: typed binary evaluate_reentry emitting $REM/$PCE with substep peak deceleration validated against Allen-Eggers 1958 and Vinh 1980, 120 km entry-interface crossing detection and ground dispersion footprint polygon; builds on 0.13.0 PR #261; not yet published to live modules.pmm); data-proxy/faa-notam 0.1.1 (modules f87094c7e, PR #374, stack #2409) passes the FAA's temporary flight restrictions and operations plan through as $AVL 1.191.1 at /api/v1/source/faa-notam/records; sdn.spaceaware.io serves it publicly since 2026-12-15 (node 1.2.15); it is not in the live modules.pmm; analysis/launch-notices 0.1.0 (modules 420e7ef7e, PR #443, stack #2844: link_notices joins $LDM launches and $AVL notices into $LAM HAZARD_AREAS with match basis, confidence, WGS-84 bearing and distance from the pad and notice state; ML-DSA-65 signed, browser === WasmEdge; not yet published to live modules.pmm); analysis/launch-notices 0.2.0 and analysis/launch-trajectory 0.3.0 (modules 5baf92656, PR #444, stack #2845: links placed per polygon in $LAM 1.100.4, named notices vote first; estimate_from_notices fits the launch azimuth to the linked areas and gives the inclination from the launch-azimuth relation; on 22 held-out flown launches, all forecasts from notices seen before liftoff, 20 estimated with inclination error RMS 1.28 deg, max 2.20 deg, 18/20 within 2 sigma; ML-DSA-65 signed, browser === WasmEdge; not yet published to live modules.pmm); analysis/launch-notices 0.2.1 and analysis/launch-trajectory 0.4.0 (modules 1f791f9c4, PR #446, stack #2897/#2895: estimate_from_notices answers every launch of a request, one $LAM each, estimate or refusal with its reason, choosing a built-in Falcon 9 reference ascent by vehicle; the linker reads the node's size-prefixed $AVL records and links them without operator-name, distant-bearing or standing-notice mislinks; E2E on LL2's upcoming launches and every $AVL source of sdn.spaceaware.io, picking no launch by name; with Coast Guard times taken from the notice text, the holdout re-run gives 20 of 22 estimated, RMS 1.18 deg, max 1.99 deg, 20/20 within 2 sigma, not blind; ML-DSA-65 signed, browser === WasmEdge; not yet published to live modules.pmm); data-proxy/uscg-notices 0.1.0 (modules 5b830dfb8, PR #447, stack #2838: the Coast Guard's SOLAR chart areas and LNM space operations items from navcen.uscg.gov as $AVL 1.191.1 NAVIGATION_WARNING at /api/v1/source/uscg-notices/records, one volume per area, boundaries from the notice positions, every Zulu period of the text, never stored; live E2E against NAVCEN read in the same run, naming no notice; ML-DSA-65 signed, browser === WasmEdge; not yet mounted on sdn.spaceaware.io or published to live modules.pmm)",
       "plan": "analysis",
@@ -658,6 +668,8 @@
         "Phasing, catch-up and formation flying",
         "Orbit basics delta-v and period trades (MNV:ORBIT BASICS) and element-set RPO characterization (MNV:RPO)",
         "Conjunction avoidance maneuver (CAM) planning validated end-to-end with post-burn 2D collision probability reduction",
+        "GEO north/south station-keeping, reaction-wheel momentum unload, IADC end-of-life disposal, J2/J3/J4 frozen-orbit design, repeat-ground-track drift and post-burn maneuver calibration via analysis/mission-maneuvers and analysis/maneuver-detection WASM (MNV:STATION KEEPING)",
+        "3-component impulsive and finite-burn planning across 9 native frames (ICRF, RIC, VNC, VNB, LVLH, UVW, Attitude/AEM, Geodetic, Body-Fixed) with chemical/electric thruster and tank modeling via com.orbpro.ffm and analysis/mission-maneuvers WASM (MNV:GENERAL BURN)",
         "New orbit shown on the globe and gantt"
       ],
       "standards": [
@@ -668,7 +680,9 @@
       "delivery": "console",
       "covers": [
         "MNV",
-        "MNV:LAMBERT PLANNER"
+        "MNV:LAMBERT PLANNER",
+        "MNV:STATION KEEPING",
+        "MNV:GENERAL BURN"
       ],
       "learnMore": "https://spaceaware.io",
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:293-380; modes/mnv/surface.ts:101-117; engine/applyManeuvers.ts; live modules.pmm maneuver-planner 0.6.1, com.orbpro.lambert-izzo 0.2.0; source upgraded to analysis/lambert-izzo 0.3.0 (modules 13265eb01, PR #261, stack #1920/#1921: multi-revolution short/long branches with safeguarded Halley T_min(M) detection and WASI invoke fix); analysis/maneuver 0.8.0 externally validated end-to-end with analysis/conjunction-assessment 0.20.3 for pre-burn -> CAM -> post-burn 2D Pc across 0.5/1.0/1.5 rev leads in modules fbf18b11d (PR #278, stack #738 / CAP-190; not yet published to live modules.pmm); CAP-081/XG-08 (#718) SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): modes/modeCards.ts (MNV:LAMBERT PLANNER CAP-081/XG-08), modes/mnv/LambertDragEditor.svelte, modes/mnv/lambertDragController.ts, modes/mnv/MnvPanel.svelte, modes/mnv/surface.ts, store/maneuverPlan.ts",
@@ -1667,14 +1681,17 @@
         "HCW and Schweighart-Sedwick J2 LQR (full 3-axis and zero-radial 2-axis) plus curvilinear RIC PD control",
         "Box- and keep-out-constrained finite-horizon QP model-predictive control (MPC)",
         "D'Amico quasi-nonsingular mean-ROE control with J2 drift compensation, Petropoulos Q-law low-thrust transfers and COE station-keeping",
-        "All 10 RPO guidance modes (RIC hold, V-bar/R-bar/C-bar, waypoints, keep-out standoff, J2-verified passive-safe retreat) plus nonlinear upset recovery trades"
+        "All 10 RPO guidance modes (RIC hold, V-bar/R-bar/C-bar, waypoints, keep-out standoff, J2-verified passive-safe retreat) plus nonlinear upset recovery trades",
+        "RIC Cartesian, Local Vertical Curvilinear (LVC), RIC Cylindrical and RIC Spherical relative coordinate conversion and analytical HCW propagation (ANL:RELATIVE FRAMES)"
       ],
       "standards": [
         "SDS MVW"
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "ANL:RELATIVE FRAMES"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
       "evidence": "ANONYMOUS open Apache-2.0 module (analysis/rpo-control 0.1.0, com.digitalarsenal.analysis.rpo-control; modules 4da4b9311, PR #266, stack #1372/#1920); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "analysis",
@@ -5287,7 +5304,13 @@
     "ANL:P2P OPS",
     "CBT:WAR ROOM",
     "CBT:ENDGAME",
-    "PLN:REPORT"
+    "PLN:REPORT",
+    "TRK:LAUNCHES",
+    "MNV:STATION KEEPING",
+    "MNV:GENERAL BURN",
+    "ANL:RELATIVE FRAMES",
+    "ANL:STAR ACCESS",
+    "ANL:GROUND VEHICLE"
   ],
   "notListed": [
     {

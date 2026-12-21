@@ -3639,6 +3639,13 @@ const engineStandardCatalogGraph = `
     INVERT:bool;
     IARU_COORDINATION:string;
     CITATION:string;
+    RX_POWER_MIN:double;
+    RX_POWER_MAX:double;
+    RX_REF_ANTENNA_GAIN:double;
+    RX_REF_POLARIZATION:byte;
+    RX_MIN_ELEVATION:double;
+    RX_REF_BANDWIDTH:double;
+    RX_REF_CONDITIONS:string;
   }
   table RFE {
     ID:string;
