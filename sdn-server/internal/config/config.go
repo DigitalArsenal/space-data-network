@@ -2358,15 +2358,6 @@ type AdminConfig struct {
 	// TLSHosts is the list of explicit hostnames allowed for managed certificate issuance.
 	TLSHosts []string `yaml:"tls_hosts"`
 
-	// FrontendPath is the filesystem path to the public-facing frontend directory.
-	// This directory is served at "/" as a static file server with SPA fallback.
-	// Default: "" (resolved at runtime to a built sdn-js/ui/dist when available,
-	// then ~/.spacedatanetwork/frontend/).
-	// The fallback directory is created automatically with a default page if it
-	// doesn't exist.
-	// Override with SDN_FRONTEND_PATH env var or set explicitly in config.
-	FrontendPath string `yaml:"frontend_path"`
-
 	// AdminUIPath is the filesystem path to the built isomorphic SDN admin client.
 	// When set and valid, it is served at "/admin" instead of the legacy inline admin UI.
 	// Override with SDN_ADMIN_UI_PATH env var or set explicitly in config.
@@ -2560,7 +2551,6 @@ func Default() *Config {
 			TLSMode:           "",
 			TLSCacheDir:       filepath.Join(dataPath, "tls"),
 			TLSHosts:          nil,
-			FrontendPath:      "",
 			AdminUIPath:       "",
 			WebuiPath:         "",
 			IPFSAPIURL:        DefaultIPFSAPIURL,
@@ -2683,12 +2673,6 @@ const DataRetrievalFlowID = "com.digitalarsenal.flows.data-retrieval"
 func DefaultPath() string {
 	homeDir, _ := os.UserHomeDir()
 	return filepath.Join(homeDir, ".spacedatanetwork", "config.yaml")
-}
-
-// DefaultFrontendPath returns the standard frontend directory path.
-func DefaultFrontendPath() string {
-	homeDir, _ := os.UserHomeDir()
-	return filepath.Join(homeDir, ".spacedatanetwork", "frontend")
 }
 
 // DefaultAdminUIPath returns the standard admin UI directory path.

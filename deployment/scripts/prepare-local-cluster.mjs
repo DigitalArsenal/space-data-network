@@ -53,7 +53,6 @@ admin:
   session_expiry: 24h
   totp_required: false
   tls_enabled: false
-  frontend_path: /app/admin-ui
   admin_ui_path: /app/admin-ui
   webui_path: /app/webui
 
