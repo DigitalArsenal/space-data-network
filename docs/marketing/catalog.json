@@ -2141,6 +2141,31 @@
       "plan": "free"
     },
     {
+      "id": "world-clouds",
+      "name": "Global 4K observed & forecast world clouds",
+      "category": "earth-sky",
+      "tagline": "Live 5-satellite geostationary cloud composites and 16-day advected 4K forecasts on SDN",
+      "summary": "Ingests full-disk geostationary observations from GOES-18, GOES-19, Himawari-9, Meteosat-12 FCI and Meteosat-9 SEVIRI alongside NOAA GFS 1-degree winds and 0.5-degree cloud cover inside one linked WASM flow, compositing 4096x2048 observed frames and painting wind-advected forecasts out to 16 days (384 h) directly into WXF.fbs / world-clouds / frames-4k.",
+      "capabilities": [
+        "Five-satellite geostationary coverage (GOES-19 East, GOES-18 West, Himawari-9 AHI, Meteosat-12 FCI, Meteosat-9 SEVIRI IODC) composited to 4096x2048 canonical $WXF bands (cloud cover, brightness, cloud-top height)",
+        "NOAA GFS 9-level wind advection and cloud-cover blending out to 384 h (16 days) with hourly feathered re-anchoring between 6-hourly GFS runs",
+        "Zero raw-input disk persistence: raw satellite scans and GFS leads stay in bounded WASM linear memory while only finished 4K frames publish to WXF.fbs / world-clouds / frames-4k",
+        "Open Apache-2.0 source and parser modules plus ML-DSA-65 signed isomorphic browser/WasmEdge flow artifact (com.digitalarsenal.flows.world-clouds)"
+      ],
+      "standards": [
+        "SDS WXF",
+        "NetCDF4 / HDF5",
+        "GRIB2",
+        "OGC WMS"
+      ],
+      "access": "free",
+      "delivery": "node",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "Open Apache-2.0 SDN flow com.digitalarsenal.flows.world-clouds (flows/world-clouds) linking data-source/imager-observation-{source,parser}, data-source/meteosat-view-{source,parser}, data-source/nwp-field-source, data-source/nwp-grib2-parser, analysis/world-clouds-composite, and analysis/world-clouds-painter (stack #2014/#2015/#2016/#2017); deployment/license/grant-policy.json declares all 9 plugin IDs open (owner 2026-12-10 ruling); verified end-to-end on real NOAA/EUMETSAT fixtures at 1024 and 4096x2048 (96 $WXF bands/frame, 0 refusals, 455.1 MiB peak WASM linear memory).",
+      "plan": "free"
+    },
+    {
       "id": "orion-wx-source",
       "name": "3D volumetric weather ingest (NEXRAD Level II, MRMS, METAR -> $WXF)",
       "category": "earth-sky",
@@ -4773,6 +4798,34 @@
       "terms": "U.S. Government work, public domain; credit NASA/JPL-Caltech SSD/CNEOS",
       "licenseClass": "Reproducible",
       "termsUrl": "https://ssd-api.jpl.nasa.gov/doc/cad.html"
+    },
+    {
+      "id": "geostationary-gfs-world-clouds",
+      "name": "Global geostationary satellite imagery & NOAA GFS world clouds (GOES-18/19, Himawari-9, Meteosat-12/9, GFS)",
+      "provider": "NOAA (GOES-18/19 ABI, NCEP GFS), JMA via NOAA Open Data Dissemination (Himawari-9 AHI), and EUMETSAT EUMETView (Meteosat-12 FCI, Meteosat-9 SEVIRI IODC)",
+      "url": "https://registry.opendata.aws/noaa-goes/",
+      "data": "Global 4096x2048 observed cloud cover, brightness, and cloud-top height composites plus 16-day (384 h) wind-advected forecast frames emitted as canonical SDS $WXF band records.",
+      "arrival": "sdn-lane",
+      "lane": "WXF.fbs · world-clouds / frames-4k",
+      "via": [
+        "data-source/imager-observation-source",
+        "data-source/imager-observation-parser",
+        "data-source/meteosat-view-source",
+        "data-source/meteosat-view-parser",
+        "data-source/nwp-field-source",
+        "data-source/nwp-grib2-parser",
+        "analysis/world-clouds-composite",
+        "analysis/world-clouds-painter",
+        "flows/world-clouds"
+      ],
+      "modules": [
+        "world-clouds",
+        "globe-environment"
+      ],
+      "terms": "NOAA GOES and NCEP GFS public domain; JMA Himawari-9 via NOAA Open Data Dissemination; EUMETSAT Core data CC BY 4.0 (Contains modified EUMETSAT Meteosat data).",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC-BY-4.0",
+      "termsUrl": "https://user.eumetsat.int/resources/user-guides/data-policy"
     }
   ],
   "bundles": [
@@ -5007,7 +5060,8 @@
         "geospatial-formats",
         "geospatial-tile-server",
         "emitter-geolocation",
-        "aeronautical-catalog"
+        "aeronautical-catalog",
+        "world-clouds"
       ],
       "pricing": "request",
       "price": null
@@ -5186,7 +5240,8 @@
         "p2p-operations",
         "orbital-wargame-referee",
         "mobile-companion-apps",
-        "mission-planning"
+        "mission-planning",
+        "world-clouds"
       ],
       "pricing": "request",
       "price": null
