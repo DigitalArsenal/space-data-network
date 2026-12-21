@@ -176,15 +176,13 @@ imports its waiting publication 5 minutes after it starts.
 
 A subscribed lane's current batch is its producer's: the batch the stream
 holds as the producer states it, or, on a `--publications only` lane, the
-publication imported last, whose retention pass runs as it lands. The
-node's own publication ledger never decides it: that ledger holds only the
-publications the node made itself and those a 1.1.9 node imported, and
-their shard files can outlive their records. The retention pass at each
-start leaves subscribed lanes alone, and a publication imported on a lane
-the stream follows leaves its retention to the stream. Up to 1.1.15 that
-pass judged a subscribed lane from the ledger, kept an old batch whose
-files were still on disk, and removed the current batch's records at every
-start.
+newest complete publication imported into the store (whose retention pass runs
+as each publication or verified completion lands, and when its retention rule
+changes). On a followed stream lane, the node's publication ledger never
+decides retention: the stream applies its own rule via `applyRules`. On a
+`--publications only` lane, retention keeps only a complete batch that still
+holds live records in the store, so an older ledger row whose records were
+already evicted can never wipe the lane's current records.
 
 The producer states a batch while it may still be storing it: records
 carried over from its previous batch are tagged to the new batch in place

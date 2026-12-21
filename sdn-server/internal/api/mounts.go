@@ -79,6 +79,10 @@ type AdminMountDeps struct {
 	// every producer, an empty provider and source every lane of the
 	// standard).
 	Unfollow func(schema, providerID, sourceName, producerPeerID string) error
+	// OnRetentionChange runs after a standard or lane retention rule changes
+	// so existing batches converge immediately without waiting for the next
+	// publication or restart.
+	OnRetentionChange func()
 	// LedgerLanes is the removed import gate's lanes (the 1.1.9 ledger and
 	// allow list) and their producers (sync subscribe --from-ledger).
 	LedgerLanes func() ([]LedgerLane, error)

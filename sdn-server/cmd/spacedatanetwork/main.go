@@ -1542,6 +1542,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					SubscribeLane:        subscribeLane(n),
 					PlanLaneSubscription: planLaneSubscription(n),
 					Unfollow:             n.Unfollow,
+					OnRetentionChange:    n.SweepLaneRetention,
 					LedgerLanes:          ledgerLanes(n),
 					LaneFollows:          laneFollows(n),
 					LaneServed:           laneServed(n),

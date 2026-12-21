@@ -6478,6 +6478,17 @@ func (n *Node) SetLaneRetentionResolver(fn func(schema, providerID, sourceName s
 	if fn == nil || n.store == nil {
 		return
 	}
+	n.SweepLaneRetention()
+}
+
+// SweepLaneRetention schedules one serialized retentionSweep over every lane
+// held from a remote peer (non-streamed lanes via the publication ledger and
+// followed stream lanes via follows.applyRules), used at startup and whenever
+// a retention rule changes.
+func (n *Node) SweepLaneRetention() {
+	if n == nil || n.store == nil || n.laneRetentionResolver() == nil {
+		return
+	}
 	n.wg.Add(1)
 	go func() {
 		defer n.wg.Done()
@@ -6875,22 +6886,27 @@ func (n *Node) retentionSweep() {
 	}
 	checked := 0
 	for _, lane := range lanes {
-		producer, err := peer.Decode(producers[lane])
-		if err != nil || producer == self {
+		subscribed, streamed := n.laneSubscription(lane.schema, lane.providerID, lane.sourceName)
+		if streamed {
+			// A followed stream holds its own current batch (the one its
+			// producer states) and applies its rule via n.follows.applyRules
+			// below.
 			continue
 		}
-		if subscribed, _ := n.laneSubscription(lane.schema, lane.providerID, lane.sourceName); subscribed {
-			// A subscribed lane's current batch is its producer's: the batch
-			// the followed stream holds as the producer states it, or the
-			// publication the $PNM path imported last, which applies the rule
-			// as it lands. Neither writes a row to this node's publication
-			// ledger, which holds only the publications this node made itself
-			// and those it imported through the feed-head path before 1.1.10.
-			// Judged from the ledger, the newest batch is such an old row
-			// whose shard files are still here although its records are long
-			// gone, and keeping it evicted the lane's current records at every
-			// start.
-			continue
+		if subscribed {
+			// A publications-only lane (--publications only) has no stream and
+			// records every $PNM import in the publication ledger. Its source
+			// summary may carry a non-peer producer tag from the upstream
+			// ingest, so gate only on whether this node itself produces it;
+			// RetainNewestSourceBatch refuses to keep any 0-record ghost row.
+			if n.laneProducedHere(lane.schema, lane.providerID, lane.sourceName) {
+				continue
+			}
+		} else {
+			producer, err := peer.Decode(producers[lane])
+			if err != nil || producer == self {
+				continue
+			}
 		}
 		n.applyLaneRetentionNow(resolver, lane.schema, lane.providerID, lane.sourceName, storage.RetainCandidate{}, nil)
 		checked++
