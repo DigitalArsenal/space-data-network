@@ -299,7 +299,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
 function run(command, args, options) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    // COPYFILE_DISABLE prevents macOS tar from adding AppleDouble ._ entries to darwin bundles.
+    const child = spawn(command, args, {
+      ...options,
+      env: { ...process.env, COPYFILE_DISABLE: '1', ...(options?.env || {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let stderr = '';
     child.stderr.on('data', (chunk) => {
       stderr += chunk;

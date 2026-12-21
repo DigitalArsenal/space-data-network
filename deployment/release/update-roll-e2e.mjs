@@ -19,6 +19,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { publicKeyBase64 } from './sign-update-manifest.mjs';
+import { archiveEntries } from './build-cli-update-payload.mjs';
+import { extractBundleBytes } from './build-update-carrier.mjs';
 import { prepareUpdateRoll } from './prepare-update-roll.mjs';
 
 const run = promisify(execFile);
@@ -42,9 +44,13 @@ async function makeArchive(dir, release, version, target) {
   const wrapper = `spacedatanetwork-${version}-${target}`;
   const tree = join(dir, 'tree', wrapper);
   await mkdir(join(tree, 'bin'), { recursive: true });
+  await mkdir(join(tree, 'runtime', 'modules'), { recursive: true });
+  await mkdir(join(tree, 'runtime', 'sdn'), { recursive: true });
+  await mkdir(join(tree, 'runtime', 'ui'), { recursive: true });
   await mkdir(join(tree, 'trust'), { recursive: true });
   const daemon = `#!/bin/sh\n# ${target} ${version}\n`;
   await writeFile(join(tree, 'bin', 'spacedatanetwork'), daemon, { mode: 0o755 });
+  await writeFile(join(tree, 'runtime', 'sdn', 'spacedatanetwork'), daemon, { mode: 0o755 });
   await writeFile(join(tree, 'trust', 'update-roots.json'), '{"demo":"must not ship"}\n');
   await writeFile(join(tree, '._AppleDouble'), 'macOS metadata');
   const { createHash } = await import('node:crypto');
@@ -58,15 +64,21 @@ async function makeArchive(dir, release, version, target) {
   await run('tar', ['-czf', join(out, `${wrapper}.tar.gz`), '-C', join(dir, 'tree'), wrapper], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
 }
 
-async function roll({ dir, release, version, sequence, targets, roots, key, liveDir, localFeed }) {
+async function roll({ dir, release, version, sequence, targets, roots, rootsDefault, stageTools, key, liveDir, localFeed }) {
   for (const t of targets) await makeArchive(dir, release, version, t);
   const { scriptPath } = await prepareUpdateRoll({
-    releaseDir: release, version, sequence, targets: targets.join(','), roots, baseUrl: BASE, keyId: 'e2e-roll', liveIndexDir: liveDir, localFeed,
+    releaseDir: release, version, sequence, targets: targets.join(','), roots, rootsDefault, stageTools, baseUrl: BASE, keyId: 'e2e-roll', liveIndexDir: liveDir, localFeed,
   });
   if (liveDir) {
     for (const f of await readdir(liveDir)) await cp(join(liveDir, f), join(release, f));
   }
-  return run('bash', [scriptPath, key], { cwd: repo, env: { ...process.env, REPO: repo }, maxBuffer: 64 << 20 });
+  const env = { ...process.env };
+  if (stageTools) {
+    delete env.REPO;
+  } else {
+    env.REPO = repo;
+  }
+  return run('bash', [scriptPath, key], { cwd: stageTools ? release : repo, env, maxBuffer: 64 << 20 });
 }
 
 async function main() {
@@ -86,12 +98,37 @@ async function main() {
     await mkdir(liveDir);
     await cp(join(r1, `index-1.0.0-linux-amd64.json`), join(liveDir, 'live-index-linux-amd64.json'));
 
-    // Release 1.1.0 for BOTH platforms against that live feed.
+    // Release 1.1.0 for BOTH platforms against that live feed, using --stage-tools
+    // and --roots-default so sign-1.1.0.sh runs standalone from r2/tools with
+    // staged sec001/denylist.json and no REPO env override.
     const r2 = join(dir, 'release-1.1.0');
-    const second = await roll({ dir: join(dir, 'b'), release: r2, version: '1.1.0', sequence: 2, targets: ['linux-amd64', 'darwin-arm64'], roots: rootsPath, key: trusted.pem, liveDir, localFeed: liveFeed });
+    const second = await roll({
+      dir: join(dir, 'b'),
+      release: r2,
+      version: '1.1.0',
+      sequence: 2,
+      targets: ['linux-amd64', 'darwin-arm64'],
+      rootsDefault: rootsPath,
+      stageTools: true,
+      key: trusted.pem,
+      liveDir,
+      localFeed: liveFeed,
+    });
     const verified = second.stdout.split('\n').filter((l) => l.startsWith('verified '));
     assert(verified.length === 2, `verify-cli-update-feed verified ${verified.length} entries, want 2 (one per platform):\n${second.stdout}`);
     assert(verified.some((l) => l.includes('linux/amd64')) && verified.some((l) => l.includes('darwin/arm64')), 'the verified entries are not linux/amd64 and darwin/arm64');
+
+    // Static-WasmEdge inputs had no runtime/wasmedge/; cleaned payloads and
+    // wrapped carriers must preserve an empty runtime/wasmedge/ and drop trust/ + ._*.
+    for (const target of ['linux-amd64', 'darwin-arm64']) {
+      const bundleBytes = extractBundleBytes(await readFile(join(r2, 'update-payload', target, 'update.wasm')));
+      const extracted = join(dir, `carrier-${target}.tar.gz`);
+      await writeFile(extracted, bundleBytes);
+      const entries = await archiveEntries(extracted, 'tar.gz');
+      assert(entries.some((e) => /(?:^|\/)runtime\/wasmedge\/?$/.test(e)), `${target}: carrier omits runtime/wasmedge/`);
+      assert(!entries.some((e) => /(?:^|\/)trust(?:\/|$)/.test(e)), `${target}: carrier still contains trust/`);
+      assert(!entries.some((e) => /(?:^|\/)\._/.test(e)), `${target}: carrier still contains AppleDouble ._ entry`);
+    }
 
     const linux = JSON.parse(await readFile(join(r2, 'index-1.1.0-linux-amd64.json'), 'utf8'));
     const darwin = JSON.parse(await readFile(join(r2, 'index-1.1.0-darwin-arm64.json'), 'utf8'));
