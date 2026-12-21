@@ -5,6 +5,8 @@ import { KeyType } from 'spacedatastandards.org/lib/js/EPM/KeyType.js';
 import { epmContactKind } from 'spacedatastandards.org/lib/js/EPM/epmContactKind.js';
 import { epmOrganizationRole } from 'spacedatastandards.org/lib/js/EPM/epmOrganizationRole.js';
 import { epmOrganizationStatus } from 'spacedatastandards.org/lib/js/EPM/epmOrganizationStatus.js';
+import { epmSizeBasis } from 'spacedatastandards.org/lib/js/EPM/epmSizeBasis.js';
+import { epmSizeTier } from 'spacedatastandards.org/lib/js/EPM/epmSizeTier.js';
 
 export function decodeEpmFlatBuffer(bytes: Uint8Array): Record<string, unknown> {
   if (bytes.length === 0) {
@@ -115,6 +117,47 @@ export function decodeEpmFlatBuffer(bytes: Uint8Array): Record<string, unknown> 
     if (Object.keys(record).length > 0) contactPoints.push(record);
   }
   if (contactPoints.length > 0) profile.contact_points = contactPoints;
+
+  const orgSize = epm.ORGANIZATION_SIZE();
+  if (orgSize) {
+    const record: Record<string, unknown> = {};
+    const tier = orgSize.TIER();
+    if (tier !== epmSizeTier.UNSPECIFIED) {
+      const tierName = epmSizeTier[tier];
+      if (typeof tierName !== 'string') {
+        throw new RangeError(`unknown EPM ORGANIZATION_SIZE.TIER ordinal ${String(tier)}`);
+      }
+      record.tier = tierName;
+    }
+    const basis = orgSize.BASIS();
+    if (basis !== epmSizeBasis.UNSPECIFIED) {
+      const basisName = epmSizeBasis[basis];
+      if (typeof basisName !== 'string') {
+        throw new RangeError(`unknown EPM ORGANIZATION_SIZE.BASIS ordinal ${String(basis)}`);
+      }
+      record.basis = basisName;
+    }
+    const basisValue = orgSize.BASIS_VALUE();
+    if (basisValue > 0n) {
+      record.basis_value = basisValue <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(basisValue) : basisValue.toString();
+    }
+    addString(record, 'stated_value', orgSize.STATED_VALUE());
+    addString(record, 'as_of', orgSize.AS_OF());
+    addString(record, 'source_url', orgSize.SOURCE_URL());
+    addString(record, 'retrieved_at', orgSize.RETRIEVED_AT());
+    if (Object.keys(record).length > 0) profile.organization_size = record;
+  }
+
+  const founding = epm.FOUNDING();
+  if (founding) {
+    const record: Record<string, unknown> = {};
+    const year = founding.YEAR();
+    if (year > 0) record.year = year;
+    addString(record, 'stated_value', founding.STATED_VALUE());
+    addString(record, 'source_url', founding.SOURCE_URL());
+    addString(record, 'retrieved_at', founding.RETRIEVED_AT());
+    if (Object.keys(record).length > 0) profile.founding = record;
+  }
 
   const alternateNames = stringVector(epm.alternateNamesLength(), (index) => epm.ALTERNATE_NAMES(index));
   if (alternateNames.length > 0) profile.alternate_names = alternateNames;

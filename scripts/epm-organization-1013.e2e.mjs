@@ -19,6 +19,7 @@
 //      misfiling them as "user" or "node".
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,11 +70,9 @@ const v13 = JSON.parse(readFileSync(path.join(fixturesDir, 'epm-1.0.13-organizat
 const v12Raw = Buffer.from(v12.record_base64, 'base64');
 const v13Raw = Buffer.from(v13.record_base64, 'base64');
 
-// Build sdn-js dist if not yet built.
+// Build sdn-js dist so edits to src/ui/runtime/epm-flatbuffer.ts are exercised.
 const uiEntry = path.join(sdnJsDir, 'dist/ui/index.mjs');
-if (!existsSync(uiEntry)) {
-  execFileSync('npm', ['run', 'build:core'], { cwd: sdnJsDir, stdio: 'inherit', timeout: 120000 });
-}
+execFileSync('npm', ['run', 'build:core'], { cwd: sdnJsDir, stdio: 'inherit', timeout: 120000 });
 
 const load = (p) => import(pathToFileURL(p).href);
 const fb = await load(path.join(sdsModules, 'flatbuffers/js/flatbuffers.js'));
@@ -96,11 +95,101 @@ const v13Plain = unpackRawEPM(v13Raw);
 const v12Sized = encodeSizePrefixedEPM(v12Plain);
 const v13Sized = encodeSizePrefixedEPM(v13Plain);
 
-// --- 1. Cross-check hd-wallet-wasm 2.5.0 preimage against SDS fixtures ---
+// --- 1. Cross-check hd-wallet-wasm 2.6.1 preimage against SDS fixtures ---
 assert.equal(Buffer.from(walletMod.buildEPMSigningContent(v12Plain)).toString('utf8'), v12.preimage,
-  'hd-wallet-wasm 2.5.0 matches 1.0.12 preimage');
+  'hd-wallet-wasm 2.6.1 matches 1.0.12 preimage');
 assert.equal(Buffer.from(walletMod.buildEPMSigningContent(v13Plain)).toString('utf8'), v13.preimage,
-  'hd-wallet-wasm 2.5.0 matches 1.0.13 organization preimage');
+  'hd-wallet-wasm 2.6.1 matches 1.0.13 organization preimage');
+
+// --- 1b. EPM 1.0.15 Rule 10 (ORGANIZATION_SIZE & FOUNDING, #3233) ---
+// Build a real Ed25519-signed 1.0.15 Organization record via hd-wallet-wasm 2.6.1
+// preimage + Node crypto Ed25519 so Go VerifyEPMSignature verifies the exact
+// cross-runtime Rule 10 signature, plus default/empty table omission checks.
+const { publicKey: r10PubObj, privateKey: r10PrivObj } = crypto.generateKeyPairSync('ed25519');
+const r10PubRaw = r10PubObj.export({ format: 'der', type: 'spki' }).subarray(-32);
+const r10PubHex = r10PubRaw.toString('hex');
+
+const v15Obj = unpackRawEPM(v13Raw);
+v15Obj.KEYS = [
+  Object.assign(new epmLib.CryptoKeyT(), {
+    PUBLIC_KEY: r10PubHex,
+    KEY_TYPE: epmLib.KeyType.Signing,
+    ALGORITHM: 'ed25519',
+    ENCODING: 'raw-ed25519',
+  }),
+];
+v15Obj.SIGNATURE_ALGORITHM = 'ed25519';
+v15Obj.SIGNATURE_TIMESTAMP = 1797830400n;
+v15Obj.ORGANIZATION_SIZE = Object.assign(new epmLib.EPMOrganizationSizeT(), {
+  TIER: epmLib.epmSizeTier.MID,
+  BASIS: epmLib.epmSizeBasis.EMPLOYEES,
+  BASIS_VALUE: 1250n,
+  STATED_VALUE: '1,250 employees',
+  AS_OF: '2025-12-31',
+  SOURCE_URL: 'https://www.example.com/about/facts',
+  RETRIEVED_AT: '2026-12-21T07:00:00Z',
+});
+v15Obj.FOUNDING = Object.assign(new epmLib.EPMFoundingT(), {
+  YEAR: 2012,
+  STATED_VALUE: '2012-03-14',
+  SOURCE_URL: 'https://www.example.com/about/history',
+  RETRIEVED_AT: '2026-12-21T07:00:00Z',
+});
+const v15PreimageBuf = Buffer.from(walletMod.buildEPMSigningContent(v15Obj));
+const v15Preimage = v15PreimageBuf.toString('utf8');
+v15Obj.SIGNATURE = crypto.sign(null, v15PreimageBuf, r10PrivObj).toString('hex');
+const v15Sized = encodeSizePrefixedEPM(v15Obj);
+
+// Empty/default Rule 10 tables MUST project identically to pre-1.0.15 records.
+const v13EmptyR10Obj = unpackRawEPM(v13Raw);
+v13EmptyR10Obj.ORGANIZATION_SIZE = Object.assign(new epmLib.EPMOrganizationSizeT(), {
+  TIER: epmLib.epmSizeTier.UNSPECIFIED,
+  BASIS: epmLib.epmSizeBasis.UNSPECIFIED,
+  BASIS_VALUE: 0n,
+  STATED_VALUE: '   ',
+  AS_OF: '',
+  SOURCE_URL: '',
+  RETRIEVED_AT: '',
+});
+v13EmptyR10Obj.FOUNDING = Object.assign(new epmLib.EPMFoundingT(), {
+  YEAR: 0,
+  STATED_VALUE: '',
+  SOURCE_URL: '  ',
+  RETRIEVED_AT: '',
+});
+const v13EmptyR10Sized = encodeSizePrefixedEPM(v13EmptyR10Obj);
+assert.equal(Buffer.from(walletMod.buildEPMSigningContent(v13EmptyR10Obj)).toString('utf8'), v13.preimage,
+  'empty/default Rule 10 tables must produce byte-identical 1.0.13 preimage in hd-wallet-wasm 2.6.1');
+
+const decoded15 = ui.decodeEpmFlatBuffer(new Uint8Array(v15Sized));
+assert.deepEqual(decoded15.organization_size, {
+  tier: 'MID',
+  basis: 'EMPLOYEES',
+  basis_value: 1250,
+  stated_value: '1,250 employees',
+  as_of: '2025-12-31',
+  source_url: 'https://www.example.com/about/facts',
+  retrieved_at: '2026-12-21T07:00:00Z',
+});
+assert.deepEqual(decoded15.founding, {
+  year: 2012,
+  stated_value: '2012-03-14',
+  source_url: 'https://www.example.com/about/history',
+  retrieved_at: '2026-12-21T07:00:00Z',
+});
+
+// Unknown Rule 10 enum ordinals must fail closed in hd-wallet-wasm and sdn-js.
+for (const [label, mut] of [
+  ['ORGANIZATION_SIZE.TIER', (o) => { o.ORGANIZATION_SIZE.TIER = 99; }],
+  ['ORGANIZATION_SIZE.BASIS', (o) => { o.ORGANIZATION_SIZE.BASIS = 99; }],
+]) {
+  const badObj = unpackRawEPM(v15Sized.subarray(4));
+  mut(badObj);
+  assert.throws(() => walletMod.buildEPMSigningContent(badObj), RangeError,
+    `hd-wallet-wasm 2.6.1 must refuse unknown ${label}`);
+  assert.throws(() => ui.decodeEpmFlatBuffer(new Uint8Array(encodeSizePrefixedEPM(badObj))), RangeError,
+    `sdn-js decodeEpmFlatBuffer must refuse unknown ${label}`);
+}
 
 // --- 2. Check sdn-js decodeEpmFlatBuffer() on 1.0.12 User, 1.0.13 Org, and unknown enum ---
 const decoded12 = ui.decodeEpmFlatBuffer(new Uint8Array(v12Sized));
@@ -159,6 +248,24 @@ const unknownEnumBuilders = {
   'CONTACT_POINTS.KIND': (o) => { o.CONTACT_POINTS[0].KIND = 99; },
 };
 
+const r10TamperBuilders = {
+  'ORGANIZATION_SIZE.TIER': (o) => { o.ORGANIZATION_SIZE.TIER = epmLib.epmSizeTier.LARGE; },
+  'ORGANIZATION_SIZE.BASIS': (o) => { o.ORGANIZATION_SIZE.BASIS = epmLib.epmSizeBasis.LAUNCHES; },
+  'ORGANIZATION_SIZE.BASIS_VALUE': (o) => { o.ORGANIZATION_SIZE.BASIS_VALUE = 1251n; },
+  'ORGANIZATION_SIZE.STATED_VALUE': (o) => { o.ORGANIZATION_SIZE.STATED_VALUE = '1,251 employees'; },
+  'ORGANIZATION_SIZE.AS_OF': (o) => { o.ORGANIZATION_SIZE.AS_OF = '2026-01-01'; },
+  'ORGANIZATION_SIZE.SOURCE_URL': (o) => { o.ORGANIZATION_SIZE.SOURCE_URL = 'https://evil.example.net/facts'; },
+  'ORGANIZATION_SIZE.RETRIEVED_AT': (o) => { o.ORGANIZATION_SIZE.RETRIEVED_AT = '2026-12-21T07:00:01Z'; },
+  'FOUNDING.YEAR': (o) => { o.FOUNDING.YEAR = 2013; },
+  'FOUNDING.STATED_VALUE': (o) => { o.FOUNDING.STATED_VALUE = '2013-03-14'; },
+  'FOUNDING.SOURCE_URL': (o) => { o.FOUNDING.SOURCE_URL = 'https://evil.example.net/history'; },
+  'FOUNDING.RETRIEVED_AT': (o) => { o.FOUNDING.RETRIEVED_AT = '2026-12-21T07:00:01Z'; },
+};
+const r10UnknownEnumBuilders = {
+  'ORGANIZATION_SIZE.TIER': (o) => { o.ORGANIZATION_SIZE.TIER = 99; },
+  'ORGANIZATION_SIZE.BASIS': (o) => { o.ORGANIZATION_SIZE.BASIS = 99; },
+};
+
 const unspecRoleObj = unpackRawEPM(v13Raw);
 unspecRoleObj.ORGANIZATION_ROLES = [epmLib.epmOrganizationRole.UNSPECIFIED, epmLib.epmOrganizationRole.OPERATOR];
 const unspecRoleSized = encodeSizePrefixedEPM(unspecRoleObj);
@@ -171,6 +278,9 @@ try {
   writeFileSync(path.join(work, 'v12.preimage'), v12.preimage);
   writeFileSync(path.join(work, 'v13.epm'), v13Sized);
   writeFileSync(path.join(work, 'v13.preimage'), v13.preimage);
+  writeFileSync(path.join(work, 'v13-empty-r10.epm'), v13EmptyR10Sized);
+  writeFileSync(path.join(work, 'v15.epm'), v15Sized);
+  writeFileSync(path.join(work, 'v15.preimage'), v15Preimage);
   writeFileSync(path.join(work, 'unspec-role.epm'), unspecRoleSized);
   writeFileSync(path.join(work, 'unspec-role.preimage'), unspecRoleExpectedPreimage);
   for (const [name, fn] of Object.entries(tamperBuilders)) {
@@ -178,8 +288,18 @@ try {
     fn(o);
     writeFileSync(path.join(work, `tamper-${name}.epm`), encodeSizePrefixedEPM(o));
   }
+  for (const [name, fn] of Object.entries(r10TamperBuilders)) {
+    const o = unpackRawEPM(v15Sized.subarray(4));
+    fn(o);
+    writeFileSync(path.join(work, `tamper-${name}.epm`), encodeSizePrefixedEPM(o));
+  }
   for (const [name, fn] of Object.entries(unknownEnumBuilders)) {
     const o = unpackRawEPM(v13Raw);
+    fn(o);
+    writeFileSync(path.join(work, `unknown-${name}.epm`), encodeSizePrefixedEPM(o));
+  }
+  for (const [name, fn] of Object.entries(r10UnknownEnumBuilders)) {
+    const o = unpackRawEPM(v15Sized.subarray(4));
     fn(o);
     writeFileSync(path.join(work, `unknown-${name}.epm`), encodeSizePrefixedEPM(o));
   }
@@ -227,10 +347,12 @@ func main() {
 		return b
 	}
 
-	// 1. Conformance vectors: exact preimage + signature verification.
+	// 1. Conformance vectors: exact preimage + signature verification (1.0.12, 1.0.13, 1.0.15 Rule 10).
 	for _, tc := range []struct{ name, epmFile, preFile string }{
 		{"1.0.12", "v12.epm", "v12.preimage"},
 		{"1.0.13-org", "v13.epm", "v13.preimage"},
+		{"1.0.13-empty-r10", "v13-empty-r10.epm", "v13.preimage"},
+		{"1.0.15-rule10", "v15.epm", "v15.preimage"},
 	} {
 		raw := read(tc.epmFile)
 		wantPre := read(tc.preFile)
@@ -240,12 +362,12 @@ func main() {
 		must(epm.VerifyEPMSignature(raw), "VerifyEPMSignature "+tc.name)
 	}
 
-	// 2. Stored UNSPECIFIED in ORGANIZATION_ROLES matches hd-wallet-wasm 2.5.0.
+	// 2. Stored UNSPECIFIED in ORGANIZATION_ROLES matches hd-wallet-wasm 2.6.1.
 	unspecPre, err := epm.EPMSigningPayload(read("unspec-role.epm"))
 	must(err, "EPMSigningPayload unspec-role")
-	check(bytes.Equal(unspecPre, read("unspec-role.preimage")), "unspec-role preimage matches wallet 2.5.0")
+	check(bytes.Equal(unspecPre, read("unspec-role.preimage")), "unspec-role preimage matches wallet 2.6.1")
 
-	// 3. Single-field tamper rejection on every 1.0.13 field.
+	// 3. Single-field tamper rejection on every 1.0.13 (11) & 1.0.15 Rule 10 (11) field.
 	entries, err := os.ReadDir(dir)
 	must(err, "readdir")
 	tamperCount := 0
@@ -263,8 +385,8 @@ func main() {
 			check(epm.VerifyEPMSignature(read(name)) != nil, "unknown enum accepted by VerifyEPMSignature: "+name)
 		}
 	}
-	check(tamperCount == 11, fmt.Sprintf("expected 11 tamper checks, ran %d", tamperCount))
-	check(unknownCount == 4, fmt.Sprintf("expected 4 unknown enum checks, ran %d", unknownCount))
+	check(tamperCount == 22, fmt.Sprintf("expected 22 tamper checks (11 v1.0.13 + 11 v1.0.15 Rule 10), ran %d", tamperCount))
+	check(unknownCount == 6, fmt.Sprintf("expected 6 unknown enum checks (4 v1.0.13 + 2 v1.0.15 Rule 10), ran %d", unknownCount))
 
 	// 4. vCard Organization export + CompactQRVCard + VCardToEPM round-trip.
 	v13Bytes := read("v13.epm")
@@ -294,6 +416,19 @@ func main() {
 	check(orgDirJSON["organization_status"] == "ACQUIRED", fmt.Sprintf("org_status=%v", orgDirJSON["organization_status"]))
 	_, unkDirErr := epm.DirectoryRecordJSONFromEPM(read("unknown-ENTITY_TYPE.epm"), "peer-unknown")
 	check(unkDirErr != nil, "DirectoryRecordJSONFromEPM accepted unknown ENTITY_TYPE")
+
+	v15DirJSON, err := epm.DirectoryRecordJSONFromEPM(read("v15.epm"), "")
+	must(err, "DirectoryRecordJSONFromEPM 1.0.15 org")
+	sizeMap, ok := v15DirJSON["organization_size"].(map[string]any)
+	check(ok && sizeMap["tier"] == "MID" && sizeMap["basis"] == "EMPLOYEES" && sizeMap["basis_value"] == uint64(1250),
+		fmt.Sprintf("organization_size=%v", v15DirJSON["organization_size"]))
+	foundingMap, ok := v15DirJSON["founding"].(map[string]any)
+	check(ok && foundingMap["year"] == uint16(2012) && foundingMap["stated_value"] == "2012-03-14",
+		fmt.Sprintf("founding=%v", v15DirJSON["founding"]))
+	_, unkTierErr := epm.DirectoryRecordJSONFromEPM(read("unknown-ORGANIZATION_SIZE.TIER.epm"), "")
+	check(unkTierErr != nil, "DirectoryRecordJSONFromEPM accepted unknown ORGANIZATION_SIZE.TIER")
+	_, unkBasisErr := epm.DirectoryRecordJSONFromEPM(read("unknown-ORGANIZATION_SIZE.BASIS.epm"), "")
+	check(unkBasisErr != nil, "DirectoryRecordJSONFromEPM accepted unknown ORGANIZATION_SIZE.BASIS")
 
 	// 6. Real FlatSQLStore + directory HTTP server for live sdn-js E2E checks.
 	val, err := sds.NewValidator(nil)
@@ -419,7 +554,7 @@ func main() {
   assert.equal(remoteDir.data[0].directoryKind, 'organization');
   assert.equal(remoteDir.data[0].peer_id, 'acme-propulsion');
 
-  console.log('PASS epm-organization-1013 E2E: Go preimage/verify matches both SDS 1.0.12 & 1.0.13 vectors and hd-wallet-wasm 2.5.0; 11 field tampers & 4 unknown enum ordinals rejected; vCard KIND:org + WEBSITE round-trip; live FlatSQL /api/directory/organizations + sdn-js decodeEpmFlatBuffer & adapters classify Organization end-to-end');
+  console.log('PASS epm-organization-1013+1015 E2E: Go preimage/verify matches SDS 1.0.12, 1.0.13, empty-Rule-10 & 1.0.15 Rule 10 vectors and hd-wallet-wasm 2.6.1; 22 field tampers & 6 unknown enum ordinals rejected; vCard KIND:org + WEBSITE round-trip; live FlatSQL /api/directory/organizations + sdn-js decodeEpmFlatBuffer & adapters classify Organization + Rule 10 end-to-end');
 } finally {
   if (serverProc && !serverProc.killed) {
     serverProc.kill('SIGTERM');

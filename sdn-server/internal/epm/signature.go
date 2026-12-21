@@ -767,6 +767,53 @@ func canonicalSigningContentFromEPM(epmRecord *EPM.EPM) ([]byte, error) {
 	}
 	addBytesString(content, "PHOTO_CID", epmRecord.PHOTO_CID())
 
+	// EPM 1.0.15 normative annex rule 10 (#3233): sourced organization size and
+	// founding year participate in the signed JCS preimage whenever present and
+	// non-default; omit empty/default values so 1.0.12–1.0.14 records keep
+	// byte-identical preimages, and fail closed on unknown enum ordinals.
+	orgSize := new(EPM.EPMOrganizationSize)
+	if epmRecord.ORGANIZATION_SIZE(orgSize) != nil {
+		osMap := make(map[string]interface{})
+		if tier := orgSize.TIER(); tier != 0 {
+			tierName, ok := EPM.EnumNamesepmSizeTier[tier]
+			if !ok || tierName == "" {
+				return nil, fmt.Errorf("%w: unknown ORGANIZATION_SIZE.TIER %d", ErrInvalidEPMData, tier)
+			}
+			osMap["TIER"] = tierName
+		}
+		if basis := orgSize.BASIS(); basis != 0 {
+			basisName, ok := EPM.EnumNamesepmSizeBasis[basis]
+			if !ok || basisName == "" {
+				return nil, fmt.Errorf("%w: unknown ORGANIZATION_SIZE.BASIS %d", ErrInvalidEPMData, basis)
+			}
+			osMap["BASIS"] = basisName
+		}
+		if bv := orgSize.BASIS_VALUE(); bv > 0 {
+			osMap["BASIS_VALUE"] = bv
+		}
+		addBytesString(osMap, "STATED_VALUE", orgSize.STATED_VALUE())
+		addBytesString(osMap, "AS_OF", orgSize.AS_OF())
+		addBytesString(osMap, "SOURCE_URL", orgSize.SOURCE_URL())
+		addBytesString(osMap, "RETRIEVED_AT", orgSize.RETRIEVED_AT())
+		if len(osMap) > 0 {
+			content["ORGANIZATION_SIZE"] = osMap
+		}
+	}
+
+	founding := new(EPM.EPMFounding)
+	if epmRecord.FOUNDING(founding) != nil {
+		fMap := make(map[string]interface{})
+		if year := founding.YEAR(); year > 0 {
+			fMap["YEAR"] = year
+		}
+		addBytesString(fMap, "STATED_VALUE", founding.STATED_VALUE())
+		addBytesString(fMap, "SOURCE_URL", founding.SOURCE_URL())
+		addBytesString(fMap, "RETRIEVED_AT", founding.RETRIEVED_AT())
+		if len(fMap) > 0 {
+			content["FOUNDING"] = fMap
+		}
+	}
+
 	return marshalEPMSigningContent(content)
 }
 

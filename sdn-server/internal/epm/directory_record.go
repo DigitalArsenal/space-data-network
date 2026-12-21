@@ -234,6 +234,47 @@ func DirectoryRecordJSONFromEPM(epmBytes []byte, fallbackPeerID string) (map[str
 			info["contact_points"] = cps
 		}
 	}
+	orgSize := new(EPM.EPMOrganizationSize)
+	if epmRecord.ORGANIZATION_SIZE(orgSize) != nil {
+		osMap := make(map[string]any)
+		if tier := orgSize.TIER(); tier != 0 {
+			tierName, ok := EPM.EnumNamesepmSizeTier[tier]
+			if !ok || tierName == "" {
+				return nil, fmt.Errorf("%w: unknown ORGANIZATION_SIZE.TIER %d", ErrInvalidEPMData, tier)
+			}
+			osMap["tier"] = tierName
+		}
+		if basis := orgSize.BASIS(); basis != 0 {
+			basisName, ok := EPM.EnumNamesepmSizeBasis[basis]
+			if !ok || basisName == "" {
+				return nil, fmt.Errorf("%w: unknown ORGANIZATION_SIZE.BASIS %d", ErrInvalidEPMData, basis)
+			}
+			osMap["basis"] = basisName
+		}
+		if bv := orgSize.BASIS_VALUE(); bv > 0 {
+			osMap["basis_value"] = bv
+		}
+		addLowerString(osMap, "stated_value", orgSize.STATED_VALUE())
+		addLowerString(osMap, "as_of", orgSize.AS_OF())
+		addLowerString(osMap, "source_url", orgSize.SOURCE_URL())
+		addLowerString(osMap, "retrieved_at", orgSize.RETRIEVED_AT())
+		if len(osMap) > 0 {
+			info["organization_size"] = osMap
+		}
+	}
+	founding := new(EPM.EPMFounding)
+	if epmRecord.FOUNDING(founding) != nil {
+		fMap := make(map[string]any)
+		if year := founding.YEAR(); year > 0 {
+			fMap["year"] = year
+		}
+		addLowerString(fMap, "stated_value", founding.STATED_VALUE())
+		addLowerString(fMap, "source_url", founding.SOURCE_URL())
+		addLowerString(fMap, "retrieved_at", founding.RETRIEVED_AT())
+		if len(fMap) > 0 {
+			info["founding"] = fMap
+		}
+	}
 
 	key := new(EPM.CryptoKey)
 	if n := epmRecord.KEYSLength(); n > 0 {
