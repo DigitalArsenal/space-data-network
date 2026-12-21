@@ -7,7 +7,7 @@ const (
 	SpaceDataStandardsVersion = "1.364.0"
 	FlatSQLVersion            = "3.12.26"
 	HDWalletWasmVersion       = "2.6.1"
-	HDWalletUIVersion         = "2.5.0"
+	HDWalletUIVersion         = "2.6.1"
 	IPFSWebUIVersion          = "4.12.0"
 	KuboVersion               = "0.43.2"
 	HeliaVersion              = "7.1.12"
