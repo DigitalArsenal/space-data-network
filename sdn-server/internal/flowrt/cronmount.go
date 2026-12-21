@@ -113,9 +113,19 @@ type ServiceFlow struct {
 	// the conditional fetch answered 304 and the flow landed nothing on purpose.
 	lastRunUnchanged bool
 	// lastRunRefusal: the REASON of the FlowNotice the last drain's egress
-	// carried when a node refused or the notice is of kind Missing, bounded
-	// (runRefusalReason). Empty when the run did not refuse.
+	// carried when a node refused or the notice is of kind Missing, or the
+	// REFUSED message of an IngestResult frame, bounded (runRefusalReason).
+	// Empty when the run did not refuse.
 	lastRunRefusal string
+	// lastRunIngestRefusal: the REFUSED text of any IngestResult (INGR) frame
+	// emitted on egress (stack #189), distinct from informational status-0
+	// FlowNotice(Missing) frames on local flows (stack #1015).
+	lastRunIngestRefusal string
+	// lastRunLandedBatch: at least one storage.ingest_with_source batch landed
+	// during the last drain (stack #2367). A multi-lane retrieval flow whose
+	// other lanes did not run on this cycle succeeded and must not be
+	// diagnosed as "landed no batch".
+	lastRunLandedBatch bool
 }
 
 // nodeRunOutcome is one node's mechanism-level result for one drain: how many
@@ -952,8 +962,17 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 	}()
 	rt := sf.inst.rt
 	// A host capability records here what failed that the flow cannot
-	// report itself (the node's own dataset publication refused or cut).
+	// report itself (the node's own dataset publication refused or cut),
+	// and whether at least one ingest batch landed during this drain.
 	ctx, faults := modulert.WithRunFaults(ctx)
+	ctx, ingests := modulert.WithRunIngests(ctx)
+	sf.statsMu.Lock()
+	sf.lastNodeDigest = nil
+	sf.lastRunUnchanged = false
+	sf.lastRunRefusal = ""
+	sf.lastRunIngestRefusal = ""
+	sf.lastRunLandedBatch = false
+	sf.statsMu.Unlock()
 	sf.inst.bridge.SetInvocationContext(ctx)
 	defer sf.inst.bridge.SetInvocationContext(nil)
 	defer sf.inst.bridge.ResetBodyRefs()
@@ -1022,10 +1041,13 @@ func (sf *ServiceFlow) FireTrigger(ctx context.Context, triggerID string) (out [
 	// died mid-drain is exactly the one whose per-node record is worth having.
 	digest := readNodeRunDigest(rt)
 	refusal := runRefusalReason(digest, frames)
+	ingestRefusal := runIngestRefusalReason(frames)
 	sf.statsMu.Lock()
 	sf.lastNodeDigest = digest
 	sf.lastRunUnchanged = egressReportsUnchanged(frames)
 	sf.lastRunRefusal = refusal
+	sf.lastRunIngestRefusal = ingestRefusal
+	sf.lastRunLandedBatch = ingests.Count() > 0
 	sf.statsMu.Unlock()
 	if refusal != "" {
 		log.Warnf("Flow service %q: trigger %q refused: %s", sf.programID, triggerID, refusal)
@@ -1174,6 +1196,30 @@ func ingestResultRefusal(raw []byte) (reason string) {
 	return strings.TrimSpace(string(ingestresult.GetRootAsIngestResult(raw, 0).Refused()))
 }
 
+// boundRunRefusal cuts text at maxRunRefusalBytes on a UTF-8 boundary.
+func boundRunRefusal(reason string) string {
+	if len(reason) <= maxRunRefusalBytes {
+		return reason
+	}
+	cut := maxRunRefusalBytes
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut] + "…"
+}
+
+// runIngestRefusalReason returns the bounded REFUSED text carried by any
+// IngestResult (INGR) frame on egress (stack #189), or "" when none refused.
+func runIngestRefusalReason(frames [][]byte) string {
+	var ingestRefusals []string
+	for _, raw := range frames {
+		if text := ingestResultRefusal(raw); text != "" {
+			ingestRefusals = append(ingestRefusals, text)
+		}
+	}
+	return boundRunRefusal(strings.Join(ingestRefusals, "; "))
+}
+
 // runRefusalReason is why a run refused, in the flow's own words: the REFUSED
 // text of any IngestResult (INGR) frame (e.g. a metadata field like CITATION
 // exceeding its aligned bound; stack #189) or the REASON of a FlowNotice (FNTC)
@@ -1214,14 +1260,7 @@ func runRefusalReason(digest []nodeRunOutcome, frames [][]byte) string {
 	if reason == "" && len(ingestRefusals) > 0 {
 		reason = strings.Join(ingestRefusals, "; ")
 	}
-	if len(reason) > maxRunRefusalBytes {
-		cut := maxRunRefusalBytes
-		for cut > 0 && !utf8.RuneStart(reason[cut]) {
-			cut--
-		}
-		reason = reason[:cut] + "…"
-	}
-	return reason
+	return boundRunRefusal(reason)
 }
 
 // ErrRetrievalUnchanged is the diagnosis of a run whose conditional fetch
@@ -1312,6 +1351,23 @@ func egressReportsUnchanged(frames [][]byte) bool {
 	return false
 }
 
+// noBatchDiagnosisError marks a diagnosis that only explains why a retrieval
+// attempt landed no batch (idle/starved lanes on a multi-lane flow, a 502
+// from one mirror, etc.). sourcemetrics checks NoBatchDiagnosis() so a run
+// that already landed a batch (clearing consecutive_failures to 0) is never
+// re-booked as a failure, while a run that genuinely landed nothing keeps the
+// diagnosis and backs off (stack #2367).
+type noBatchDiagnosisError struct {
+	msg string
+}
+
+func (e *noBatchDiagnosisError) Error() string          { return e.msg }
+func (e *noBatchDiagnosisError) NoBatchDiagnosis() bool { return true }
+
+func noBatchDiagnosisf(format string, args ...any) error {
+	return &noBatchDiagnosisError{msg: fmt.Sprintf(format, args...)}
+}
+
 // retrievalDiagnosis is what the run tells the source-metrics ledger.
 //
 // A drain error is already an answer, so it passes through untouched. The hard
@@ -1327,10 +1383,13 @@ func egressReportsUnchanged(frames [][]byte) bool {
 // absence of a batch say nothing about it (ErrNothingToStore). The same holds
 // for a flow that fetches from no publisher (ErrLocalRunSucceeded).
 //
-// This error is HANDED TO THE LEDGER, NOT RETURNED FROM THE RUN. The ledger
-// records a reason only while an attempt's failure streak is still standing —
-// i.e. only when nothing landed — so a run that DID store a batch discards this
-// entirely and no successful run is ever recolored by a 502 from one mirror.
+// This error is HANDED TO THE LEDGER, NOT RETURNED FROM THE RUN. When a
+// retrieval run DID land at least one batch (recorded via modulert.RunIngests
+// or by RecordIngest clearing consecutive_failures to 0), idle lanes on a
+// multi-lane flow and survivable mirror refusals are NOT a failure and never
+// widen the debounce window (stack #2367). Real run errors and local-flow
+// refusals are never marked as no-batch diagnoses so overlapping sibling
+// timers cannot erase them (stack #1018).
 func (sf *ServiceFlow) retrievalDiagnosis(runErr error) error {
 	if runErr != nil {
 		return runErr
@@ -1339,6 +1398,8 @@ func (sf *ServiceFlow) retrievalDiagnosis(runErr error) error {
 	digest := sf.lastNodeDigest
 	unchanged := sf.lastRunUnchanged
 	refusal := sf.lastRunRefusal
+	ingestRefusal := sf.lastRunIngestRefusal
+	landedBatch := sf.lastRunLandedBatch
 	sf.statsMu.Unlock()
 
 	var refused, starved []string
@@ -1359,28 +1420,44 @@ func (sf *ServiceFlow) retrievalDiagnosis(runErr error) error {
 		refusedText += ": " + refusal
 	}
 	stores := sf.storesRecords()
+	retrieves := sf.Retrieves()
+	if !stores || !retrieves {
+		// Flows that store nothing or fetch from no publisher are judged by
+		// their own execution: a node refusal (non-zero status) or an explicit
+		// storage.ingest refusal (INGR.REFUSED) is an unconditional failure
+		// (even if a sibling timer cleared the streak, stack #1018), while
+		// status-0 notices, starved nodes and zero batches are normal.
+		switch {
+		case len(refused) > 0:
+			return fmt.Errorf("node(s) refused: %s", refusedText)
+		case ingestRefusal != "":
+			return fmt.Errorf("refused: %s", ingestRefusal)
+		case !stores:
+			return ErrNothingToStore
+		default:
+			// No publisher was asked, so nothing new to write is a normal tick,
+			// and a node the frames never reached is the flow's own design (the
+			// catalog builder's rows-refresh timer never enters its chain).
+			return ErrLocalRunSucceeded
+		}
+	}
+	if landedBatch {
+		// At least one batch landed during this run: idle lanes that do not
+		// fire every cycle on a multi-lane flow (or a 502 from one mirror when
+		// another landed) must not be diagnosed as "landed no batch" (stack #2367).
+		return nil
+	}
 	switch {
-	case len(refused) > 0 && !stores:
-		return fmt.Errorf("node(s) refused: %s", refusedText)
 	case len(refused) > 0:
-		return fmt.Errorf("run completed but landed no batch; node(s) refused: %s", refusedText)
-	case refusal != "" && !stores:
-		return fmt.Errorf("refused: %s", refusal)
-	case refusal != "":
-		return fmt.Errorf("run completed but landed no batch; refused: %s", refusal)
-	case !stores:
-		return ErrNothingToStore
-	case !sf.Retrieves():
-		// No publisher was asked, so nothing new to write is a normal tick,
-		// and a node the frames never reached is the flow's own design (the
-		// catalog builder's rows-refresh timer never enters its chain).
-		return ErrLocalRunSucceeded
+		return noBatchDiagnosisf("run completed but landed no batch; node(s) refused: %s", refusedText)
+	case ingestRefusal != "":
+		return noBatchDiagnosisf("run completed but landed no batch; refused: %s", ingestRefusal)
 	case unchanged:
 		// The tail of the pipeline is starved BY DESIGN: the fetch answered 304
 		// and the parser said so on egress. Nothing to store is not a failure.
 		return ErrRetrievalUnchanged
 	case len(starved) > 0:
-		return fmt.Errorf("run completed but landed no batch; node(s) never ran: %s",
+		return noBatchDiagnosisf("run completed but landed no batch; node(s) never ran: %s",
 			strings.Join(starved, ", "))
 	}
 	return nil
