@@ -581,13 +581,7 @@ func (s *FlatSQLStore) f2ImportDatasetShardChunk(index *DatasetExportIndex, prov
 		if computeCID(data) != record.CID && sha256Hex(data) != record.CID {
 			return 0, fmt.Errorf("record CID mismatch for indexed record %s", record.CID)
 		}
-		tags := record.SourceTags
-		if strings.TrimSpace(tags.ProviderID) == "" {
-			tags.ProviderID = provider
-		}
-		if producer := strings.TrimSpace(tags.ProducerPeerID); producer == "" || producer == strings.TrimSpace(tags.ProviderID) {
-			tags.ProducerPeerID = provider
-		}
+		tags := normalizeImportedSourceTags(record.SourceTags, provider)
 		var key string
 		var tp *SourceTags
 		if strings.TrimSpace(tags.ProviderID) != "" && strings.TrimSpace(tags.SourceName) != "" {

@@ -3392,20 +3392,178 @@ func (n *Node) catchupCandidateDatasetPublicationPNMs(records []*storage.Record)
 	if len(records) == 0 {
 		return records
 	}
-	candidates := records[:0]
+	type lanePair struct{ providerID, sourceName string }
+	laneCache := map[string]lanePair{}
+	resolveLane := func(record *storage.Record) (string, string) {
+		if n == nil || n.store == nil || record == nil || sds.VerifySizePrefixedStructure("PNM.fbs", record.Data) != nil {
+			return "", ""
+		}
+		manifestCID := strings.TrimSpace(string(PNM.GetSizePrefixedRootAsPNM(record.Data, 0).CID()))
+		if manifestCID == "" {
+			return "", ""
+		}
+		if cached, ok := laneCache[manifestCID]; ok {
+			return cached.providerID, cached.sourceName
+		}
+		p, s := storage.DatasetManifestLaneFromLocalContent(n.store, manifestCID)
+		laneCache[manifestCID] = lanePair{providerID: p, sourceName: s}
+		return p, s
+	}
+	type cutoffKey struct{ peerID, schema string }
+	type cutoffInfo struct {
+		ok             bool
+		minPublishedAt time.Time
+		currentBatches map[string]bool
+	}
+	cutoffs := map[cutoffKey]cutoffInfo{}
+	cutoffFor := func(peerID, schema string) cutoffInfo {
+		key := cutoffKey{peerID: peerID, schema: schema}
+		if info, ok := cutoffs[key]; ok {
+			return info
+		}
+		minAt, currentBatches, ok := n.replaceCurrentSchemaCatchupCutoff(peerID, schema)
+		info := cutoffInfo{ok: ok, minPublishedAt: minAt, currentBatches: currentBatches}
+		cutoffs[key] = info
+		return info
+	}
+	candidates := make([]*storage.Record, 0, len(records))
 	for _, record := range records {
 		if n.storedDatasetPublicationPNMIsSelfOwned(record) {
 			continue
 		}
+		providerID, sourceName := resolveLane(record)
+		if providerID == "" && sourceName == "" {
+			if _, schema, batchID := datasetPublicationRecordParts(record); schema != "" && batchID != "" {
+				if _, _, whole := wholeLanePublicationWindow(record, batchID); !whole {
+					if info := cutoffFor(strings.TrimSpace(record.PeerID), schema); info.ok && !info.currentBatches[batchID] {
+						if publishedAt := datasetPublicationPNMPublishedAt(record); !publishedAt.IsZero() && publishedAt.Before(info.minPublishedAt) {
+							// Unresolved historical batch $PNM strictly older than
+							// every subscribed replace-current lane's current batch
+							// from this peer on this schema: drop before
+							// latestDatasetPublicationPNMBatchesByLane so catch-up
+							// never walks backwards through un-held history (#1240).
+							continue
+						}
+					}
+				}
+			}
+		}
 		candidates = append(candidates, record)
 	}
-	return latestDatasetPublicationPNMBatchesByLane(candidates, func(record *storage.Record) (string, string) {
-		if n == nil || n.store == nil || record == nil || !PNM.SizePrefixedPNMBufferHasIdentifier(record.Data) {
-			return "", ""
+	return latestDatasetPublicationPNMBatchesByLane(candidates, resolveLane)
+}
+
+func datasetPublicationPNMPublishedAt(record *storage.Record) time.Time {
+	if record == nil {
+		return time.Time{}
+	}
+	if sds.VerifySizePrefixedStructure("PNM.fbs", record.Data) == nil {
+		raw := strings.TrimSpace(string(PNM.GetSizePrefixedRootAsPNM(record.Data, 0).PUBLISH_TIMESTAMP()))
+		if raw != "" {
+			if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+				return parsed.UTC()
+			}
 		}
-		pnm := PNM.GetSizePrefixedRootAsPNM(record.Data, 0)
-		return storage.DatasetManifestLaneFromLocalContent(n.store, strings.TrimSpace(string(pnm.CID())))
+	}
+	if !record.Timestamp.IsZero() {
+		return record.Timestamp.UTC()
+	}
+	return time.Time{}
+}
+
+// replaceCurrentSchemaCatchupCutoff reports the oldest current publication
+// timestamp across all active subscriptions from peerID for schema when every
+// such subscription uses RetentionReplaceCurrent and already holds a current
+// publication batch. Unresolved historical batch $PNMs strictly older than
+// this cutoff cannot belong to any newer batch of any subscribed lane (stack
+// #1240).
+func (n *Node) replaceCurrentSchemaCatchupCutoff(peerID, schema string) (time.Time, map[string]bool, bool) {
+	if n == nil || n.follows == nil || n.store == nil {
+		return time.Time{}, nil, false
+	}
+	peerID = strings.TrimSpace(peerID)
+	schema = strings.TrimSpace(schema)
+	if peerID == "" || schema == "" {
+		return time.Time{}, nil, false
+	}
+	n.follows.mu.Lock()
+	var lanes []FollowKey
+	for k, e := range n.follows.subs {
+		if e.status.Refused != "" || k.Producer != peerID || k.Schema != schema {
+			continue
+		}
+		lanes = append(lanes, k)
+	}
+	n.follows.mu.Unlock()
+	if len(lanes) == 0 {
+		return time.Time{}, nil, false
+	}
+	var minAt time.Time
+	currentBatches := make(map[string]bool, len(lanes))
+	for _, lane := range lanes {
+		if n.laneRetentionRule(lane.Schema, lane.ProviderID, lane.SourceName) != channels.RetentionReplaceCurrent {
+			return time.Time{}, nil, false
+		}
+		batchID, publishedAt, ok, err := n.store.LaneCurrentPublicationTime(lane.Schema, lane.ProviderID, lane.SourceName)
+		if err != nil || !ok || publishedAt.IsZero() {
+			return time.Time{}, nil, false
+		}
+		if batchID != "" {
+			currentBatches[batchID] = true
+		}
+		if minAt.IsZero() || publishedAt.Before(minAt) {
+			minAt = publishedAt
+		}
+	}
+	return minAt, currentBatches, !minAt.IsZero()
+}
+
+// followedBatchSuperseded reports ErrDatasetPublicationSuperseded when the
+// lane's connected followed stream already holds a different current batch
+// matching the producer's current statement and pub was published before that
+// current batch became held (stack #1240). This closes the window where a
+// newly subscribed follower streams the producer's current batch before its
+// $PNM arrives while older $PNMs still sit in PNM.fbs.
+func (n *Node) followedBatchSuperseded(from peer.ID, pub storage.DatasetShardPublication) error {
+	if n == nil || n.follows == nil || from == "" || strings.TrimSpace(pub.BatchID) == "" || pub.PublishedAt.IsZero() {
+		return nil
+	}
+	key := normalizeFollowKey(FollowKey{
+		Schema:     pub.SchemaName,
+		ProviderID: pub.ProviderID,
+		SourceName: pub.SourceName,
+		Producer:   from.String(),
 	})
+	n.follows.mu.Lock()
+	e, ok := n.follows.subs[key]
+	if !ok || e.status.Refused != "" || e.status.PublicationsOnly {
+		n.follows.mu.Unlock()
+		return nil
+	}
+	connected := e.status.Connected
+	startMode := e.status.Start
+	batchHeld := e.batchHeld
+	currentBatch := strings.TrimSpace(e.current.BatchID)
+	statedBatch := strings.TrimSpace(e.stated.BatchID)
+	waitingBatch := strings.TrimSpace(e.waiting.BatchID)
+	currentAt := e.currentAt
+	statedAt := e.statedAt
+	n.follows.mu.Unlock()
+	batchID := strings.TrimSpace(pub.BatchID)
+	if batchID == currentBatch || batchID == statedBatch || batchID == waitingBatch {
+		return nil
+	}
+	if connected && batchHeld && currentBatch != "" && currentBatch == statedBatch && !currentAt.IsZero() && pub.PublishedAt.Before(currentAt) {
+		return fmt.Errorf("%w: manifest %s of %s %s/%s batch %q published %s is older than followed current batch %q held since %s",
+			storage.ErrDatasetPublicationSuperseded, pub.ManifestCID, pub.SchemaName, pub.ProviderID, pub.SourceName,
+			batchID, pub.PublishedAt.UTC().Format(time.RFC3339), currentBatch, currentAt.UTC().Format(time.RFC3339))
+	}
+	if startMode == FollowStartCurrent && statedBatch != "" && !statedAt.IsZero() && pub.PublishedAt.Before(statedAt) {
+		return fmt.Errorf("%w: manifest %s of %s %s/%s batch %q published %s is older than producer's stated current batch %q observed at %s",
+			storage.ErrDatasetPublicationSuperseded, pub.ManifestCID, pub.SchemaName, pub.ProviderID, pub.SourceName,
+			batchID, pub.PublishedAt.UTC().Format(time.RFC3339), statedBatch, statedAt.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 func (n *Node) storedDatasetPublicationPNMIsSelfOwned(record *storage.Record) bool {
@@ -4515,6 +4673,15 @@ func (n *Node) materializeDatasetPublicationPNMInner(ctx context.Context, schema
 				log.Infof("Not importing %s %s/%s from %s: this node does not subscribe to that lane from that peer", laneSchema, providerID, sourceName, from.ShortString())
 			}
 			return false
+		},
+		BatchSuperseded: func(pub storage.DatasetShardPublication) error {
+			if n.laneRetentionRule(pub.SchemaName, pub.ProviderID, pub.SourceName) != channels.RetentionReplaceCurrent {
+				return nil
+			}
+			if err := n.store.DatasetPublicationOlderThanCurrentBatch(pub); err != nil {
+				return err
+			}
+			return n.followedBatchSuperseded(from, pub)
 		},
 		// The import is under the running guard of the followed lanes: one
 		// reservation, the same free disk reserve and record ceiling.

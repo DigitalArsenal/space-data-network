@@ -38,14 +38,66 @@ func (s *FlatSQLStore) LaneCurrentBatch(ctx context.Context, schemaName, provide
 		return "", 0, err
 	}
 	want := f4Lane(providerID, sourceName, "", "", "")
-	current, records := newestLaneBatch(lanes, func(l format4.Lane) bool { return f4LaneMeets(l, want) })
+	current, records, instances := newestLaneBatchWithInstances(lanes, func(l format4.Lane) bool { return f4LaneMeets(l, want) })
+	if current != "" && instances > 1 {
+		distinct, err := b.laneBatchDistinctCount(ctx, typ, providerID, sourceName, current)
+		if err != nil {
+			return "", 0, err
+		}
+		records = distinct
+	}
 	return current, records, nil
+}
+
+// laneBatchDistinctCount counts distinct CIDs in one batch of a lane when the
+// batch spans more than one engine tag instance (for example pre-fix split
+// pkey="" / pkey="public" rows; stack #1240).
+func (b format4Backend) laneBatchDistinctCount(ctx context.Context, typ, providerID, sourceName, batchID string) (int64, error) {
+	if err := b.closed(); err != nil {
+		return 0, err
+	}
+	read, done := b.readContext(ctx)
+	defer done()
+	q := format4.Query{
+		Type:  typ,
+		Lane:  f4Lane(providerID, sourceName, batchID, "", ""),
+		Order: format4.OrderSeqAsc,
+		Bulk:  true,
+		Limit: publicationSetFingerprintPage,
+	}
+	seen := map[string]struct{}{}
+	for {
+		recs, err := b.d.api().Scan(read, q)
+		if errors.Is(err, format4.ErrNoType) {
+			return int64(len(seen)), nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		for _, r := range recs {
+			if r.CID != "" {
+				seen[r.CID] = struct{}{}
+			}
+		}
+		if int64(len(recs)) < q.Limit {
+			return int64(len(seen)), nil
+		}
+		q.SeqAfter = recs[len(recs)-1].Seq
+	}
 }
 
 // newestLaneBatch is the current batch of the lane whose tag instances meet
 // (LaneCurrentBatch) and its records; "" when it holds none.
 func newestLaneBatch(lanes []format4.Lane, meets func(format4.Lane) bool) (string, int64) {
-	type batch struct{ first, maxSeq, records int64 }
+	current, records, _ := newestLaneBatchWithInstances(lanes, meets)
+	return current, records
+}
+
+func newestLaneBatchWithInstances(lanes []format4.Lane, meets func(format4.Lane) bool) (string, int64, int) {
+	type batch struct {
+		first, maxSeq, records int64
+		instances              int
+	}
 	batches := map[string]*batch{}
 	for _, l := range lanes {
 		if l.Records <= 0 || l.Batch == "" || !meets(l) {
@@ -61,6 +113,7 @@ func newestLaneBatch(lanes []format4.Lane, meets func(format4.Lane) bool) (strin
 		}
 		bt.maxSeq = max(bt.maxSeq, l.MaxSeq)
 		bt.records += l.Records
+		bt.instances++
 	}
 	current := ""
 	var cur *batch
@@ -70,9 +123,9 @@ func newestLaneBatch(lanes []format4.Lane, meets func(format4.Lane) bool) (strin
 		}
 	}
 	if cur == nil {
-		return "", 0
+		return "", 0, 0
 	}
-	return current, cur.records
+	return current, cur.records, cur.instances
 }
 
 // CurrentLaneRecords is, for every lane of schemaName this node holds (one
@@ -374,10 +427,26 @@ func (s *FlatSQLStore) FollowLaneBatchCounts(schemaName, providerID, sourceName,
 	}
 	want := f4Lane(providerID, sourceName, "", producer, "")
 	out := map[string]int64{}
+	instances := map[string]int{}
 	for _, l := range lanes {
 		if l.Records > 0 && f4LaneMeets(l, want) {
 			out[l.Batch] += l.Records
+			instances[l.Batch]++
 		}
+	}
+	// When a batch spans multiple tag instances (e.g., pre-fix split pkey=""
+	// and pkey="public" rows for the same BatchID; stack #1240), summing
+	// l.Records double-counts overlapping CIDs and breaks follow.go's
+	// own == stmt.Records fast path. Count distinct CIDs only for split batches.
+	for batch, n := range instances {
+		if n <= 1 {
+			continue
+		}
+		cids, err := s.FollowLaneBatchCIDs(schemaName, providerID, sourceName, batch, producer)
+		if err != nil {
+			return nil, err
+		}
+		out[batch] = int64(len(cids))
 	}
 	return out, nil
 }

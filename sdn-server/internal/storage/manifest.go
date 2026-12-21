@@ -111,6 +111,12 @@ type DatasetPublicationReplayOptions struct {
 	// before the shard or index is: one "no" ends the replay with
 	// ErrDatasetPublicationLaneNotImported and nothing else is fetched.
 	LaneAllowed func(schema, providerID, sourceName string) bool
+	// BatchSuperseded, when set, is asked after the verified DPM names the
+	// publication's lane, batch and publish time and before the shard or
+	// index is fetched. Returning ErrDatasetPublicationSuperseded ends the
+	// replay without fetching or importing an older batch on a
+	// replace-current lane (stack #1240).
+	BatchSuperseded func(pub DatasetShardPublication) error
 	// Reserve, when set, is asked before the shard is fetched, for the
 	// records the signed DPM states and the shard's stated bytes; the
 	// release it returns is called when the import returns. An error ends
@@ -566,9 +572,17 @@ func MaterializeDatasetPublication(ctx context.Context, store *FlatSQLStore, opt
 		}, nil
 	}
 	// A publication of a window the store holds a newer publication of is
-	// not fetched: its row would not be written (stack #3101).
-	if err := store.DatasetShardPublicationSuperseded(datasetShardPublicationFromMaterialized(opts.PNM, manifest, manifestCID, shardAsset, indexAsset, 0, "", "", nil)); err != nil {
+	// not fetched: its row would not be written (stack #3101). On a
+	// replace-current lane, BatchSuperseded likewise stops an older batch
+	// before its shard or index is fetched (stack #1240).
+	pub := datasetShardPublicationFromMaterialized(opts.PNM, manifest, manifestCID, shardAsset, indexAsset, 0, "", "", nil)
+	if err := store.DatasetShardPublicationSuperseded(pub); err != nil {
 		return nil, err
+	}
+	if opts.BatchSuperseded != nil {
+		if err := opts.BatchSuperseded(pub); err != nil {
+			return nil, err
+		}
 	}
 	// The signed DPM's figures bound the replay: the reservation is made
 	// for them, the shard and index are fetched up to their stated bytes,
@@ -845,23 +859,31 @@ func RegisterMaterializedDatasetPublication(ctx context.Context, store *FlatSQLS
 }
 
 // DatasetManifestLaneFromLocalContent returns the (providerID, sourceName) of
-// manifestCID when its bytes are already held in the local IPFS repository.
-// It performs no network I/O and returns ("", "") if not held locally.
+// manifestCID when its bytes are already held in the local IPFS repository or
+// recorded in sdn_dataset_shard_publications. It performs no network I/O and
+// returns ("", "") when neither local source names the lane.
 func DatasetManifestLaneFromLocalContent(store *FlatSQLStore, manifestCID string) (string, string) {
-	if store == nil || strings.TrimSpace(manifestCID) == "" {
+	if store == nil {
 		return "", ""
 	}
-	data, ok, err := readLocalPublicationContent(store, strings.TrimSpace(manifestCID), 1<<20)
-	if err != nil || !ok || len(data) < 8 || !dpm.DPMBufferHasIdentifier(data) {
+	manifestCID = strings.TrimSpace(manifestCID)
+	if manifestCID == "" {
 		return "", ""
 	}
-	manifest := dpm.GetRootAsDPM(data, 0)
-	providerID, sources := DatasetManifestLanes(manifest)
-	sourceName := ""
-	if len(sources) > 0 {
-		sourceName = sources[0]
+	if data, ok, err := readLocalPublicationContent(store, manifestCID, 1<<20); err == nil && ok && len(data) >= 8 && dpm.DPMBufferHasIdentifier(data) {
+		manifest := dpm.GetRootAsDPM(data, 0)
+		providerID, sources := DatasetManifestLanes(manifest)
+		sourceName := ""
+		if len(sources) > 0 {
+			sourceName = sources[0]
+		}
+		providerID = strings.TrimSpace(providerID)
+		sourceName = strings.TrimSpace(sourceName)
+		if providerID != "" && sourceName != "" {
+			return providerID, sourceName
+		}
 	}
-	return strings.TrimSpace(providerID), strings.TrimSpace(sourceName)
+	return store.datasetShardPublicationLaneByManifestCID(manifestCID)
 }
 
 func readLocalPublicationContent(store *FlatSQLStore, cid string, maxBytes int64) ([]byte, bool, error) {
@@ -1598,21 +1620,7 @@ func (s *FlatSQLStore) importDatasetShardChunk(index *DatasetExportIndex, provid
 		if computeCID(data) != record.CID && sha256Hex(data) != record.CID {
 			return imported, fmt.Errorf("record CID mismatch for indexed record %s", record.CID)
 		}
-		tags := record.SourceTags
-		if strings.TrimSpace(tags.ProviderID) == "" {
-			tags.ProviderID = strings.TrimSpace(providerPeerID)
-		}
-		// The peer that served this shard IS the producer of record for these
-		// rows, and it is the one fact this node knows first-hand. Two shapes
-		// arrive without one: an empty tag, and normalizeSourceTags' back-fill
-		// of the PROVIDER name — which the producer feed correctly refuses to
-		// report as a peer, because a provider name is not an identity. Either
-		// way the shard would fill this store while the board showed an idle
-		// node. A tag that names a DIFFERENT peer is left alone: that is a
-		// relayed record and its origin is not ours to rewrite.
-		if producer := strings.TrimSpace(tags.ProducerPeerID); producer == "" || producer == strings.TrimSpace(tags.ProviderID) {
-			tags.ProducerPeerID = strings.TrimSpace(providerPeerID)
-		}
+		tags := normalizeImportedSourceTags(record.SourceTags, providerPeerID)
 
 		var existing int
 		err = tx.QueryRow(`SELECT 1 FROM sdn_record_index WHERE schema_name = ? AND cid = ?`, index.SchemaName, record.CID).Scan(&existing)
@@ -1676,6 +1684,32 @@ func (s *FlatSQLStore) importDatasetShardChunk(index *DatasetExportIndex, provid
 		}
 	}
 	return imported, nil
+}
+
+// normalizeImportedSourceTags normalizes the per-record source tags of an
+// imported dataset shard across all storage backends so public records land in
+// the same tag instance as records received on a followed stream (stack #1240).
+// "public" is a visibility sentinel, not a content key or producer public key;
+// real content key IDs and producer public keys are preserved.
+//
+// The peer that served this shard IS the producer of record when the tag
+// omits ProducerPeerID or carries normalizeSourceTags' back-fill of
+// ProviderID; a tag naming a different peer is a relayed record and kept.
+func normalizeImportedSourceTags(tags SourceTags, providerPeerID string) SourceTags {
+	provider := strings.TrimSpace(providerPeerID)
+	if strings.TrimSpace(tags.ProviderID) == "" {
+		tags.ProviderID = provider
+	}
+	if producer := strings.TrimSpace(tags.ProducerPeerID); producer == "" || producer == strings.TrimSpace(tags.ProviderID) {
+		tags.ProducerPeerID = provider
+	}
+	if strings.EqualFold(strings.TrimSpace(tags.ContentKeyID), "public") {
+		tags.ContentKeyID = ""
+	}
+	if strings.EqualFold(strings.TrimSpace(tags.ProducerPublicKey), "public") {
+		tags.ProducerPublicKey = ""
+	}
+	return tags
 }
 
 // BuildSignedDatasetPublicationManifest writes a signed SDS DPM manifest that

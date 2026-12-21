@@ -23,6 +23,7 @@ package storage
 //     outage: an ~18 min blank catalog on spaceaware.io every six hours).
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -209,6 +210,49 @@ func (s *FlatSQLStore) NewestServableSourceBatch(schemaName, providerID, sourceN
 		pending = true
 	}
 	return "", time.Time{}, false, pending, nil
+}
+
+// LaneCurrentPublicationTime returns the current batch id and publish time of
+// a lane's held/servable publication (either fully materialized here or
+// matching LaneCurrentBatch on a followed lane). ok=false when the lane does
+// not yet hold a current publication batch.
+func (s *FlatSQLStore) LaneCurrentPublicationTime(schemaName, providerID, sourceName string) (batchID string, publishedAt time.Time, ok bool, err error) {
+	states, err := s.laneBatchStates(schemaName, providerID, sourceName)
+	if err != nil {
+		return "", time.Time{}, false, err
+	}
+	if len(states) == 0 {
+		return "", time.Time{}, false, nil
+	}
+	held, _, err := s.LaneCurrentBatch(context.Background(), schemaName, providerID, sourceName)
+	if err != nil && !errors.Is(err, ErrFollowLaneUnsupported) {
+		return "", time.Time{}, false, err
+	}
+	for _, state := range states {
+		if state.servable || (held != "" && state.id == held) {
+			return state.id, state.publishedAt, true, nil
+		}
+	}
+	return "", time.Time{}, false, nil
+}
+
+// DatasetPublicationOlderThanCurrentBatch returns ErrDatasetPublicationSuperseded
+// when pub names a batch that differs from, and was published strictly earlier
+// than, the lane's current held/servable batch (stack #1240). Same-batch
+// windows and whole-lane snapshots return nil (covered by
+// DatasetShardPublicationSuperseded).
+func (s *FlatSQLStore) DatasetPublicationOlderThanCurrentBatch(pub DatasetShardPublication) error {
+	pub = normalizeDatasetShardPublication(pub)
+	if pub.SchemaName == "" || pub.ProviderID == "" || pub.SourceName == "" || pub.BatchID == "" || pub.PublishedAt.IsZero() {
+		return nil
+	}
+	currentBatch, currentAt, ok, err := s.LaneCurrentPublicationTime(pub.SchemaName, pub.ProviderID, pub.SourceName)
+	if err != nil || !ok || currentBatch == pub.BatchID || !currentAt.After(pub.PublishedAt) {
+		return nil
+	}
+	return fmt.Errorf("%w: manifest %s of %s %s/%s batch %q published %s is older than current batch %q published %s",
+		ErrDatasetPublicationSuperseded, pub.ManifestCID, pub.SchemaName, pub.ProviderID, pub.SourceName,
+		pub.BatchID, pub.PublishedAt.UTC().Format(time.RFC3339), currentBatch, currentAt.UTC().Format(time.RFC3339))
 }
 
 // laneHasOtherUnledgeredBatch reports whether the lane holds records under a
