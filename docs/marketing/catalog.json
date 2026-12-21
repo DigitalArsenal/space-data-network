@@ -304,21 +304,30 @@
       "name": "SpaceAware account",
       "category": "console",
       "tagline": "Sign in with a wallet, password or passkey",
-      "summary": "Sign in with a username and password, seed phrase, passkey or external wallet, no email needed. Signing in opens the operator modes and delivers paid add-ons encrypted to your account.",
+      "summary": "Sign in with a username and password, seed phrase, passkey or external wallet, no email needed. Signing in opens the operator modes, supports web-only PCI SAQ-A multi-processor checkout (Stripe, Apple Pay, Google Pay, Samsung Pay in Gateway Token Mode, PayPal, and ETH/SOL/BTC crypto), hierarchical $OGR TreeKEM organization groups, and delivers paid modules and AES-256-GCM data lanes post-quantum encrypted to your account key.",
       "capabilities": [
         "Password, seed phrase, passkey or external wallet",
         "Session kept for 24 hours",
         "Opens the track, detection, maneuver and communications modes",
-        "Paid add-ons delivered encrypted to your account"
+        "Web-only multi-processor commerce (Stripe, Apple Pay, Google Pay, Samsung Pay Gateway Token Mode, PayPal, and hardened ETH/SOL/BTC crypto) with transactional $PUR/$ACL settlement and automatic refund/dispute revocation",
+        "Hot-reloadable emergent payment levels with automatic transitive dependency-closure bundling across Free, Plus, Analysis, AI, Student AI, and SpaceEdge tiers",
+        "Zero-touch post-quantum X25519+ML-KEM-768 $LCH/$LPF/$LGR module delivery (browser and server-to-server) and authenticated AES-256-GCM + PQ per-field $FSM data lanes",
+        "Hierarchical $OGR organization groups (Org -> Division -> Team -> Sub-team -> User) with Stage-1 cycle rejection and O(log N) TreeKEM key rotation"
       ],
       "standards": [
-        "HD wallet"
+        "HD wallet",
+        "SDS STF",
+        "SDS PUR",
+        "SDS ACL",
+        "SDS OGR",
+        "SDS FSM",
+        "SDS FSP"
       ],
       "access": "free",
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/session/walletSession.svelte.ts:46-49; session/keptSession.ts:32-37; modes/modeCards.ts:643-653 (SIGNED_OUT_MODES = CNJ, CAM, ANL); data/modules/protectedDelivery.ts (entitled rows only); sdn-server/internal/license/plugins.go:89-111",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/session/walletSession.svelte.ts:46-49; session/keptSession.ts:32-37; modes/modeCards.ts:643-653 (SIGNED_OUT_MODES = CNJ, CAM, ANL); data/modules/protectedDelivery.ts (entitled rows only); sdn-server/internal/license/{plugins,grant_policy,payment_levels,pq_delivery}.go; internal/payments/provider.go; internal/groups/ogr_treekem.go; internal/encfield/pq_gcm.go; internal/storefront/{payment_chain,settlement}.go; internal/api/channels_pq_envelope.go (Phase C #3359)",
       "plan": "free"
     },
     {
