@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="SpaceEdge security and outage resilience: encrypted-at-rest keys and fields, minimalist FlatBuffer storage, capability-gated WebAssembly and decentralized peer-to-peer operation.">
+  <title>SpaceEdge Security and Outage Resilience · Slick Sheet</title>
+  <link rel="stylesheet" href="../../site.css">
+  <link rel="stylesheet" href="sheet.css">
+</head>
+<body>
+  <main>
+  <section class="ss-sheet" aria-label="Page 1">
+    <div class="ss-dark">
+      <header class="ss-top ss-pad">
+        <img class="ss-maker" src="../edgesource-space-dark.svg" alt="Edgesource Space" width="160" height="40">
+        <div class="ss-brand"><img src="../spaceedge-mark-dark.svg" alt="" width="36" height="36"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
+      </header>
+      <div class="ss-pad">
+        <h1>Built to resist AI-scale intrusion and survive central outages.</h1>
+        <p class="ss-lede">SpaceEdge encrypts keys and sensitive records at rest, keeps only minimal signed FlatBuffer data, isolates every computation in WebAssembly, and runs peer to peer—removing the central servers and data lakes that automated attacks target and single outages take down.</p>
+      </div>
+      <figure class="ss-bleed ss-hero-sim"><img src="hero-catalog.webp" alt="Earth at the day and night line with the orbital catalog rendered in SpaceEdge" width="1500" height="706"><figcaption class="ss-pad">Each station computes locally over signed, cached orbital records; no central analysis cluster sits in the operational path.</figcaption></figure>
+    </div>
+    <div class="ss-dark ss-fill ss-pad">
+      <h2>Why Automated Attacks Stall—and Operations Keep Running</h2>
+      <p class="ss-sub">AI-driven intrusion tools rely on password stores, sprawling multi-tenant databases and lateral movement across central cloud backends. SpaceEdge splits identity, storage and compute across signed peer nodes and local browsers.</p>
+      <svg class="ss-flow" viewBox="0 0 728 174" role="img" aria-label="Comparison showing a removed centralized server bottleneck on the left and a decentralized peer-to-peer SpaceEdge mesh of signed nodes and local browser stations continuing operation during an upstream outage on the right">
+        <defs>
+          <linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f5a524"/><stop offset="1" stop-color="#f5a524" stop-opacity=".28"/></linearGradient>
+        </defs>
+        <!-- Left: Eliminated central bottleneck -->
+        <rect x=".5" y="4.5" width="188" height="164" rx="8" fill="#141417" stroke="#3c3c42" stroke-dasharray="4 4"/>
+        <text x="94.5" y="25" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#a0a0a6" text-anchor="middle">CENTRALIZED TARGET</text>
+        <g fill="#1c1c20" stroke="#55555c">
+          <rect x="20" y="34" width="149" height="29" rx="5"/>
+          <rect x="20" y="70" width="149" height="29" rx="5"/>
+          <rect x="20" y="106" width="149" height="29" rx="5"/>
+        </g>
+        <g font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="10" fill="#8e8e93" text-anchor="middle">
+          <text x="94.5" y="52">Central password &amp; PII store</text>
+          <text x="94.5" y="88">Shared cloud SQL data lake</text>
+          <text x="94.5" y="124">Single hub &amp; compute farm</text>
+        </g>
+        <path d="M24 38L165 131M165 38L24 131" stroke="#ff6b6b" stroke-width="1.8" stroke-opacity=".7" stroke-linecap="round"/>
+        <rect x="44" y="142" width="101" height="19" rx="9.5" fill="#2b1416" stroke="#ff6b6b" stroke-opacity=".8"/>
+        <text x="94.5" y="154.5" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" fill="#ff9f9f" text-anchor="middle">ELIMINATED</text>
+
+        <!-- Right: Decentralized SpaceEdge Mesh -->
+        <rect x="206.5" y="4.5" width="521" height="164" rx="8" fill="#111114" stroke="#3a3a42"/>
+        <text x="467" y="24" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#f5a524" text-anchor="middle">DECENTRALIZED SPACEEDGE MESH (MUTUALLY AUTHENTICATED LIBP2P · NOISE / TLS)</text>
+
+        <!-- Outage link indicator -->
+        <path d="M222 60H276" stroke="#ff6b6b" stroke-width="1.6" stroke-dasharray="3 3"/>
+        <path d="M244 53L254 67M254 53L244 67" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"/>
+        <text x="249" y="46" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="9" fill="#ff9f9f" text-anchor="middle">uplink down</text>
+
+        <!-- Peer-to-peer links between nodes -->
+        <path d="M396 60H438M558 60H600" stroke="#5cff9d" stroke-width="1.8"/>
+        <circle cx="417" cy="60" r="3" fill="#5cff9d"/>
+        <circle cx="579" cy="60" r="3" fill="#5cff9d"/>
+        <text x="498" y="38" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="9" fill="#a0a0a6" text-anchor="middle">Signed $PNM + SHA-256 content-addressed FlatSQL sync</text>
+
+        <!-- Three SDN Nodes -->
+        <g>
+          <rect x="276" y="43" width="120" height="36" rx="5" fill="#1e1e23" stroke="#6a6a70"/>
+          <circle cx="288" cy="55" r="2.6" fill="#5cff9d"/>
+          <text x="340" y="57" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#f5f5f7" text-anchor="middle">Peer Node A</text>
+          <text x="336" y="71" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="9" fill="#a0a0a6" text-anchor="middle">ML-DSA-65 · FlatSQL</text>
+
+          <rect x="438" y="43" width="120" height="36" rx="5" fill="#1e1e23" stroke="#6a6a70"/>
+          <circle cx="450" cy="55" r="2.6" fill="#5cff9d"/>
+          <text x="502" y="57" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#f5f5f7" text-anchor="middle">Peer Node B</text>
+          <text x="498" y="71" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="9" fill="#a0a0a6" text-anchor="middle">WasmEdge · Local keys</text>
+
+          <rect x="600" y="43" width="114" height="36" rx="5" fill="#1e1e23" stroke="#f5a524"/>
+          <circle cx="612" cy="55" r="2.6" fill="#f5a524"/>
+          <text x="661" y="57" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#f5f5f7" text-anchor="middle">Enclave Node</text>
+          <text x="657" y="71" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="9" fill="#a0a0a6" text-anchor="middle">Isolated program LAN</text>
+        </g>
+
+        <!-- Downward links to stations -->
+        <g stroke="#f5a524" stroke-opacity=".72" stroke-width="1.8" fill="none">
+          <path d="M336 79V114"/>
+          <path d="M498 79V114"/>
+          <path d="M657 79V114"/>
+        </g>
+        <g fill="#f5a524">
+          <circle cx="336" cy="96" r="2.8"/>
+          <circle cx="498" cy="96" r="2.8"/>
+          <circle cx="657" cy="96" r="2.8"/>
+        </g>
+
+        <!-- Station boxes -->
+        <g fill="#1a1a1f" stroke="#55555c">
+          <rect x="266" y="114" width="140" height="42" rx="5"/>
+          <rect x="428" y="114" width="140" height="42" rx="5"/>
+          <rect x="590" y="114" width="124" height="42" rx="5"/>
+        </g>
+        <g font-family="-apple-system, Helvetica, Arial, sans-serif" text-anchor="middle">
+          <text x="336" y="131" font-size="10.5" font-weight="600" fill="#f5f5f7">Browser Station</text>
+          <text x="336" y="146" font-size="9" fill="#a0a0a6">Local WASM · IndexedDB cache</text>
+          <text x="498" y="131" font-size="10.5" font-weight="600" fill="#f5f5f7">Operator Console</text>
+          <text x="498" y="146" font-size="9" fill="#a0a0a6">PQ-sealed $RPC · Wallet sign-in</text>
+          <text x="652" y="131" font-size="10.5" font-weight="600" fill="#f5f5f7">Local Station</text>
+          <text x="652" y="146" font-size="9" fill="#a0a0a6">Keeps running without hub</text>
+        </g>
+      </svg>
+      <div class="ss-pillars">
+        <div><h3>Encrypted at rest</h3><p>Machine-bound Argon2id + XChaCha20-Poly1305 keystores, field-encrypted secrets and post-quantum admin RPC.</p></div>
+        <div><h3>Minimal data surface</h3><p>Compact, schema-checked SDS FlatBuffers in append-only FlatSQL streams; zero passwords or external SQL servers.</p></div>
+        <div><h3>Decentralized compute</h3><p>Capability-gated WebAssembly runs on every station and peer node—no single cloud backend to breach or lose.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="ss-sheet" aria-label="Page 2">
+      <header class="ss-top ss-pad">
+        <img class="ss-maker" src="../edgesource-space-light.svg" alt="Edgesource Space" width="160" height="40">
+        <div class="ss-brand"><img src="../spaceedge-mark-light.svg" alt="" width="36" height="36"><span class="ss-wordmark" role="img" aria-label="SpaceEdge">S<small>PACE</small>E<small>DGE</small></span></div>
+      </header>
+    <div class="ss-pad">
+      <h2>How the Architecture Limits Breach Impact and Outage Risk</h2>
+      <p class="ss-sub">Every safeguard below is implemented in the shipped Space Data Network node and SpaceEdge browser stack—not added as an external security wrapper.</p>
+      <div class="ss-rows ss-tight ss-wide">
+        <div class="ss-row"><h3>Post-quantum signing and sealed RPC</h3><p>Modules, data-proxy streams (<code>$SSG</code>) and updates carry domain-separated FIPS 204 <code>ML-DSA-65</code> signatures verified before admission. Admin <code>$RPC</code> requires hybrid <code>X25519 + ML-KEM-768</code> with <code>AES-256-GCM</code> and <code>ML-DSA-65</code>; classical-only envelopes and revoked keys fail closed.</p></div>
+        <div class="ss-row"><h3>Machine-bound encryption at rest</h3><p>Node identity keys and the separate local keystore (<code>credentials.enc</code>, mode <code>0600</code>, never replicated) are sealed with Argon2id + XChaCha20-Poly1305 to a machine-derived key and fail closed if copied off-host. Marked fields (<code>KMF.KEY_BYTES</code>) stay encrypted on disk and off SQL.</p></div>
+        <div class="ss-row"><h3>Minimalist FlatBuffer storage</h3><p>Nodes store only typed, size-prefixed Space Data Standards FlatBuffers in append-only FlatSQL stream files—no Postgres, SQLite or password table. Operators authenticate by cryptographic key alone, leaving automated attacks no central credential or PII lake to dump.</p></div>
+        <div class="ss-row"><h3>Capability-gated WASM isolation</h3><p>Analysis and ingestion code compiles to <code>wasm32-wasip1-threads</code> and runs inside the browser or in-process WasmEdge sandbox with no shell or ambient filesystem. Modules requesting unapproved capabilities (HTTP egress, persistence or secret lanes) are refused at load.</p></div>
+        <div class="ss-row"><h3>Decentralized peer continuity</h3><p>Workstations run OrbPro and WebAssembly models locally on cached signed records. Nodes connect peer to peer over mutually authenticated libp2p (Noise/TLS, DHT, GossipSub, WebSocket/WebTransport/WebRTC) and fetch SHA-256 sets—so losing a central hub does not stop local ops.</p></div>
+        <div class="ss-row"><h3>Audited, rollback-safe updates</h3><p>Binaries ship via domain-separated <code>ML-DSA-65</code>-signed manifests gated by an append-only signing audit log; unsigned updates are rejected and nodes keep verified rollback slots.</p></div>
+      </div>
+    </div>
+    <div class="ss-pad ss-two ss-block">
+      <div><h2>Shipped and Operational Today</h2>
+        <p><b>Single static binary.</b> One Go daemon (<code>spacedatanetwork</code>) on Linux, macOS or container; runs unprivileged with loopback-only admin API and zero outbound telemetry.</p>
+        <p><b>Isolated networks.</b> Nodes run on a program’s own enclave network, with or without internet egress, and browsers compute locally over cached signed records.</p>
+      </div>
+      <div><h2>In Rollout for Disconnected Ops</h2>
+        <p><b>Extended offline &amp; DDIL sync.</b> Full disconnected workflows—working offline, automatic catch-up sync when links return, and installing from signed offline media—are in active development.</p>
+        <p><b>Transparent status.</b> Ask for current release readiness before scoping disconnected-network milestones.</p>
+      </div>
+    </div>
+    <div class="ss-pad ss-end">
+      <div><h2>Audit the Architecture</h2><p>Space Data Network and Space Data Standards are open source, so your security team can inspect the binary, cryptography and ports directly beside the <a href="../../onboarding.html#security-review">IT and security spec sheet</a>.</p></div>
+      <div><h2>Security Review and Briefings</h2><p>Bring your threat model or enclave requirements. We walk through key handling, WASM approvals and deployment topology with your ISSO and engineers.</p><p><a href="mailto:AdvantEdge@edgesource.com?subject=SpaceEdge%20security%20and%20resilience">AdvantEdge@edgesource.com</a><br><a href="https://spaceaware.io/demo">spaceaware.io/demo</a></p></div>
+      <a href="https://spaceaware.io/demo"><img src="demo-qr.svg" alt="QR code for spaceaware.io/demo" width="74" height="74"></a>
+    </div>
+    <p class="ss-foot ss-pad">Hero scene is rendered in OrbPro, the engine behind SpaceEdge, from public catalog data; the mesh diagram is an illustration. Extended offline reconciliation and signed offline-media installation are in development; ask for current availability. Imagery: Esri, Vantor, Earthstar Geographics and the GIS User Community. © 2026 Edgesource Corporation.</p>
+  </section>
+  </main>
+
+  <footer class="ss-tools">
+    <a class="btn btn-primary" href="security-resilience.pdf" download>Download PDF</a>
+    <a class="btn" href="../../marketing.html">All plans and programs</a>
+  </footer>
+</body>
+</html>

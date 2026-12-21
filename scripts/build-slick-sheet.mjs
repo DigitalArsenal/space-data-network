@@ -13,7 +13,8 @@ const stack = at < 0 ? process.env.GAUNTLET_STACK_ROOT : process.argv[at + 1];
 if (!stack) throw new Error('Pass --stack-root pointing to the stack browser harness');
 const { withHeadlessShell, openTab } = await import(pathToFileURL(path.join(path.resolve(stack), 'graph/e2e/headless.mjs')));
 const sheets = [['spaceedge-slick-sheet.html', 'contractors'], ['slick-sheet/software-partners.html', 'partners'],
-  ['slick-sheet/modeling-simulation.html', 'modeling'], ['slick-sheet/starcom-modeling-simulation.html', 'starcom']];
+  ['slick-sheet/modeling-simulation.html', 'modeling'], ['slick-sheet/starcom-modeling-simulation.html', 'starcom'],
+  ['slick-sheet/security-resilience.html', 'security-resilience']];
 
 for (const [file, name] of sheets) {
   const page = path.join(root, 'docs/marketing', file);
