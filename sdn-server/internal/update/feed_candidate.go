@@ -27,6 +27,22 @@ func ProviderFeedIndexURL(baseURL string, channel string, platform string, arch 
 	return parsed.String(), nil
 }
 
+// ProviderFlowFeedIndexURL resolves the flow-bundle feed index URL for channel:
+// <baseURL>/flow-bundle/<channel>/any/any/index.json.
+func ProviderFlowFeedIndexURL(baseURL string, channel string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return "", errors.New("SDN update feed base URL must use HTTPS")
+	}
+	if strings.TrimSpace(channel) == "" || strings.ContainsAny(channel, `/\`) {
+		return "", errors.New("invalid update feed channel")
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/" + TargetKindFlowBundle + "/" + channel + "/" + TargetAny + "/" + TargetAny + "/index.json"
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed.String(), nil
+}
+
 // SelectProviderCandidate applies the same selection and feed boundary to pull and catch-up.
 func SelectProviderCandidate(raw []byte, base FeedBase, selection ProviderFeedSelection) (*ProviderFeedUpdate, error) {
 	feed, err := ParseProviderFeed(raw)

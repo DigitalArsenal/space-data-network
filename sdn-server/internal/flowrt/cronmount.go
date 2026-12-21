@@ -62,6 +62,7 @@ type serviceTrigger struct {
 // sequential by nature; a firing that overlaps a slow predecessor waits).
 type ServiceFlow struct {
 	programID string
+	flowRef   string
 	manifest  *modulert.Manifest
 	aot       bool
 	triggers  []serviceTrigger
@@ -211,6 +212,7 @@ func LoadFlowService(flowRef string, intervals map[string]string, deps FlowMount
 	}
 
 	sf := &ServiceFlow{
+		flowRef:         flowRef,
 		manifest:        manifest,
 		aot:             aot,
 		inst:            inst,
@@ -291,6 +293,95 @@ func LoadFlowService(flowRef string, intervals map[string]string, deps FlowMount
 // --- plugins.Plugin interface ---
 
 func (sf *ServiceFlow) ID() string { return sf.programID }
+
+// FlowRef returns the artifact path or installed flow ID this service loaded.
+func (sf *ServiceFlow) FlowRef() string {
+	sf.mu.Lock()
+	defer sf.mu.Unlock()
+	return sf.flowRef
+}
+
+// Config returns a shallow copy of the flow service's node-config map.
+func (sf *ServiceFlow) Config() map[string]interface{} {
+	sf.mu.Lock()
+	defer sf.mu.Unlock()
+	if sf.deps.NodeCtx == nil || len(sf.deps.NodeCtx.Config) == 0 {
+		return nil
+	}
+	out := make(map[string]interface{}, len(sf.deps.NodeCtx.Config))
+	for k, v := range sf.deps.NodeCtx.Config {
+		out[k] = v
+	}
+	return out
+}
+
+// HotReload replaces the running timer flow's WASM artifact, topology,
+// intervals, and optional config in place without a daemon restart (stack
+// #3424). The replacement is loaded and verified before the live instance is
+// swapped; on any error the current service keeps running unchanged.
+func (sf *ServiceFlow) HotReload(flowRef string, intervals map[string]string, cfg map[string]interface{}) error {
+	sf.mu.Lock()
+	if sf.closed {
+		sf.mu.Unlock()
+		return fmt.Errorf("flow service %q is closed", sf.programID)
+	}
+	ref := strings.TrimSpace(flowRef)
+	if ref == "" {
+		ref = sf.flowRef
+	}
+	newDeps := sf.deps
+	if cfg != nil {
+		baseCtx := modulert.NodeContext{}
+		if sf.deps.NodeCtx != nil {
+			baseCtx = *sf.deps.NodeCtx
+		}
+		merged := make(map[string]interface{}, len(baseCtx.Config)+len(cfg))
+		for k, v := range baseCtx.Config {
+			merged[k] = v
+		}
+		for k, v := range cfg {
+			merged[k] = v
+		}
+		baseCtx.Config = merged
+		newDeps.NodeCtx = &baseCtx
+	}
+	sf.mu.Unlock()
+
+	fresh, err := LoadFlowService(ref, intervals, newDeps)
+	if err != nil {
+		return fmt.Errorf("hot-reload flow service %q: %w", sf.programID, err)
+	}
+
+	sf.mu.Lock()
+	defer sf.mu.Unlock()
+	if sf.closed {
+		_ = fresh.Close()
+		return fmt.Errorf("flow service %q closed during hot-reload", sf.programID)
+	}
+	if sf.inst != nil {
+		sf.inst.rt.Release()
+		sf.inst = nil
+	}
+	sf.flowRef = ref
+	sf.manifest = fresh.manifest
+	sf.aot = fresh.aot
+	sf.triggers = fresh.triggers
+	sf.egress = fresh.egress
+	sf.runBytes = fresh.runBytes
+	sf.pages = fresh.pages
+	sf.deps = fresh.deps
+	sf.contentHash = fresh.contentHash
+	if sf.releaseAfterRun {
+		if fresh.inst != nil {
+			fresh.inst.rt.Release()
+		}
+		sf.inst = nil
+	} else {
+		sf.inst = fresh.inst
+	}
+	log.Infof("Flow service %q hot-reloaded from %q (%d timer triggers, aot %v)", sf.programID, ref, len(sf.triggers), sf.aot)
+	return nil
+}
 
 func (sf *ServiceFlow) Start(ctx context.Context, runtime plugins.RuntimeContext) error {
 	sf.statsMu.Lock()

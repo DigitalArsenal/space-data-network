@@ -21,6 +21,7 @@ type ProviderFeed struct {
 
 type ProviderFeedUpdate struct {
 	UpdateID    string         `json:"update_id"`
+	FlowID      string         `json:"flow_id,omitempty"`
 	Version     string         `json:"version"`
 	Sequence    int64          `json:"sequence"`
 	Channel     string         `json:"channel"`
@@ -87,6 +88,13 @@ func (u ProviderFeedUpdate) AssertMatchesPayload(m *Manifest, carrierLen int) er
 	}
 	if u.Target.Kind != "" && u.Target.Kind != m.Target.Kind {
 		return fmt.Errorf("update provider feed entry %s: index kind %s != manifest kind %s", u.UpdateID, u.Target.Kind, m.Target.Kind)
+	}
+	if u.FlowID != "" && (m.Flow == nil || strings.TrimSpace(m.Flow.FlowID) != strings.TrimSpace(u.FlowID)) {
+		got := ""
+		if m.Flow != nil {
+			got = m.Flow.FlowID
+		}
+		return fmt.Errorf("update provider feed entry %s: index flow_id %q != manifest flow_id %q", u.UpdateID, u.FlowID, got)
 	}
 	if u.BundleHash != "" && !strings.EqualFold(u.BundleHash, m.Bundle.Hash) {
 		return fmt.Errorf("update provider feed entry %s: index bundle hash %s != manifest bundle hash %s", u.UpdateID, u.BundleHash, m.Bundle.Hash)
@@ -322,7 +330,7 @@ func providerUpdateMatches(update ProviderFeedUpdate, selection ProviderFeedSele
 	if update.Sequence <= selection.CurrentSequence {
 		return false
 	}
-	if !selection.AllowRollback && selection.CurrentVersion != "" && update.Target.Kind != TargetKindUIBundle {
+	if !selection.AllowRollback && selection.CurrentVersion != "" && update.Target.Kind != TargetKindUIBundle && update.Target.Kind != TargetKindFlowBundle {
 		if VersionOlderThan(update.Version, selection.CurrentVersion) {
 			return false
 		}
@@ -331,6 +339,61 @@ func providerUpdateMatches(update ProviderFeedUpdate, selection ProviderFeedSele
 		}
 	}
 	return true
+}
+
+// FlowFeedSelection filters flow-bundle feed entries per flow_id.
+type FlowFeedSelection struct {
+	Channel           string
+	InstalledSequence func(flowID string) int64
+	Exclude           func(ProviderFeedUpdate) bool
+}
+
+// SelectFlowCandidates returns the newest actionable flow-bundle entry per
+// flow_id whose sequence exceeds InstalledSequence(flow_id).
+func (f *ProviderFeed) SelectFlowCandidates(sel FlowFeedSelection) []ProviderFeedUpdate {
+	if f == nil {
+		return nil
+	}
+	bestByFlow := map[string]ProviderFeedUpdate{}
+	for _, entry := range f.Updates {
+		if entry.Target.Kind != TargetKindFlowBundle {
+			continue
+		}
+		if entry.Target.Platform != TargetAny || entry.Target.Arch != TargetAny {
+			continue
+		}
+		if sel.Channel != "" && !strings.EqualFold(entry.Channel, sel.Channel) {
+			continue
+		}
+		if sel.Exclude != nil && sel.Exclude(entry) {
+			continue
+		}
+		key := strings.TrimSpace(entry.FlowID)
+		if key == "" {
+			key = entry.UpdateID
+		}
+		var installed int64
+		if sel.InstalledSequence != nil && strings.TrimSpace(entry.FlowID) != "" {
+			installed = sel.InstalledSequence(strings.TrimSpace(entry.FlowID))
+		}
+		if entry.Sequence <= installed {
+			continue
+		}
+		if existing, ok := bestByFlow[key]; !ok || entry.Sequence > existing.Sequence || (entry.Sequence == existing.Sequence && entry.UpdateID < existing.UpdateID) {
+			bestByFlow[key] = entry
+		}
+	}
+	out := make([]ProviderFeedUpdate, 0, len(bestByFlow))
+	for _, entry := range bestByFlow {
+		out = append(out, entry)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Sequence != out[j].Sequence {
+			return out[i].Sequence < out[j].Sequence
+		}
+		return out[i].UpdateID < out[j].UpdateID
+	})
+	return out
 }
 
 // FindByVersion returns the highest-sequence feed entry matching the target

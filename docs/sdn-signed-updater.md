@@ -334,13 +334,38 @@ Desktop application payloads are indexed under:
 /desktop/<channel>/<platform>/<arch>/<version>/update.wasm
 ```
 
-Runtime and module-delivery payloads use their target kind in place of
+Runtime, flow, and module-delivery payloads use their target kind in place of
 `desktop`, for example:
 
 ```text
 /kubo-runtime/<channel>/<platform>/<arch>/index.json
 /module-delivery/<channel>/<platform>/<arch>/index.json
+/flow-bundle/<channel>/any/any/index.json
 ```
+
+### Flow payloads (`target.kind: flow-bundle`, stack `#3424`)
+
+Nodes take compiled flow bundles through the signed release channel via
+`feed-check` (and signed gossipsub signals), never by an SSH hand install:
+
+- Feed index: `/flow-bundle/<channel>/any/any/index.json` (portable WASM
+  across `any/any`; each node prewarms AOT locally for its own CPU).
+- Signed manifest (`org.spacedatanetwork.update.v1`, ML-DSA-65 under
+  `SDN-UPDATE-MANIFEST-V1`, verified against the node's trust roots) with
+  `modules[]` hashing every file under `flow/` (`flow/runtime.wasm`,
+  `flow/flow.json`, optional `flow/artifact.json`, optional `flow/children/*.wasm`)
+  and `flow` metadata (`flow_id`, `kind`, `mount_path`, `config`, `intervals`,
+  `capabilities`, `hot_reload`, `restart_required`).
+- Apply lifecycle: acquires the node deploy lock (`ACQUIRE`), prewarms AOT
+  (`PREWARM`) before swapping, records a verified rollback slot under
+  `updates/flows/rollback/<flow_id>/` (retaining 5 slots), records signed
+  capability approvals for the verified portable WASM content hash, hot-replaces
+  running `ServiceFlow` / `MountedFlow` instances without restarting the daemon
+  when allowed (restarting only when `restart_required` is set or a new HTTP
+  mount route requires bind), writes `APPLY` and `HEALTH-PASSED` with
+  `trigger=feed-check` (or rolls back + quarantines on failure), and releases
+  the deploy lock (`RELEASE`).
+- Packaging helper: `deployment/release/build-flow-update-payload.mjs`.
 
 The feed index schema is `org.spacedatanetwork.update.index.v1`. It contains
 only SDN-owned manifest and carrier URLs plus the manifest identity fields a
