@@ -3378,6 +3378,32 @@
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:798-815; modes/pln/{schema.ts,surface.ts,spaceTasksCard.ts,phasesCard.ts,degradedCard.ts,compareCard.ts,adversaryCard.ts,pathCard.ts,targetsCard.ts,productsCard.ts} (pinned SpaceAware-UI c2857a71, stack #3194/#3200/#3204/#3205/#3206/#3207/#3209/#3210)",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
+    },
+    {
+      "id": "six-workspaces-hub",
+      "name": "Portal hub and six specialized workspaces",
+      "category": "console",
+      "tagline": "Six tailored orbital workspaces over one live 3D engine",
+      "summary": "Start at the zero-WebGL SpaceAware Portal Hub (#/home) for sign-in, training walkthroughs, and live SDN data and signed WASM module discovery, or switch live between six specialized workspaces (Educational, Live Mission, Mod/Sim, Research, Astrodynamics, and Data Science) without losing your 3D globe, clock, or selection.",
+      "capabilities": [
+        "Zero-WebGL Portal Hub (#/home) with unified 4-method SDN sign-in, 6-persona workspace picker, training walkthroughs, and live verified $PMM module and SDN feed discovery",
+        "Live Mission workspace (LIVE) with LIVE/REPLAY Time Conductor, 1-click Return to Live, Fleet & Alert Triage Rail, and 2-step approval safety gate",
+        "Astrodynamics workspace (ASTRO) with GMAT-style Resources, Mission Control Sequence builder synced to WASM scenario-runner, unit toggles, and synchronized Output/Graph/Carpet/3D Lambert stage",
+        "Educational workspace (LEARN) 100% free signed out over an unobstructed 80%+ 3D globe with guided orbital tours, plain-English orbit translator, symbolic equations, and live Classroom Labs",
+        "Mod/Sim workspace (SIM) with persistent mission title, Git-style scenario branching, interactive SVG Basilisk subsystem topology, and opt-in Sensor Boresight views",
+        "Data Science (DATA) and Research (RESEARCH) workspaces with live FlatSQL exploration, column histograms, zero-copy PackedEntityBlock globe brushing, reactive SQL/Python notebooks, propagator run comparison, and Claims & Provenance Audit Rail"
+      ],
+      "standards": [
+        "SDS SCN",
+        "SDS PMM",
+        "FlatSQL"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [],
+      "learnMore": "https://spaceaware.io/#/home",
+      "evidence": "sdn-js/spaceaware-ui/src/client/landing/LandingHub.svelte; src/orbital-console/store/workspaceMode.svelte.ts; src/orbital-console/components/{WorkspaceSwitcher,CommandPalette,WorkspacePane,WorkspaceHost}.svelte; src/orbital-console/workspaces/{live,astro,learn,sim,data,research}/*.svelte (SpaceAware-UI #856/#858/#860/#861/#862/#863/#864/#865/#867, SDS #136, stack #3387-#3396)",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -4684,7 +4710,8 @@
         "analyze-toolkit",
         "mission-timeline",
         "data-publishing",
-        "spaceaware-account"
+        "spaceaware-account",
+        "six-workspaces-hub"
       ],
       "pricing": "request",
       "price": null
@@ -5055,7 +5082,8 @@
         "p2p-operations",
         "orbital-wargame-referee",
         "mobile-companion-apps",
-        "mission-planning"
+        "mission-planning",
+        "six-workspaces-hub"
       ],
       "pricing": "request",
       "price": null
