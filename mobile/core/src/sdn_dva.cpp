@@ -195,6 +195,12 @@ bool is_hardware_attested_dva(const DVA *rec, uint64_t now_unix_ms) {
       verify_ctx);
 }
 
+bool is_all_zero(const uint8_t *buf, size_t len) {
+  uint8_t acc = 0;
+  for (size_t i = 0; i < len; ++i) acc |= buf[i];
+  return acc == 0;
+}
+
 sdn_status_t verify_sig_alg(
     const std::string &alg_raw,
     const uint8_t *pub,
@@ -203,6 +209,9 @@ sdn_status_t verify_sig_alg(
     const uint8_t *sig,
     size_t sig_len) {
   if (!pub || pub_len == 0 || !sig || sig_len == 0) {
+    return SDN_ERR_BAD_ROOT_SIGNATURE;
+  }
+  if (is_all_zero(pub, pub_len) || is_all_zero(sig, sig_len)) {
     return SDN_ERR_BAD_ROOT_SIGNATURE;
   }
   const std::string alg = to_lower_trim(alg_raw);

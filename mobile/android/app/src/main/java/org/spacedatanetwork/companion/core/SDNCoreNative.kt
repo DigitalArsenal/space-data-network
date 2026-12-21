@@ -120,4 +120,20 @@ object SDNCoreNative {
         startUnixMs: Long,
         horizonSec: Double
     ): DoubleArray
+
+    /** 30-day TTL local peer $EPM CID cache (binary TLV, pin-exempt, anti-rollback). */
+    external fun epmCacheOpen(storagePath: String?, defaultTtlMs: Long = 0L): Long
+    external fun epmCacheClose(handle: Long)
+    external fun epmCachePut(
+        handle: Long,
+        peerId: String,
+        epmFrame: ByteArray,
+        revisionSeq: Long,
+        nowUnixMs: Long,
+        pinned: Boolean
+    ): String
+    external fun epmCacheGetFrame(handle: Long, peerId: String, nowUnixMs: Long): ByteArray
+    external fun epmCacheSetPinned(handle: Long, peerId: String, pinned: Boolean)
+    external fun epmCacheSweep(handle: Long, nowUnixMs: Long): Long
+    external fun epmCacheCount(handle: Long): Long
 }

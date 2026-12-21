@@ -65,6 +65,100 @@ function newestMtimeMs(paths) {
   return newest;
 }
 
+function walkSourceFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "build" || entry.name === ".build" || entry.name === ".gradle") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkSourceFiles(full, out);
+    } else if (/\.(swift|kt|java|gradle|kts|xml|plist|cmake|txt|h|hpp|c|cpp|sh)$/i.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Phase E (#3361 / T-06): Automated store-binary compliance & native hardening audit.
+ *   1. ZERO gomobile artifacts or imports anywhere under mobile/
+ *   2. ZERO payment / external digital-goods checkout SDKs in iOS/Android store sources (web-only ruling)
+ *   3. Hidden C++ symbol visibility (-fvisibility=hidden) + 16 KB ELF page alignment on Android
+ *   4. iOS NSE strictly App Group Keychain with zero SQLite / FlatSQL imports (< 16 MiB RSS, zero 0xdead10cc)
+ *   5. Android HCE implements ISO 7816-4 NFC Forum Type 4 Tag (D2760000850101, E103 CC, E104 NDEF)
+ */
+function auditMobileStoreAndBuildHygiene() {
+  console.log("\n==> Phase E (T-06) store-binary & native build hygiene audit");
+
+  const mobileFiles = walkSourceFiles(mobileRoot);
+  const bannedMobilePatterns = [
+    { re: /\bgomobile\b/i, reason: "gomobile is forbidden (pure native C++17 SDNCore only)" },
+  ];
+  const bannedStorePaymentPatterns = [
+    { re: /\b(com\.stripe|stripe-ios|STPPayment|checkout\.stripe\.com)\b/i, reason: "Stripe SDK forbidden in mobile store binaries (web-only checkout)" },
+    { re: /\b(com\.paypal|BraintreeCore|BraintreePayment|PayPalCheckout)\b/i, reason: "PayPal/Braintree SDK forbidden in mobile store binaries (web-only checkout)" },
+    { re: /\b(com\.adyen|AdyenDropIn|SquareInAppPayments|AuthorizeNet)\b/i, reason: "External PSP SDK forbidden in mobile store binaries (web-only checkout)" },
+    { re: /\b(PKPaymentAuthorization|PKPaymentRequest|PaymentDataRequest|PaymentsClient|play-services-wallet|samsungpay)\b/i, reason: "In-app payment sheet SDK forbidden in mobile store binaries (web-only checkout)" },
+  ];
+
+  for (const file of mobileFiles) {
+    const rel = path.relative(repoRoot, file);
+    const content = fs.readFileSync(file, "utf8");
+    for (const rule of bannedMobilePatterns) {
+      if (rule.re.test(content)) {
+        throw new Error(`T-06 hygiene violation in ${rel}: ${rule.reason}`);
+      }
+    }
+    if (rel.startsWith("mobile/ios/") || rel.startsWith("mobile/android/")) {
+      for (const rule of bannedStorePaymentPatterns) {
+        if (rule.re.test(content)) {
+          throw new Error(`T-06 web-only checkout violation in ${rel}: ${rule.reason}`);
+        }
+      }
+    }
+  }
+
+  const coreCmake = fs.readFileSync(path.join(coreDir, "CMakeLists.txt"), "utf8");
+  const androidCmake = fs.readFileSync(path.join(mobileRoot, "android/app/src/main/cpp/CMakeLists.txt"), "utf8");
+  const androidGradle = fs.readFileSync(path.join(mobileRoot, "android/app/build.gradle.kts"), "utf8");
+  const xcfwScript = fs.readFileSync(path.join(iosDir, "build-xcframework.sh"), "utf8");
+  const iosNse = fs.readFileSync(
+    path.join(iosDir, "Sources/SDNCompanionKit/NotificationServiceExtension/SDNNotificationService.swift"),
+    "utf8",
+  );
+  const androidHce = fs.readFileSync(
+    path.join(mobileRoot, "android/app/src/main/java/org/spacedatanetwork/companion/identity/IdentityShareManager.kt"),
+    "utf8",
+  );
+
+  if (!coreCmake.includes("-fvisibility=hidden") || !xcfwScript.includes("-fvisibility=hidden") || !androidCmake.includes("-fvisibility=hidden")) {
+    throw new Error("T-06 violation: -fvisibility=hidden must be set across CMake and xcframework builds");
+  }
+  if (!androidCmake.includes("max-page-size=16384") || !coreCmake.includes("max-page-size=16384")) {
+    throw new Error("T-06 violation: -Wl,-z,max-page-size=16384 (16 KB ELF page alignment) missing in CMakeLists.txt");
+  }
+  if (!androidGradle.includes("useLegacyPackaging = false")) {
+    throw new Error("T-06 violation: packaging.jniLibs.useLegacyPackaging = false missing in mobile/android/app/build.gradle.kts");
+  }
+  const iosNseCode = iosNse
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+  if (!iosNseCode.includes("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly") || /\b(SQLite3|sqlite3_|FlatSQL|GRDB|CoreData)\b/.test(iosNseCode)) {
+    throw new Error("T-06 violation: iOS NSE must use App Group Keychain with zero SQLite/FlatSQL/CoreData dependencies");
+  }
+  if (
+    !androidHce.includes("0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01") ||
+    !androidHce.includes("0xE1.toByte(), 0x03") ||
+    !androidHce.includes("0xE1.toByte(), 0x04")
+  ) {
+    throw new Error("T-06 violation: Android SDNHceApduService must implement ISO 7816-4 Type 4 Tag AID/CC(E103)/NDEF(E104)");
+  }
+
+  console.log(
+    `[PASS] T-06 hygiene verified across ${mobileFiles.length} mobile files (0 gomobile, 0 in-app checkout SDKs, -fvisibility=hidden, 16KB ELF alignment, NSE Keychain-only, ISO 7816-4 T4T HCE)`,
+  );
+}
+
 export async function buildAndTestMobileCore({
   skipXcframework = false,
   forceXcframework = false,
@@ -73,7 +167,10 @@ export async function buildAndTestMobileCore({
 } = {}) {
   const t0 = Date.now();
 
-  // 1. Generate canonical SDS v1.360.0 C++17 headers via flatc-wasm
+  // 0. T-06 store-binary & native build hygiene audit
+  auditMobileStoreAndBuildHygiene();
+
+  // 1. Generate canonical SDS v1.363.0 C++17 headers via flatc-wasm
   const gen = await generateMobileSdsHeaders();
   console.log(
     `[sdn-core] SDS v${gen.sdsVersion} C++17 headers ready (${gen.families.length} schemas)`,

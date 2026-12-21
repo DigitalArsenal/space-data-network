@@ -413,3 +413,111 @@ public enum SDNCoreBridge {
         return consumeBuffer(&out)
     }
 }
+
+public struct SDNPeerEPMCacheEntry: Sendable, Equatable {
+    public let peerId: String
+    public let epmCid: String
+    public let revisionSeq: UInt64
+    public let lastSeenMs: UInt64
+    public let expiresAtMs: UInt64
+    public let pinned: Bool
+    public let epmFrameLen: Int
+}
+
+/// 30-day TTL local peer `$EPM` CID cache backed by C++17 binary TLV persistence
+/// (zero JSON, anti-rollback `revision_seq`, explicit pin exemption).
+public final class SDNPeerEPMCache: @unchecked Sendable {
+    private let handle: OpaquePointer
+    private let lock = NSLock()
+
+    public init(storagePath: String? = nil, defaultTtlMs: UInt64 = 0) throws {
+        let ptr: OpaquePointer?
+        if let storagePath, !storagePath.isEmpty {
+            ptr = storagePath.withCString { sdn_epm_cache_open($0, defaultTtlMs) }
+        } else {
+            ptr = sdn_epm_cache_open(nil, defaultTtlMs)
+        }
+        guard let handle = ptr else {
+            throw SDNCoreError.status(SDN_ERR_INTERNAL.rawValue, "sdn_epm_cache_open failed")
+        }
+        self.handle = handle
+    }
+
+    deinit {
+        sdn_epm_cache_close(handle)
+    }
+
+    public func put(
+        peerId: String,
+        epmFrame: Data,
+        revisionSeq: UInt64,
+        nowUnixMs: UInt64,
+        pinned: Bool = false
+    ) throws -> SDNPeerEPMCacheEntry {
+        lock.lock()
+        defer { lock.unlock() }
+        var out = sdn_epm_cache_entry_t()
+        try peerId.withCString { peerC in
+            try epmFrame.withUnsafeBytes { framePtr in
+                try SDNCoreError.check(
+                    sdn_epm_cache_put(
+                        handle,
+                        peerC,
+                        framePtr.bindMemory(to: UInt8.self).baseAddress,
+                        epmFrame.count,
+                        revisionSeq,
+                        nowUnixMs,
+                        pinned,
+                        &out
+                    )
+                )
+            }
+        }
+        return Self.mapEntry(out)
+    }
+
+    public func get(peerId: String, nowUnixMs: UInt64) throws -> (entry: SDNPeerEPMCacheEntry, epmFrame: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        var out = sdn_epm_cache_entry_t()
+        var buf = sdn_buffer_t()
+        try peerId.withCString { peerC in
+            try SDNCoreError.check(sdn_epm_cache_get(handle, peerC, nowUnixMs, &out, &buf))
+        }
+        return (Self.mapEntry(out), consumeBuffer(&buf))
+    }
+
+    public func setPinned(peerId: String, pinned: Bool) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try peerId.withCString { peerC in
+            try SDNCoreError.check(sdn_epm_cache_set_pinned(handle, peerC, pinned))
+        }
+    }
+
+    public func sweep(nowUnixMs: UInt64) throws -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        var evicted: Int = 0
+        try SDNCoreError.check(sdn_epm_cache_sweep(handle, nowUnixMs, &evicted))
+        return evicted
+    }
+
+    public var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return sdn_epm_cache_count(handle)
+    }
+
+    private static func mapEntry(_ e: sdn_epm_cache_entry_t) -> SDNPeerEPMCacheEntry {
+        SDNPeerEPMCacheEntry(
+            peerId: fixedCString(e.peer_id),
+            epmCid: fixedCString(e.epm_cid),
+            revisionSeq: e.revision_seq,
+            lastSeenMs: e.last_seen_ms,
+            expiresAtMs: e.expires_at_ms,
+            pinned: e.pinned,
+            epmFrameLen: e.epm_frame_len
+        )
+    }
+}

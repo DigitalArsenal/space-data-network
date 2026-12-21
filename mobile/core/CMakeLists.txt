@@ -8,12 +8,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(SDNCORE_BUILD_SHARED "Build shared library (libsdncore.so) instead of static archive" OFF)
 option(SDNCORE_BUILD_E2E "Build native C++17 E2E verification binary" ON)
 
-set(SDNCORE_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/generated" CACHE PATH "Generated SDS v1.360.0 C++ headers")
+set(SDNCORE_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/generated" CACHE PATH "Generated SDS v1.363.0 C++ headers")
 set(SDNCORE_FLATBUFFERS_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/build/include" CACHE PATH "FlatBuffers C++ runtime include dir")
 
 set(SDNCORE_SOURCES
   src/sdn_crypto.cpp
   src/sdn_dva.cpp
+  src/sdn_epm_cache.cpp
   src/sdn_identity.cpp
   src/sdn_overflight.cpp
   src/sdn_opsec_gnss.cpp
@@ -37,7 +38,18 @@ target_include_directories(sdncore
 if(MSVC)
   target_compile_options(sdncore PRIVATE /W3)
 else()
-  target_compile_options(sdncore PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  target_compile_options(sdncore PRIVATE
+    -Wall -Wextra -Wno-unused-parameter
+    -fvisibility=hidden -fvisibility-inlines-hidden
+  )
+endif()
+
+# Enforce 16 KB ELF page alignment (Google Play Nov 2025+ Android 15+ mandate)
+if(SDNCORE_BUILD_SHARED AND NOT APPLE AND NOT WIN32)
+  target_link_options(sdncore PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
+  )
 endif()
 
 if(SDNCORE_BUILD_E2E)

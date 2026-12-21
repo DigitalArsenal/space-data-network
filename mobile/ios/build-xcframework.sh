@@ -6,7 +6,7 @@ CORE_DIR="$(cd "$SCRIPT_DIR/../core" && pwd)"
 OUT_ROOT="$SCRIPT_DIR/build"
 XCFRAMEWORK_OUT="$OUT_ROOT/SDNCore.xcframework"
 
-# Ensure canonical SDS v1.360.0 C++ headers and FlatBuffers runtime includes exist
+# Ensure canonical SDS v1.363.0 C++ headers and FlatBuffers runtime includes exist
 if [[ ! -f "$CORE_DIR/build/generated/sds_mobile_generated.h" ]] || [[ ! -f "$CORE_DIR/build/include/flatbuffers/flatbuffers.h" ]]; then
   node "$CORE_DIR/generate-sds-headers.mjs"
 fi
@@ -14,6 +14,7 @@ fi
 SOURCES=(
   "$CORE_DIR/src/sdn_crypto.cpp"
   "$CORE_DIR/src/sdn_dva.cpp"
+  "$CORE_DIR/src/sdn_epm_cache.cpp"
   "$CORE_DIR/src/sdn_identity.cpp"
   "$CORE_DIR/src/sdn_overflight.cpp"
   "$CORE_DIR/src/sdn_opsec_gnss.cpp"
@@ -55,7 +56,7 @@ build_slice() {
     local base
     base="$(basename "$src" .cpp)"
     local obj="$obj_dir/$base.o"
-    "$cxx" -std=c++17 -O2 -fPIC -fvisibility=default \
+    "$cxx" -std=c++17 -O2 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden \
       -target "$target_triple" "$min_flag" \
       -isysroot "$sdk_path" \
       -I"$CORE_DIR/include" \

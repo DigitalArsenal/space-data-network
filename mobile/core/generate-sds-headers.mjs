@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generates canonical C++17 FlatBuffers headers for SDNCore directly from the
- * installed `spacedatastandards.org` v1.360.0 schemas via `flatc-wasm`.
+ * installed `spacedatastandards.org` v1.363.0 schemas via `flatc-wasm`.
  *
  * ZERO custom .fbs files. Every record schema ($DVA, $EPM, $VCF, $ABA, $COT,
  * $TRK, $OMM, $SNR, $CHT, $ORD, $ENC, $KMF) is compiled verbatim from upstream
@@ -48,7 +48,7 @@ function resolveSdsRoot() {
       return cand;
     }
   }
-  throw new Error("Could not locate spacedatastandards.org v1.360.0 with schema/DVA/main.fbs");
+  throw new Error("Could not locate spacedatastandards.org v1.363.0 with schema/DVA/main.fbs");
 }
 
 function resolveFlatbuffersInclude() {

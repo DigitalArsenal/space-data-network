@@ -202,7 +202,52 @@ do {
     )
     expect(preview.body == "Zero-knowledge APNs verification", "Zero-knowledge push decrypt in Swift")
 
-    print("[PASS] Swift 6 SDNCompanionKit + CSDNCore E2E passed (SAS=\(sasA.numeric6), DVA Tier 5/Revoked, 6-surface identity, OPSEC gate, ZK push)")
+    // 4. Phase E (#3361): 30-day TTL local peer $EPM CID cache + binary persistence + pin-exempt +31d sweep
+    let cacheFile = FileManager.default.temporaryDirectory
+        .appendingPathComponent("sdn-swift-epm-cache-\(UUID().uuidString).bin").path
+    defer { try? FileManager.default.removeItem(atPath: cacheFile) }
+    do {
+        let cache = try SDNPeerEPMCache(storagePath: cacheFile)
+        let unpinned = try cache.put(
+            peerId: "16Uiu2HAmSwiftUnpinned",
+            epmFrame: epmFrame,
+            revisionSeq: 3,
+            nowUnixMs: nowMs,
+            pinned: false
+        )
+        let pinned = try cache.put(
+            peerId: "16Uiu2HAmSwiftPinned",
+            epmFrame: epmFrame,
+            revisionSeq: 1,
+            nowUnixMs: nowMs,
+            pinned: true
+        )
+        expect(unpinned.epmCid == epmCid && pinned.pinned && cache.count == 2, "Swift peer $EPM cache put")
+
+        // Anti-rollback check
+        var rollbackBlocked = false
+        do {
+            _ = try cache.put(
+                peerId: "16Uiu2HAmSwiftUnpinned",
+                epmFrame: epmFrame,
+                revisionSeq: 2,
+                nowUnixMs: nowMs + 1_000,
+                pinned: false
+            )
+        } catch let err as SDNCoreError {
+            rollbackBlocked = (err.code == SDN_ERR_STALE_REVISION.rawValue)
+        }
+        expect(rollbackBlocked, "Swift peer $EPM cache anti-rollback")
+    }
+    let reopened = try SDNPeerEPMCache(storagePath: cacheFile)
+    expect(reopened.count == 2, "Swift peer $EPM cache persisted binary reopen")
+    let plus31d = nowMs + (31 * 24 * 60 * 60 * 1_000)
+    let evicted = try reopened.sweep(nowUnixMs: plus31d)
+    expect(evicted == 1 && reopened.count == 1, "Swift peer $EPM cache +31d pin-exempt sweep")
+    let restored = try reopened.get(peerId: "16Uiu2HAmSwiftPinned", nowUnixMs: plus31d)
+    expect(restored.entry.pinned && restored.epmFrame == epmFrame, "Swift pinned peer $EPM survives +31d")
+
+    print("[PASS] Swift 6 SDNCompanionKit + CSDNCore E2E passed (SAS=\(sasA.numeric6), DVA fail-closed Tier 4/Revoked, 6-surface identity, OPSEC gate, ZK push, 30d $EPM cache)")
 } catch {
     fputs("[Swift E2E ERROR] \(error)\n", stderr)
     exit(1)

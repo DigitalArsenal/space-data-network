@@ -30,6 +30,13 @@ android {
         compose = true
     }
 
+    packaging {
+        jniLibs {
+            // Uncompressed 16 KB page-aligned native libraries (Google Play Nov 2025+ mandate)
+            useLegacyPackaging = false
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")

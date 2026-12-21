@@ -215,10 +215,11 @@ int main(int argc, char **argv) {
   require(!ev_sb.hardware_attested && ev_sb.effective_max_trust_tier == 4, "unverified StrongBox blob capped at Tier 4");
   write_file(out_dir, "dva_strongbox_tier5.bin", dva_sb.data, dva_sb.len);
 
-  // Phase 0 (#3370): forged length-only ML-DSA-65 signature MUST NEVER return SDN_OK.
+  // Phase 0/E (#3370 / #3361 / T-08): forged length-only AND all-zero 3,309B ML-DSA-65 signatures MUST NEVER return SDN_OK.
   {
     std::vector<uint8_t> fake_pq_pub(1952, 0x42);
     std::vector<uint8_t> fake_pq_sig(3309, 0xAA);
+    std::vector<uint8_t> zero_pq_sig(3309, 0x00);
     const std::string fake_pq_hex = sdn::core::to_hex_lower(fake_pq_pub.data(), fake_pq_pub.size());
     sdn_dva_build_params_t pq_forged = hw_params;
     pq_forged.delegation_id = "dva-forged-mldsa";
@@ -239,6 +240,18 @@ int main(int argc, char **argv) {
     sdn_status_t st_pq = sdn_dva_verify_and_evaluate(dva_pq_forged.data, dva_pq_forged.len, now_ms, true, &ev_pq);
     require(st_pq == SDN_ERR_UNSUPPORTED_ALG, "forged ML-DSA-65 without verifier must fail closed");
     sdn_buffer_free(&dva_pq_forged);
+
+    // T-08: 3,309 zero-byte ML-DSA-65 signature MUST be rejected immediately as SDN_ERR_BAD_ROOT_SIGNATURE
+    pq_forged.delegation_id = "dva-zero-mldsa";
+    pq_forged.precomputed_root_sig = zero_pq_sig.data();
+    pq_forged.precomputed_root_sig_len = zero_pq_sig.size();
+    pq_forged.precomputed_device_sig = zero_pq_sig.data();
+    pq_forged.precomputed_device_sig_len = zero_pq_sig.size();
+    sdn_buffer_t dva_pq_zero{};
+    require(sdn_dva_build_signed(&pq_forged, &dva_pq_zero) == SDN_OK, "build zero-sig ML-DSA DVA");
+    sdn_status_t st_zero = sdn_dva_verify_and_evaluate(dva_pq_zero.data, dva_pq_zero.len, now_ms, true, &ev_pq);
+    require(st_zero == SDN_ERR_BAD_ROOT_SIGNATURE, "T-08: 3,309 zero-byte ML-DSA-65 sig must fail closed");
+    sdn_buffer_free(&dva_pq_zero);
   }
 
   // Software-backed device requesting Tier 5 -> strictly capped at Tier 4
@@ -544,6 +557,62 @@ int main(int argc, char **argv) {
   require(prev_ord.kind == SDN_PUSH_KIND_ORD && prev_ord.urgent && std::string(prev_ord.body).find("NORAD:25544") != std::string::npos, "push $ORD preview mismatch");
   write_file(out_dir, "push_ord_encrypted.bin", push_ord.data, push_ord.len);
   std::cout << "[PASS] 6. Zero-knowledge $ENC+$CHT/$ORD push decryptor verified (zero plaintext on relay)\n";
+
+  // -------------------------------------------------------------------------
+  // 7. 30-Day TTL Local Peer $EPM CID Cache (binary TLV persistence, pin exempt, anti-rollback)
+  // -------------------------------------------------------------------------
+  {
+    const std::string cache_path = out_dir.empty() ? "" : (out_dir + "/epm_cache_snapshot.bin");
+    if (!cache_path.empty()) std::remove(cache_path.c_str());
+
+    sdn_epm_cache_t *cache = sdn_epm_cache_open(cache_path.empty() ? nullptr : cache_path.c_str(), 0);
+    require(cache != nullptr, "open peer $EPM cache");
+
+    sdn_epm_cache_entry_t e_unpinned{}, e_pinned{};
+    require(
+        sdn_epm_cache_put(cache, "16Uiu2HAmUnpinnedPeer", epm_buf.data, epm_buf.len, 5, now_ms, false, &e_unpinned) == SDN_OK,
+        "cache put unpinned $EPM");
+    require(
+        sdn_epm_cache_put(cache, "16Uiu2HAmPinnedPeer", epm_buf.data, epm_buf.len, 2, now_ms, true, &e_pinned) == SDN_OK,
+        "cache put pinned $EPM");
+    require(std::string(e_unpinned.epm_cid) == epm_cid, "cached unpinned CIDv1 match");
+    require(e_pinned.pinned && !e_unpinned.pinned, "pin flags preserved");
+    require(sdn_epm_cache_count(cache) == 2, "cache count == 2");
+
+    // Anti-rollback: lower revision_seq MUST fail with SDN_ERR_STALE_REVISION
+    require(
+        sdn_epm_cache_put(cache, "16Uiu2HAmUnpinnedPeer", epm_buf.data, epm_buf.len, 4, now_ms + 1000ULL, false, nullptr) == SDN_ERR_STALE_REVISION,
+        "peer $EPM cache anti-rollback");
+
+    // Reopen from disk binary TLV (when --export-dir provided) to verify persistence
+    if (!cache_path.empty()) {
+      sdn_epm_cache_close(cache);
+      cache = sdn_epm_cache_open(cache_path.c_str(), 0);
+      require(cache != nullptr && sdn_epm_cache_count(cache) == 2, "reopen persisted binary $EPM cache");
+    }
+
+    // Advance clock +31 days -> sweep MUST evict unpinned peer and retain pinned peer
+    const uint64_t plus_31d = now_ms + (31ULL * 24ULL * 60ULL * 60ULL * 1000ULL);
+    sdn_epm_cache_entry_t got{};
+    require(sdn_epm_cache_get(cache, "16Uiu2HAmUnpinnedPeer", plus_31d, &got, nullptr) == SDN_ERR_EXPIRED,
+            "expired unpinned $EPM reports SDN_ERR_EXPIRED before sweep");
+
+    size_t evicted = 0;
+    require(sdn_epm_cache_sweep(cache, plus_31d, &evicted) == SDN_OK, "sweep +31d");
+    require(evicted == 1 && sdn_epm_cache_count(cache) == 1, "sweep evicted exactly unpinned peer");
+    require(sdn_epm_cache_get(cache, "16Uiu2HAmUnpinnedPeer", plus_31d, &got, nullptr) == SDN_ERR_NOT_FOUND,
+            "swept peer returns SDN_ERR_NOT_FOUND");
+
+    sdn_buffer_t restored_epm{};
+    require(sdn_epm_cache_get(cache, "16Uiu2HAmPinnedPeer", plus_31d, &got, &restored_epm) == SDN_OK,
+            "pinned peer survives +31d sweep");
+    require(got.pinned && restored_epm.len == epm_buf.len &&
+                std::memcmp(restored_epm.data, epm_buf.data, epm_buf.len) == 0,
+            "pinned peer restored $EPM bytes exact");
+    sdn_buffer_free(&restored_epm);
+    sdn_epm_cache_close(cache);
+  }
+  std::cout << "[PASS] 7. 30-day TTL local peer $EPM CID cache (binary TLV, anti-rollback, +31d pin-exempt sweep)\n";
 
   sdn_buffer_free(&dva_hw);
   sdn_buffer_free(&dva_sb);

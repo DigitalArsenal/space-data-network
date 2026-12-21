@@ -9,6 +9,16 @@
 extern "C" {
 #endif
 
+#ifndef SDN_API
+#if defined(_WIN32) || defined(__CYGWIN__)
+#define SDN_API __declspec(dllexport)
+#elif defined(__GNUC__) && __GNUC__ >= 4
+#define SDN_API __attribute__((visibility("default")))
+#else
+#define SDN_API
+#endif
+#endif
+
 /* ============================================================================
  * Status & Error Codes
  * ============================================================================ */
@@ -28,7 +38,8 @@ typedef enum sdn_status_t {
   SDN_ERR_NO_VERIFICATION_CHAIN = -11,
   SDN_ERR_BUFFER_TOO_SMALL = -12,
   SDN_ERR_KINEMATIC_SPOOF = -13,
-  SDN_ERR_INTERNAL = -14
+  SDN_ERR_INTERNAL = -14,
+  SDN_ERR_NOT_FOUND = -15
 } sdn_status_t;
 
 typedef struct sdn_buffer_t {
@@ -36,37 +47,37 @@ typedef struct sdn_buffer_t {
   size_t len;
 } sdn_buffer_t;
 
-void sdn_buffer_free(sdn_buffer_t *buf);
-const char *sdn_status_string(sdn_status_t status);
+SDN_API void sdn_buffer_free(sdn_buffer_t *buf);
+SDN_API const char *sdn_status_string(sdn_status_t status);
 
 /* ============================================================================
  * Core Crypto, Encoding & SAS Primitives (RFC 8032 / RFC 7748 / FIPS 180-4)
  * ============================================================================ */
 
-sdn_status_t sdn_sha256(const uint8_t *data, size_t len, uint8_t out_hash[32]);
+SDN_API sdn_status_t sdn_sha256(const uint8_t *data, size_t len, uint8_t out_hash[32]);
 
-sdn_status_t sdn_ed25519_public_key(const uint8_t seed[32], uint8_t out_pub[32]);
+SDN_API sdn_status_t sdn_ed25519_public_key(const uint8_t seed[32], uint8_t out_pub[32]);
 
-sdn_status_t sdn_ed25519_sign(
+SDN_API sdn_status_t sdn_ed25519_sign(
     const uint8_t seed[32],
     const uint8_t *msg,
     size_t msg_len,
     uint8_t out_sig[64]);
 
-bool sdn_ed25519_verify(
+SDN_API bool sdn_ed25519_verify(
     const uint8_t pub[32],
     const uint8_t *msg,
     size_t msg_len,
     const uint8_t sig[64]);
 
-sdn_status_t sdn_x25519_public_key(const uint8_t priv[32], uint8_t out_pub[32]);
+SDN_API sdn_status_t sdn_x25519_public_key(const uint8_t priv[32], uint8_t out_pub[32]);
 
-sdn_status_t sdn_x25519_shared_secret(
+SDN_API sdn_status_t sdn_x25519_shared_secret(
     const uint8_t priv[32],
     const uint8_t peer_pub[32],
     uint8_t out_shared[32]);
 
-sdn_status_t sdn_cidv1_raw_sha256(
+SDN_API sdn_status_t sdn_cidv1_raw_sha256(
     const uint8_t *data,
     size_t len,
     char *out_cid,
@@ -79,7 +90,7 @@ typedef struct sdn_sas_t {
   uint8_t digest[32];
 } sdn_sas_t;
 
-sdn_status_t sdn_derive_sas(
+SDN_API sdn_status_t sdn_derive_sas(
     const uint8_t *transcript,
     size_t transcript_len,
     sdn_sas_t *out_sas);
@@ -174,11 +185,11 @@ typedef struct sdn_dva_eval_t {
   uint64_t not_after_ms;
 } sdn_dva_eval_t;
 
-sdn_status_t sdn_dva_build_signed(
+SDN_API sdn_status_t sdn_dva_build_signed(
     const sdn_dva_build_params_t *params,
     sdn_buffer_t *out_dva_frame);
 
-sdn_status_t sdn_dva_revoke(
+SDN_API sdn_status_t sdn_dva_revoke(
     const uint8_t *existing_dva_frame,
     size_t existing_dva_len,
     uint64_t revoked_at_ms,
@@ -212,13 +223,13 @@ typedef bool (*sdn_dva_attestation_verify_fn)(
     uint64_t now_unix_ms,
     void *user_ctx);
 
-void sdn_dva_set_verifiers(
+SDN_API void sdn_dva_set_verifiers(
     sdn_pq_verify_fn pq_verify,
     void *pq_ctx,
     sdn_dva_attestation_verify_fn attestation_verify,
     void *attestation_ctx);
 
-sdn_status_t sdn_dva_verify_and_evaluate(
+SDN_API sdn_status_t sdn_dva_verify_and_evaluate(
     const uint8_t *dva_frame,
     size_t dva_len,
     uint64_t now_unix_ms,
@@ -226,10 +237,10 @@ sdn_status_t sdn_dva_verify_and_evaluate(
     sdn_dva_eval_t *out_eval);
 
 typedef struct sdn_dva_registry_t sdn_dva_registry_t;
-sdn_dva_registry_t *sdn_dva_registry_create(void);
-void sdn_dva_registry_destroy(sdn_dva_registry_t *registry);
+SDN_API sdn_dva_registry_t *sdn_dva_registry_create(void);
+SDN_API void sdn_dva_registry_destroy(sdn_dva_registry_t *registry);
 
-sdn_status_t sdn_dva_registry_apply(
+SDN_API sdn_status_t sdn_dva_registry_apply(
     sdn_dva_registry_t *registry,
     const uint8_t *dva_frame,
     size_t dva_len,
@@ -248,12 +259,12 @@ typedef struct sdn_pairing_payload_t {
   uint64_t expires_at_ms;
 } sdn_pairing_payload_t;
 
-sdn_status_t sdn_pairing_encode_uri(
+SDN_API sdn_status_t sdn_pairing_encode_uri(
     const sdn_pairing_payload_t *payload,
     sdn_buffer_t *out_uri_utf8,
     sdn_sas_t *out_sas);
 
-sdn_status_t sdn_pairing_decode_uri(
+SDN_API sdn_status_t sdn_pairing_decode_uri(
     const char *uri,
     sdn_pairing_payload_t *out_payload,
     sdn_sas_t *out_sas);
@@ -279,7 +290,7 @@ typedef struct sdn_epm_input_t {
   const char *precomputed_signature_hex;
 } sdn_epm_input_t;
 
-sdn_status_t sdn_epm_build_signed(
+SDN_API sdn_status_t sdn_epm_build_signed(
     const sdn_epm_input_t *input,
     sdn_buffer_t *out_epm_frame,
     char *out_epm_cid,
@@ -307,7 +318,7 @@ typedef struct sdn_vcf_parsed_t {
   uint32_t byte_length;
 } sdn_vcf_parsed_t;
 
-sdn_status_t sdn_epm_to_vcf(
+SDN_API sdn_status_t sdn_epm_to_vcf(
     const uint8_t *epm_frame,
     size_t epm_len,
     sdn_vcf_form_t form,
@@ -316,7 +327,7 @@ sdn_status_t sdn_epm_to_vcf(
     sdn_buffer_t *out_vcf_frame,
     sdn_buffer_t *out_vcard_text);
 
-sdn_status_t sdn_vcf_parse_vcard(
+SDN_API sdn_status_t sdn_vcf_parse_vcard(
     const char *vcard_text,
     size_t vcard_len,
     sdn_vcf_parsed_t *out_parsed);
@@ -331,7 +342,7 @@ typedef struct sdn_wallet_pass_t {
   uint8_t trust_tier;
 } sdn_wallet_pass_t;
 
-sdn_status_t sdn_identity_wallet_pass(
+SDN_API sdn_status_t sdn_identity_wallet_pass(
     const uint8_t *epm_frame,
     size_t epm_len,
     uint8_t trust_tier,
@@ -346,17 +357,17 @@ typedef struct sdn_nfc_handshake_t {
   uint8_t mlkem_commitment[16];
 } sdn_nfc_handshake_t;
 
-sdn_status_t sdn_nfc_ndef_encode(
+SDN_API sdn_status_t sdn_nfc_ndef_encode(
     const sdn_nfc_handshake_t *hs,
     sdn_buffer_t *out_ndef_bytes);
 
-sdn_status_t sdn_nfc_ndef_decode(
+SDN_API sdn_status_t sdn_nfc_ndef_decode(
     const uint8_t *ndef_bytes,
     size_t ndef_len,
     sdn_nfc_handshake_t *out_hs);
 
 /* $ABA Address Book Attestation */
-sdn_status_t sdn_aba_build_signed(
+SDN_API sdn_status_t sdn_aba_build_signed(
     const char *entry_id,
     const char *node_peer_id,
     const uint8_t *epm_frame,
@@ -369,7 +380,7 @@ sdn_status_t sdn_aba_build_signed(
     const uint8_t signer_ed25519_seed[32],
     sdn_buffer_t *out_aba_frame);
 
-sdn_status_t sdn_aba_verify(
+SDN_API sdn_status_t sdn_aba_verify(
     const uint8_t *aba_frame,
     size_t aba_len,
     bool *out_digest_ok,
@@ -386,7 +397,7 @@ typedef struct sdn_console_login_response_t {
   uint8_t signature[64];
 } sdn_console_login_response_t;
 
-sdn_status_t sdn_console_login_sign(
+SDN_API sdn_status_t sdn_console_login_sign(
     const char *origin,
     const uint8_t challenge_nonce[32],
     const char *device_id,
@@ -395,7 +406,7 @@ sdn_status_t sdn_console_login_sign(
     const uint8_t device_ed25519_seed[32],
     sdn_console_login_response_t *out_resp);
 
-bool sdn_console_login_verify(
+SDN_API bool sdn_console_login_verify(
     const sdn_console_login_response_t *resp,
     const char *expected_origin,
     const uint8_t expected_nonce[32],
@@ -443,7 +454,7 @@ typedef struct sdn_overflight_pass_t {
   int64_t swath_los_unix_ms;
 } sdn_overflight_pass_t;
 
-sdn_status_t sdn_overflight_look_angles(
+SDN_API sdn_status_t sdn_overflight_look_angles(
     const uint8_t *omm_frame,
     size_t omm_len,
     const uint8_t *snr_frame,   /* optional canonical $SNR FlatBuffer */
@@ -453,7 +464,7 @@ sdn_status_t sdn_overflight_look_angles(
     int64_t epoch_unix_ms,
     sdn_look_angles_t *out_angles);
 
-sdn_status_t sdn_overflight_predict(
+SDN_API sdn_status_t sdn_overflight_predict(
     const uint8_t *omm_frame,
     size_t omm_len,
     const uint8_t *snr_frame,   /* optional canonical $SNR FlatBuffer */
@@ -525,22 +536,22 @@ typedef struct sdn_cot_decoded_t {
   uint32_t ephemeral_ttl_ms;
 } sdn_cot_decoded_t;
 
-sdn_status_t sdn_opsec_emit_cot(
+SDN_API sdn_status_t sdn_opsec_emit_cot(
     const sdn_gnss_sample_t *sample,
     sdn_buffer_t *out_cot_frame);
 
-sdn_status_t sdn_opsec_decrypt_cot(
+SDN_API sdn_status_t sdn_opsec_decrypt_cot(
     const uint8_t *cot_frame,
     size_t cot_len,
     const uint8_t *e2ee_content_key,
     size_t e2ee_content_key_len,
     sdn_cot_decoded_t *out_decoded);
 
-sdn_status_t sdn_opsec_emit_trk(
+SDN_API sdn_status_t sdn_opsec_emit_trk(
     const sdn_gnss_sample_t *sample,
     sdn_buffer_t *out_trk_frame);
 
-sdn_status_t sdn_opsec_check_kinematics(
+SDN_API sdn_status_t sdn_opsec_check_kinematics(
     double prev_lat_deg,
     double prev_lon_deg,
     int64_t prev_ts_ms,
@@ -573,7 +584,7 @@ typedef struct sdn_push_preview_t {
   bool urgent;
 } sdn_push_preview_t;
 
-sdn_status_t sdn_push_encrypt_cht(
+SDN_API sdn_status_t sdn_push_encrypt_cht(
     const char *message_id,
     const char *room_id,
     const char *author_pubkey_hex,
@@ -585,7 +596,7 @@ sdn_status_t sdn_push_encrypt_cht(
     const uint8_t nonce_12[12],
     sdn_buffer_t *out_encrypted_cht_frame);
 
-sdn_status_t sdn_push_encrypt_ord(
+SDN_API sdn_status_t sdn_push_encrypt_ord(
     const char *order_id,
     const char *session_id,
     const char *room_id,
@@ -600,11 +611,63 @@ sdn_status_t sdn_push_encrypt_ord(
     const uint8_t nonce_12[12],
     sdn_buffer_t *out_encrypted_ord_frame);
 
-sdn_status_t sdn_push_decrypt(
+SDN_API sdn_status_t sdn_push_decrypt(
     const uint8_t *encrypted_frame,
     size_t encrypted_len,
     const uint8_t content_key[32],
     sdn_push_preview_t *out_preview);
+
+/* ============================================================================
+ * 6. 30-Day TTL Local Peer $EPM CID Cache (Matches Go ttl_store & sdn-js cache)
+ *    Binary TLV persistence (zero JSON), anti-rollback revision_seq, pin exempt.
+ * ============================================================================ */
+
+typedef struct sdn_epm_cache_t sdn_epm_cache_t;
+
+typedef struct sdn_epm_cache_entry_t {
+  char peer_id[128];
+  char epm_cid[128];
+  uint64_t revision_seq;
+  uint64_t last_seen_ms;
+  uint64_t expires_at_ms;
+  bool pinned;
+  size_t epm_frame_len;
+} sdn_epm_cache_entry_t;
+
+SDN_API sdn_epm_cache_t *sdn_epm_cache_open(
+    const char *storage_path,
+    uint64_t default_ttl_ms);
+
+SDN_API void sdn_epm_cache_close(sdn_epm_cache_t *cache);
+
+SDN_API sdn_status_t sdn_epm_cache_put(
+    sdn_epm_cache_t *cache,
+    const char *peer_id,
+    const uint8_t *epm_frame,
+    size_t epm_len,
+    uint64_t revision_seq,
+    uint64_t now_unix_ms,
+    bool pinned,
+    sdn_epm_cache_entry_t *out_entry);
+
+SDN_API sdn_status_t sdn_epm_cache_get(
+    sdn_epm_cache_t *cache,
+    const char *peer_id,
+    uint64_t now_unix_ms,
+    sdn_epm_cache_entry_t *out_entry,
+    sdn_buffer_t *out_epm_frame);
+
+SDN_API sdn_status_t sdn_epm_cache_set_pinned(
+    sdn_epm_cache_t *cache,
+    const char *peer_id,
+    bool pinned);
+
+SDN_API sdn_status_t sdn_epm_cache_sweep(
+    sdn_epm_cache_t *cache,
+    uint64_t now_unix_ms,
+    size_t *out_evicted);
+
+SDN_API size_t sdn_epm_cache_count(sdn_epm_cache_t *cache);
 
 #ifdef __cplusplus
 } /* extern "C" */

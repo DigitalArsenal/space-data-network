@@ -3343,14 +3343,14 @@
       "id": "mobile-companion-apps",
       "name": "Apple iOS & Android hardware-backed SDN companion apps ($DVA / $COT)",
       "category": "network",
-      "tagline": "Shared native C++17 SDNCore (SDNCore.xcframework & libsdncore.so), Secure Enclave & StrongBox $DVA Tier 5 identity delegation, 6-surface zero-server sharing, zero-knowledge push, offline overflight alerts, and OPSEC-gated live GNSS entities",
-      "summary": "Brings hardware-attested post-quantum SDN identity, offline overflight alerting, and OPSEC-gated live tactical positioning to Apple iOS and Android devices using a single shared C++17 core (mobile/core) built directly over canonical SDS v1.360.0 FlatBuffers. Enrolls Secure Enclave + App Attest (iOS) and StrongBox + Key Attestation (Android) subkeys via $DVA without exposing root mnemonics, supports instant single-device revocation, 6-surface zero-server identity sharing (NameDrop/AirDrop, Wallet Pass, NFC NDEF/HCE, QR+SAS, $ABA Contacts, Multipeer/Nearby), zero-knowledge APNs/FCM/UnifiedPush decryption, 100% offline satellite overflight & swath alerting, and fail-closed OPSEC GNSS $COT/$TRK inclusion in SpaceAware.",
+      "tagline": "Shared native C++17 SDNCore (SDNCore.xcframework & libsdncore.so), Secure Enclave & StrongBox $DVA delegation, 30-day peer $EPM cache, 6-surface zero-server sharing, zero-knowledge push, offline overflight alerts, and OPSEC-gated live GNSS entities",
+      "summary": "Brings hardware-attested post-quantum SDN identity, 30-day TTL local peer $EPM caching, offline overflight alerting, and OPSEC-gated live tactical positioning to Apple iOS and Android devices using a single pure native C++17 core (mobile/core, zero gomobile, hidden symbol visibility, 16 KB Android ELF alignment, web-only commerce compliance) built directly over canonical SDS v1.363.0 FlatBuffers. Enrolls Secure Enclave + App Attest (iOS) and StrongBox + Key Attestation (Android) subkeys via fail-closed $DVA without exposing root mnemonics, supports instant single-device revocation, 6-surface zero-server identity sharing (NameDrop/AirDrop, Wallet Pass, ISO 7816-4 Type 4 Tag NFC NDEF/HCE, QR+SAS, $ABA Contacts, Multipeer/Nearby), App Group Keychain zero-knowledge APNs/FCM/UnifiedPush decryption (< 16 MiB NSE RSS), 100% offline satellite overflight & swath alerting, and fail-closed OPSEC GNSS $COT/$TRK inclusion in SpaceAware.",
       "capabilities": [
-        "Shared C++17 SDNCore compiled to Apple SDNCore.xcframework (iOS/Simulator/macOS) and Android NDK/JNI libsdncore.so with byte-exact SDS v1.360.0 parity against sdn-js and Go sdn-server",
-        "Hardware-attested $DVA Tier 5 delegation (Apple Secure Enclave + App Attest, Android StrongBox + Key Attestation) vs Tier <= 4 software cap and instant single-device revocation",
-        "6-surface zero-server identity sharing (vCard 3.0 $VCF + $EPM verification chains, NameDrop/AirDrop, Apple/Google Wallet Pass, NFC NDEF/HCE, QR+SAS, $ABA sync, MultipeerConnectivity & Nearby Connections)",
-        "Zero-knowledge background push decryption (UNNotificationServiceExtension, FirebaseMessagingService, UnifiedPush) keeping push relays blind to $CHT/$ORD plaintext",
-        "100% offline on-device satellite pass & $SNR swath overflight alerting plus fail-closed OPSEC-gated GNSS $COT/$TRK entity inclusion (LOCAL_ONLY default, H3_COARSENED, SYNTHETIC_OFFSET, EXACT_E2EE)"
+        "Pure native C++17 SDNCore (zero gomobile, -fvisibility=hidden, 16 KB Android ELF page alignment) compiled to Apple SDNCore.xcframework (iOS/Simulator/macOS) and Android NDK/JNI libsdncore.so with byte-exact SDS v1.363.0 parity against sdn-js and Go sdn-server (Phase E #3361)",
+        "Fail-closed $DVA hardware delegation (Apple Secure Enclave + App Attest, Android StrongBox + Key Attestation) rejecting forged/all-zero ML-DSA-65 signatures, capping unverified blobs at Tier <= 4, and blocking equal-seq un-revoke rollbacks",
+        "30-day TTL local peer $EPM CID cache in native C++17 binary TLV persistence (zero JSON, anti-rollback revision_seq, explicit pin exemption) synced across Go, sdn-js, Swift 6, and Android JNI",
+        "6-surface zero-server identity sharing (vCard 3.0 $VCF + $EPM verification chains, NameDrop/AirDrop, Apple/Google Wallet Pass, ISO 7816-4 NFC Forum Type 4 Tag NDEF/HCE for iOS CoreNFC <-> Android interop, QR+SAS, $ABA sync, MultipeerConnectivity & Nearby Connections)",
+        "Zero-knowledge background push decryption via App Group Keychain iOS UNNotificationServiceExtension (< 16 MiB RSS, zero SQLite/0xdead10cc), FirebaseMessagingService, and UnifiedPush, plus 100% offline satellite pass/$SNR swath alerting and fail-closed OPSEC GNSS $COT/$TRK"
       ],
       "standards": [
         "SDS DVA",
@@ -3369,7 +3369,7 @@
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org",
-      "evidence": "SDN mobile/ (stack #3324, Epic #3318): mobile/core C++17 SDNCore, mobile/ios Swift 6 SDNCompanionKit + Xcode 26.6 SDNCore.xcframework, mobile/android Kotlin + JNI libsdncore.so, verified 3-way parity via sdn-js/scripts/p2p-ops-mobile-parity.e2e.mjs",
+      "evidence": "SDN mobile/ (stack #3324, Phase E #3361, Epic #3355): mobile/core C++17 SDNCore (sdn_epm_cache.cpp, -fvisibility=hidden, 16KB ELF alignment, T-06/T-08 audits), mobile/ios Swift 6 SDNCompanionKit + SDNCore.xcframework + App Group Keychain NSE, mobile/android Kotlin + ISO 7816-4 T4T HCE + JNI libsdncore.so, verified 3-way parity via sdn-js/scripts/p2p-ops-mobile-parity.e2e.mjs",
       "plan": "free"
     },
     {
