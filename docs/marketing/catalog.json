@@ -805,6 +805,7 @@
       "capabilities": [
         "Link budget (EIRP, G/T, C/N0, C/N, Eb/N0), downlink footprint and uplink margin by band",
         "Path loss from each spacecraft to your site",
+        "Terrain clearance from one place or a whole area to a satellite: clearance angle, Fresnel margin in meters and knife-edge loss for uplink and downlink, along straight and refracted rays, on a color map with a spreadsheet (RF:SKY CLEARANCE)",
         "Spectrum scan and link margin",
         "Interference from your own transmitters as carrier-to-interference and interference-to-noise",
         "Emitter log of your transmitters and the analyses each took part in",
@@ -5339,6 +5340,7 @@
     "MNV:ORBIT BASICS",
     "MNV:RPO",
     "RF:GROUND FOM",
+    "RF:SKY CLEARANCE",
     "RF:JAM AREA",
     "RF:COUNTERMEASURES",
     "SOL:CONDITIONS",
