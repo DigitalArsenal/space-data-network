@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,7 +64,8 @@ func KuboKeyIPNSName(ctx context.Context, ipfsAPIURL, key string) (string, error
 
 // ReadLocalIPNSRecord reads the signed record Kubo holds for name from its own
 // datastore (name/get with offline=true: no network lookup), and checks it
-// against the name. ok is false when Kubo holds no record for the name.
+// against the name. ok is false when Kubo holds no record for the name or
+// holds only an expired record.
 func ReadLocalIPNSRecord(ctx context.Context, ipfsAPIURL, name string) (LocalIPNSRecord, bool, error) {
 	parsed, err := ipns.NameFromString(strings.TrimSpace(name))
 	if err != nil {
@@ -71,7 +73,10 @@ func ReadLocalIPNSRecord(ctx context.Context, ipfsAPIURL, name string) (LocalIPN
 	}
 	raw, err := postKuboRPC(ctx, ipfsAPIURL, "/api/v0/name/get", url.Values{"arg": {parsed.String()}, "offline": {"true"}}, maxIPNSRecordBytes)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "not found") ||
+			strings.Contains(msg, ipns.ErrExpiredRecord.Error()) ||
+			(strings.Contains(msg, "failed with status ") && strings.Contains(msg, "expired")) {
 			return LocalIPNSRecord{}, false, nil
 		}
 		return LocalIPNSRecord{}, false, err
@@ -81,6 +86,9 @@ func ReadLocalIPNSRecord(ctx context.Context, ipfsAPIURL, name string) (LocalIPN
 		return LocalIPNSRecord{}, false, fmt.Errorf("local IPNS record for %s: %w", name, err)
 	}
 	if err := ipns.ValidateWithName(rec, parsed); err != nil {
+		if errors.Is(err, ipns.ErrExpiredRecord) {
+			return LocalIPNSRecord{}, false, nil
+		}
 		return LocalIPNSRecord{}, false, fmt.Errorf("local IPNS record for %s does not verify: %w", name, err)
 	}
 	value, err := rec.Value()

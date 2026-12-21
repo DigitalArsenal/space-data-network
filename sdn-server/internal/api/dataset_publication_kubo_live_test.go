@@ -8,16 +8,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/IQC"
 	flatbuffers "github.com/google/flatbuffers/go"
+	"github.com/ipfs/boxo/ipns"
+	boxopath "github.com/ipfs/boxo/path"
+	libp2pcrypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
@@ -39,6 +45,11 @@ type liveKubo struct {
 
 func startLiveKubo(t *testing.T) *liveKubo {
 	t.Helper()
+	return startLiveKuboWithArgs(t, "--offline")
+}
+
+func startLiveKuboWithArgs(t *testing.T, daemonArgs ...string) *liveKubo {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("live Kubo test skipped under -short")
 	}
@@ -58,7 +69,8 @@ func startLiveKubo(t *testing.T) *liveKubo {
 	}
 	run("init", "--profile=test", "--empty-repo")
 	run("config", "Datastore.StorageMax", fmt.Sprintf("%dB", liveKuboStorageMax))
-	daemon := exec.Command(binary, "daemon", "--offline")
+	cmdArgs := append([]string{"daemon"}, daemonArgs...)
+	daemon := exec.Command(binary, cmdArgs...)
 	daemon.Env = env
 	stdout, err := daemon.StdoutPipe()
 	if err != nil {
@@ -290,4 +302,330 @@ func TestLiveKuboRetentionHoldsStorageMaxAndIPNSPointerTracksLatestDPM(t *testin
 		t.Fatalf("after GC kubo holds %d bytes, over its %d-byte StorageMax", size, liveKuboStorageMax)
 	}
 	t.Logf("8 series pinned %d bytes in all; kubo holds %d bytes after GC (StorageMax %d)", published, size, liveKuboStorageMax)
+}
+
+// TestExpiredIPNSRecordRecoversWithDelegatedPublisher verifies stack #3487:
+// when Kubo's local datastore holds an expired IPNS record, ReadLocalIPNSRecord
+// treats it as absent/stale rather than aborting publishIPNSPointer, so the
+// next publish signs a fresh record and PUTs it to delegated Routing V1
+// publishers.
+func TestExpiredIPNSRecordRecoversWithDelegatedPublisher(t *testing.T) {
+	t.Run("delegated-rpc-and-validate-expired", func(t *testing.T) {
+		const (
+			keyName  = "celestrak-ipns"
+			oldPath  = "/ipfs/bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+			newPath  = "/ipfs/bafkreiblev4yfpg6duwvcam6nujlu6cofzhpmqlc4tjpfb44knchaycyei"
+			startSeq = uint64(234)
+		)
+		priv, _, err := libp2pcrypto.GenerateEd25519Key(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := peer.IDFromPrivateKey(priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := ipns.NameFromPeer(pid)
+		oldParsed, err := boxopath.NewPath(oldPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expiredRec, err := ipns.NewRecord(priv, oldParsed, startSeq, time.Now().Add(-time.Hour), time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expiredBytes, err := ipns.MarshalRecord(expiredRec)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, mode := range []string{"kubo-http-500-expired", "validate-expired-record"} {
+			mode := mode
+			t.Run(mode, func(t *testing.T) {
+				var (
+					mu            sync.Mutex
+					currentRecord []byte
+					published     bool
+					putRecords    [][]byte
+					putPaths      []string
+				)
+				if mode == "validate-expired-record" {
+					currentRecord = expiredBytes
+				}
+
+				kuboSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/v0/key/list":
+						fmt.Fprintf(w, "%s %s\n", name.String(), keyName)
+					case "/api/v0/name/get":
+						if r.URL.Query().Get("offline") != "true" {
+							http.Error(w, "expected offline=true", http.StatusBadRequest)
+							return
+						}
+						mu.Lock()
+						rec := append([]byte(nil), currentRecord...)
+						hasPublished := published
+						mu.Unlock()
+						if !hasPublished && mode == "kubo-http-500-expired" {
+							w.WriteHeader(http.StatusInternalServerError)
+							_, _ = w.Write([]byte(`{"Message":"record is expired","Code":0,"Type":"error"}`))
+							return
+						}
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write(rec)
+					case "/api/v0/name/publish":
+						target := r.URL.Query().Get("arg")
+						parsedPath, err := boxopath.NewPath(target)
+						if err != nil {
+							http.Error(w, err.Error(), http.StatusBadRequest)
+							return
+						}
+						fresh, err := ipns.NewRecord(priv, parsedPath, startSeq+1, time.Now().Add(time.Hour), 5*time.Minute)
+						if err != nil {
+							http.Error(w, err.Error(), http.StatusInternalServerError)
+							return
+						}
+						raw, err := ipns.MarshalRecord(fresh)
+						if err != nil {
+							http.Error(w, err.Error(), http.StatusInternalServerError)
+							return
+						}
+						mu.Lock()
+						currentRecord = raw
+						published = true
+						mu.Unlock()
+						w.Header().Set("Content-Type", "application/json")
+						_ = json.NewEncoder(w).Encode(map[string]string{
+							"Name":  name.String(),
+							"Value": target,
+						})
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				defer kuboSrv.Close()
+
+				publisherSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodPut {
+						http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+						return
+					}
+					if got := r.Header.Get("Content-Type"); got != storage.IPNSRecordContentType {
+						http.Error(w, "unexpected content-type: "+got, http.StatusUnsupportedMediaType)
+						return
+					}
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
+					mu.Lock()
+					putPaths = append(putPaths, r.URL.Path)
+					putRecords = append(putRecords, body)
+					mu.Unlock()
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer publisherSrv.Close()
+
+				gotName, err := publishIPNSPointer(context.Background(), ipnsPointerJob{
+					APIURL:     kuboSrv.URL,
+					Key:        keyName,
+					Path:       newPath,
+					Lifetime:   time.Hour,
+					TTL:        5 * time.Minute,
+					Lane:       "OMM.fbs space-data-network-02/celestrak-gp",
+					Publishers: []string{publisherSrv.URL},
+				})
+				if err != nil {
+					t.Fatalf("publishIPNSPointer failed on %s: %v", mode, err)
+				}
+				if gotName != name.String() {
+					t.Fatalf("got IPNS name %q, want %q", gotName, name.String())
+				}
+
+				mu.Lock()
+				defer mu.Unlock()
+				if len(putRecords) != 1 {
+					t.Fatalf("delegated publisher received %d PUTs, want 1", len(putRecords))
+				}
+				if wantPath := "/routing/v1/ipns/" + name.String(); putPaths[0] != wantPath {
+					t.Fatalf("delegated publisher path = %q, want %q", putPaths[0], wantPath)
+				}
+				rec, err := ipns.UnmarshalRecord(putRecords[0])
+				if err != nil {
+					t.Fatalf("unmarshal delegated record: %v", err)
+				}
+				if err := ipns.ValidateWithName(rec, name); err != nil {
+					t.Fatalf("delegated record did not verify: %v", err)
+				}
+				val, err := rec.Value()
+				if err != nil || val.String() != newPath {
+					t.Fatalf("delegated record value = %q (err=%v), want %q", val.String(), err, newPath)
+				}
+				seq, err := rec.Sequence()
+				if err != nil || seq != startSeq+1 {
+					t.Fatalf("delegated record sequence = %d (err=%v), want %d", seq, err, startSeq+1)
+				}
+				eol, err := rec.Validity()
+				if err != nil || !eol.After(time.Now()) {
+					t.Fatalf("delegated record validity = %s (err=%v), want future", eol, err)
+				}
+			})
+		}
+
+		// Non-expiry Kubo errors must still surface rather than being silently treated as absent.
+		errKubo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"Message":"datastore unavailable","Code":0,"Type":"error"}`))
+		}))
+		defer errKubo.Close()
+		if _, held, err := storage.ReadLocalIPNSRecord(context.Background(), errKubo.URL, name.String()); err == nil || held {
+			t.Fatalf("expected non-expiry Kubo error to surface, got held=%v err=%v", held, err)
+		}
+	})
+
+	t.Run("real-kubo-expired-record", func(t *testing.T) {
+		// Kubo's /api/v0/name/get RPC requires an online daemon even with
+		// offline=true; --profile=test uses an empty bootstrap list so the
+		// daemon stays completely local.
+		kubo := startLiveKuboWithArgs(t)
+		ctx := context.Background()
+		ipnsName, err := storage.KuboKeyIPNSName(ctx, kubo.api, "self")
+		if err != nil {
+			t.Fatalf("KuboKeyIPNSName(self): %v", err)
+		}
+		parsedName, err := ipns.NameFromString(ipnsName)
+		if err != nil {
+			t.Fatalf("NameFromString(%q): %v", ipnsName, err)
+		}
+
+		// Seed Kubo's local datastore with a 1s-lifetime IPNS record and wait
+		// until Kubo's /api/v0/name/get?offline=true actually rejects it with
+		// HTTP 500 "record is expired" (reproducing host-02 #3487).
+		const emptyDirPath = "/ipfs/QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn"
+		if _, _, err := storage.PublishIPNSName(ctx, kubo.api, "self", emptyDirPath, time.Second, 0); err != nil {
+			t.Fatalf("seed short-lived IPNS record: %v", err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		sawExpired := false
+		for time.Now().Before(deadline) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, kubo.api+"/api/v0/name/get?arg="+url.QueryEscape(ipnsName)+"&offline=true", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusInternalServerError && strings.Contains(strings.ToLower(string(body)), "record is expired") {
+				sawExpired = true
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		if !sawExpired {
+			t.Fatal("real Kubo did not return HTTP 500 'record is expired' after 1s IPNS lifetime elapsed")
+		}
+		if _, held, err := storage.ReadLocalIPNSRecord(ctx, kubo.api, ipnsName); err != nil || held {
+			t.Fatalf("ReadLocalIPNSRecord on expired Kubo record = (held=%v, err=%v), want (false, nil)", held, err)
+		}
+
+		var (
+			mu         sync.Mutex
+			putRecords [][]byte
+		)
+		publisherSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPut || r.URL.Path != "/routing/v1/ipns/"+ipnsName {
+				http.Error(w, "unexpected request", http.StatusBadRequest)
+				return
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			mu.Lock()
+			putRecords = append(putRecords, body)
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer publisherSrv.Close()
+
+		validator, err := sds.NewValidator(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		store, err := storage.NewFlatSQLStore(filepath.Join(dir, "store"), validator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		_, signingKey, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := newPublicationServiceWithPinPolicy(t, store, &fakeDatasetUpdatePublisher{}, signingKey, hygienePeerID, "bafy-provider-epm", kubo.api, filepath.Join(dir, "dataset-publications"))
+		service.SetPublicationPolicy(config.PublicationRetentionConfig{KeepSeries: 2},
+			[]config.IPNSPointerConfig{{
+				Schema:              "IQC.fbs",
+				SourceName:          hygieneSource,
+				Key:                 "self",
+				Lifetime:            time.Hour,
+				DelegatedPublishers: []string{publisherSrv.URL},
+			}})
+
+		const batch = "70cc968008101521f0f062a74bf83f9c7e72fcc3bcd8bc3ed84b97d12f4a29e4"
+		if _, err := store.StoreBatchWithSourceTags("IQC.fbs", [][]byte{liveIQC(1, "2026-12-21T15:00:00Z")}, "module:sigmf", nil,
+			storage.SourceTags{ProviderID: hygieneProvider, SourceName: hygieneSource, BatchID: batch, ContentKeyID: "public"}); err != nil {
+			t.Fatal(err)
+		}
+		result, err := service.PublishDatasetUpdate(ctx, DatasetPublicationRequest{
+			Schema: "IQC.fbs", ProviderID: hygieneProvider, SourceName: hygieneSource, BatchID: batch, MaxShardBytes: 512 << 10,
+		})
+		if err != nil {
+			t.Fatalf("PublishDatasetUpdate: %v", err)
+		}
+		service.hygiene.ipns.wait()
+		status, ok := service.hygiene.ipns.lastStatus("self")
+		if !ok || status.Err != nil {
+			t.Fatalf("IPNS publish after expired record failed: ok=%v status=%+v", ok, status)
+		}
+
+		wantPath := "/ipfs/" + result.ManifestCID
+		mu.Lock()
+		gotPuts := len(putRecords)
+		var lastPut []byte
+		if gotPuts > 0 {
+			lastPut = append([]byte(nil), putRecords[gotPuts-1]...)
+		}
+		mu.Unlock()
+		if gotPuts != 1 {
+			t.Fatalf("delegated publisher received %d PUTs, want 1", gotPuts)
+		}
+		rec, err := ipns.UnmarshalRecord(lastPut)
+		if err != nil {
+			t.Fatalf("unmarshal live delegated record: %v", err)
+		}
+		if err := ipns.ValidateWithName(rec, parsedName); err != nil {
+			t.Fatalf("live delegated record did not verify: %v", err)
+		}
+		val, err := rec.Value()
+		if err != nil || val.String() != wantPath {
+			t.Fatalf("live delegated record value = %q (err=%v), want %q", val.String(), err, wantPath)
+		}
+		seq, err := rec.Sequence()
+		if err != nil || seq < 1 {
+			t.Fatalf("live delegated record sequence = %d (err=%v), want >= 1", seq, err)
+		}
+		var resolved struct{ Path string }
+		if err := json.Unmarshal(kubo.rpc(t, "name/resolve", url.Values{"arg": {"/ipns/" + status.Name}, "nocache": {"true"}}), &resolved); err != nil {
+			t.Fatal(err)
+		}
+		if resolved.Path != wantPath {
+			t.Fatalf("real Kubo /ipns/%s resolves to %s, want %s", status.Name, resolved.Path, wantPath)
+		}
+	})
 }
