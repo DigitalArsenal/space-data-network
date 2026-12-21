@@ -175,7 +175,7 @@
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@types/node": "^20.10.0",
     "eslint": "^8.55.0",
-    "hd-wallet-ui": "2.5.0",
+    "hd-wallet-ui": "2.6.1",
     "hd-wallet-wasm": "2.6.1",
     "katex": "^0.18.9",
     "onnxruntime-web": "^1.22.0",
