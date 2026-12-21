@@ -572,6 +572,34 @@ func (s *FlatSQLStore) HasDatasetShardPublicationByManifestCID(schemaName, manif
 	return true, nil
 }
 
+// datasetShardPublicationLaneByManifestCID resolves (providerID, sourceName)
+// from sdn_dataset_shard_publications without touching IPFS or the network,
+// so stored-$PNM catch-up still identifies previously materialized lanes after
+// Kubo garbage collection removes older manifest blocks (stack #1240).
+func (s *FlatSQLStore) datasetShardPublicationLaneByManifestCID(manifestCID string) (string, string) {
+	if s == nil || s.db == nil {
+		return "", ""
+	}
+	manifestCID = strings.TrimSpace(manifestCID)
+	if manifestCID == "" {
+		return "", ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var providerID, sourceName string
+	err := s.db.QueryRow(`
+		SELECT provider_id, source_name
+		FROM sdn_dataset_shard_publications
+		WHERE query_profile = ? AND manifest_cid = ? AND provider_id != '' AND source_name != ''
+		ORDER BY published_at DESC
+		LIMIT 1
+	`, DatasetPublicationQueryProfile, manifestCID).Scan(&providerID, &sourceName)
+	if err != nil {
+		return "", ""
+	}
+	return strings.TrimSpace(providerID), strings.TrimSpace(sourceName)
+}
+
 func (s *FlatSQLStore) DatasetPublicationShardPath(pub DatasetShardPublication) (string, error) {
 	if s == nil {
 		return "", errors.New("FlatSQL store is unavailable")

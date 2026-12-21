@@ -400,11 +400,15 @@ type followEntry struct {
 	// earliest time the producer's list is read again, holdBackoff the
 	// backoff of the next failed hold (0: followBackoffMin).
 	current     syncwire.FollowStatement
+	currentAt   time.Time
 	held        int64
 	holdNext    time.Time
 	holdBackoff time.Duration
-	// stated is the statement of the latest followed page.
-	stated syncwire.FollowStatement
+	// stated is the statement of the latest followed page (or the subscribe
+	// plan's statement under --start current); statedAt is when stated.BatchID
+	// was first observed.
+	stated   syncwire.FollowStatement
+	statedAt time.Time
 	// waiting is the statement of a batch a replace-current lane holds every
 	// listed record of but does not hold whole yet (holdBatch), waitingHeld
 	// the records of it held then, waitingTotal the completion total the
@@ -1093,6 +1097,12 @@ func (m *followManager) Subscribe(ctx context.Context, key FollowKey, opts Follo
 	m.mu.Lock()
 	if _, held := m.subs[key]; !held {
 		m.startLocked(st)
+		if plan.Start == FollowStartCurrent && plan.StatementError == "" && strings.TrimSpace(plan.Statement.BatchID) != "" {
+			if e := m.subs[key]; e != nil {
+				e.stated = plan.Statement.FollowStatement
+				e.statedAt = time.Now().UTC()
+			}
+		}
 	}
 	m.mu.Unlock()
 	err = m.save()
@@ -1701,6 +1711,9 @@ func (m *followManager) followOnce(ctx context.Context, e *followEntry) (int, er
 		e.status.Cursor = string(end.RESUME_CURSOR())
 		e.status.Pages++
 		if stated := syncwire.StatementOf(end); stated.BatchID != "" {
+			if e.stated.BatchID != stated.BatchID || e.statedAt.IsZero() {
+				e.statedAt = time.Now().UTC()
+			}
 			e.stated = stated
 		}
 		now := time.Now()
@@ -2015,6 +2028,9 @@ func (m *followManager) holdBatch(ctx context.Context, st FollowStatus, e *follo
 		return err
 	}
 	m.mu.Lock()
+	if e.current.BatchID != stmt.BatchID || e.currentAt.IsZero() {
+		e.currentAt = time.Now().UTC()
+	}
 	e.current, e.held, e.rule, e.batchHeld = stmt, counts[stmt.BatchID], rule, true
 	e.waiting, e.waitingHeld, e.waitingTotal, e.waitingSaid = syncwire.FollowStatement{}, 0, 0, ""
 	m.settledLocked(e)
@@ -2213,7 +2229,7 @@ func (m *followManager) dropRetracted(st FollowStatus, e *followEntry, remote pe
 		}
 	}
 	m.mu.Lock()
-	e.current, e.held = syncwire.FollowStatement{Retracted: true}, 0
+	e.current, e.currentAt, e.held = syncwire.FollowStatement{Retracted: true}, time.Time{}, 0
 	e.waiting, e.waitingHeld, e.waitingTotal, e.waitingSaid = syncwire.FollowStatement{}, 0, 0, ""
 	e.status.Retracted = true
 	e.status.RemovedRecords += removed
