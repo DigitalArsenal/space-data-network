@@ -45,6 +45,11 @@ type User struct {
 	// EPMData is PRR.EPM_DATA, VCardData is PRR.VCARD_DATA.
 	EPMData   []byte `json:"epm_data,omitempty"`
 	VCardData string `json:"vcard_data,omitempty"`
+	// Revoked and RevocationEpoch track live user revocation so stale config.yaml
+	// entries and pre-revocation sessions/delegations can never resurrect a
+	// revoked user (#3358).
+	Revoked         bool   `json:"revoked,omitempty"`
+	RevocationEpoch uint64 `json:"revocation_epoch,omitempty"`
 }
 
 // UserStore manages xpub-to-trust-level mappings from config and database.
@@ -232,6 +237,8 @@ func (s *UserStore) initDB() error {
 		`ALTER TABLE users ADD COLUMN epm_cid TEXT DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN epm_updated_at INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN epm_photo_data_url TEXT DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE users ADD COLUMN revocation_epoch INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, aerr := s.db.Exec(stmt); aerr != nil &&
 			!strings.Contains(strings.ToLower(aerr.Error()), "duplicate column") {
@@ -263,14 +270,17 @@ func (s *UserStore) GetUser(xpub string) (*User, error) {
 	var org, groups, notes, vcard sql.NullString
 	var epmData []byte
 	var signInCount sql.NullInt64
+	var revokedInt int
+	var revocationEpoch int64
 	err := s.db.QueryRow(
 		`SELECT xpub, name, organization, trust_level, groups, notes,
 		        signing_pubkey_hex, epm_data, vcard_data, created_at,
-		        last_login_at, connection_count
+		        last_login_at, connection_count, revoked, revocation_epoch
 		 FROM users WHERE xpub = ?`,
 		xpub,
 	).Scan(&u.XPub, &u.Name, &org, &u.TrustLevel, &groups, &notes,
-		&u.SigningPubKeyHex, &epmData, &vcard, &createdAt, &lastLogin, &signInCount)
+		&u.SigningPubKeyHex, &epmData, &vcard, &createdAt, &lastLogin, &signInCount,
+		&revokedInt, &revocationEpoch)
 
 	if err == nil {
 		u.Source = "database"
@@ -280,14 +290,17 @@ func (s *UserStore) GetUser(xpub string) (*User, error) {
 		u.VCardData = vcard.String
 		u.EPMData = epmData
 		u.SignInCount = signInCount.Int64
+		u.Revoked = revokedInt != 0
+		u.RevocationEpoch = uint64(revocationEpoch)
 		u.CreatedAt = time.Unix(createdAt, 0)
 		if lastLogin.Valid {
 			t := time.Unix(lastLogin.Int64, 0)
 			u.LastLogin = &t
 		}
-		// Keep runtime state in DB, but apply configured values as the source of
-		// truth for trust and signing key checks.
-		s.applyConfigOverrides(&u)
+		// Never silently resurrect or overwrite a revoked/mutated DB user from
+		// stale config.yaml (#3358): only fill missing non-security metadata
+		// when the DB row is active.
+		s.fillConfigDefaults(&u)
 		return &u, nil
 	}
 	if err != sql.ErrNoRows {
@@ -337,10 +350,10 @@ func (s *UserStore) ListUsers() ([]User, error) {
 	seen := make(map[string]bool)
 	var users []User
 
-	// Database users first (higher precedence)
+	// Database users first (authoritative for trust, revocation, and epochs)
 	rows, err := s.db.Query(`SELECT xpub, name, organization, trust_level, groups, notes,
 	                                signing_pubkey_hex, epm_data, vcard_data, created_at,
-	                                last_login_at, connection_count
+	                                last_login_at, connection_count, revoked, revocation_epoch
 	                         FROM users ORDER BY created_at`)
 	if err != nil {
 		return nil, fmt.Errorf("database error: %w", err)
@@ -354,8 +367,11 @@ func (s *UserStore) ListUsers() ([]User, error) {
 		var org, groups, notes, vcard sql.NullString
 		var epmData []byte
 		var signInCount sql.NullInt64
+		var revokedInt int
+		var revocationEpoch int64
 		if err := rows.Scan(&u.XPub, &u.Name, &org, &u.TrustLevel, &groups, &notes,
-			&u.SigningPubKeyHex, &epmData, &vcard, &createdAt, &lastLogin, &signInCount); err != nil {
+			&u.SigningPubKeyHex, &epmData, &vcard, &createdAt, &lastLogin, &signInCount,
+			&revokedInt, &revocationEpoch); err != nil {
 			continue
 		}
 		u.Source = "database"
@@ -365,12 +381,14 @@ func (s *UserStore) ListUsers() ([]User, error) {
 		u.VCardData = vcard.String
 		u.EPMData = epmData
 		u.SignInCount = signInCount.Int64
+		u.Revoked = revokedInt != 0
+		u.RevocationEpoch = uint64(revocationEpoch)
 		u.CreatedAt = time.Unix(createdAt, 0)
 		if lastLogin.Valid {
 			t := time.Unix(lastLogin.Int64, 0)
 			u.LastLogin = &t
 		}
-		s.applyConfigOverrides(&u)
+		s.fillConfigDefaults(&u)
 		users = append(users, u)
 		seen[u.XPub] = true
 	}
@@ -448,25 +466,75 @@ func (s *UserStore) AddUser(xpub, name string, trust peers.TrustLevel, signingPu
 	return nil
 }
 
-func (s *UserStore) applyConfigOverrides(u *User) {
-	if u == nil {
+// fillConfigDefaults populates missing display name or initial signing key from
+// configUsers WITHOUT ever overwriting a database row's TrustLevel, Revoked
+// flag, or RevocationEpoch (#3358: prevents stale config.yaml from resurrecting
+// revoked or demoted users).
+func (s *UserStore) fillConfigDefaults(u *User) {
+	if u == nil || u.Revoked {
 		return
 	}
-
 	cu, ok := s.configUsers[u.XPub]
 	if !ok {
 		return
 	}
-
-	// Config wins on trusted metadata to avoid stale DB rows blocking updated config.
-	u.Source = "config"
-	if strings.TrimSpace(cu.Name) != "" {
+	if strings.TrimSpace(u.Name) == "" && strings.TrimSpace(cu.Name) != "" {
 		u.Name = cu.Name
 	}
-	u.TrustLevel = cu.TrustLevel
-	if strings.TrimSpace(cu.SigningPubKeyHex) != "" {
+	if strings.TrimSpace(u.SigningPubKeyHex) == "" && strings.TrimSpace(cu.SigningPubKeyHex) != "" {
 		u.SigningPubKeyHex = cu.SigningPubKeyHex
 	}
+}
+
+// RevokeUser durably revokes xpub (even if originally declared in config.yaml),
+// sets trust_level to Untrusted, increments revocation_epoch, revokes all stored
+// sessions, and deletes session_delegations for the user's signing key (#3358).
+func (s *UserStore) RevokeUser(xpub string) (uint64, error) {
+	trimmed := strings.TrimSpace(xpub)
+	if trimmed == "" {
+		return 0, fmt.Errorf("xpub is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var currentEpoch int64
+	var signingHex string
+	err := s.db.QueryRow(`SELECT revocation_epoch, signing_pubkey_hex FROM users WHERE xpub = ?`, trimmed).Scan(&currentEpoch, &signingHex)
+	if errors.Is(err, sql.ErrNoRows) {
+		name := ""
+		if cu, ok := s.configUsers[trimmed]; ok {
+			name = cu.Name
+			signingHex = cu.SigningPubKeyHex
+		}
+		nextEpoch := uint64(1)
+		if _, insErr := s.db.Exec(
+			`INSERT INTO users (xpub, name, trust_level, signing_pubkey_hex, created_at, revoked, revocation_epoch)
+			 VALUES (?, ?, ?, ?, ?, 1, ?)`,
+			trimmed, name, int(peers.Untrusted), signingHex, time.Now().Unix(), int64(nextEpoch),
+		); insErr != nil {
+			return 0, fmt.Errorf("insert revoked user tombstone: %w", insErr)
+		}
+		_, _ = s.db.Exec(`UPDATE sessions SET revoked = 1 WHERE xpub = ?`, trimmed)
+		if strings.TrimSpace(signingHex) != "" {
+			_, _ = s.db.Exec(`DELETE FROM session_delegations WHERE wallet_pub = ?`, strings.ToLower(strings.TrimSpace(signingHex)))
+		}
+		return nextEpoch, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("lookup user for revocation: %w", err)
+	}
+	nextEpoch := uint64(currentEpoch) + 1
+	if _, err := s.db.Exec(
+		`UPDATE users SET trust_level = ?, revoked = 1, revocation_epoch = ? WHERE xpub = ?`,
+		int(peers.Untrusted), int64(nextEpoch), trimmed,
+	); err != nil {
+		return 0, fmt.Errorf("revoke user: %w", err)
+	}
+	_, _ = s.db.Exec(`UPDATE sessions SET revoked = 1 WHERE xpub = ?`, trimmed)
+	if strings.TrimSpace(signingHex) != "" {
+		_, _ = s.db.Exec(`DELETE FROM session_delegations WHERE wallet_pub = ?`, strings.ToLower(strings.TrimSpace(signingHex)))
+	}
+	return nextEpoch, nil
 }
 
 // RecordRootSignIn upserts the trust-matrix entry for the node's OWN root
@@ -704,7 +772,15 @@ func (s *UserStore) UpdateTrust(xpub string, trust peers.TrustLevel) error {
 		return err
 	}
 
-	result, err := s.db.Exec("UPDATE users SET trust_level = ? WHERE xpub = ?", int(trust), xpub)
+	var prevTrust int
+	_ = s.db.QueryRow("SELECT trust_level FROM users WHERE xpub = ?", xpub).Scan(&prevTrust)
+	var result sql.Result
+	var err error
+	if int(trust) < prevTrust {
+		result, err = s.db.Exec("UPDATE users SET trust_level = ?, revocation_epoch = revocation_epoch + 1 WHERE xpub = ?", int(trust), xpub)
+	} else {
+		result, err = s.db.Exec("UPDATE users SET trust_level = ? WHERE xpub = ?", int(trust), xpub)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to update trust: %w", err)
 	}
