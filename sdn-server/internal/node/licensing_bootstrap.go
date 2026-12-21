@@ -750,76 +750,113 @@ func publishCatalogAssets(mod *modulert.Module, reg *license.PluginRegistry, ids
 			fail(fmt.Errorf("read encrypted bundle for %q: %w", asset.ID, err))
 			continue
 		}
-		// licensing/core seals grants for X25519+ML-KEM-768 protected publications
-		// only; a classical bundle (no $ENC-bearing $REC trailer) is refused here,
-		// by name, rather than handed to the key server.
-		if !hasEncryptedPublicationRecordCollection(protectedContent) {
-			fail(fmt.Errorf("publish module %q: the artifact is not a protected publication ($REC trailer with $ENC); re-encrypt it with encryptBytesForRecipient: %w", asset.ID, pqcrypto.ErrClassicalRefused))
-			continue
-		}
 		contentKey, err := reg.ReadBundleKey(asset.ID)
 		if err != nil {
 			fail(fmt.Errorf("read bundle key for %q: %w", asset.ID, err))
 			continue
 		}
-
-		descriptorFrame, err := buildPublicationDescriptorFrame(asset)
-		if err != nil {
-			fail(fmt.Errorf("build publication descriptor for %q: %w", asset.ID, err))
-			continue
-		}
-		// The content key reaches the key server as a host-held secret: config content_keys names the secret
-		// for the descriptor's KEY_ID, the policy approves its lane for this artifact, and secrets.get answers it.
-		entry := publicationContentKey(asset)
-		if err := approveLicensingSecretLane(nodeCtx.CapabilityPolicy, mod, entry["secret_id"].(string)); err != nil {
-			fail(fmt.Errorf("approve content key lane for %q: %w", asset.ID, err))
-			continue
-		}
-		nodeCtx.HostSecrets.Set(entry["secret_id"].(string), contentKey)
-		contentKeys = withContentKeyEntry(contentKeys, entry)
-		if err := mod.SetConfigValue("content_keys", contentKeys); err != nil {
-			fail(fmt.Errorf("configure content key for %q: %w", asset.ID, err))
+		if err := provisionPublicationAsset(mod, nodeCtx, asset, protectedContent, contentKey, &contentKeys); err != nil {
+			fail(err)
 			continue
 		}
 
-		publishResponse, err := mod.InvokeMethodFrames(licensingInvokeContext(), "server_publish_module", []modulert.InvokeInputFrame{
-			{
-				PortID:         "module_descriptor",
-				SchemaName:     "PLG.fbs",
-				FileIdentifier: "$PLG",
-				RootTypeName:   "PLG",
-				Payload:        descriptorFrame,
-			},
-			{
-				PortID:         "protected_content",
-				SchemaName:     "FIL.fbs",
-				FileIdentifier: "$FIL",
-				RootTypeName:   "FIL",
-				Payload:        buildProtectedContentFrame(asset, protectedContent),
-			},
-		})
-		if err != nil {
-			fail(fmt.Errorf("publish module %q: %w", asset.ID, err))
-			continue
+		// Provision policy-retained previous versions alongside the current
+		// version so older clients and previews stay grantable across ships
+		// and daemon restarts (stack #2678).
+		for _, prev := range reg.RetainedVersions(asset.ID) {
+			prevBytes, _, err := reg.ReadEncryptedBundleVersion(asset.ID, prev.Version)
+			if err != nil {
+				log.Warnf("grant-audit dir=publish module=%s version=%s retained=true outcome=error cause=%q",
+					asset.ID, prev.Version, err.Error())
+				continue
+			}
+			prevKey, err := reg.ReadBundleKeyVersion(asset.ID, prev.Version)
+			if err != nil {
+				log.Warnf("grant-audit dir=publish module=%s version=%s retained=true outcome=error cause=%q",
+					asset.ID, prev.Version, err.Error())
+				continue
+			}
+			if err := provisionPublicationAsset(mod, nodeCtx, prev, prevBytes, prevKey, &contentKeys); err != nil {
+				log.Warnf("grant-audit dir=publish module=%s version=%s retained=true outcome=error cause=%q",
+					asset.ID, prev.Version, err.Error())
+				continue
+			}
+			log.Infof("grant-audit dir=publish module=%s version=%s retained=true outcome=provisioned",
+				asset.ID, prev.Version)
 		}
-		if !flatbuffers.BufferHasIdentifier(publishResponse, "$PLG") {
-			fail(fmt.Errorf("publish module %q returned %d bytes without $PLG identifier", asset.ID, len(publishResponse)))
-			continue
-		}
-		// The answer names the version's copy in Kubo, which the version holds
-		// until it is retired.
-		licensingCopies.record(publicationKeyID(asset), publishResponse)
 
 		if err := reg.SetRuntimeStatus(asset.ID, "stopped", "published via licensing runtime"); err != nil {
 			log.Warnf("Unable to update runtime status for plugin %q: %v", asset.ID, err)
 		}
 
-		// This version is current again even if it was retired before.
-		licensingDeliveryAdmission.ReinstateKeyID(publicationKeyID(asset))
 		scheduleSupersededRetirement(mod, reg, asset, contentKeys)
 	}
 
 	return errors.Join(publishErrs...)
+}
+
+// provisionPublicationAsset validates, provisions the content key secret, and
+// publishes one encrypted module version into the licensing runtime.
+// Caller must hold licensingContentKeysMu.
+func provisionPublicationAsset(
+	mod *modulert.Module,
+	nodeCtx *modulert.NodeContext,
+	asset *license.PluginAsset,
+	protectedContent []byte,
+	contentKey []byte,
+	contentKeys *[]any,
+) error {
+	// licensing/core seals grants for X25519+ML-KEM-768 protected publications
+	// only; a classical bundle (no $ENC-bearing $REC trailer) is refused here,
+	// by name, rather than handed to the key server.
+	if !hasEncryptedPublicationRecordCollection(protectedContent) {
+		return fmt.Errorf("publish module %q: the artifact is not a protected publication ($REC trailer with $ENC); re-encrypt it with encryptBytesForRecipient: %w", asset.ID, pqcrypto.ErrClassicalRefused)
+	}
+
+	descriptorFrame, err := buildPublicationDescriptorFrame(asset)
+	if err != nil {
+		return fmt.Errorf("build publication descriptor for %q: %w", asset.ID, err)
+	}
+	// The content key reaches the key server as a host-held secret: config content_keys names the secret
+	// for the descriptor's KEY_ID, the policy approves its lane for this artifact, and secrets.get answers it.
+	entry := publicationContentKey(asset)
+	if err := approveLicensingSecretLane(nodeCtx.CapabilityPolicy, mod, entry["secret_id"].(string)); err != nil {
+		return fmt.Errorf("approve content key lane for %q: %w", asset.ID, err)
+	}
+	nodeCtx.HostSecrets.Set(entry["secret_id"].(string), contentKey)
+	*contentKeys = withContentKeyEntry(*contentKeys, entry)
+	if err := mod.SetConfigValue("content_keys", *contentKeys); err != nil {
+		return fmt.Errorf("configure content key for %q: %w", asset.ID, err)
+	}
+
+	publishResponse, err := mod.InvokeMethodFrames(licensingInvokeContext(), "server_publish_module", []modulert.InvokeInputFrame{
+		{
+			PortID:         "module_descriptor",
+			SchemaName:     "PLG.fbs",
+			FileIdentifier: "$PLG",
+			RootTypeName:   "PLG",
+			Payload:        descriptorFrame,
+		},
+		{
+			PortID:         "protected_content",
+			SchemaName:     "FIL.fbs",
+			FileIdentifier: "$FIL",
+			RootTypeName:   "FIL",
+			Payload:        buildProtectedContentFrame(asset, protectedContent),
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("publish module %q: %w", asset.ID, err)
+	}
+	if !flatbuffers.BufferHasIdentifier(publishResponse, "$PLG") {
+		return fmt.Errorf("publish module %q returned %d bytes without $PLG identifier", asset.ID, len(publishResponse))
+	}
+	// The answer names the version's copy in Kubo, which the version holds
+	// until it is retired.
+	licensingCopies.record(publicationKeyID(asset), publishResponse)
+	// This version is active again even if it was retired before.
+	licensingDeliveryAdmission.ReinstateKeyID(publicationKeyID(asset))
+	return nil
 }
 
 // Retiring superseded versions.
@@ -867,7 +904,7 @@ func scheduleSupersededRetirement(mod *modulert.Module, reg *license.PluginRegis
 	current := publicationKeyID(asset)
 	grace := reg.GrantPolicyConfig().RetireSupersededAfter()
 	for _, keyID := range moduleContentKeyIDs(contentKeys, moduleID) {
-		if keyID == current {
+		if keyID == current || (reg != nil && reg.IsActiveVersionKeyID(moduleID, keyID)) {
 			continue
 		}
 		licensingRetirementsMu.Lock()
@@ -921,10 +958,8 @@ func retireSupersededPublication(mod *modulert.Module, reg *license.PluginRegist
 	licensingContentKeysMu.Lock()
 	defer licensingContentKeysMu.Unlock()
 
-	if reg != nil {
-		if asset, ok := reg.Get(moduleID); ok && publicationKeyID(asset) == keyID {
-			return false, nil
-		}
+	if reg != nil && reg.IsActiveVersionKeyID(moduleID, keyID) {
+		return false, nil
 	}
 	nodeCtx := mod.NodeContext()
 	if nodeCtx == nil {

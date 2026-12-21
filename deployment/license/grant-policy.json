@@ -7,6 +7,7 @@
 
   "default_policy": "allowlist",
   "enforce_allowlist_only": false,
+  "retire_superseded_after_seconds": 7200,
 
   "compute_offload": {
     "policy": "subscription",
@@ -162,7 +163,7 @@
     { "match": "com.orbpro.maneuver", "policy": "open", "note": "Free." },
     { "match": "com.orbpro.sgp4", "policy": "open", "note": "Free." },
     { "match": "com.orbpro.wasm-engine", "policy": "open", "note": "Free." },
-    { "match": "com.orbpro.weather-core", "policy": "open", "open_grant_artifact": false, "note": "Free visual weather/cloud core (shaders + cloud WASMs, #1975): open for signed-out console visitors via interactive $LCH/$LPF/$LGR handshake only; static /artifacts/open-grant/ key export disabled." },
+    { "match": "com.orbpro.weather-core", "policy": "open", "open_grant_artifact": false, "retain_previous_versions": 5, "note": "Free visual weather/cloud core (shaders + cloud WASMs, #1975, #2678): open for signed-out console visitors via interactive $LCH/$LPF/$LGR handshake only (static /artifacts/open-grant/ disabled); retains the last 5 superseded engine builds on disk across ships and daemon restarts so open tabs and previews stay working." },
     { "match": "com.digitalarsenal.flows.data-retrieval", "policy": "open", "note": "Free." },
     { "match": "org.spacedata.analysis.conjunction.assessment", "policy": "open", "note": "Free (App 1 conjunction)." },
     { "match": "com.digitalarsenal.analysis.radiation-belts", "policy": "open", "note": "Open M4 #700 radiation belt flux module." },
