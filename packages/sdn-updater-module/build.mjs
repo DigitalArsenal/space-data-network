@@ -10,6 +10,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { compileModuleFromSource } from "space-data-module-sdk/compiler";
+import {
+  buildUpdaterEntry,
+  readCommittedOutputsManifest,
+  writeCommittedOutputsManifest,
+} from "../../scripts/lib/committed-outputs.mjs";
 
 const packageRoot = dirname(fileURLToPath(import.meta.url));
 const read = (...parts) => readFile(resolve(packageRoot, ...parts), "utf8");
@@ -66,4 +71,8 @@ const bundle = await createSingleFileBundle({
   entries: [{ entryId: "app.app", role: "auxiliary", sectionName: "sdn.app.record", payloadEncoding: "flatbuffer", typeRef: { schemaName: "APP.fbs", fileIdentifier: "$APP" }, payload: app }],
 });
 await writeFile(outputPath, bundle.wasmBytes);
+const repoRoot = resolve(packageRoot, "../..");
+const outputsManifest = readCommittedOutputsManifest(repoRoot);
+outputsManifest.outputs.sdnUpdaterModule = buildUpdaterEntry(repoRoot);
+writeCommittedOutputsManifest(repoRoot, outputsManifest);
 console.log(`built ${bundle.wasmBytes.length} bytes at ${outputPath} (${result.compiler}, ${result.threadModel}); module ${canonical.hashHex}; page ${page.length} bytes`);

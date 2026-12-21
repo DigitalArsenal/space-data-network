@@ -1,0 +1,55 @@
+{
+  "schema": "sdn/committed-outputs/1",
+  "outputs": {
+    "dashboard": {
+      "producer": "npm --prefix sdn-js run build:dashboard",
+      "inputsSha256": "eb4c5ad2e10bdc2009e6ce0708562068ccdc2de0c769746159c51566b35a0cfb",
+      "inputCount": 6,
+      "files": {
+        "sdn-server/cmd/spacedatanetwork/embedded/dashboard.html": {
+          "bytes": 29501170,
+          "sha256": "14eec18f2c7d295bf08695d1d2fbbdf2ef6afb1436d06b492dff78543bb698c6"
+        },
+        "sdn-server/cmd/spacedatanetwork/embedded/dashboard.csp": {
+          "bytes": 475,
+          "sha256": "fb8cca075c5fc0041585c383ebfe0913eb30eb80648eaa6c191d712f2221c79a"
+        },
+        "sdn-server/cmd/spacedatanetwork/embedded/homepage.html": {
+          "bytes": 985621,
+          "sha256": "6cf167d2b3d07edd5ef441ae648345dbcc56ad4c143052f9b5b63f482845c379"
+        },
+        "sdn-server/cmd/spacedatanetwork/embedded/homepage.csp": {
+          "bytes": 302,
+          "sha256": "849d2d3c7e02fafc013dfa7f53eeb3f7ee2e897e6e69323504cc77a890413b1d"
+        }
+      }
+    },
+    "bondAttestation": {
+      "producer": "node scripts/sync-bond-attestation.mjs --modules <path-to-space-data-network-modules>",
+      "upstreamRepo": "DigitalArsenal/space-data-network-modules",
+      "upstreamPath": "data-source/bond-attestation-source/dist/isomorphic/module.wasm",
+      "upstreamCommit": "610ffcaa058bbe63cf7f8faac8c03cdf87994ed1",
+      "pluginId": "org.spacedatanetwork.bond-attestation",
+      "version": "1.1.0",
+      "file": "sdn-server/cmd/spacedatanetwork/embedded/bond-attestation.wasm",
+      "bytes": 219682,
+      "sha256": "2612ff3aad1df5d349020050293826ee70d926af57f6379a4bc3e8813e939c65",
+      "hasRecTrailer": true,
+      "canonicalBytes": 205922,
+      "canonicalSha256": "629d03aa97db9a5a23ca97826d87ceb928e2791671a1669c148355e6e061d4b1"
+    },
+    "sdnUpdaterModule": {
+      "producer": "npm --prefix packages/sdn-updater-module run build",
+      "pluginId": "org.spacedatanetwork.updater",
+      "version": "0.2.0",
+      "inputsSha256": "d57e81114ac0db290bc07e7ca67962dbc77a798595cd0b108ad18a2b1b633ec5",
+      "inputCount": 31,
+      "file": "packages/sdn-updater-module/dist/isomorphic/module.wasm",
+      "bytes": 3814481,
+      "sha256": "f6e5c3ed566cb82377dd6780c36f3e00e86246d5f130209fc91c2cabb5f5b95a",
+      "hasRecTrailer": true,
+      "canonicalBytes": 658721,
+      "canonicalSha256": "7111e57711abaef864e7eb300a3be36e9f9a2ae48c244ba518e99849b4524d30"
+    }
+  }
+}
