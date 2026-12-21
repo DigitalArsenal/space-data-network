@@ -367,6 +367,10 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 
 	start := time.Now()
 	removed := 0
+	// Advance heldGen before GC starts so no concurrent Held() walk caches
+	// pre-GC results, and clear again once GC finishes so collected roots/leaves
+	// cannot remain cached.
+	n.invalidateHeldCache()
 	// gc.GC waits here for Kubo's collection lock, which every add and pin in
 	// flight holds and which no context ends. The roots are asked for once
 	// the lock is held: a node that began to stop meanwhile collects nothing
@@ -386,6 +390,7 @@ func (n *Node) collectAboveWatermark(ctx context.Context, cfg Config, plan gcPla
 	// out. The run is over, and the lock released, when the results close.
 	for range results {
 	}
+	n.invalidateHeldCache()
 	took := time.Since(start)
 
 	sizeCtx := ctx

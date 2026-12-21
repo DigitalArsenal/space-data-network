@@ -132,8 +132,10 @@ func TestPublicationSingleCopyKuboRealDaemon(t *testing.T) {
 		a.base = origBase
 	}
 
-	// 1. Publish batch b1: zero duplicate files on disk, held and served from Kubo.
-	ingestLocal("b1", 950_000, 64)
+	// 1. Publish batch b1 spanning multiple Kubo blocks (>256 KiB chunk boundary,
+	// so it exercises multi-block UnixFS DAG Held() checks, stack #3444):
+	// zero duplicate files on disk, held and served from Kubo.
+	ingestLocal("b1", 950_000, 1200)
 	pub1 := a.publish(t, "OMM.fbs", source, "b1")
 	if left := listPublicationArtifacts(t, pubRoot); len(left) != 0 {
 		t.Fatalf("duplicate publication files left on disk after b1 publish: %v", left)
@@ -144,8 +146,8 @@ func TestPublicationSingleCopyKuboRealDaemon(t *testing.T) {
 		}
 	}
 	b1ShardKubo, err := a.kuboTry("cat", url.Values{"arg": {pub1.ShardCID}, "offline": {"true"}})
-	if err != nil || len(b1ShardKubo) == 0 {
-		t.Fatalf("Kubo offline cat b1 shard: len=%d err=%v", len(b1ShardKubo), err)
+	if err != nil || len(b1ShardKubo) <= 256<<10 {
+		t.Fatalf("Kubo offline cat b1 shard: len=%d (want >256 KiB multi-block DAG) err=%v", len(b1ShardKubo), err)
 	}
 	b1IndexKubo, err := a.kuboTry("cat", url.Values{"arg": {pub1.IndexCID}, "offline": {"true"}})
 	if err != nil || len(b1IndexKubo) == 0 {
@@ -159,6 +161,18 @@ func TestPublicationSingleCopyKuboRealDaemon(t *testing.T) {
 	seg1 := awaitListedAvailable(t, b, a.id, "OMM.fbs", source, pub1, time.Minute)
 	if seg1.ByteCount != int64(len(b1ShardKubo)) {
 		t.Fatalf("listed b1 ByteCount=%d, want %d", seg1.ByteCount, len(b1ShardKubo))
+	}
+	// Repeated list-published calls on a multi-block Kubo-only shard must stay
+	// fast (cached + metadata-only leaf checks, never re-reading shard payloads).
+	listStart := time.Now()
+	for i := 0; i < 20; i++ {
+		seg := awaitListedAvailable(t, b, a.id, "OMM.fbs", source, pub1, 5*time.Second)
+		if seg.ByteCount != int64(len(b1ShardKubo)) {
+			t.Fatalf("repeat list %d ByteCount=%d, want %d", i, seg.ByteCount, len(b1ShardKubo))
+		}
+	}
+	if listElapsed := time.Since(listStart); listElapsed > 5*time.Second {
+		t.Fatalf("20 repeated multi-block list-published calls took %s (want <= 5s)", listElapsed)
 	}
 	gotShard1 := b.readPublishedAssetFrom(t, a.id, syncwire.OpReadShard, "OMM.fbs", source, pub1.ShardCID, uint64(len(b1ShardKubo)))
 	if !bytes.Equal(gotShard1, b1ShardKubo) {

@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ipfs "github.com/ipfs/kubo"
@@ -167,6 +168,14 @@ type Node struct {
 	gcGate *gcGate
 	gcStop context.CancelFunc
 	gcDone chan struct{}
+	// heldCache memoizes verified complete-DAG presence checks (Held) so
+	// repeated list-published and availability sweeps do not re-walk or
+	// re-read multi-GB shard DAGs from the blockstore. Invalidated before
+	// and after every Kubo GC sweep (gc.go) and cross-checked against the
+	// root block on hit.
+	heldGen   atomic.Uint64
+	heldMu    sync.RWMutex
+	heldCache map[string]heldCacheEntry
 }
 
 // AgentVersion is the identify agent string for a node whose own agent is
