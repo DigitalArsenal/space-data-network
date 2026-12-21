@@ -21,6 +21,9 @@ EMPTY_TREE="$(git hash-object -t tree /dev/null)"
 echo "pre-push: secret and infrastructure scan..."
 "$ROOT/scripts/oss-preflight.sh" || exit 1
 
+echo "pre-push: committed outputs provenance and drift check..."
+node "$ROOT/scripts/check-committed-outputs.mjs" || exit 1
+
 echo "pre-push: mnemonic scan over the pushed commits..."
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -z "$local_sha" ] && continue

@@ -23,6 +23,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildDashboardEntry,
+  readCommittedOutputsManifest,
+  writeCommittedOutputsManifest,
+} from '../../scripts/lib/committed-outputs.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distHtml = path.resolve(__dirname, 'dist/index.html');
@@ -296,4 +301,13 @@ console.log(
   `[build-dashboard] wrote homepage.html (${Buffer.byteLength(homeHtml, 'utf8')} bytes,` +
     ` sha256 ${createHash('sha256').update(homeHtml, 'utf8').digest('hex')}) and homepage.csp`
 );
+
+// --- 6. Update committed-outputs provenance manifest (stack #3348 Item 19) ---
+const repoRoot = path.resolve(__dirname, '../..');
+const uiHead = spawnSync('git', ['-C', path.resolve(__dirname, '../spaceaware-ui'), 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+const spaceawareUiCommit = uiHead.status === 0 ? uiHead.stdout.trim() : null;
+const outputsManifest = readCommittedOutputsManifest(repoRoot);
+outputsManifest.outputs.dashboard = buildDashboardEntry(repoRoot, { spaceawareUiCommit });
+writeCommittedOutputsManifest(repoRoot, outputsManifest);
+console.log('[build-dashboard] updated scripts/committed-outputs.manifest.json');
 

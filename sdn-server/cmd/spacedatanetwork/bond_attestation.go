@@ -215,7 +215,7 @@ func bondModuleNodeContext() *modulert.NodeContext {
 		return nil
 	}
 	if _, err := policy.Approve(modulert.CapabilityApproval{
-		ModuleHash: modulert.ContentHashHex(bondAttestationWasm),
+		ModuleHash: modulert.ContentHashHex(modulert.StripPublicationTrailer(bondAttestationWasm)),
 		Capability: "http",
 		PluginID:   "org.spacedatanetwork.bond-attestation",
 		ApprovedBy: "host-embedded",
