@@ -873,7 +873,8 @@
       "summary": "Stack and reorder imagery layers with full per-layer controls on the Earth and on every planet and moon, compare two dates, and add any imagery or video layer by URL or from your own files.",
       "capabilities": [
         "A layer stack on every planet and moon: add its imagery products, drag them into order, remove them and tune each one in its own menu",
-        "Built-in Blue Marble, Black Marble, world imagery, street map, shaded relief and OpenStreetMap",
+        "Built-in Blue Marble, Black Marble, world imagery, street map, shaded relief, OpenStreetMap, EOX Sentinel-2 Cloudless, NASA GIBS VIIRS/MODIS, and Esri World Imagery Wayback",
+        "Center dropdown IMAGERY and TERRAIN quick menus synchronized with the Entities menu, plus Earth-Observing past-7-day free imagery overlays across 12 direct providers (all selected by default and hideable as entities)",
         "Brightness, contrast, hue, gamma and day/night alpha per layer",
         "Split view, color-to-alpha and cut-outs",
         "Two-date compare",
@@ -885,13 +886,14 @@
       "standards": [
         "OGC WMTS",
         "OGC WMS",
-        "OGC KML"
+        "OGC KML",
+        "SDS GDI"
       ],
       "access": "free",
       "delivery": "console",
       "covers": [],
       "learnMore": "https://spaceaware.io",
-      "evidence": "every body's stack landed 2026-11-04: SpaceAware-UI 9d02039 (feature-body-imagery-layers-20261103; src/tools/body-imagery-layers-verify.mjs on the Moon, Mars and the Earth); landed 2026-10-15: SpaceAware-UI 7d24ed6, OrbPro 39ce5adc82 (LiveImageryProvider); headless gate on the merged build (add flow for every layer type, rect and corner video with clock sync, layer-set share, phone 390 px); sdn-js/spaceaware-ui/src/orbital-console/components/imagery/AddLayerForm.svelte; CapabilitiesPicker.svelte; VideoTransport.svelte; LayerSetShare.svelte; engine/videoLayers.ts; not in console build 20261013T204527Z",
+      "evidence": "every body's stack landed 2026-11-04: SpaceAware-UI 9d02039 (feature-body-imagery-layers-20261103; src/tools/body-imagery-layers-verify.mjs on the Moon, Mars and the Earth); landed 2026-10-15: SpaceAware-UI 7d24ed6, OrbPro 39ce5adc82 (LiveImageryProvider); headless gate on the merged build (add flow for every layer type, rect and corner video with clock sync, layer-set share, phone 390 px); sdn-js/spaceaware-ui/src/orbital-console/components/imagery/AddLayerForm.svelte; CapabilitiesPicker.svelte; VideoTransport.svelte; LayerSetShare.svelte; engine/videoLayers.ts; Center IMAGERY/TERRAIN quick dropdowns + 12-provider Earth-Observing ($GDI) overlays landed 2026-12-21: space-data-network-modules 8c54e1cf4 (PR #568, data-source/eo-imagery-source, stack #3510) and SpaceAware-UI 67a7c0f6 (PR #952, stack #3509: components/centerQuickOptions.ts, sources/eoImagery.svelte.ts, engine/eoImageryLayer.svelte.ts, tools/center-imagery-terrain-eo-verify.mjs); not in console build 20261013T204527Z",
       "plan": "free"
     },
     {
@@ -4130,6 +4132,23 @@
       ],
       "terms": "NASA open data, no restrictions",
       "licenseClass": "Reproducible"
+    },
+    {
+      "id": "eo-imagery-direct",
+      "name": "Direct Free Earth-Observing Imagery Index (7-day)",
+      "provider": "Google Earth Time Machine, Esri Wayback, Copernicus Sentinel-2/1 & CDSE, USGS/NASA Landsat C2 L2, NASA GIBS, Maxar/Vantor Open Data, Umbra Open SAR, Capella Open SAR, OpenAerialMap, and EOX S2 Cloudless",
+      "url": "https://earth-search.aws.element84.com/v1",
+      "data": "Past-7-day Earth-observing optical and SAR scene footprints, capture timestamps, cloud cover, GSD, and direct tile pointers across 12 keyless free providers, ingested directly by data-source/eo-imagery-source into canonical SDS $GDI records.",
+      "arrival": "sdn-lane",
+      "lane": "GDI.fbs · eo-imagery-source",
+      "via": [
+        "data-source/eo-imagery-source"
+      ],
+      "modules": [
+        "imagery-studio"
+      ],
+      "terms": "Mixed open-data and provider terms (public domain, CC BY 4.0, Maxar Open Data CC BY-NC 4.0, Esri Wayback & Google Earth Time Machine cited/linked only); tiles stream direct from providers and full credits appear in the console Credits modal",
+      "licenseClass": "CiteOnly"
     },
     {
       "id": "aws-terrain-tiles",
