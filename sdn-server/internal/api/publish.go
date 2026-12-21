@@ -417,8 +417,14 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := sds.ValidateSchemaName(schema); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid schema name: "+err.Error())
+	reconcile, paramErr := parsePublishBatchReconcile(r)
+	if paramErr == nil {
+		if err := sds.ValidateSchemaName(schema); err != nil {
+			paramErr = fmt.Errorf("invalid schema name: %w", err)
+		}
+	}
+	if paramErr != nil {
+		writeError(w, http.StatusBadRequest, paramErr.Error())
 		return
 	}
 
@@ -537,12 +543,59 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 	// Store valid frames grouped by routed schema through the chunked batch
 	// path.
 	groups := make(map[string][][]byte)
+	preStoreFailed := 0
 	for _, f := range frames {
 		if f.errMsg == "" {
 			groups[f.schema] = append(groups[f.schema], f.data)
+		} else {
+			preStoreFailed++
 		}
 	}
 	tags, tagged := sourceTagsFromRequest(r, peerID)
+
+	responseStatus := http.StatusCreated
+	var reconcileErr string
+	var reconciledOldBatches int64
+	var reconciledDuplicates int64
+	beforeMatched := make(map[string]int64, len(groups))
+	dupReconcile := (reconcile == "current" || reconcile == "duplicates") && !h.store.PartitionedRecords()
+	skipStore := false
+
+	// Under reconcile=current the batch replaces the lane's older batches, so
+	// an empty or partially failing request must never store partial records or
+	// evict the existing snapshot (stack #3268).
+	switch {
+	case reconcile == "current" && len(frames) == 0:
+		skipStore = true
+		responseStatus = http.StatusBadRequest
+		reconcileErr = "reconcile=current requires at least one record"
+	case reconcile == "current" && preStoreFailed > 0:
+		skipStore = true
+		responseStatus = http.StatusUnprocessableEntity
+		reconcileErr = "batch had frame errors; nothing stored and older batches were preserved"
+	case reconcile == "current" || reconcile == "duplicates":
+		for groupSchema := range groups {
+			if dupReconcile {
+				if _, err := h.store.ReconcileSourceBatchIndexedDuplicates(groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, true); err != nil {
+					skipStore = true
+					responseStatus = http.StatusInternalServerError
+					reconcileErr = "pre-ingest duplicate reconcile failed: " + err.Error()
+					break
+				}
+			}
+			if reconcile == "current" {
+				before, err := h.store.ReconcileSourceBatch(groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, false)
+				if err != nil {
+					skipStore = true
+					responseStatus = http.StatusInternalServerError
+					reconcileErr = "pre-ingest current-batch count failed: " + err.Error()
+					break
+				}
+				beforeMatched[groupSchema] = before.Matched
+			}
+		}
+	}
+
 	storeFailed := make(map[string]bool)
 	// refused: records the store refused while it stored the rest of their
 	// schema's batch (store format 2), by CID.
@@ -552,36 +605,39 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 	// generation, and the producer is told why (stack #3253).
 	var generation []string
 	batchFailed := make(map[string]error)
-	for groupSchema, records := range groups {
-		var err error
-		if tagged {
-			_, err = h.store.StoreBatchWithSourceTags(groupSchema, records, peerID, nil, tags)
-		} else {
-			_, err = h.store.StoreBatch(groupSchema, records, peerID, nil)
-		}
-		var some *storage.RefusedRecordsError
-		var incomplete *storage.CatalogGenerationError
-		switch {
-		case errors.As(err, &some):
-			for cid, why := range some.Refused {
-				refused[cid] = why
+	if !skipStore {
+		for groupSchema, records := range groups {
+			var err error
+			if tagged {
+				_, err = h.store.StoreBatchWithSourceTags(groupSchema, records, peerID, nil, tags)
+			} else {
+				_, err = h.store.StoreBatch(groupSchema, records, peerID, nil)
 			}
-		case errors.As(err, &incomplete):
-			generation = append(generation, incomplete.Error())
-		case err != nil && tagged && h.store.RetainsPublicationSource(groupSchema, tags.ProviderID, tags.SourceName):
-			// A retained source is not split into one journal entry per record:
-			// that turned one failed 33,000-row batch into 46 h of single-record
-			// entries (stack #3253). Every record reports the batch's error.
-			log.Warnf("publish batch %s %s/%s %q (%d records): the batch store failed: %v", groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, len(records), err)
-			batchFailed[groupSchema] = err
-		case err != nil:
-			log.Warnf("publish batch %s (%d records): the batch store failed, storing each record on its own: %v", groupSchema, len(records), err)
-			storeFailed[groupSchema] = true
+			var some *storage.RefusedRecordsError
+			var incomplete *storage.CatalogGenerationError
+			switch {
+			case errors.As(err, &some):
+				for cid, why := range some.Refused {
+					refused[cid] = why
+				}
+			case errors.As(err, &incomplete):
+				generation = append(generation, incomplete.Error())
+			case err != nil && tagged && h.store.RetainsPublicationSource(groupSchema, tags.ProviderID, tags.SourceName):
+				// A retained source is not split into one journal entry per record:
+				// that turned one failed 33,000-row batch into 46 h of single-record
+				// entries (stack #3253). Every record reports the batch's error.
+				log.Warnf("publish batch %s %s/%s %q (%d records): the batch store failed: %v", groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, len(records), err)
+				batchFailed[groupSchema] = err
+			case err != nil:
+				log.Warnf("publish batch %s (%d records): the batch store failed, storing each record on its own: %v", groupSchema, len(records), err)
+				storeFailed[groupSchema] = true
+			}
 		}
 	}
 
 	results := make([]map[string]interface{}, 0, len(frames))
 	plgPending := make(map[string][]string) // schema -> stored CIDs, stream order
+	postStoreFailed := 0
 	for _, f := range frames {
 		if f.errMsg != "" {
 			results = append(results, map[string]interface{}{
@@ -590,9 +646,17 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 			})
 			continue
 		}
+		if skipStore {
+			results = append(results, map[string]interface{}{
+				"skipped": true,
+				"bytes":   len(f.data),
+			})
+			continue
+		}
 
 		cid := storage.ComputeCID(f.data)
 		if err := batchFailed[f.schema]; err != nil {
+			postStoreFailed++
 			results = append(results, map[string]interface{}{
 				"error": "store failed: " + err.Error(),
 				"bytes": len(f.data),
@@ -600,6 +664,7 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 			continue
 		}
 		if why, no := refused[cid]; no {
+			postStoreFailed++
 			results = append(results, map[string]interface{}{
 				"error": "store failed: " + why.Error(),
 				"bytes": len(f.data),
@@ -619,6 +684,7 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 				err = nil
 			}
 			if err != nil {
+				postStoreFailed++
 				results = append(results, map[string]interface{}{
 					"error": "store failed: " + err.Error(),
 					"bytes": len(f.data),
@@ -638,6 +704,46 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 		})
 	}
 
+	// Post-store reconciliation (mirrors storage.ingest_with_source, stack #3268).
+	if !skipStore && (reconcile == "current" || reconcile == "duplicates") && len(groups) > 0 {
+		if postStoreFailed > 0 {
+			if reconcile == "current" {
+				responseStatus = http.StatusInternalServerError
+				reconcileErr = "batch store had errors; older batches were preserved"
+			}
+		} else {
+			for groupSchema := range groups {
+				if reconcile == "current" {
+					batchResult, err := h.store.ReconcileSourceBatch(groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, true)
+					if err != nil {
+						responseStatus = http.StatusInternalServerError
+						reconcileErr = "post-ingest current-batch reconcile failed: " + err.Error()
+						break
+					}
+					oldRows := beforeMatched[groupSchema]
+					if batchResult.Deleted > oldRows {
+						oldRows = batchResult.Deleted
+					}
+					reconciledOldBatches += oldRows
+				}
+				if dupReconcile {
+					dupResult, err := h.store.ReconcileSourceBatchIndexedDuplicates(groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, true)
+					if err != nil {
+						responseStatus = http.StatusInternalServerError
+						reconcileErr = "post-ingest duplicate reconcile failed: " + err.Error()
+						break
+					}
+					reconciledDuplicates += dupResult.Deleted
+				}
+				if err := h.store.RefreshSourceBatchSummary(groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID); err != nil {
+					responseStatus = http.StatusInternalServerError
+					reconcileErr = "refresh source batch summary failed: " + err.Error()
+					break
+				}
+			}
+		}
+	}
+
 	// One chained PLG append per schema for everything stored (non-blocking on
 	// failure, matching the single-record path).
 	for plgSchema, cids := range plgPending {
@@ -655,7 +761,21 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 	if len(generation) > 0 {
 		response["catalog_generation_errors"] = generation
 	}
-	writeJSON(w, http.StatusCreated, response)
+	if reconcile != "" {
+		response["reconcile"] = reconcile
+		if reconcileErr != "" {
+			response["error"] = map[string]interface{}{"message": reconcileErr}
+			response["reconcile_error"] = reconcileErr
+		} else {
+			if reconcile == "current" {
+				response["reconciled_old_batches"] = reconciledOldBatches
+			}
+			if reconcile == "current" || reconcile == "duplicates" {
+				response["reconciled_duplicates"] = reconciledDuplicates
+			}
+		}
+	}
+	writeJSON(w, responseStatus, response)
 }
 
 func (h *PublishHandler) isSchemaAllowed(schema string) bool {
@@ -701,6 +821,29 @@ func (h *PublishHandler) storeWithOptionalTags(schema string, data []byte, peerI
 		return h.store.Store(schema, data, peerID, nil)
 	}
 	return h.store.StoreWithSourceTags(schema, data, peerID, nil, tags)
+}
+
+// parsePublishBatchReconcile parses and validates the optional ?reconcile=
+// query parameter on POST /api/v1/data/publish/batch/{schema} (stack #3268).
+// Modes mirror storage.ingest_with_source: "" / "none", "duplicates", "current".
+// Modes other than "" / "none" require provider_id, source_name and batch_id
+// so reconciliation always scopes to a single lane and batch.
+func parsePublishBatchReconcile(r *http.Request) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("reconcile")))
+	switch mode {
+	case "", "none":
+		return mode, nil
+	case "duplicates", "current":
+		q := r.URL.Query()
+		if strings.TrimSpace(q.Get("provider_id")) == "" ||
+			strings.TrimSpace(q.Get("source_name")) == "" ||
+			strings.TrimSpace(q.Get("batch_id")) == "" {
+			return "", fmt.Errorf("reconcile=%s requires provider_id, source_name and batch_id", mode)
+		}
+		return mode, nil
+	default:
+		return "", fmt.Errorf("unknown reconcile mode %q (none|duplicates|current)", mode)
+	}
 }
 
 // sourceTagsFromRequest reads the publisher's lane identity from the request
