@@ -65,65 +65,99 @@ func TestPublicationKuboGCUnservableBoundsRealDaemon(t *testing.T) {
 	snapOldCID := d.kuboAdd(t, snapOldBuf, false)
 	snapNewCID := d.kuboAdd(t, snapNewBuf, false)
 
-	// Also test retraction of a real lane with >1 MiB of stored records &
-	// publication ingested through the local publish lane (ProducerPeerID == d.id),
-	// verifying format-5 compaction rewrites and unlinks the old .fsdata stream
-	// once the lane has zero live rows (stack #3250).
-	const retractSource = "retract-fsdata"
+	// Test retraction and zero-live-row stream removal on real lanes ingested
+	// through the local publish lane (ProducerPeerID == d.id), verifying:
+	//   1) retracting a >1 MiB lane removes ALL .fsdata and .db files cleanly
+	//      (0 bytes remaining, no leftover empty gen-1 .fsdata stub);
+	//   2) retracting a <1 MiB lane (below FlatSQL's 1 MiB compactDue threshold)
+	//      ALSO removes ALL .fsdata and .db files cleanly;
+	//   3) a sibling live lane remains completely intact;
+	//   4) a non-retracted feed emptied to 0 live rows (via supersede/delete) is
+	//      pruned cleanly on store reopen, and writing to a pruned feed later
+	//      recreates it cleanly (stack #3250).
+	const (
+		retractSource      = "retract-fsdata"
+		retractSmallSource = "retract-small-fsdata"
+		liveSiblingSource  = "live-sibling-fsdata"
+		emptiedSource      = "emptied-on-disk-fsdata"
+	)
 	{
 		origBase := d.base
 		d.base = "http://" + localPublishAddr
 		d.ingestOMM(t, retractSource, "r1", 920_000, 3000)
+		d.ingestOMM(t, retractSmallSource, "s1", 930_000, 25)
+		d.ingestOMM(t, liveSiblingSource, "l1", 935_000, 20)
+		d.ingestOMM(t, emptiedSource, "e1", 940_000, 30)
 		d.base = origBase
 	}
 	d.publish(t, "OMM.fbs", retractSource, "r1")
+	d.publish(t, "OMM.fbs", retractSmallSource, "s1")
 
-	listFeedStreams := func(source string) (map[string]int64, int64) {
-		out := map[string]int64{}
-		var total int64
+	listFeedFiles := func(source string) (streams map[string]int64, dbs map[string]int64, streamBytes int64) {
+		streams = map[string]int64{}
+		dbs = map[string]int64{}
 		dir := filepath.Join(d.store, "fsql5", "P", "OMM")
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatalf("read %s: %v", dir, err)
 		}
 		for _, e := range entries {
-			if strings.Contains(e.Name(), source) && strings.HasSuffix(e.Name(), ".fsdata") {
-				info, err := e.Info()
-				if err == nil {
-					out[e.Name()] = info.Size()
-					total += info.Size()
-				}
+			if !strings.Contains(e.Name(), source) {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if strings.HasSuffix(e.Name(), ".fsdata") {
+				streams[e.Name()] = info.Size()
+				streamBytes += info.Size()
+			} else if strings.HasSuffix(e.Name(), ".db") {
+				dbs[e.Name()] = info.Size()
 			}
 		}
-		return out, total
+		return streams, dbs, streamBytes
 	}
-	beforeStreams, beforeBytes := listFeedStreams(retractSource)
-	t.Logf("feed streams before retract (%d bytes): %v", beforeBytes, beforeStreams)
+	beforeStreams, _, beforeBytes := listFeedFiles(retractSource)
+	t.Logf("large feed streams before retract (%d bytes): %v", beforeBytes, beforeStreams)
 	if beforeBytes < 1<<20 {
-		t.Fatalf("expected >= 1 MiB .fsdata stream before retract to exercise compaction, got %d bytes (%v)", beforeBytes, beforeStreams)
+		t.Fatalf("expected >= 1 MiB .fsdata stream before retract, got %d bytes (%v)", beforeBytes, beforeStreams)
 	}
+	smallBeforeStreams, _, smallBeforeBytes := listFeedFiles(retractSmallSource)
+	t.Logf("small feed streams before retract (%d bytes): %v", smallBeforeBytes, smallBeforeStreams)
+	if smallBeforeBytes == 0 || smallBeforeBytes >= 1<<20 {
+		t.Fatalf("expected 0 < size < 1 MiB .fsdata stream for small lane, got %d bytes (%v)", smallBeforeBytes, smallBeforeStreams)
+	}
+
 	d.request(t, "POST", "/api/v1/admin/dataset-updates/retract?schema=OMM.fbs&providerId=publication-e2e&sourceName="+retractSource+"&apply=true", "", nil, http.StatusOK)
 	if got := d.scan(t, "OMM.fbs", retractSource); len(got) != 0 {
-		t.Fatalf("retracted lane still serves %d records, want 0", len(got))
+		t.Fatalf("retracted large lane still serves %d records, want 0", len(got))
 	}
-	// Format-5 maintenance compacts streams with >= 1 MiB dead bytes into a
-	// new generation (.1.fsdata) and unlinks the retired generation (.fsdata)
-	// after its 30s reader grace window.
-	var afterStreams map[string]int64
-	var afterBytes int64
-	startWait := time.Now()
-	for compactDeadline := startWait.Add(90 * time.Second); ; time.Sleep(2 * time.Second) {
-		afterStreams, afterBytes = listFeedStreams(retractSource)
-		_, oldStillPresent := afterStreams["publication-e2e@"+retractSource+".fsdata"]
-		if !oldStillPresent && afterBytes < beforeBytes/4 {
-			t.Logf("retired gen-0 stream unlinked after %s: %d -> %d bytes (%v)",
-				time.Since(startWait).Round(time.Millisecond), beforeBytes, afterBytes, afterStreams)
-			break
-		}
-		if time.Now().After(compactDeadline) {
-			t.Fatalf("empty retracted feed .fsdata did not unlink gen 0 within 90s: before=%d bytes (%v), after=%d bytes (%v)",
-				beforeBytes, beforeStreams, afterBytes, afterStreams)
-		}
+	afterStreams, afterDBs, afterBytes := listFeedFiles(retractSource)
+	if len(afterStreams) != 0 || len(afterDBs) != 0 || afterBytes != 0 {
+		t.Fatalf("retracted large lane still leaves feed files on disk: streams=%v dbs=%v bytes=%d", afterStreams, afterDBs, afterBytes)
+	}
+	t.Logf("retracted large lane removed cleanly: %d -> 0 bytes (0 .fsdata, 0 .db)", beforeBytes)
+
+	d.request(t, "POST", "/api/v1/admin/dataset-updates/retract?schema=OMM.fbs&providerId=publication-e2e&sourceName="+retractSmallSource+"&apply=true", "", nil, http.StatusOK)
+	if got := d.scan(t, "OMM.fbs", retractSmallSource); len(got) != 0 {
+		t.Fatalf("retracted small lane still serves %d records, want 0", len(got))
+	}
+	smallAfterStreams, smallAfterDBs, smallAfterBytes := listFeedFiles(retractSmallSource)
+	if len(smallAfterStreams) != 0 || len(smallAfterDBs) != 0 || smallAfterBytes != 0 {
+		t.Fatalf("retracted small (<1 MiB) lane still leaves feed files on disk: streams=%v dbs=%v bytes=%d", smallAfterStreams, smallAfterDBs, smallAfterBytes)
+	}
+	t.Logf("retracted small lane removed cleanly: %d -> 0 bytes (0 .fsdata, 0 .db)", smallBeforeBytes)
+
+	if got := d.scan(t, "OMM.fbs", liveSiblingSource); len(got) != 20 {
+		t.Fatalf("live sibling lane has %d records after peer retractions, want 20", len(got))
+	}
+	// Verify emptiedSource has a non-empty .fsdata on disk before we empty it
+	// directly via SupersedeSourceBatches below and verify startup pruning
+	// removes zero-live-row streams cleanly on reopen.
+	emptiedBeforeStreams, _, emptiedBeforeBytes := listFeedFiles(emptiedSource)
+	if emptiedBeforeBytes == 0 {
+		t.Fatalf("expected non-empty .fsdata for %s before emptying, got %v", emptiedSource, emptiedBeforeStreams)
 	}
 
 	// Stop the daemon so we can seed unservable ledger rows directly (mirroring
@@ -134,6 +168,12 @@ func TestPublicationKuboGCUnservableBoundsRealDaemon(t *testing.T) {
 	store, err := storage.NewFlatSQLStore(d.store, nil)
 	if err != nil {
 		t.Fatalf("open daemon store: %v", err)
+	}
+	// Empty emptiedSource via SupersedeSourceBatches so it has 0 live rows on
+	// close, then verify the next daemon start prunes its stale .fsdata + .db!
+	if _, err := store.SupersedeSourceBatches("OMM.fbs", "publication-e2e", emptiedSource, "nonexistent-keep-batch"); err != nil {
+		store.Close()
+		t.Fatalf("empty %s via SupersedeSourceBatches: %v", emptiedSource, err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	const (
@@ -150,7 +190,9 @@ func TestPublicationKuboGCUnservableBoundsRealDaemon(t *testing.T) {
 			BatchID:      fmt.Sprintf("u%d", i+1),
 			QueryProfile: storage.DatasetPublicationQueryProfile,
 			Offset:       0,
-			Limit:        50000,
+			// Full window (RecordCount == Limit) with no terminating short window:
+			// genuinely incomplete / unservable even when Kubo holds the block (#3251).
+			Limit:        10,
 			RecordCount:  10,
 			ByteCount:    64 << 10,
 			ShardCID:     cid,
@@ -260,6 +302,26 @@ func TestPublicationKuboGCUnservableBoundsRealDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.start(t)
+	// Verify startup pruning removed the zero-live-row feed (emptiedSource) on
+	// reopen while preserving liveSiblingSource and allowing future writes to
+	// recreate the pruned feed cleanly.
+	emptiedAfterStreams, emptiedAfterDBs, emptiedAfterBytes := listFeedFiles(emptiedSource)
+	if len(emptiedAfterStreams) != 0 || len(emptiedAfterDBs) != 0 || emptiedAfterBytes != 0 {
+		t.Fatalf("startup pruning did not remove zero-live-row feed %s: streams=%v dbs=%v bytes=%d",
+			emptiedSource, emptiedAfterStreams, emptiedAfterDBs, emptiedAfterBytes)
+	}
+	if got := d.scan(t, "OMM.fbs", liveSiblingSource); len(got) != 20 {
+		t.Fatalf("live sibling lane has %d records after restart pruning, want 20", len(got))
+	}
+	{
+		origBase := d.base
+		d.base = "http://" + localPublishAddr
+		d.ingestOMM(t, emptiedSource, "e2", 941_000, 5)
+		d.base = origBase
+	}
+	if got := d.scan(t, "OMM.fbs", emptiedSource); len(got) != 5 {
+		t.Fatalf("re-ingesting pruned feed %s returned %d records, want 5", emptiedSource, len(got))
+	}
 	// Add a small unpinned block so GC triggers past any watermark floor.
 	nudge := make([]byte, 16<<10)
 	rand.Read(nudge)

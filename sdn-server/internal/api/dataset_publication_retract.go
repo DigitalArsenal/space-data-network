@@ -271,6 +271,12 @@ func (s *ConcreteDatasetPublicationService) RunPublicationRetract(ctx context.Co
 			}
 		}
 	}
+	if pruned, err := s.store.ReclaimEmptyFeed(ctx, schema, lane.ProviderID, lane.SourceName); err != nil {
+		log.Warnf("publication retract %s %s/%s: empty-feed stream reclaim failed: %v", schema, lane.ProviderID, lane.SourceName, err)
+	} else if pruned.StreamFilesRemoved > 0 {
+		log.Infof("publication retract %s %s/%s: removed %d empty/retired stream file(s), freeing %d bytes",
+			schema, lane.ProviderID, lane.SourceName, pruned.StreamFilesRemoved, pruned.BytesFreed)
+	}
 	// The channel of the lane (one per provider and standard) goes when no
 	// other source of the provider still advertises that standard.
 	if forgetter, ok := s.channelRecorder.(DatasetPublicationChannelForgetter); ok {

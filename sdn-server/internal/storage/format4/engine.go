@@ -357,6 +357,14 @@ func Open(ctx context.Context, opt Options) (*Engine, error) {
 				"(a format-4 registration the store conversion kept); removed it from the type catalog, which a layout-2 store "+
 				"cannot open with it listed (stack #1563)", r.Spec, r.Identifier)
 		}
+		if opt.Store == nil {
+			if pruned, err := PruneEmptyAndRetiredFeeds(engineRoot); err != nil {
+				log.Warnf("format 5: empty/retired feed stream sweep failed (continuing open): %v", err)
+			} else if pruned.EmptyFeedsPruned > 0 || pruned.RetiredGensPruned > 0 {
+				log.Infof("format 5: pruned %d empty feed(s) and %d retired stream generation(s) (%d stream file(s), %s freed)",
+					pruned.EmptyFeedsPruned, pruned.RetiredGensPruned, pruned.StreamFilesRemoved, sizeText(uint64(pruned.BytesFreed)))
+			}
+		}
 	}
 	fdBudget, basis := flatsqlrt.P4FDBudget(opt.FDBudget)
 	limit, source := hostMemoryLimit()
