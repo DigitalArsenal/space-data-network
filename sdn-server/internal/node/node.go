@@ -379,7 +379,7 @@ func (n *Node) loadFlatcConverter(load func(context.Context) (*wasm.FlatcModule,
 // ever changed to weaken that default (e.g. StrictNoSign/LaxNoSign/
 // WithNoSigning). Do not add signature-policy options here without updating
 // that test and understanding the anti-spoofing implications.
-func newGossipSub(ctx context.Context, h host.Host) (*pubsub.PubSub, error) {
+func newGossipSub(ctx context.Context, h host.Host, extraOpts ...pubsub.Option) (*pubsub.PubSub, error) {
 	// Keep StrictSign default (never pass StrictNoSign/LaxNoSign/WithNoSigning)
 	// while enabling bounded GossipSub peer scoring to penalize protocol
 	// misbehaviour and spam without penalizing loopback test peers (#3357).
@@ -401,7 +401,10 @@ func newGossipSub(ctx context.Context, h host.Host) (*pubsub.PubSub, error) {
 		AcceptPXThreshold:           10,
 		OpportunisticGraftThreshold: 1,
 	}
-	return pubsub.NewGossipSub(ctx, h, pubsub.WithPeerScore(scoreParams, scoreThresholds))
+	opts := make([]pubsub.Option, 0, 1+len(extraOpts))
+	opts = append(opts, pubsub.WithPeerScore(scoreParams, scoreThresholds))
+	opts = append(opts, extraOpts...)
+	return pubsub.NewGossipSub(ctx, h, opts...)
 }
 
 // New creates a new SDN node.
@@ -1059,11 +1062,13 @@ func (n *Node) init() error {
 	// computation fail-safes to "never valid".
 	n.peerRegistry.SetRootIdentity(n.host.ID())
 
-	// Create GossipSub
-	n.pubsub, err = newGossipSub(n.ctx, n.host)
+	// Create GossipSub with bounded dynamic relay for operational & channel topics (#2797).
+	opsRelay := newOpsPubSubRelay(n.ctx)
+	n.pubsub, err = newGossipSub(n.ctx, n.host, pubsub.WithRawTracer(opsRelay))
 	if err != nil {
 		return fmt.Errorf("failed to create pubsub: %w", err)
 	}
+	opsRelay.Start(n.pubsub)
 
 	// Setup protocol handler with message limits from config
 	limits := protocol.MessageLimits{

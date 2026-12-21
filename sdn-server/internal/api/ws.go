@@ -25,7 +25,7 @@ const (
 	defaultWSWriteTimeout = 5 * time.Second
 )
 
-var safeChannelOrOpsTopic = regexp.MustCompile(`^/spacedatanetwork/(channels/[A-Za-z0-9._-]{1,128}/(chat|presence)|ops/[A-Za-z0-9._-]{1,128}/(clock|presence|tracks|sig|orders|belief/[A-Za-z0-9._-]{1,64}))$`)
+var safeChannelOrOpsTopic = regexp.MustCompile(`^/spacedatanetwork/(channels/[A-Za-z0-9._-]{1,128}/(chat|presence)|ops/[A-Za-z0-9._-]{1,128}/(clock|presence|tracks|sig|signal|orders|cot|adjudication|belief/[A-Za-z0-9._-]{1,64}))$`)
 
 func isValidWSTopic(raw string) bool {
 	return safeChannelOrOpsTopic.MatchString(strings.TrimSpace(raw))

@@ -183,7 +183,7 @@ func OpsTopic(sessionID, lane string) (string, error) {
 		return "", errors.New("channelkeys: session id required")
 	}
 	switch lane {
-	case "clock", "presence", "tracks", "sig", "orders":
+	case "clock", "presence", "tracks", "sig", "signal", "orders", "cot", "adjudication":
 		return "/spacedatanetwork/ops/" + sessionID + "/" + lane, nil
 	default:
 		return "", fmt.Errorf("channelkeys: unsupported ops lane %q", lane)
