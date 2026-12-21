@@ -29,8 +29,124 @@
     "GOVERNMENT": "allowlist"
   },
 
+  "payment_levels": [
+    {
+      "id": "free",
+      "name": "Free",
+      "monthly_price_cents": 0,
+      "currency": "USD",
+      "processors": ["free"],
+      "modules": [
+        "licensing",
+        "com.orbpro.wasm-engine",
+        "com.orbpro.sgp4",
+        "com.orbpro.ffm",
+        "com.spacedatanetwork.sdn-ap-propagator",
+        "com.orbpro.viewshed-shader*",
+        "com.orbpro.weather-core",
+        "com.orbpro.access",
+        "com.orbpro.star-field-camera",
+        "com.orbpro.star-catalog-core",
+        "com.orbpro.star-field-core",
+        "org.digitalarsenal.analysis.starcatalog",
+        "com.digitalarsenal.data-source.star-catalog",
+        "com.digitalarsenal.analysis.milky-way-model",
+        "com.digitalarsenal.foundation.*",
+        "com.digitalarsenal.hostcap.*",
+        "com.digitalarsenal.files.orbit-products",
+        "com.digitalarsenal.analysis.sdn-wargame-referee"
+      ],
+      "data_lanes": ["OMM.fbs", "CAT.fbs", "SIT.fbs", "EGP.fbs", "SPW.fbs", "WXF.fbs", "WXA.fbs"],
+      "note": "Signed-out public catalog, open WASM propagators (sgp4, ffm, sdn-ap per 2026-10-24 ruling), 4K weather, HD stars & Milky Way (2026-12-03 ruling), and shared Layer-0 foundation/hostcap hubs."
+    },
+    {
+      "id": "plus",
+      "name": "Plus",
+      "inherits": "free",
+      "monthly_price_cents": 500,
+      "currency": "USD",
+      "processors": ["stripe", "paypal", "adyen", "crypto_eth", "crypto_sol", "crypto_btc", "sdn_credits"],
+      "data_lanes": ["GCT.fbs", "WXF.fbs:hd-clouds"],
+      "storage_quota_bytes": 10737418240,
+      "relay_quota_per_min": 600,
+      "note": "Adds high-definition volumetric weather cloud data lanes over Free."
+    },
+    {
+      "id": "analysis",
+      "name": "Analysis",
+      "inherits": "plus",
+      "monthly_price_cents": 2900,
+      "currency": "USD",
+      "processors": ["stripe", "paypal", "adyen", "crypto_eth", "crypto_sol", "crypto_btc", "sdn_credits"],
+      "modules": [
+        "com.orbpro.rf-*",
+        "com.orbpro.sensor-coverage",
+        "com.orbpro.sensor-shaders*",
+        "com.orbpro.fastest-path",
+        "com.orbpro.constellation-design",
+        "com.digitalarsenal.analysis.*"
+      ],
+      "data_lanes": ["CDM.fbs", "RFL.fbs", "RFO.fbs", "RFB.fbs", "CVG.fbs", "ACW.fbs", "THP.fbs:COMMERCIAL"],
+      "storage_quota_bytes": 107374182400,
+      "relay_quota_per_min": 3000,
+      "note": "Closed RF suite (18 modules incl. rf-phased-array, rf-nec-mom, rf-antenna-designs, rf-terrain-solver), sensor coverage/shaders, fastest-path, constellation-design, and hosted analysis compute offload."
+    },
+    {
+      "id": "ai",
+      "name": "AI",
+      "inherits": "analysis",
+      "monthly_price_cents": 7900,
+      "currency": "USD",
+      "processors": ["stripe", "paypal", "adyen", "crypto_eth", "crypto_sol", "crypto_btc", "sdn_credits"],
+      "modules": [
+        "com.spaceaware.ai-assistant*"
+      ],
+      "storage_quota_bytes": 268435456000,
+      "relay_quota_per_min": 6000,
+      "note": "Adds SpaceAware AI assistant and imagery detection; inherits full Analysis module closure."
+    },
+    {
+      "id": "student-ai",
+      "name": "Student AI",
+      "inherits": "ai",
+      "monthly_price_cents": 900,
+      "currency": "USD",
+      "processors": ["stripe", "paypal", "adyen"],
+      "required_attributes": ["edu_verified"],
+      "note": "Full Analysis + AI bundle for verified .edu, ROTC, and service academy accounts (non-commercial)."
+    },
+    {
+      "id": "spaceedge",
+      "name": "SpaceEdge",
+      "inherits": "ai",
+      "price_label": "Contact us",
+      "currency": "USD",
+      "processors": ["enterprise", "stripe"],
+      "modules": [
+        "com.digitalarsenal.closed.rpo-engagement-guidance",
+        "com.orbpro.spacex-starlink-source",
+        "com.digitalarsenal.data-source.ephemeris-auth-*"
+      ],
+      "data_lanes": ["THP.fbs:GOVERNMENT"],
+      "storage_quota_bytes": 1099511627776,
+      "relay_quota_per_min": 60000,
+      "seat_limit": 5000,
+      "note": "Program-owned network, restricted closed RPO/EW modules, authorized ephemeris connectors, org cluster autosync (#3358), and $OGR TreeKEM hierarchical org groups (#3359)."
+    }
+  ],
+
+  "module_dependencies": {
+    "com.orbpro.rf-antenna-designs": ["com.orbpro.rf-nec-mom"],
+    "com.orbpro.rf-atmospheric-gaseous": ["com.orbpro.rf-link-budget"],
+    "com.orbpro.sensor-coverage": ["sensor-model", "com.orbpro.sensor-shaders"],
+    "com.orbpro.spacex-starlink-source": ["org.digitalarsenal.ephem.starlink-parser", "org.digitalarsenal.ephem.validator"],
+    "com.spaceaware.ai-assistant": ["com.orbpro.rf-link-budget", "com.orbpro.sensor-coverage", "com.orbpro.fastest-path"],
+    "org.digitalarsenal.analysis.starcatalog": ["com.digitalarsenal.data-source.star-catalog"]
+  },
+
   "modules": [
-    { "match": "com.orbpro.rf-*", "policy": "allowlist", "note": "Paid. Key-protected: catalog allowed_xpubs plus the wallet's proof of the account key." },
+    { "match": "com.orbpro.rf-*", "policy": "allowlist", "note": "Paid (Analysis). Key-protected: includes com.orbpro.rf-phased-array and all 17 closed RF modules." },
+    { "match": "com.orbpro.spacex-starlink-source", "policy": "allowlist", "note": "Closed module (SpaceEdge): reconciled from anonymous drift (#3359)." },
     { "match": "com.orbpro.sensor-shaders*", "policy": "allowlist", "note": "Paid, with its GLSL bundle. Key-protected." },
     { "match": "com.orbpro.fastest-path", "policy": "allowlist", "note": "Paid. Key-protected." },
     { "match": "com.orbpro.sensor-coverage", "policy": "allowlist", "note": "Paid. Key-protected. Its catalog entry must declare allowlist too: a catalog grant_policy outranks this rule." },

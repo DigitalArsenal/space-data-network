@@ -56,6 +56,7 @@ type CryptoPaymentRequest struct {
 	RecipientAddress string        `json:"recipient_address"`
 	Reference        string        `json:"reference"`
 	Amount           uint64        `json:"amount"`
+	AmountExact      string        `json:"amount_exact,omitempty"` // exact base-10 integer string for > uint64 (e.g. > 18.44 ETH wei)
 	Currency         string        `json:"currency"`
 	AssetContract    string        `json:"asset_contract"`
 	NativeAsset      bool          `json:"native_asset"`
@@ -73,6 +74,7 @@ type CryptoPaymentResult struct {
 	AssetContract     string `json:"asset_contract,omitempty"`
 	NativeAsset       bool   `json:"native_asset,omitempty"`
 	Amount            uint64 `json:"amount,omitempty"`
+	AmountExact       string `json:"amount_exact,omitempty"` // exact base-10 integer string (math/big.Int)
 	RecipientAddress  string `json:"recipient_address,omitempty"`
 	SenderAddress     string `json:"sender_address,omitempty"`
 	Error             string `json:"error,omitempty"`
@@ -402,11 +404,22 @@ func validateVerifiedCryptoPayment(intent *CryptoBuyerIntent, req *CryptoPayment
 		return "wrong recipient"
 	}
 
-	if result.Amount == 0 {
-		return "chain verifier did not report a payment amount"
-	}
-	if result.Amount != intent.Amount {
-		return fmt.Sprintf("wrong amount: got %d want %d", result.Amount, intent.Amount)
+	if result.AmountExact != "" && req.AmountExact != "" {
+		gotBig, err1 := parseDecimalBigInt(result.AmountExact)
+		wantBig, err2 := parseDecimalBigInt(req.AmountExact)
+		if err1 != nil || err2 != nil || gotBig.Sign() <= 0 {
+			return "chain verifier reported an invalid exact payment amount"
+		}
+		if gotBig.Cmp(wantBig) != 0 {
+			return fmt.Sprintf("wrong exact amount: got %s want %s", gotBig.String(), wantBig.String())
+		}
+	} else {
+		if result.Amount == 0 {
+			return "chain verifier did not report a payment amount"
+		}
+		if result.Amount != intent.Amount {
+			return fmt.Sprintf("wrong amount: got %d want %d", result.Amount, intent.Amount)
+		}
 	}
 
 	if result.NativeAsset != intent.NativeAsset {

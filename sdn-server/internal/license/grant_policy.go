@@ -176,6 +176,37 @@ type GrantPolicyConfig struct {
 	// THPTiers maps ACCESS_TIER names ("OPEN", "COMMERCIAL", "GOVERNMENT")
 	// to access policies ("open", "subscription", "allowlist").
 	THPTiers map[string]string `json:"thp_tiers,omitempty"`
+
+	// PaymentLevels declares emergent operator-configured payment levels
+	// (tiers) with bottom-up inheritance, pricing, modules, data lanes,
+	// storage/relay quotas, and accepted processors (#3359). Zero hardcoded
+	// paid tiers live in Go.
+	PaymentLevels []PaymentLevelRule `json:"payment_levels,omitempty"`
+
+	// ModuleDependencies declares inter-module dependency edges
+	// (moduleID -> required dependency moduleIDs) used for automatic
+	// transitive dependency-closure bundling when a module is assigned to a
+	// payment level (#3359).
+	ModuleDependencies map[string][]string `json:"module_dependencies,omitempty"`
+}
+
+// PaymentLevelRule is the declarative on-disk payment level configuration read
+// from grant-policy.json (hot-reloadable without daemon restart).
+type PaymentLevelRule struct {
+	ID                 string   `json:"id"`
+	Name               string   `json:"name"`
+	Inherits           string   `json:"inherits,omitempty"`
+	MonthlyPriceCents  *uint64  `json:"monthly_price_cents,omitempty"`
+	PriceLabel         string   `json:"price_label,omitempty"`
+	Currency           string   `json:"currency,omitempty"`
+	Processors         []string `json:"processors,omitempty"`
+	Modules            []string `json:"modules,omitempty"`
+	DataLanes          []string `json:"data_lanes,omitempty"`
+	StorageQuotaBytes  uint64   `json:"storage_quota_bytes,omitempty"`
+	RelayQuotaPerMin   uint32   `json:"relay_quota_per_min,omitempty"`
+	SeatLimit          uint32   `json:"seat_limit,omitempty"`
+	RequiredAttributes []string `json:"required_attributes,omitempty"`
+	Note               string   `json:"note,omitempty"`
 }
 
 // DeliveryLimitsConfig is the "delivery_limits" block of grant-policy.json.
