@@ -3275,9 +3275,10 @@
       "name": "Peer-to-peer collaborative space operations ($OPS / $ORD / $CHT / $PRS)",
       "category": "network",
       "tagline": "PQ E2EE operational rooms, 4D scenario chat pins, live LWW CRDT scenario edits, <150 ms clock sync, RBAC exercise injects, AAR DVR, and DIS/HLA/CoT LVC interchange",
-      "summary": "Enables real-time peer-to-peer operational collaboration across SpaceAware consoles and SDN nodes over canonical Space Data Standards v1.360.0 FlatBuffers ($OPS, $ORD, $CHT, $PRS, $SRM, $WRS, $COT, $TRK, $SCN) with post-quantum X25519+ML-KEM-768 room encryption, ML-DSA-65 signed LWW CRDT scenario patches, NTP-compensated <150 ms timeline clock synchronization, Instructor/Operator/Observer RBAC, native GanttTimeline AAR DVR replay, OPSEC-gated live GNSS entities, and bi-directional IEEE 1278.1 DIS, IEEE 1516 HLA FOM, and TAK/ATAK CoT XML interchange.",
+      "summary": "Enables real-time peer-to-peer operational collaboration across SpaceAware consoles and SDN nodes over canonical Space Data Standards v1.363.0 FlatBuffers ($OPS, $ORD, $CHT, $PRS, $SRM, $WRS, $COT, $TRK, $SCN, $PNM) with a dedicated browser Helia/Bitswap + GossipSub Network Web Worker (enableStorage=false single OPFS owner, Window-side WebRTC proxy, 30-day IndexedDB peer $EPM TTL cache, home-node delegated IPNS/$PNM), live wallet ML-DSA-65/Ed25519 signing, post-quantum X25519+ML-KEM-768 room encryption, NTP-compensated <150 ms clock sync, shared AI $XRC receipts, native GanttTimeline AAR DVR replay, OPSEC-gated live GNSS entities, and bi-directional DIS/HLA/CoT LVC interchange.",
       "capabilities": [
-        "Post-quantum X25519+ML-KEM-768 room encryption with KEY_COMMITMENT anti-split-key verification and forward-secret member rotation",
+        "Dedicated browser Helia/Bitswap + GossipSub Network Web Worker (enableStorage=false single OPFS owner) paired with Window-side WebRTC proxy, 30-day IndexedDB peer $EPM TTL cache, and home-node delegated IPNS/$PNM publication (Phase D #3360)",
+        "Live wallet ML-DSA-65 / Ed25519 frame signing, post-quantum X25519+ML-KEM-768 room encryption with KEY_COMMITMENT anti-split-key verification, and forward-secret member rotation",
         "4D scenario chat ($CHT) with @object, @time, @sensor, and @spaceaware shared AI $XRC execution receipt cards pinned on CustomDataSource(\"ops-annotations\")",
         "Deterministic per-field LWW CRDT live scenario editing ($ORD) with cryptographic Instructor/Operator/Observer RBAC and Git-like $SCN checkpoint lineage",
         "NTP-compensated <150 ms synchronized simulation clock ($PRS) across play, pause, warp, seek, and late-joiner catch-up plus native GanttTimeline AAR DVR lanes",
@@ -3293,6 +3294,7 @@
         "SDS COT",
         "SDS TRK",
         "SDS SCN",
+        "SDS PNM",
         "IEEE 1278.1 DIS",
         "IEEE 1516 HLA"
       ],
@@ -3302,7 +3304,7 @@
         "ANL:P2P OPS"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "SpaceAware-UI PR #831 (b344c8a, stack #3322, Epic #3318): ANL:P2P OPS via p2pOps/{P2POpsCard.svelte,p2pOpsView.svelte.ts,p2pOpsSync.ts,p2pOpsRecords.ts,p2pOpsLayers.ts,tacticalInterchange.ts}; SDN PR #503 (bbcf7a0, #3320) and PR #505 (30a5083, #3321): dedicated sdn-network.worker.ts, SDNOpsSessionClient, and isomorphic packages/sdn-social-flow & packages/sdn-ops-session-flow WASM",
+      "evidence": "SpaceAware-UI PR #831 + Phase D #3360 live IPFS worker/wallet signer cutover (ANL:P2P OPS via p2pOps/{P2POpsCard.svelte,p2pOpsView.svelte.ts,p2pOpsSync.ts,p2pOpsRecords.ts,p2pOpsLayers.ts,tacticalInterchange.ts}); SDN PR #503/#505 + Phase D #3360: dedicated sdn-network.worker.ts (enableStorage=false, pure Bitswap), webrtc-window-proxy.ts, peer-epm-cache.ts, phase-d-browser-ipfs.e2e.mjs (T-01 real headless Chromium), and isomorphic packages/sdn-social-flow & packages/sdn-ops-session-flow WASM",
       "plan": "free"
     },
     {

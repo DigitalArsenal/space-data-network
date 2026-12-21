@@ -1,5 +1,5 @@
 /**
- * Main-thread client proxy for the dedicated `sdn-network.worker.ts` (#3321).
+ * Main-thread client proxy for the dedicated `sdn-network.worker.ts` (#3321 / #3360).
  *
  * Uses structured-clone + zero-copy Transferable ArrayBuffers (zero JSON).
  */
@@ -15,6 +15,7 @@ import type {
 
 export type PubSubTopicHandler = (data: Uint8Array, from: string, topic: string) => void;
 export type SchemaFrameHandler = (data: Uint8Array, from: string, schema: string) => void;
+export type WebRTCFrameHandler = (data: Uint8Array, peerId: string) => void;
 
 interface PendingCall {
   resolve: (resp: Extract<SDNNetworkWorkerResponse, { ok: true }>) => void;
@@ -26,6 +27,7 @@ export class SDNNetworkWorkerClient {
   private readonly pending = new Map<number, PendingCall>();
   private readonly topicHandlers = new Map<string, Set<PubSubTopicHandler>>();
   private readonly schemaHandlers = new Map<string, Set<SchemaFrameHandler>>();
+  private readonly webrtcHandlers = new Set<WebRTCFrameHandler>();
   private readonly peerListeners = new Set<(kind: 'connect' | 'disconnect', peerId: string) => void>();
   private readonly onMessageBound: (ev: MessageEvent) => void;
   private nextId = 1;
@@ -121,16 +123,87 @@ export class SDNNetworkWorkerClient {
     };
   }
 
+  async putCidBytes(bytes: Uint8Array): Promise<string> {
+    const copy = bytes.slice();
+    const resp = await this.call({ id: 0, kind: 'putCidBytes', bytes: copy }, [copy.buffer]);
+    return resp.cid ?? '';
+  }
+
+  async fetchCidBytes(cid: string, timeoutMs?: number): Promise<Uint8Array> {
+    const resp = await this.call({ id: 0, kind: 'fetchCidBytes', cid, timeoutMs });
+    if (!resp.bytes) throw new Error(`missing CID bytes for ${cid}`);
+    return resp.bytes;
+  }
+
   async fetchRecordByCid(schema: string, cid: string, baseUrl?: string): Promise<Uint8Array> {
     const resp = await this.call({ id: 0, kind: 'fetchRecordByCid', schema, cid, baseUrl });
     if (!resp.bytes) throw new Error(`missing record bytes for ${schema}/${cid}`);
     return resp.bytes;
   }
 
-  async fetchCidBytes(cid: string): Promise<Uint8Array> {
-    const resp = await this.call({ id: 0, kind: 'fetchCidBytes', cid });
-    if (!resp.bytes) throw new Error(`missing CID bytes for ${cid}`);
-    return resp.bytes;
+  async cachePeerEpm(input: {
+    cid: string;
+    peerId: string;
+    epmBytes: Uint8Array;
+    revisionSeq: number;
+    pinned?: boolean;
+    nowMs?: number;
+  }): Promise<string> {
+    const copy = input.epmBytes.slice();
+    const resp = await this.call(
+      {
+        id: 0,
+        kind: 'cachePeerEpm',
+        cid: input.cid,
+        peerId: input.peerId,
+        epmBytes: copy,
+        revisionSeq: input.revisionSeq,
+        pinned: input.pinned,
+        nowMs: input.nowMs,
+      },
+      [copy.buffer],
+    );
+    return resp.cid ?? '';
+  }
+
+  async getPeerEpm(peerId: string): Promise<{ cid: string; bytes: Uint8Array }> {
+    const resp = await this.call({ id: 0, kind: 'getPeerEpm', peerId });
+    if (!resp.bytes) throw new Error(`peer EPM missing for ${peerId}`);
+    return { cid: resp.cid ?? '', bytes: resp.bytes };
+  }
+
+  async sweepPeerEpmCache(nowMs?: number): Promise<{ swept: number; remaining: number; pinned: number }> {
+    const resp = await this.call({ id: 0, kind: 'sweepPeerEpmCache', nowMs });
+    return {
+      swept: resp.swept ?? 0,
+      remaining: resp.remaining ?? 0,
+      pinned: resp.pinned ?? 0,
+    };
+  }
+
+  async publishDelegatedPnm(pnmBytes: Uint8Array, homeNodeUrl?: string): Promise<number> {
+    const copy = pnmBytes.slice();
+    const resp = await this.call(
+      { id: 0, kind: 'publishDelegatedPnm', pnmBytes: copy, homeNodeUrl },
+      [copy.buffer],
+    );
+    return resp.statusCode ?? 200;
+  }
+
+  async attachWebRtcProxyPort(workerPort: MessagePort): Promise<void> {
+    await this.call({ id: 0, kind: 'attachWebRtcProxy', port: workerPort }, [workerPort]);
+  }
+
+  async sendWebRtcFrame(peerId: string, data: Uint8Array): Promise<void> {
+    const copy = data.slice();
+    await this.call({ id: 0, kind: 'sendWebRtcFrame', peerId, data: copy }, [copy.buffer]);
+  }
+
+  onWebRtcFrame(handler: WebRTCFrameHandler): () => void {
+    this.webrtcHandlers.add(handler);
+    return () => {
+      this.webrtcHandlers.delete(handler);
+    };
   }
 
   async listTopics(): Promise<string[]> {
@@ -184,6 +257,10 @@ export class SDNNetworkWorkerClient {
         if (handlers) {
           for (const fn of handlers) fn(ev.data, ev.from, ev.schema);
         }
+        return;
+      }
+      case 'webrtc-data': {
+        for (const fn of this.webrtcHandlers) fn(ev.data, ev.peerId);
         return;
       }
       case 'peer-connect': {
