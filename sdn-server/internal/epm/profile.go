@@ -80,7 +80,7 @@ func EncodeProfileEPM(profile *Profile) ([]byte, error) {
 		profile = &Profile{}
 	}
 	scratch := &Service{profile: profile}
-	return scratch.buildEPMBytesLocked("", "", 0)
+	return scratch.buildEPMBytesLocked("", "", 0, nil)
 }
 
 // MaxNodePhotoBytes bounds the node's raw photo bytes. Because base64 encoding

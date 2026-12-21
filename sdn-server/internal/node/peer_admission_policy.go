@@ -117,6 +117,7 @@ const (
 	admissionTagPinned        = "sdn-pinned"
 	admissionTagBootstrap     = "sdn-bootstrap"
 	admissionTagRegistryTrust = "sdn-registry-trust"
+	admissionTagAuthOrgPeer   = "sdn-auth-org-peer"
 
 	// admissionTagSDNPeer is a VALUE tag, not a protection tag: it feeds
 	// BasicConnMgr's ascending value sort so anonymous churn is trimmed first.
@@ -569,6 +570,9 @@ type peerAdmissionController struct {
 
 	taggedTopicMu sync.Mutex
 	taggedTopic   map[peer.ID]struct{}
+
+	authPeersMu sync.RWMutex
+	authPeers   map[peer.ID]struct{}
 }
 
 func newPeerAdmissionController(policy admissionPolicy, cm connmgr.ConnManager, registry *peers.Registry) *peerAdmissionController {
@@ -577,7 +581,46 @@ func newPeerAdmissionController(policy admissionPolicy, cm connmgr.ConnManager, 
 		connMgr:     cm,
 		registry:    registry,
 		taggedTopic: make(map[peer.ID]struct{}),
+		authPeers:   make(map[peer.ID]struct{}),
 	}
+}
+
+// ProtectAuthenticatedPeer protects an enrolled home/org account peer in
+// ConnMgr so it survives public DHT churn floods without eviction (#3357, T-11).
+func (c *peerAdmissionController) ProtectAuthenticatedPeer(id peer.ID) {
+	if c == nil || id == "" {
+		return
+	}
+	c.authPeersMu.Lock()
+	if c.authPeers == nil {
+		c.authPeers = make(map[peer.ID]struct{})
+	}
+	c.authPeers[id] = struct{}{}
+	c.authPeersMu.Unlock()
+	c.protect(id, admissionTagAuthOrgPeer)
+}
+
+// UnprotectAuthenticatedPeer removes authenticated-org protection from id.
+func (c *peerAdmissionController) UnprotectAuthenticatedPeer(id peer.ID) {
+	if c == nil || id == "" {
+		return
+	}
+	c.authPeersMu.Lock()
+	delete(c.authPeers, id)
+	c.authPeersMu.Unlock()
+	c.unprotect(id, admissionTagAuthOrgPeer)
+}
+
+// IsAuthenticatedPeer reports whether id is currently registered as an
+// authenticated home/org account peer.
+func (c *peerAdmissionController) IsAuthenticatedPeer(id peer.ID) bool {
+	if c == nil || id == "" {
+		return false
+	}
+	c.authPeersMu.RLock()
+	_, ok := c.authPeers[id]
+	c.authPeersMu.RUnlock()
+	return ok
 }
 
 // SetTopicMembers installs the SDN pubsub topic-membership source (see

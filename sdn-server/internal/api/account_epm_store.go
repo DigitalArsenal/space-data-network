@@ -50,6 +50,10 @@ type AccountEPMBlockstore interface {
 	PutBlock(ctx context.Context, data []byte) (string, error)
 }
 
+type accountEPMBlockstorePresence interface {
+	Held(ctx context.Context, cid string) (bool, error)
+}
+
 // AccountEPMStore stores and pins the $EPM records of accounts tied to this node.
 type AccountEPMStore struct {
 	store      *storage.FlatSQLStore
@@ -149,9 +153,18 @@ func (s *AccountEPMStore) AccountEPMPinned(ctx context.Context, cid string) (boo
 		return false, nil
 	}
 
-	return s.store.HasPinLedgerEntry(storage.PinLedgerQuery{
+	ledg, err := s.store.HasPinLedgerEntry(storage.PinLedgerQuery{
 		CID:        cid,
 		SchemaName: accountEPMSchema,
 		Role:       accountEPMPinRole,
 	})
+	if err != nil || !ledg {
+		return ledg, err
+	}
+	// Reconcile against actual Kubo pin presence when a blockstore is bound
+	// (#3357): a ledger row alone is stale if Kubo lost or unpinned the block.
+	if checker, ok := s.blockstore.(accountEPMBlockstorePresence); ok && s.blockstore != nil {
+		return checker.Held(ctx, cid)
+	}
+	return true, nil
 }

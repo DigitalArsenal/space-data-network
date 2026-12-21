@@ -544,6 +544,11 @@ func (n *Node) Stop() error {
 // here rather than left to build a second, unused copy. Kubo's HTTP services
 // stay the repository's: Addresses.API, Addresses.Gateway and Gateway.NoFetch
 // are read from its config as they are.
+// ApplyNodeSettings applies the node-owned Kubo configuration settings to k.
+func ApplyNodeSettings(c Config, k *config.Config) {
+	c.settings(k)
+}
+
 func (c Config) settings(k *config.Config) {
 	k.Addresses.Swarm = nil
 	k.Addresses.Announce = nil
@@ -558,6 +563,10 @@ func (c Config) settings(k *config.Config) {
 	// node's routing is libp2p only, and its bootstrap list is its own.
 	k.AutoConf.Enabled = config.False
 	k.Routing.Type = config.NewOptionalString(c.DHT.routingType())
+	// Announce ONLY explicitly pinned CIDs to the public Amino DHT so cached
+	// live peer $EPMs and private account/room blocks never flood DHT routing
+	// or leak metadata (#3357, T-04).
+	k.Provide.Strategy = config.NewOptionalString("pinned")
 	k.Routing.DelegatedRouters = nil
 	k.Ipns.DelegatedPublishers = nil
 	k.DNS.Resolvers = map[string]string{}

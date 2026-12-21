@@ -42,7 +42,6 @@ import (
 	drouting "github.com/libp2p/go-libp2p/p2p/discovery/routing"
 	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
-	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	libp2ptls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/multiformats/go-multiaddr"
@@ -74,6 +73,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/protocol"
 	sdnpubsub "github.com/spacedatanetwork/sdn-server/internal/pubsub"
+	"github.com/spacedatanetwork/sdn-server/internal/routing"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/sourcemetrics"
 	"github.com/spacedatanetwork/sdn-server/internal/sources"
@@ -159,6 +159,8 @@ type Node struct {
 	onSchemaBroadcast   func(schema string, data []byte)
 
 	epmService     *epm.Service
+	epmTTLStore    *epm.TTLStore
+	accountRouter  *routing.BackboneRouter
 	directorySvc   *directory.Service
 	logService     *logservice.Service
 	flowManager    *flowrt.FlowManager
@@ -376,7 +378,28 @@ func (n *Node) loadFlatcConverter(load func(context.Context) (*wasm.FlatcModule,
 // WithNoSigning). Do not add signature-policy options here without updating
 // that test and understanding the anti-spoofing implications.
 func newGossipSub(ctx context.Context, h host.Host) (*pubsub.PubSub, error) {
-	return pubsub.NewGossipSub(ctx, h)
+	// Keep StrictSign default (never pass StrictNoSign/LaxNoSign/WithNoSigning)
+	// while enabling bounded GossipSub peer scoring to penalize protocol
+	// misbehaviour and spam without penalizing loopback test peers (#3357).
+	scoreParams := &pubsub.PeerScoreParams{
+		SkipAtomicValidation:        true,
+		TopicScoreCap:               32,
+		IPColocationFactorWeight:    0,
+		BehaviourPenaltyWeight:      -10,
+		BehaviourPenaltyThreshold:   5,
+		BehaviourPenaltyDecay:       0.9,
+		DecayInterval:               time.Second,
+		DecayToZero:                 0.01,
+		RetainScore:                 10 * time.Minute,
+	}
+	scoreThresholds := &pubsub.PeerScoreThresholds{
+		GossipThreshold:             -10,
+		PublishThreshold:            -50,
+		GraylistThreshold:           -100,
+		AcceptPXThreshold:           10,
+		OpportunisticGraftThreshold: 1,
+	}
+	return pubsub.NewGossipSub(ctx, h, pubsub.WithPeerScore(scoreParams, scoreThresholds))
 }
 
 // New creates a new SDN node.
@@ -718,11 +741,18 @@ func (n *Node) init() error {
 						return true
 					}
 				}
-				if n.peerRegistry != nil {
-					if tp, pErr := n.peerRegistry.GetPeer(trusterID); pErr == nil && tp != nil && len(tp.EPMData) > 0 {
-						if epm.VerifyEPMSignature(tp.EPMData) == nil && epm.VerifyDetachedSignature(tp.EPMData, payload, rec.ProviderSignature) == nil {
-							return true
-						}
+				var trusterEPM []byte
+				if n.epmService != nil {
+					trusterEPM = n.epmService.PeerEPMBytes(trusterID)
+				}
+				if len(trusterEPM) == 0 && n.peerRegistry != nil {
+					if tp, pErr := n.peerRegistry.GetPeer(trusterID); pErr == nil && tp != nil {
+						trusterEPM = tp.EPMData
+					}
+				}
+				if len(trusterEPM) > 0 {
+					if epm.VerifyEPMSignature(trusterEPM) == nil && epm.VerifyDetachedSignature(trusterEPM, payload, rec.ProviderSignature) == nil {
+						return true
 					}
 				}
 				return false
@@ -884,7 +914,7 @@ func (n *Node) init() error {
 		// 2026-08-08. The limits exist because of that day; choosing "always"
 		// asks for the service to run regardless of reachability, not for the
 		// caps to come off.
-		hostOptions = append(hostOptions, libp2p.EnableRelayService(relay.WithResources(relayResources())))
+		hostOptions = append(hostOptions, libp2p.EnableRelayService(n.relayOptions()...))
 		log.Warnf(
 			"Circuit-relay HOP service ENABLED unconditionally (network.enable_relay: always): this node relays for "+
 				"arbitrary peers whether or not it is reachable. Donated CPU and bandwidth, bounded to %d reservations "+
@@ -949,7 +979,7 @@ func (n *Node) init() error {
 		// pin and its readers fetch from this repository.
 		GC: n.config.Storage.KuboGCEnabled(),
 		GCKeep: func() ([]string, error) {
-			return n.store.PublicationContentInUse()
+			return n.kuboGCKeepCIDs()
 		},
 		Logf: log.Infof,
 	})
@@ -1143,6 +1173,14 @@ func (n *Node) init() error {
 	}
 
 	n.epmService = epm.NewService(n.identity, n.peerRegistry, n.host.ID(), xpubStr, basePath)
+	n.epmService.SetTransportKey(privKey)
+	if ttlStore, ttlErr := epm.OpenTTLStore(basePath, epm.DefaultPeerEPMTTL); ttlErr != nil {
+		log.Warnf("Peer EPM 30-day TTL CID store unavailable (non-fatal): %v", ttlErr)
+	} else {
+		n.epmTTLStore = ttlStore
+		n.epmService.SetTTLStore(ttlStore)
+		ttlStore.StartHourlySweep(n.ctx)
+	}
 	if n.store != nil {
 		n.epmService.SetProfileStore(n.store)
 	}
@@ -1159,6 +1197,25 @@ func (n *Node) init() error {
 	if err := n.epmService.Init(); err != nil {
 		log.Warnf("EPM service initialization failed (non-fatal): %v", err)
 	} else {
+		// Pin the node's own $EPM as NODE_EPM in the TTL store + Kubo pinset (#3357).
+		if nodeEPM := n.epmService.GetNodeEPM(); len(nodeEPM) > 0 {
+			if nodeCID, cidErr := epm.ComputeEPMCID(nodeEPM); cidErr == nil {
+				if n.epmTTLStore != nil {
+					_ = n.epmTTLStore.PutPeerEPM(n.host.ID().String(), nodeCID, nodeEPM, "", 1, time.Now().UTC())
+					var kuboPinner func(context.Context, []byte) (string, error)
+					if nodeScope := n.pins.Scope(pinpolicy.NodeEPM, ""); nodeScope.Configured() {
+						kuboPinner = nodeScope.PutBlock
+					}
+					if pinErr := n.epmTTLStore.PromotePin(n.ctx, nodeCID, "NODE_EPM", kuboPinner); pinErr != nil {
+						log.Warnf("Could not promote NODE_EPM %s pin: %v", nodeCID, pinErr)
+					}
+				} else if nodeScope := n.pins.Scope(pinpolicy.NodeEPM, ""); nodeScope.Configured() {
+					if _, pinErr := nodeScope.PutBlock(n.ctx, nodeEPM); pinErr != nil {
+						log.Warnf("Could not pin NODE_EPM %s in Kubo: %v", nodeCID, pinErr)
+					}
+				}
+			}
+		}
 		if apiURL := strings.TrimSpace(n.config.Admin.IPFSAPIURL); apiURL != "" {
 			n.epmService.SetCIDFetcher(func(ctx context.Context, cidStr string) ([]byte, error) {
 				return FetchBlock(ctx, apiURL, cidStr, epm.MaxEPMSize)
@@ -1175,6 +1232,7 @@ func (n *Node) init() error {
 			n.notifyPeerEPMUpdated()
 		})
 	}
+	n.initAccountRouter()
 	if n.store != nil {
 		n.directorySvc = directory.NewService(n.store)
 		n.directorySvc.SetLocalPeerID(n.host.ID().String())
@@ -1856,6 +1914,11 @@ func (n *Node) buildP2PCapOptions() caps.P2PCapOptions {
 			pid, err := peer.Decode(peerID)
 			if err != nil {
 				return nil
+			}
+			if n.epmService != nil {
+				if raw := n.epmService.PeerEPMBytes(pid); len(raw) > 0 {
+					return raw
+				}
 			}
 			tp, err := n.peerRegistry.GetPeer(pid)
 			if err != nil || tp == nil {
@@ -5516,6 +5579,11 @@ func (n *Node) StopContext(ctx context.Context) error {
 			log.Warnf("Error closing tip queue: %v", err)
 		}
 	}
+	if n.epmTTLStore != nil {
+		if err := n.epmTTLStore.Close(); err != nil {
+			log.Warnf("Error closing peer EPM TTL store: %v", err)
+		}
+	}
 
 	if n.store != nil {
 		if err := n.store.Close(); err != nil {
@@ -5847,6 +5915,115 @@ func (n *Node) PeerAdmission() PeerAdmissionStats {
 		return PeerAdmissionStats{}
 	}
 	return n.peerAdmission.Stats()
+}
+
+// ProtectAuthenticatedPeer protects an authenticated org/account peer from
+// ConnMgr eviction during public DHT churn floods (#3357, T-11).
+func (n *Node) ProtectAuthenticatedPeer(id peer.ID) {
+	if n == nil || n.peerAdmission == nil {
+		return
+	}
+	n.peerAdmission.ProtectAuthenticatedPeer(id)
+}
+
+// UnprotectAuthenticatedPeer removes authenticated-org protection from id.
+func (n *Node) UnprotectAuthenticatedPeer(id peer.ID) {
+	if n == nil || n.peerAdmission == nil {
+		return
+	}
+	n.peerAdmission.UnprotectAuthenticatedPeer(id)
+}
+
+// EPMTTLStore returns the dedicated 30-day TTL peer $EPM CID store.
+func (n *Node) EPMTTLStore() *epm.TTLStore {
+	if n == nil {
+		return nil
+	}
+	return n.epmTTLStore
+}
+
+// AccountRouter returns the lease-authenticated $QRP account routing backbone.
+func (n *Node) AccountRouter() *routing.BackboneRouter {
+	if n == nil {
+		return nil
+	}
+	return n.accountRouter
+}
+
+// kuboGCKeepCIDs computes the union of every CID root Kubo GC must keep inside
+// the GC lock: active publications, sdn_kubo_pins, sdn_pin_ledger, and pinned
+// peer/node $EPMs (#3357, T-04).
+func (n *Node) kuboGCKeepCIDs() ([]string, error) {
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(cids []string) {
+		for _, c := range cids {
+			if c = strings.TrimSpace(c); c != "" {
+				if _, ok := seen[c]; !ok {
+					seen[c] = struct{}{}
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	if n.store != nil {
+		pubCIDs, err := n.store.PublicationContentInUse()
+		if err != nil {
+			return nil, err
+		}
+		add(pubCIDs)
+		if kuboPins, err := n.store.ActiveKuboPinCIDs(); err == nil {
+			add(kuboPins)
+		}
+		if ledgerPins, err := n.store.ActivePinLedgerCIDs(); err == nil {
+			add(ledgerPins)
+		}
+	}
+	if n.epmTTLStore != nil {
+		if epmPins, err := n.epmTTLStore.PinnedCIDs(); err == nil {
+			add(epmPins)
+		}
+	}
+	return out, nil
+}
+
+func (n *Node) initAccountRouter() {
+	if n == nil || n.host == nil {
+		return
+	}
+	var signer routing.Signer
+	if id, err := n.PQIdentity(); err == nil && len(id.AuthSeed) == pqcrypto.MLDSASeedSize {
+		signer = routing.Signer{Algorithm: "ml-dsa-65", MLDSA65Seed: append([]byte(nil), id.AuthSeed...)}
+		id.Zero()
+	} else if n.identity != nil && n.identity.SigningPrivKey != nil {
+		if raw, rErr := n.identity.SigningPrivKey.Raw(); rErr == nil && len(raw) == ed25519.PrivateKeySize {
+			signer = routing.Signer{Algorithm: "ed25519", Ed25519Priv: ed25519.PrivateKey(raw)}
+		}
+	}
+	resolver := func(ctx context.Context, epmCID string) ([]byte, error) {
+		if n.epmTTLStore != nil {
+			if row, ok, err := n.epmTTLStore.GetByCID(epmCID); err == nil && ok && len(row.EPMBytes) > 0 {
+				return row.EPMBytes, nil
+			}
+		}
+		if n.store != nil {
+			if recs, err := n.store.QueryRawRecordMetadata(ctx, storage.RawRecordQuery{SchemaName: "EPM.fbs", CID: epmCID, Limit: 1}); err == nil && len(recs) > 0 {
+				if data, gErr := n.store.Get("EPM.fbs", epmCID); gErr == nil && len(data) > 0 {
+					return data, nil
+				}
+			}
+		}
+		if apiURL := strings.TrimSpace(n.config.Admin.IPFSAPIURL); apiURL != "" {
+			return FetchBlock(ctx, apiURL, epmCID, epm.MaxEPMSize)
+		}
+		return nil, errors.New("epm CID not found")
+	}
+	n.accountRouter = routing.NewBackboneRouter(routing.BackboneConfig{
+		PeerID:      n.host.ID(),
+		Signer:      signer,
+		EPMResolver: resolver,
+	})
+	n.accountRouter.RegisterProtocol(n.host)
 }
 
 // TipQueue returns the PNM auto-fetch/auto-pin/TTL engine (Task D1), or nil

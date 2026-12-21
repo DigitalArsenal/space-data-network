@@ -56,8 +56,9 @@ const (
 
 // $QRP filter OP values (qrpFilterOp).
 const (
-	QRPFilterEq int8 = 0
-	QRPFilterIn int8 = 7
+	QRPFilterEq     int8 = 0
+	QRPFilterIn     int8 = 7
+	QRPFilterPrefix int8 = 8
 )
 
 // $QRP QRPValue KIND values (qrpValueKind).
@@ -126,6 +127,21 @@ type QRPFields struct {
 	// SortField and SortDesc order a window query (SORT_FIELD EPOCH).
 	SortField string
 	SortDesc  bool
+	// Rev 3 authenticated binary account routing fields (SDS v1.363.0, #3356/#3357).
+	RoutingTags        []QRPRoutingTagField
+	Nonce              []byte
+	ExpiresAtMs        uint64
+	SignatureAlgorithm string
+	Signature          []byte
+}
+
+// QRPRoutingTagField is one $QRP ROUTING_TAGS entry binding an opaque binary
+// account lookup tag to a user-signed routing lease and home-node multiaddrs.
+type QRPRoutingTagField struct {
+	Tag            []byte
+	LeaseBytes     []byte
+	HomeNodeEPMCID string
+	Multiaddrs     []string
 }
 
 // QRPColumnField is one $QRP COLUMNS descriptor.
@@ -239,6 +255,55 @@ func buildQRPTables(b *flatbuffers.Builder, tables []QRPTableField) flatbuffers.
 	return b.EndVector(len(offsets))
 }
 
+func buildQRPRoutingTags(b *flatbuffers.Builder, tags []QRPRoutingTagField) flatbuffers.UOffsetT {
+	if len(tags) == 0 {
+		return 0
+	}
+	offsets := make([]flatbuffers.UOffsetT, len(tags))
+	for i, t := range tags {
+		var tagOff, leaseOff, homeOff, addrsOff flatbuffers.UOffsetT
+		if len(t.Tag) > 0 {
+			tagOff = b.CreateByteVector(t.Tag)
+		}
+		if len(t.LeaseBytes) > 0 {
+			leaseOff = b.CreateByteVector(t.LeaseBytes)
+		}
+		if t.HomeNodeEPMCID != "" {
+			homeOff = b.CreateString(t.HomeNodeEPMCID)
+		}
+		if len(t.Multiaddrs) > 0 {
+			addrOffsets := make([]flatbuffers.UOffsetT, len(t.Multiaddrs))
+			for j, addr := range t.Multiaddrs {
+				addrOffsets[j] = b.CreateString(addr)
+			}
+			QRP.QRPRoutingTagStartMULTIADDRSVector(b, len(addrOffsets))
+			for j := len(addrOffsets) - 1; j >= 0; j-- {
+				b.PrependUOffsetT(addrOffsets[j])
+			}
+			addrsOff = b.EndVector(len(addrOffsets))
+		}
+		QRP.QRPRoutingTagStart(b)
+		if tagOff != 0 {
+			QRP.QRPRoutingTagAddTAG(b, tagOff)
+		}
+		if leaseOff != 0 {
+			QRP.QRPRoutingTagAddLEASE_BYTES(b, leaseOff)
+		}
+		if homeOff != 0 {
+			QRP.QRPRoutingTagAddHOME_NODE_EPM_CID(b, homeOff)
+		}
+		if addrsOff != 0 {
+			QRP.QRPRoutingTagAddMULTIADDRS(b, addrsOff)
+		}
+		offsets[i] = QRP.QRPRoutingTagEnd(b)
+	}
+	QRP.QRPStartROUTING_TAGSVector(b, len(offsets))
+	for i := len(offsets) - 1; i >= 0; i-- {
+		b.PrependUOffsetT(offsets[i])
+	}
+	return b.EndVector(len(offsets))
+}
+
 func buildQRPRows(b *flatbuffers.Builder, rows [][]QRPCell) flatbuffers.UOffsetT {
 	if len(rows) == 0 {
 		return 0
@@ -317,6 +382,15 @@ func BuildQRP(f QRPFields) []byte {
 	columns := buildQRPColumns(b, f.Columns)
 	rows := buildQRPRows(b, f.Rows)
 	tables := buildQRPTables(b, f.Tables)
+	routingTags := buildQRPRoutingTags(b, f.RoutingTags)
+	var nonceOff, sigAlgOff, sigOff flatbuffers.UOffsetT
+	if len(f.Nonce) > 0 {
+		nonceOff = b.CreateByteVector(f.Nonce)
+	}
+	sigAlgOff = str(f.SignatureAlgorithm)
+	if len(f.Signature) > 0 {
+		sigOff = b.CreateByteVector(f.Signature)
+	}
 
 	QRP.QRPStart(b)
 	QRP.QRPAddKIND(b, enumOf(QRP.EnumValuesqrpKind, f.Kind))
@@ -406,6 +480,21 @@ func BuildQRP(f QRPFields) []byte {
 	}
 	if f.SortDesc {
 		QRP.QRPAddSORT_DESC(b, true)
+	}
+	if routingTags != 0 {
+		QRP.QRPAddROUTING_TAGS(b, routingTags)
+	}
+	if nonceOff != 0 {
+		QRP.QRPAddNONCE(b, nonceOff)
+	}
+	if f.ExpiresAtMs > 0 {
+		QRP.QRPAddEXPIRES_AT_MS(b, f.ExpiresAtMs)
+	}
+	if sigAlgOff != 0 {
+		QRP.QRPAddSIGNATURE_ALGORITHM(b, sigAlgOff)
+	}
+	if sigOff != 0 {
+		QRP.QRPAddSIGNATURE(b, sigOff)
 	}
 	root := QRP.QRPEnd(b)
 	QRP.FinishSizePrefixedQRPBuffer(b, root)

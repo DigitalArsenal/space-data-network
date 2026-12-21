@@ -27,6 +27,7 @@ import (
 
 	flatbuffers "github.com/google/flatbuffers/go"
 	logging "github.com/ipfs/go-log/v2"
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"golang.org/x/crypto/ripemd160"
 
@@ -557,6 +558,9 @@ type Service struct {
 	// authentication key signs the EPM and is the record's first signing key;
 	// its X25519+ML-KEM-768 key is the record's encryption key.
 	pq                  *pqcrypto.Identity
+	transportPrivKey    crypto.PrivKey
+	revisionSeq         uint64
+	ttlStore            *TTLStore
 	runtimeSigningPath  string
 	identityAttestation *IdentityAttestation
 	onPeerEPMStored     func(peer.ID, []byte)
@@ -564,6 +568,68 @@ type Service struct {
 	pnmBudget           *readbudget.Budget
 
 	mu sync.RWMutex
+}
+
+// SetTransportKey binds the node's classical libp2p transport private key so
+// rebuilt node EPMs emit KEY_ROLE=TRANSPORT_PEER_ID and a cryptographic
+// TRANSPORT_BINDING_SIGNATURE when signed by a distinct root key (#3357).
+func (s *Service) SetTransportKey(priv crypto.PrivKey) {
+	if s == nil || priv == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transportPrivKey = priv
+	if s.epmBytes != nil {
+		_ = s.rebuildEPMLocked()
+	}
+}
+
+// SetTTLStore attaches the dedicated 30-day TTL local CID cache for live peer
+// $EPMs (#3357).
+func (s *Service) SetTTLStore(store *TTLStore) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.ttlStore = store
+	s.mu.Unlock()
+}
+
+// TTLStore returns the attached peer $EPM TTL store, if any.
+func (s *Service) TTLStore() *TTLStore {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ttlStore
+}
+
+// PeerEPMBytes resolves a peer's verified $EPM bytes, checking this node's own
+// EPM, the dedicated TTL CID store, and finally the peer registry.
+func (s *Service) PeerEPMBytes(target peer.ID) []byte {
+	if s == nil || target == "" {
+		return nil
+	}
+	if target == s.peerID {
+		return s.GetNodeEPM()
+	}
+	if store := s.TTLStore(); store != nil {
+		if entry, ok, err := store.GetByPeerID(target.String()); err == nil && ok && len(entry.EPMBytes) > 0 {
+			out := make([]byte, len(entry.EPMBytes))
+			copy(out, entry.EPMBytes)
+			return out
+		}
+	}
+	if s.registry != nil {
+		if tp, err := s.registry.GetPeer(target); err == nil && tp != nil && len(tp.EPMData) > 0 {
+			out := make([]byte, len(tp.EPMData))
+			copy(out, tp.EPMData)
+			return out
+		}
+	}
+	return nil
 }
 
 // SetCIDFetcher registers a content-addressed block fetcher (e.g. Kubo
@@ -655,6 +721,11 @@ func (s *Service) Init() error {
 	// Build EPM from profile + identity
 	if err := s.rebuildEPM(); err != nil {
 		return fmt.Errorf("failed to build node EPM: %w", err)
+	}
+	if signed := s.GetNodeEPM(); len(signed) > 0 && s.resolveTransportKey() != nil {
+		if _, err := VerifyPeerEPM(signed, s.peerID, time.Now().UTC()); err != nil {
+			return fmt.Errorf("node EPM startup key-consistency check failed: %w", err)
+		}
 	}
 	if err := s.persistCurrentProfile(); err != nil {
 		log.Warnf("Failed to persist initial EPM profile: %v", err)
@@ -1695,6 +1766,57 @@ func (s *Service) rebuildEPM() error {
 // never drift from the published EPM. (The SIGNATURE field itself is not part
 // of the canonical content, so the pass-1 payload is identical to what a
 // verifier recomputes from the signed pass-2 bytes.)
+func (s *Service) resolveTransportKey() crypto.PrivKey {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.resolveTransportKeyLocked()
+}
+
+func (s *Service) resolveTransportKeyLocked() crypto.PrivKey {
+	if s.transportPrivKey != nil {
+		if pid, err := peer.IDFromPrivateKey(s.transportPrivKey); err == nil && pid == s.peerID {
+			return s.transportPrivKey
+		}
+	}
+	if s.identity != nil {
+		if s.identity.IdentityPrivKey != nil {
+			if pid, err := peer.IDFromPrivateKey(s.identity.IdentityPrivKey); err == nil && pid == s.peerID {
+				return s.identity.IdentityPrivKey
+			}
+		}
+		if s.identity.SigningPrivKey != nil {
+			if pid, err := peer.IDFromPrivateKey(s.identity.SigningPrivKey); err == nil && pid == s.peerID {
+				return s.identity.SigningPrivKey
+			}
+		}
+	}
+	if len(s.runtimeSigningKey) == ed25519.PrivateKeySize {
+		if priv, err := crypto.UnmarshalEd25519PrivateKey(s.runtimeSigningKey); err == nil {
+			if pid, err := peer.IDFromPrivateKey(priv); err == nil && pid == s.peerID {
+				return priv
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) outerSignerInfoLocked() (alg string, pubHex string) {
+	switch {
+	case s.pq != nil:
+		return PQSigningAlgorithm, hex.EncodeToString(s.pq.AuthPublicKey)
+	case s.identity != nil && s.identity.SigningPrivKey != nil:
+		if raw, err := s.identity.SigningPubKey.Raw(); err == nil && len(raw) > 0 {
+			return "ed25519", hex.EncodeToString(raw)
+		}
+		return "ed25519", ""
+	case len(s.runtimeSigningKey) == ed25519.PrivateKeySize:
+		pub := s.runtimeSigningKey.Public().(ed25519.PublicKey)
+		return "ed25519", hex.EncodeToString(pub)
+	default:
+		return "", ""
+	}
+}
+
 func (s *Service) rebuildEPMLocked() error {
 	// Build the identity attestation (chain proofs) once, up front, so both
 	// build passes emit identical CHAIN_PROOFS.
@@ -1702,19 +1824,30 @@ func (s *Service) rebuildEPMLocked() error {
 		log.Warnf("Failed to build identity attestation: %v", err)
 	}
 
+	s.revisionSeq++
+
 	// Timestamp and algorithm for the EPM signature.
 	signatureTimestamp := time.Now().Unix()
-	signatureAlgorithm := ""
-	switch {
-	case s.pq != nil:
-		signatureAlgorithm = PQSigningAlgorithm
-	case s.identity != nil && s.identity.SigningPrivKey != nil:
-		signatureAlgorithm = "ed25519"
-	case len(s.runtimeSigningKey) == ed25519.PrivateKeySize:
-		signatureAlgorithm = "ed25519"
+	signatureAlgorithm, outerPubHex := s.outerSignerInfoLocked()
+
+	// Dual-binding signature (#3357, T-03): whenever the classical libp2p
+	// transport PeerID key differs from the outer root signing key (e.g.
+	// ML-DSA-65 or separate Ed25519 signing key), sign TransportBindingPreimage
+	// with the transport key BEFORE computing the outer canonical JCS preimage.
+	var transportBindingSig []byte
+	if transportPriv := s.resolveTransportKeyLocked(); transportPriv != nil && signatureAlgorithm != "" && outerPubHex != "" {
+		if tAlg, tPubHex, err := classicalTransportKeyDescriptor(transportPriv.GetPublic()); err == nil {
+			if !strings.EqualFold(tAlg, signatureAlgorithm) || !strings.EqualFold(tPubHex, outerPubHex) {
+				if sig, err := SignTransportBinding(transportPriv, s.peerID, signatureAlgorithm, outerPubHex, s.revisionSeq); err == nil {
+					transportBindingSig = sig
+				} else {
+					return fmt.Errorf("sign EPM transport binding: %w", err)
+				}
+			}
+		}
 	}
 
-	unsigned, err := s.buildEPMBytesLocked("", signatureAlgorithm, signatureTimestamp)
+	unsigned, err := s.buildEPMBytesLocked("", signatureAlgorithm, signatureTimestamp, transportBindingSig)
 	if err != nil {
 		return err
 	}
@@ -1749,7 +1882,7 @@ func (s *Service) rebuildEPMLocked() error {
 		return nil
 	}
 
-	signed, err := s.buildEPMBytesLocked(signatureHex, signatureAlgorithm, signatureTimestamp)
+	signed, err := s.buildEPMBytesLocked(signatureHex, signatureAlgorithm, signatureTimestamp, transportBindingSig)
 	if err != nil {
 		return err
 	}
@@ -1762,9 +1895,9 @@ func (s *Service) rebuildEPMLocked() error {
 
 // buildEPMBytesLocked serializes the node EPM wire bytes with the given
 // signature (hex, empty for the unsigned pre-image pass), signature algorithm,
-// and signature timestamp. Caller must hold s.mu. The output is deterministic
-// for a fixed service state, signature, algorithm, and timestamp.
-func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm string, signatureTimestamp int64) ([]byte, error) {
+// signature timestamp, and optional transport dual-binding signature. Caller
+// must hold s.mu. The output is deterministic for fixed inputs.
+func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm string, signatureTimestamp int64, transportBindingSig []byte) ([]byte, error) {
 	builder := flatbuffers.NewBuilder(2048)
 
 	p := s.profile
@@ -1876,21 +2009,31 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 		altNamesOff = builder.EndVector(len(offsets))
 	}
 
-	// Build CryptoKey entries from identity
+	// Build CryptoKey entries from identity (with explicit KEY_ROLE tags for
+	// dual-bound transport PeerID and root identity signing keys, #3357).
 	var keysOff flatbuffers.UOffsetT
 	var keyOffsets []flatbuffers.UOffsetT
+	emittedTransportPubHex := ""
+	var transportAlg, transportPubHex string
+	if transportPriv := s.resolveTransportKeyLocked(); transportPriv != nil {
+		if a, pHex, err := classicalTransportKeyDescriptor(transportPriv.GetPublic()); err == nil {
+			transportAlg = a
+			transportPubHex = strings.ToLower(pHex)
+		}
+	}
 
 	// #1629: the ML-DSA-65 authentication key signs the record, so it is the
 	// FIRST signing key (§21 binds a card's sign alias, the first signing
 	// key, to SIGNATURE); the hybrid encryption key follows it.
 	if s.pq != nil {
 		for _, slot := range []struct {
-			pub  []byte
-			alg  string
-			kind EPM.KeyType
+			pub      []byte
+			alg      string
+			kind     EPM.KeyType
+			roleName string
 		}{
-			{s.pq.AuthPublicKey, PQSigningAlgorithm, EPM.KeyTypeSigning},
-			{s.pq.EncryptionPublic, PQEncryptionAlgorithm, EPM.KeyTypeEncryption},
+			{s.pq.AuthPublicKey, PQSigningAlgorithm, EPM.KeyTypeSigning, "IDENTITY_SIGNING"},
+			{s.pq.EncryptionPublic, PQEncryptionAlgorithm, EPM.KeyTypeEncryption, "ENCRYPTION"},
 		} {
 			pubOff := builder.CreateString(hex.EncodeToString(slot.pub))
 			addrTypeOff := builder.CreateString(slot.alg)
@@ -1901,6 +2044,7 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 			EPM.CryptoKeyAddADDRESS_TYPE(builder, addrTypeOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, slot.kind)
 			EPM.CryptoKeyAddALGORITHM(builder, algOff)
+			EPM.CryptoKeyAddKEY_ROLE(builder, EPM.EnumValuesepmKeyRole[slot.roleName])
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 		}
 	}
@@ -1911,13 +2055,20 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 		// XPUB, KEY_ADDRESS, or KEY_PATH derivation topology.
 		if s.identity.SigningPubKey != nil {
 			if sigPubBytes, err := s.identity.SigningPubKey.Raw(); err == nil && len(sigPubBytes) > 0 {
-				ed25519PubOff := builder.CreateString(hex.EncodeToString(sigPubBytes))
+				pubHex := hex.EncodeToString(sigPubBytes)
+				ed25519PubOff := builder.CreateString(pubHex)
 				ed25519AlgOff := builder.CreateString("ed25519")
+				role := EPM.EnumValuesepmKeyRole["IDENTITY_SIGNING"]
+				if transportAlg == "ed25519" && strings.EqualFold(pubHex, transportPubHex) {
+					role = EPM.EnumValuesepmKeyRole["TRANSPORT_PEER_ID"]
+					emittedTransportPubHex = transportPubHex
+				}
 				EPM.CryptoKeyStart(builder)
 				EPM.CryptoKeyAddPUBLIC_KEY(builder, ed25519PubOff)
 				EPM.CryptoKeyAddADDRESS_TYPE(builder, ed25519AlgOff)
 				EPM.CryptoKeyAddALGORITHM(builder, ed25519AlgOff)
 				EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
+				EPM.CryptoKeyAddKEY_ROLE(builder, role)
 				keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 			}
 		}
@@ -1930,11 +2081,17 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 			secpAlgOff := builder.CreateString("secp256k1")
 
 			signingPubOff := builder.CreateString(derived.SigningPublicKey)
+			role := EPM.EnumValuesepmKeyRole["IDENTITY_SIGNING"]
+			if transportAlg == "secp256k1" && strings.EqualFold(derived.SigningPublicKey, transportPubHex) {
+				role = EPM.EnumValuesepmKeyRole["TRANSPORT_PEER_ID"]
+				emittedTransportPubHex = transportPubHex
+			}
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, signingPubOff)
 			EPM.CryptoKeyAddADDRESS_TYPE(builder, secpAlgOff)
 			EPM.CryptoKeyAddALGORITHM(builder, secpAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
+			EPM.CryptoKeyAddKEY_ROLE(builder, role)
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 
 			encryptionPubOff := builder.CreateString(derived.EncryptionPublicKey)
@@ -1943,6 +2100,7 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 			EPM.CryptoKeyAddADDRESS_TYPE(builder, secpAlgOff)
 			EPM.CryptoKeyAddALGORITHM(builder, secpAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeEncryption)
+			EPM.CryptoKeyAddKEY_ROLE(builder, EPM.EnumValuesepmKeyRole["ENCRYPTION"])
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 		} else {
 			// Identity key (secp256k1) for provider descriptor and direct EPM parsing.
@@ -1950,12 +2108,18 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 			identityPubHex := hex.EncodeToString(identityPubBytes)
 			identityPubOff := builder.CreateString(identityPubHex)
 			secpAlgOff := builder.CreateString("secp256k1")
+			role := EPM.EnumValuesepmKeyRole["IDENTITY_SIGNING"]
+			if transportAlg == "secp256k1" && strings.EqualFold(identityPubHex, transportPubHex) {
+				role = EPM.EnumValuesepmKeyRole["TRANSPORT_PEER_ID"]
+				emittedTransportPubHex = transportPubHex
+			}
 
 			EPM.CryptoKeyStart(builder)
 			EPM.CryptoKeyAddPUBLIC_KEY(builder, identityPubOff)
 			EPM.CryptoKeyAddADDRESS_TYPE(builder, secpAlgOff)
 			EPM.CryptoKeyAddALGORITHM(builder, secpAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
+			EPM.CryptoKeyAddKEY_ROLE(builder, role)
 			identityKeyOff := EPM.CryptoKeyEnd(builder)
 			keyOffsets = append(keyOffsets, identityKeyOff)
 
@@ -1969,6 +2133,7 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 			EPM.CryptoKeyAddADDRESS_TYPE(builder, x25519AlgOff)
 			EPM.CryptoKeyAddALGORITHM(builder, x25519AlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeEncryption)
+			EPM.CryptoKeyAddKEY_ROLE(builder, EPM.EnumValuesepmKeyRole["ENCRYPTION"])
 			encKeyOff := EPM.CryptoKeyEnd(builder)
 			keyOffsets = append(keyOffsets, encKeyOff)
 		}
@@ -1982,20 +2147,42 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 			EPM.CryptoKeyAddADDRESS_TYPE(builder, grantAlgOff)
 			EPM.CryptoKeyAddALGORITHM(builder, grantAlgOff)
 			EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
+			EPM.CryptoKeyAddKEY_ROLE(builder, EPM.EnumValuesepmKeyRole["PUBLICATION_SIGNING"])
 			keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 		}
 	}
 
 	if len(s.runtimeSigningKey) == ed25519.PrivateKeySize {
 		pub := s.runtimeSigningKey.Public().(ed25519.PublicKey)
-		pubOff := builder.CreateString(hex.EncodeToString(pub))
+		pubHex := hex.EncodeToString(pub)
+		pubOff := builder.CreateString(pubHex)
 		edAlgOff := builder.CreateString("ed25519")
+		role := EPM.EnumValuesepmKeyRole["IDENTITY_SIGNING"]
+		if transportAlg == "ed25519" && strings.EqualFold(pubHex, transportPubHex) {
+			role = EPM.EnumValuesepmKeyRole["TRANSPORT_PEER_ID"]
+			emittedTransportPubHex = transportPubHex
+		}
 
 		EPM.CryptoKeyStart(builder)
 		EPM.CryptoKeyAddPUBLIC_KEY(builder, pubOff)
 		EPM.CryptoKeyAddADDRESS_TYPE(builder, edAlgOff)
 		EPM.CryptoKeyAddALGORITHM(builder, edAlgOff)
 		EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
+		EPM.CryptoKeyAddKEY_ROLE(builder, role)
+		keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
+	}
+
+	// Always include the node's classical libp2p transport PeerID key so
+	// peers can verify PeerID <-> root identity dual-binding (#3357).
+	if transportPubHex != "" && emittedTransportPubHex == "" {
+		tPubOff := builder.CreateString(transportPubHex)
+		tAlgOff := builder.CreateString(transportAlg)
+		EPM.CryptoKeyStart(builder)
+		EPM.CryptoKeyAddPUBLIC_KEY(builder, tPubOff)
+		EPM.CryptoKeyAddADDRESS_TYPE(builder, tAlgOff)
+		EPM.CryptoKeyAddALGORITHM(builder, tAlgOff)
+		EPM.CryptoKeyAddKEY_TYPE(builder, EPM.KeyTypeSigning)
+		EPM.CryptoKeyAddKEY_ROLE(builder, EPM.EnumValuesepmKeyRole["TRANSPORT_PEER_ID"])
 		keyOffsets = append(keyOffsets, EPM.CryptoKeyEnd(builder))
 	}
 
@@ -2071,6 +2258,10 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 	if signatureAlgorithm != "" {
 		signatureAlgOff = builder.CreateString(signatureAlgorithm)
 	}
+	var transportBindingOff flatbuffers.UOffsetT
+	if len(transportBindingSig) > 0 {
+		transportBindingOff = builder.CreateByteVector(transportBindingSig)
+	}
 
 	// Build EPM table
 	EPM.EPMStart(builder)
@@ -2132,6 +2323,12 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 	}
 	if photoOff != 0 {
 		EPM.EPMAddPHOTO(builder, photoOff)
+	}
+	if s.revisionSeq > 0 {
+		EPM.EPMAddREVISION_SEQ(builder, s.revisionSeq)
+	}
+	if transportBindingOff != 0 {
+		EPM.EPMAddTRANSPORT_BINDING_SIGNATURE(builder, transportBindingOff)
 	}
 	epmOff := EPM.EPMEnd(builder)
 

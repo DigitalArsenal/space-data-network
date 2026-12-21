@@ -97,13 +97,12 @@ func (s *Service) handleStream(stream network.Stream) {
 			return
 		}
 
-		// Look up peer's EPM in registry
-		tp, err := s.registry.GetPeer(targetPeerID)
-		if err != nil || len(tp.EPMData) == 0 {
+		// Look up peer's EPM in TTL store first, then peer registry.
+		epmData = s.PeerEPMBytes(targetPeerID)
+		if len(epmData) == 0 {
 			s.writeResponse(stream, statusNotFound, nil, remotePeer)
 			return
 		}
-		epmData = tp.EPMData
 	} else {
 		log.Warnf("epm-exchange: invalid request length %d from %s", reqLen, remotePeer)
 		s.writeResponse(stream, statusError, nil, remotePeer)
@@ -209,10 +208,11 @@ func (s *Service) RequestPeerEPM(ctx context.Context, h host.Host, target peer.I
 
 var errMalformedEPMBuffer = errors.New("malformed EPM FlatBuffer")
 
-// VerifyAndStorePeerEPM validates buffer safety, embedded signature, and peer-ID
-// binding for epmData, then upserts the verified profile into the peer registry
-// and notifies onPeerEPMStored. Used by both direct epm-exchange and PubSub PNM
-// CID resolution (#3320).
+// VerifyAndStorePeerEPM validates buffer safety, embedded signature, dual
+// transport PeerID binding (T-03), and revision monotonicity for epmData, then
+// stores the verified CIDv1 block in the dedicated 30-day TTL store (when
+// bound), updates the peer registry metadata without duplicating unpinned
+// blobs into PRR.fbs, and notifies onPeerEPMStored.
 func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 	if len(epmData) == 0 || len(epmData) > MaxEPMSize {
 		return fmt.Errorf("%w: size %d out of bounds", errMalformedEPMBuffer, len(epmData))
@@ -220,24 +220,29 @@ func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 	if err := VerifyEPMBuffer(epmData); err != nil {
 		return fmt.Errorf("%w: %v", errMalformedEPMBuffer, err)
 	}
-	if err := VerifyEPMSignature(epmData); err != nil {
-		return fmt.Errorf("invalid EPM signature: %w", err)
+	verified, err := VerifyPeerEPM(epmData, target, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("invalid peer EPM: %w", err)
 	}
-	epmPeerID, peerIDErr := PeerIDFromEPM(epmData)
-	if peerIDErr != nil || epmPeerID == "" {
-		return errors.New("EPM missing required peer ID in MULTIFORMAT_ADDRESS")
-	}
-	if target == "" {
-		decoded, err := peer.Decode(epmPeerID)
-		if err != nil {
-			return fmt.Errorf("invalid peer ID %q in EPM: %w", epmPeerID, err)
+	target = verified.PeerID
+
+	if ttlStore := s.TTLStore(); ttlStore != nil {
+		if err := ttlStore.PutPeerEPM(
+			target.String(),
+			verified.CID,
+			epmData,
+			verified.SigningPublicKeyHex,
+			verified.RevisionSeq,
+			time.Now().UTC(),
+		); err != nil {
+			return fmt.Errorf("store peer EPM in TTL cache: %w", err)
 		}
-		target = decoded
 	}
-	if epmPeerID != target.String() {
-		return fmt.Errorf("EPM advertises peer %s, expected %s", epmPeerID, target.String())
-	}
+
 	if s.registry == nil {
+		if cb := s.peerEPMStoredCallback(); cb != nil {
+			cb(target, append([]byte(nil), epmData...))
+		}
 		return nil
 	}
 
@@ -255,10 +260,25 @@ func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 
 	if tp != nil {
 		identityChanged := ApplyEPMIdentityToPeer(tp, epmData)
-		if bytes.Equal(tp.EPMData, epmData) && tp.VCardData != "" && !identityChanged {
+		if tp.Metadata == nil {
+			tp.Metadata = make(map[string]string)
+		}
+		prevCID := tp.Metadata["epm_cid"]
+		tp.Metadata["epm_cid"] = verified.CID
+		hasTTL := s.TTLStore() != nil
+		if !hasTTL && bytes.Equal(tp.EPMData, epmData) && tp.VCardData != "" && !identityChanged && prevCID == verified.CID {
 			return nil
 		}
-		tp.EPMData = append([]byte(nil), epmData...)
+		if hasTTL && prevCID == verified.CID && !identityChanged {
+			return nil
+		}
+		if !hasTTL {
+			tp.EPMData = append([]byte(nil), epmData...)
+		} else {
+			// Full bytes live in the dedicated 30-day TTL CID store rather than
+			// duplicating inline EPMData into PRR.fbs (#3357).
+			tp.EPMData = nil
+		}
 		if vcardStr, err := vcard.EPMToVCard(epmData); err == nil {
 			tp.VCardData = vcardStr
 		}
@@ -266,7 +286,7 @@ func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 		if cb := s.peerEPMStoredCallback(); cb != nil {
 			cb(target, append([]byte(nil), epmData...))
 		}
-		log.Infof("epm: stored verified EPM for peer %s (%d bytes)", target.ShortString(), len(epmData))
+		log.Infof("epm: stored verified EPM for peer %s (%d bytes, cid=%s)", target.ShortString(), len(epmData), verified.CID)
 	}
 	return nil
 }
