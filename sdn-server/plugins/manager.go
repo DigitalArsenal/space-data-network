@@ -415,6 +415,7 @@ type RuntimeModuleDescriptor struct {
 	Stats    RuntimeModuleStats     `json:"stats,omitempty"`
 	Actions  []RuntimeModuleAction  `json:"actions,omitempty"`
 	Links    RuntimeModuleLinks     `json:"links,omitempty"`
+	Config   map[string]interface{} `json:"config,omitempty"`
 }
 
 // RuntimeModuleEntry is one row in the dashboard runtime snapshot.
@@ -435,6 +436,7 @@ type RuntimeModuleEntry struct {
 	Links          *RuntimeModuleLinks                `json:"links,omitempty"`
 	Catalog        *RuntimeModuleCatalog              `json:"catalog,omitempty"`
 	InputValues    []RuntimeModuleInputValue          `json:"inputValues,omitempty"`
+	Config         map[string]interface{}             `json:"config,omitempty"`
 	RestartPending bool                               `json:"restartPending,omitempty"`
 	Private        bool                               `json:"private,omitempty"`
 	CommandHistory []RuntimeModuleCommandHistoryEntry `json:"commandHistory,omitempty"`
@@ -449,6 +451,14 @@ type RuntimeSnapshot struct {
 
 type runtimeDescriptorProvider interface {
 	RuntimeDescriptor() RuntimeModuleDescriptor
+}
+
+// RuntimeConfigReconciler is optionally implemented by runtime modules (such
+// as timer-served flow services) that carry a generic key/value configuration
+// map and can reload it in place.
+type RuntimeConfigReconciler interface {
+	RuntimeConfig() map[string]interface{}
+	ApplyRuntimeConfig(ctx context.Context, cfg map[string]interface{}) (map[string]interface{}, error)
 }
 
 // RuntimeModuleInputApplier is implemented by runtimes that can apply saved
@@ -497,6 +507,9 @@ type Manager struct {
 
 	inputState   map[string]RuntimeModuleInputState
 	inputStateMu sync.RWMutex
+
+	configPersisterMu sync.RWMutex
+	configPersister   func(moduleID string, cfg map[string]interface{}) error
 
 	// Operators' manual runs (manual_runs.go): the running ones by schedule,
 	// the last ended one of each, the node's stop, and the release of the
@@ -1068,8 +1081,18 @@ func (m *Manager) RuntimeSnapshot() RuntimeSnapshot {
 				links := descriptor.Links
 				entry.Links = &links
 			}
+			if len(descriptor.Config) > 0 {
+				entry.Config = descriptor.Config
+			}
 			if entry.Version == "" && descriptor.Manifest != nil {
 				entry.Version = descriptor.Manifest.Version
+			}
+		}
+		if entry.Config == nil {
+			if rc, ok := p.(RuntimeConfigReconciler); ok {
+				if cfg := rc.RuntimeConfig(); len(cfg) > 0 {
+					entry.Config = cfg
+				}
 			}
 		}
 		entry.Options = m.buildRuntimeModuleOptions(id, entry.Manifest, entry.Cron)
@@ -1098,6 +1121,79 @@ func (m *Manager) RuntimeSnapshot() RuntimeSnapshot {
 		Count:       len(modules),
 		Modules:     modules,
 	}
+}
+
+// SetRuntimeConfigPersister installs an optional persistence hook invoked
+// after a module applies an updated generic runtime configuration map.
+func (m *Manager) SetRuntimeConfigPersister(fn func(moduleID string, cfg map[string]interface{}) error) {
+	if m == nil {
+		return
+	}
+	m.configPersisterMu.Lock()
+	m.configPersister = fn
+	m.configPersisterMu.Unlock()
+}
+
+// RuntimeModuleConfig returns the generic configuration map of a module that
+// implements RuntimeConfigReconciler.
+func (m *Manager) RuntimeModuleConfig(moduleID string) (map[string]interface{}, error) {
+	if m == nil {
+		return nil, errors.New("plugin manager is nil")
+	}
+	moduleID = strings.TrimSpace(moduleID)
+	if moduleID == "" {
+		return nil, errors.New("module id is required")
+	}
+	plugin := m.Get(moduleID)
+	if plugin == nil {
+		return nil, fmt.Errorf("module %q not found", moduleID)
+	}
+	reconciler, ok := plugin.(RuntimeConfigReconciler)
+	if !ok {
+		return nil, fmt.Errorf("module %q does not support runtime config", moduleID)
+	}
+	cfg := reconciler.RuntimeConfig()
+	if cfg == nil {
+		return map[string]interface{}{}, nil
+	}
+	return cfg, nil
+}
+
+// ApplyRuntimeModuleConfig applies an updated generic configuration map to a
+// module that implements RuntimeConfigReconciler and persists it if a
+// persister hook is configured.
+func (m *Manager) ApplyRuntimeModuleConfig(ctx context.Context, moduleID string, cfg map[string]interface{}) (map[string]interface{}, error) {
+	if m == nil {
+		return nil, errors.New("plugin manager is nil")
+	}
+	moduleID = strings.TrimSpace(moduleID)
+	if moduleID == "" {
+		return nil, errors.New("module id is required")
+	}
+	plugin := m.Get(moduleID)
+	if plugin == nil {
+		return nil, fmt.Errorf("module %q not found", moduleID)
+	}
+	reconciler, ok := plugin.(RuntimeConfigReconciler)
+	if !ok {
+		return nil, fmt.Errorf("module %q does not support runtime config", moduleID)
+	}
+	applied, err := reconciler.ApplyRuntimeConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	m.configPersisterMu.RLock()
+	persister := m.configPersister
+	m.configPersisterMu.RUnlock()
+	if persister != nil {
+		if persistErr := persister(moduleID, applied); persistErr != nil {
+			return applied, fmt.Errorf("applied runtime config for %q, but failed to persist: %w", moduleID, persistErr)
+		}
+	}
+	if applied == nil {
+		return map[string]interface{}{}, nil
+	}
+	return applied, nil
 }
 
 // SaveRuntimeModuleInputValues stores operator-supplied method inputs and marks
