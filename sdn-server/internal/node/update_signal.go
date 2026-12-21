@@ -170,6 +170,15 @@ type UpdateSignalSubscriberDeps struct {
 	// sealed-transport encryption key, addressed by its fingerprint. Nil means
 	// this node cannot open one.
 	EnvelopeKey func() (*update.EnvelopeKey, error)
+	// PrewarmFlow prewarms a staged flow-bundle's AOT cache before swap
+	// (stack #3424). Nil uses flowrt.PrewarmFlowAOT against DefaultAOTCacheDir.
+	PrewarmFlow func(ctx context.Context, flowID, flowDir string) (time.Duration, error)
+	// ApplyFlow installs a verified flow-bundle into the running node (hot
+	// replacement when allowed, capability approval recording, FlowStore update).
+	ApplyFlow func(ctx context.Context, req FlowApplyRequest) (FlowApplyResult, error)
+	// RestartForFlow optionally triggers a controlled restart when a flow
+	// payload explicitly requires one or cannot be hot-replaced.
+	RestartForFlow func(ctx context.Context, pkg *update.FlowPackage) error
 }
 
 // UpdateSignalSubscriber listens for update signals and upgrades this install.
@@ -214,6 +223,8 @@ type UpdateSignalSubscriber struct {
 	// uiMu makes UI package installs take turns: each verifies against the
 	// package installed when its turn comes.
 	uiMu sync.Mutex
+	// flowMu serializes flow-bundle installs on this node (stack #3424).
+	flowMu sync.Mutex
 	// ackMu and latestMu order the writes of acknowledged.json and
 	// latest-signal.json with the values they record.
 	ackMu, latestMu sync.Mutex
@@ -860,6 +871,10 @@ func (s *UpdateSignalSubscriber) handleChecked(ctx context.Context, data []byte,
 		s.handleUI(ctx, signal, checked)
 		return
 	}
+	if signal.Target.Kind == update.TargetKindFlowBundle {
+		s.handleFlowSignal(ctx, signal, checked)
+		return
+	}
 
 	state, err := update.LoadState(s.deps.Paths)
 	if err != nil {
@@ -1404,7 +1419,7 @@ func (s *UpdateSignalSubscriber) fetch(ctx context.Context, rawURL string, limit
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s returned HTTP %d", rawURL, resp.StatusCode)
+		return nil, &httpStatusError{URL: rawURL, StatusCode: resp.StatusCode}
 	}
 	if resp.ContentLength > limit {
 		return nil, fmt.Errorf("%s exceeds %d bytes", rawURL, limit)
@@ -1513,6 +1528,8 @@ func (n *Node) startUpdateSignalSubscriber() {
 		Alerts:        n.alerts,
 		BundleVersion: update.RunningIdentity().BundleVersion,
 		EnvelopeKey:   n.updateEnvelopeKey,
+		PrewarmFlow:   n.prewarmSignedFlow,
+		ApplyFlow:     n.applySignedFlowUpdate,
 		Now:           updateSignalClock,
 		ConfigPath:    n.config.SourcePath,
 		PrewarmFlows:  mountedFlows(n.config.Flows.Mounts),

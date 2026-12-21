@@ -900,30 +900,44 @@ func (mf *MountedFlow) readinessCheck() func() error {
 }
 
 // acquire checks an idle instance out of the pool, waiting until one frees
-// up or the request context ends.
-func (mf *MountedFlow) acquire(ctx context.Context) (*flowInstance, error) {
+// up or the request context ends, and returns the pool generation it came from.
+func (mf *MountedFlow) acquire(ctx context.Context) (*flowInstance, chan *flowInstance, error) {
+	mf.lazyMu.RLock()
+	pool := mf.pool
+	mf.lazyMu.RUnlock()
+	if pool == nil {
+		return nil, nil, errors.New("flow module is not loaded")
+	}
 	select {
-	case inst, ok := <-mf.pool:
+	case inst, ok := <-pool:
 		if !ok || inst == nil {
-			return nil, errors.New("flow module is closed")
+			return nil, nil, errors.New("flow module is closed")
 		}
-		return inst, nil
+		return inst, pool, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 }
 
-// release returns an instance to the pool (or frees it if the mount closed
-// while the request was in flight).
-func (mf *MountedFlow) release(inst *flowInstance) {
+// release returns an instance to its pool (or frees it if the mount closed or
+// was hot-reloaded onto a newer pool while the request was in flight).
+func (mf *MountedFlow) release(inst *flowInstance, pool chan *flowInstance) {
+	if inst == nil {
+		return
+	}
 	mf.closeMu.Lock()
-	closed := mf.closed
-	mf.closeMu.Unlock()
-	if closed {
+	if mf.closed || pool == nil || pool != mf.pool {
+		mf.closeMu.Unlock()
 		inst.release()
 		return
 	}
-	mf.pool <- inst
+	select {
+	case pool <- inst:
+		mf.closeMu.Unlock()
+	default:
+		mf.closeMu.Unlock()
+		inst.release()
+	}
 }
 
 // releaseAfterExchange returns an instance to the pool with the ingress queue
@@ -961,7 +975,7 @@ func (mf *MountedFlow) release(inst *flowInstance) {
 // The reset is CONDITIONAL and LOGGED because residue is itself a defect
 // signal: an exchange that left its own request frame behind is one the flow
 // never answered, and an operator has to be able to see that happening.
-func (mf *MountedFlow) releaseAfterExchange(inst *flowInstance, triggerIndex uint32) {
+func (mf *MountedFlow) releaseAfterExchange(inst *flowInstance, pool chan *flowInstance, triggerIndex uint32) {
 	if inst != nil && inst.rt != nil {
 		if queued, reset := discardIngressResidue(inst.rt, triggerIndex); reset {
 			log.Warnf(
@@ -974,7 +988,7 @@ func (mf *MountedFlow) releaseAfterExchange(inst *flowInstance, triggerIndex uin
 			)
 		}
 	}
-	mf.release(inst)
+	mf.release(inst, pool)
 }
 
 // exchangeRuntime is the per-exchange runtime surface the residue guard needs.
@@ -1039,6 +1053,129 @@ func (mf *MountedFlow) ProgramID() string {
 		return mf.manifest.PluginID
 	}
 	return ""
+}
+
+// FlowRef returns the artifact path or installed flow ID configured for this mount.
+func (mf *MountedFlow) FlowRef() string {
+	mf.lazyMu.RLock()
+	defer mf.lazyMu.RUnlock()
+	return mf.flowRef
+}
+
+// Config returns a shallow copy of the mount's node-config map.
+func (mf *MountedFlow) Config() map[string]interface{} {
+	mf.lazyMu.RLock()
+	defer mf.lazyMu.RUnlock()
+	nodeCtx := mf.deps.NodeCtx
+	if nodeCtx == nil {
+		nodeCtx = mf.lazyDeps.NodeCtx
+	}
+	if nodeCtx == nil || len(nodeCtx.Config) == 0 {
+		return nil
+	}
+	out := make(map[string]interface{}, len(nodeCtx.Config))
+	for k, v := range nodeCtx.Config {
+		out[k] = v
+	}
+	return out
+}
+
+// HotReload loads a replacement flow artifact (and optional merged config) and
+// atomically swaps this mount's instance pool without restarting the daemon
+// (stack #3424). In-flight requests finish on their checked-out instance and
+// release it cleanly; if loading fails, the current pool stays untouched.
+func (mf *MountedFlow) HotReload(flowRef string, cfg map[string]interface{}) error {
+	mf.lazyMu.RLock()
+	ref := strings.TrimSpace(flowRef)
+	if ref == "" {
+		ref = mf.flowRef
+	}
+	baseDeps := mf.lazyDeps
+	if baseDeps.CapRegistry == nil {
+		baseDeps = mf.deps
+	}
+	mountPath := mf.mountPath
+	mf.lazyMu.RUnlock()
+
+	if ref == "" {
+		return fmt.Errorf("hot-reload flow mount %q: flow reference is required", mountPath)
+	}
+	if cfg != nil {
+		baseCtx := modulert.NodeContext{}
+		if baseDeps.NodeCtx != nil {
+			baseCtx = *baseDeps.NodeCtx
+		}
+		merged := make(map[string]interface{}, len(baseCtx.Config)+len(cfg))
+		for k, v := range baseCtx.Config {
+			merged[k] = v
+		}
+		for k, v := range cfg {
+			merged[k] = v
+		}
+		baseCtx.Config = merged
+		baseDeps.NodeCtx = &baseCtx
+	}
+
+	loaded, err := LoadMountedFlow(ref, baseDeps)
+	if err != nil {
+		return fmt.Errorf("hot-reload flow mount %q: %w", mountPath, err)
+	}
+	if err := checkSourceRouteMount(mountPath, loaded.APIDoc()); err != nil {
+		loaded.Close()
+		return fmt.Errorf("hot-reload flow mount %q: %w", mountPath, err)
+	}
+	loaded.mountPath = mountPath
+
+	mf.lazyMu.Lock()
+	mf.closeMu.Lock()
+	if mf.closed {
+		mf.closeMu.Unlock()
+		mf.lazyMu.Unlock()
+		loaded.Close()
+		return fmt.Errorf("flow mount %q is closed", mountPath)
+	}
+	oldPool := mf.pool
+	mf.flowRef = ref
+	mf.lazyDeps = baseDeps
+	mf.manifest = loaded.manifest
+	mf.aot = loaded.aot
+	mf.linked = loaded.linked
+	if loaded.apiDoc != nil {
+		mf.apiDoc = loaded.apiDoc
+	}
+	if loaded.flowVersion != "" {
+		mf.flowVersion = loaded.flowVersion
+	}
+	mf.triggerIndex = loaded.triggerIndex
+	mf.triggerPortID = loaded.triggerPortID
+	mf.httpTriggers = loaded.httpTriggers
+	mf.egressKeys = loaded.egressKeys
+	mf.runBytes = loaded.runBytes
+	mf.rawWasmBytes = loaded.rawWasmBytes
+	mf.pages = loaded.pages
+	mf.deps = loaded.deps
+	mf.linkShim = loaded.linkShim
+	mf.discoveredChildren = loaded.discoveredChildren
+	mf.contentHash = loaded.contentHash
+	mf.pool = loaded.pool
+	mf.closeMu.Unlock()
+	mf.lazyMu.Unlock()
+
+	if oldPool != nil {
+		for {
+			select {
+			case inst := <-oldPool:
+				if inst != nil {
+					inst.release()
+				}
+			default:
+				goto drained
+			}
+		}
+	}
+drained:
+	log.Infof("Flow mount %q hot-reloaded from %q (pool %d, aot %v)", mountPath, ref, cap(loaded.pool), loaded.aot)
+	return nil
 }
 
 // AOT reports whether the pooled instances execute an AOT-compiled artifact.
@@ -1370,12 +1507,12 @@ func (mf *MountedFlow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Remote:  r.RemoteAddr,
 	})
 
-	inst, err := mf.acquire(r.Context())
+	inst, pool, err := mf.acquire(r.Context())
 	if err != nil {
 		http.Error(w, fmt.Sprintf("acquire flow instance: %v", err), http.StatusServiceUnavailable)
 		return
 	}
-	defer func() { mf.releaseAfterExchange(inst, route.TriggerIndex) }()
+	defer func() { mf.releaseAfterExchange(inst, pool, route.TriggerIndex) }()
 
 	// Linked instances borrow the store's live engine: if the engine was
 	// poisoned, recover it (idempotent), and if the engine epoch moved,

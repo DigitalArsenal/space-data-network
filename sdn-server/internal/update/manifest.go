@@ -198,6 +198,10 @@ type Manifest struct {
 	// that key for one recipient node. It sits inside the signed document, so
 	// the recipient set is authorized by the same signature as the bytes.
 	Envelope *ManifestEnvelope `json:"envelope,omitempty"`
+	// Flow (stack #3424) describes a signed flow bundle payload (runtime.wasm +
+	// flow.json + config + capability approvals) delivered on the release
+	// channel with target.kind == "flow-bundle".
+	Flow *ManifestFlowPayload `json:"flow,omitempty"`
 	// TrustRoots (trustroots.go) replaces the node's update roots once this
 	// release's swap succeeds. Signed like every other field, so only a current
 	// root can move the roots.
@@ -228,6 +232,12 @@ func (m *Manifest) IsModuleUpdate() bool {
 // homepage a node serves (uipackage.go) rather than anything it runs.
 func (m *Manifest) IsUIPackage() bool {
 	return m.Target.Kind == TargetKindUIBundle
+}
+
+// IsFlowPackage reports whether this manifest delivers a signed flow bundle
+// (flowpackage.go, stack #3424).
+func (m *Manifest) IsFlowPackage() bool {
+	return m.Target.Kind == TargetKindFlowBundle
 }
 
 // ParseManifest decodes a signed update manifest, retaining the raw bytes so
@@ -409,6 +419,9 @@ func (m *Manifest) assertRequiredShape() error {
 	if m.IsUIPackage() {
 		return m.assertUIPackageShape()
 	}
+	if m.IsFlowPackage() {
+		return m.assertFlowPackageShape()
+	}
 	return nil
 }
 
@@ -470,17 +483,17 @@ func archMatches(manifestArch, hostArch string) bool {
 }
 
 func (m *Manifest) assertTarget(platform, arch string) error {
-	// A UI package is the same files on every platform, so it targets "any";
+	// UI and flow packages are portable across platforms, so they target "any";
 	// nothing else may, because a binary that claims every platform is a
 	// binary for none of them.
-	if m.IsUIPackage() {
+	if m.IsUIPackage() || m.IsFlowPackage() {
 		if m.Target.Platform != TargetAny || m.Target.Arch != TargetAny {
-			return errors.New("a UI package must target platform any and arch any")
+			return fmt.Errorf("a %s package must target platform any and arch any", m.Target.Kind)
 		}
 		return nil
 	}
 	if m.Target.Platform == TargetAny || m.Target.Arch == TargetAny {
-		return errors.New("only a UI package may target any platform or arch")
+		return errors.New("only a UI or flow package may target any platform or arch")
 	}
 	if !platformMatches(m.Target.Platform, platform) {
 		return errors.New("update target platform mismatch")
@@ -814,7 +827,11 @@ func (m *Manifest) Validate(bundleHash string, opts VerifyOptions) (*VerifyResul
 		return nil, fmt.Errorf("UI package %s was made for builds %s; this node runs %q",
 			m.UpdateID, strings.Join(m.Compatibility.BundleVersions, ", "), opts.RunningBundleVersion)
 	}
-	if !m.IsUIPackage() && !m.IsModuleUpdate() && !opts.AllowRollback && VersionOlderThan(m.Version, opts.RunningBundleVersion) {
+	if m.IsFlowPackage() && m.Compatibility != nil && len(m.Compatibility.BundleVersions) > 0 && !m.ServesOn(opts.RunningBundleVersion) {
+		return nil, fmt.Errorf("flow package %s was made for builds %s; this node runs %q",
+			m.UpdateID, strings.Join(m.Compatibility.BundleVersions, ", "), opts.RunningBundleVersion)
+	}
+	if !m.IsUIPackage() && !m.IsFlowPackage() && !m.IsModuleUpdate() && !opts.AllowRollback && VersionOlderThan(m.Version, opts.RunningBundleVersion) {
 		return nil, fmt.Errorf("update %s is version %s, older than the running build %s",
 			m.UpdateID, m.Version, opts.RunningBundleVersion)
 	}

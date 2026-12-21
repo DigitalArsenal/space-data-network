@@ -179,7 +179,12 @@ func (s *UpdateSignalSubscriber) checkFeedWith(ctx context.Context, immediate bo
 				continue
 			}
 			s.feedDeferredCandidates = nil
-			return lastInstallErr
+			if lastInstallErr != nil {
+				return lastInstallErr
+			}
+			// Binary is current: check the flow-bundle release channel (stack #3424).
+			_, flowErr := s.checkFlowFeed(operationCtx, immediate)
+			return flowErr
 		}
 		if err != nil {
 			return err

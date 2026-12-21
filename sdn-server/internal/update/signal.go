@@ -96,6 +96,7 @@ type SignalSigning struct {
 type Signal struct {
 	Schema      string         `json:"schema"`
 	UpdateID    string         `json:"update_id"`
+	FlowID      string         `json:"flow_id,omitempty"`
 	Version     string         `json:"version"`
 	Sequence    int64          `json:"sequence"`
 	Channel     string         `json:"channel"`
@@ -249,14 +250,14 @@ func (s *Signal) Verify(opts SignalVerifyOptions) error {
 	if opts.Kind != "" && s.Target.Kind != opts.Kind {
 		return fmt.Errorf("update signal targets kind %q, this bundle is %q", s.Target.Kind, opts.Kind)
 	}
-	if s.Target.Kind == TargetKindUIBundle {
-		// The same files on every platform (see Manifest.assertTarget).
+	if s.Target.Kind == TargetKindUIBundle || s.Target.Kind == TargetKindFlowBundle {
+		// Portable packages target any/any (see Manifest.assertTarget).
 		if s.Target.Platform != TargetAny || s.Target.Arch != TargetAny {
-			return fmt.Errorf("UI package signal targets %s/%s; a UI package targets any/any", s.Target.Platform, s.Target.Arch)
+			return fmt.Errorf("%s signal targets %s/%s; portable packages target any/any", s.Target.Kind, s.Target.Platform, s.Target.Arch)
 		}
 	} else {
 		if s.Target.Platform == TargetAny || s.Target.Arch == TargetAny {
-			return errors.New("only a UI package signal may target any platform or arch")
+			return errors.New("only a UI or flow package signal may target any platform or arch")
 		}
 		if opts.Platform != "" && !platformMatches(s.Target.Platform, opts.Platform) {
 			return fmt.Errorf("update signal targets platform %q, this host is %q", s.Target.Platform, opts.Platform)
@@ -268,7 +269,7 @@ func (s *Signal) Verify(opts SignalVerifyOptions) error {
 	if s.Sequence <= opts.CurrentSequence {
 		return fmt.Errorf("update signal sequence %d is not newer than the installed sequence %d", s.Sequence, opts.CurrentSequence)
 	}
-	if s.Target.Kind != TargetKindUIBundle && !s.Rollback && strings.TrimSpace(opts.CurrentVersion) != "" {
+	if s.Target.Kind != TargetKindUIBundle && s.Target.Kind != TargetKindFlowBundle && !s.Rollback && strings.TrimSpace(opts.CurrentVersion) != "" {
 		if VersionOlderThan(s.Version, opts.CurrentVersion) {
 			return fmt.Errorf("update signal version %s is older than the running build %s", s.Version, opts.CurrentVersion)
 		}
@@ -448,6 +449,7 @@ func SignalFromFeedEntry(entry ProviderFeedUpdate, feedBaseURL string, published
 	return &Signal{
 		Schema:      SignalSchema,
 		UpdateID:    entry.UpdateID,
+		FlowID:      entry.FlowID,
 		Version:     entry.Version,
 		Sequence:    entry.Sequence,
 		Channel:     entry.Channel,
