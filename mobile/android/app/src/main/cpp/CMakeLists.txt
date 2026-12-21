@@ -20,7 +20,20 @@ target_include_directories(sdncore_jni PRIVATE
   "${SDN_MOBILE_CORE_DIR}/include"
 )
 
+target_compile_options(sdncore_jni PRIVATE
+  -Wall -Wextra -Wno-unused-parameter
+  -fvisibility=hidden -fvisibility-inlines-hidden
+)
+
 target_link_libraries(sdncore_jni PRIVATE sdncore)
+
+# Enforce 16 KB ELF page alignment (Google Play Nov 2025+ Android 15+ mandate)
+if(ANDROID OR (UNIX AND NOT APPLE))
+  target_link_options(sdncore_jni PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
+  )
+endif()
 
 if(ANDROID)
   find_library(log-lib log)

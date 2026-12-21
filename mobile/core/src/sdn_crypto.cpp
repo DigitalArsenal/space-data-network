@@ -1180,6 +1180,7 @@ const char *sdn_status_string(sdn_status_t status) {
     case SDN_ERR_BUFFER_TOO_SMALL: return "output buffer too small";
     case SDN_ERR_KINEMATIC_SPOOF: return "kinematic plausibility violation detected";
     case SDN_ERR_INTERNAL: return "internal error";
+    case SDN_ERR_NOT_FOUND: return "record not found";
   }
   return "unknown error";
 }

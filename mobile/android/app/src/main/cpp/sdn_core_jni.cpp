@@ -431,4 +431,119 @@ Java_org_spacedatanetwork_companion_core_SDNCoreNative_predictNextPassSummary(
   return arr;
 }
 
+JNIEXPORT jlong JNICALL
+Java_org_spacedatanetwork_companion_core_SDNCoreNative_epmCacheOpen(
+    JNIEnv *env, jobject /*thiz*/, jstring jStoragePath, jlong defaultTtlMs) {
+  const auto path = jstring_to_std(env, jStoragePath);
+  sdn_epm_cache_t *cache = sdn_epm_cache_open(
+      path.empty() ? nullptr : path.c_str(),
+      defaultTtlMs > 0 ? static_cast<uint64_t>(defaultTtlMs) : 0);
+  if (!cache) {
+    throw_sdn_error(env, SDN_ERR_INTERNAL);
+    return 0;
+  }
+  return static_cast<jlong>(reinterpret_cast<uintptr_t>(cache));
+}
+
+JNIEXPORT void JNICALL
+Java_org_spacedatanetwork_companion_core_SDNCoreNative_epmCacheClose(
+    JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
+  if (handle == 0) return;
+  auto *cache = reinterpret_cast<sdn_epm_cache_t *>(static_cast<uintptr_t>(handle));
+  sdn_epm_cache_close(cache);
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_spacedatanetwork_companion_core_SDNCoreNative_epmCachePut(
+    JNIEnv *env,
+    jobject /*thiz*/,
+    jlong handle,
+    jstring jPeerId,
+    jbyteArray jEpmFrame,
+    jlong revisionSeq,
+    jlong nowUnixMs,
+    jboolean pinned) {
+  if (handle == 0) {
+    throw_sdn_error(env, SDN_ERR_INVALID_ARG);
+    return nullptr;
+  }
+  auto *cache = reinterpret_cast<sdn_epm_cache_t *>(static_cast<uintptr_t>(handle));
+  const auto peer_id = jstring_to_std(env, jPeerId);
+  const auto frame = jbytes_to_vec(env, jEpmFrame);
+  sdn_epm_cache_entry_t entry{};
+  sdn_status_t st = sdn_epm_cache_put(
+      cache,
+      peer_id.c_str(),
+      frame.data(),
+      frame.size(),
+      static_cast<uint64_t>(revisionSeq),
+      static_cast<uint64_t>(nowUnixMs),
+      pinned == JNI_TRUE,
+      &entry);
+  if (st != SDN_OK) {
+    throw_sdn_error(env, st);
+    return nullptr;
+  }
+  return env->NewStringUTF(entry.epm_cid);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_org_spacedatanetwork_companion_core_SDNCoreNative_epmCacheGetFrame(
+    JNIEnv *env, jobject /*thiz*/, jlong handle, jstring jPeerId, jlong nowUnixMs) {
+  if (handle == 0) {
+    throw_sdn_error(env, SDN_ERR_INVALID_ARG);
+    return nullptr;
+  }
+  auto *cache = reinterpret_cast<sdn_epm_cache_t *>(static_cast<uintptr_t>(handle));
+  const auto peer_id = jstring_to_std(env, jPeerId);
+  sdn_buffer_t buf{};
+  sdn_status_t st = sdn_epm_cache_get(
+      cache, peer_id.c_str(), static_cast<uint64_t>(nowUnixMs), nullptr, &buf);
+  if (st != SDN_OK) {
+    throw_sdn_error(env, st);
+    return nullptr;
+  }
+  return consume_to_jbytes(env, buf);
+}
+
+JNIEXPORT void JNICALL
+Java_org_spacedatanetwork_companion_core_SDNCoreNative_epmCacheSetPinned(
+    JNIEnv *env, jobject /*thiz*/, jlong handle, jstring jPeerId, jboolean pinned) {
+  if (handle == 0) {
+    throw_sdn_error(env, SDN_ERR_INVALID_ARG);
+    return;
+  }
+  auto *cache = reinterpret_cast<sdn_epm_cache_t *>(static_cast<uintptr_t>(handle));
+  const auto peer_id = jstring_to_std(env, jPeerId);
+  sdn_status_t st = sdn_epm_cache_set_pinned(cache, peer_id.c_str(), pinned == JNI_TRUE);
+  if (st != SDN_OK) {
+    throw_sdn_error(env, st);
+  }
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_spacedatanetwork_companion_core_SDNCoreNative_epmCacheSweep(
+    JNIEnv *env, jobject /*thiz*/, jlong handle, jlong nowUnixMs) {
+  if (handle == 0) {
+    throw_sdn_error(env, SDN_ERR_INVALID_ARG);
+    return 0;
+  }
+  auto *cache = reinterpret_cast<sdn_epm_cache_t *>(static_cast<uintptr_t>(handle));
+  size_t evicted = 0;
+  sdn_status_t st = sdn_epm_cache_sweep(cache, static_cast<uint64_t>(nowUnixMs), &evicted);
+  if (st != SDN_OK) {
+    throw_sdn_error(env, st);
+    return 0;
+  }
+  return static_cast<jlong>(evicted);
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_spacedatanetwork_companion_core_SDNCoreNative_epmCacheCount(
+    JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
+  if (handle == 0) return 0;
+  auto *cache = reinterpret_cast<sdn_epm_cache_t *>(static_cast<uintptr_t>(handle));
+  return static_cast<jlong>(sdn_epm_cache_count(cache));
+}
+
 }  // extern "C"
