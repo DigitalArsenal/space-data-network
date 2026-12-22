@@ -3189,6 +3189,9 @@ const engineStandardCatalogGraph = `
     PASS_START:string;
     PASS_DURATION:int;
   }
+  table OXC {
+    COMPARISON_ID:string;
+  }
   table PAP {
     PAP_ID:string;
     NAME:string;
@@ -3205,6 +3208,16 @@ const engineStandardCatalogGraph = `
     CONFIGURATION_ID:string;
     PROFILE:string;
     THEORY:ubyte;
+  }
+  table PFT {
+    TRAIL_ID:string;
+    SOURCE_KIND:byte;
+    NAME:string;
+    VEHICLE_NAME:string;
+    CREATED_AT:string;
+    EPOCH:string;
+    PRODUCER:string;
+    PRODUCER_VERSION:string;
   }
   table PGM {
     GROUP_NAME:string;
@@ -5335,9 +5348,11 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"OPS.fbs":  {Table: "OPS", FileID: "$OPS"},
 	"ORD.fbs":  {Table: "ORD", FileID: "$ORD"},
 	"OSM.fbs":  {Table: "OSM", FileID: "$OSM"},
+	"OXC.fbs":  {Table: "OXC", FileID: "$OXC"},
 	"PAP.fbs":  {Table: "PAP", FileID: "$PAP"},
 	"PCE.fbs":  {Table: "PCE", FileID: "$PCE"},
 	"PCF.fbs":  {Table: "PCF", FileID: "$PCF"},
+	"PFT.fbs":  {Table: "PFT", FileID: "$PFT"},
 	"PGM.fbs":  {Table: "PGM", FileID: "$PGM"},
 	"PGR.fbs":  {Table: "PGR", FileID: "$PGR"},
 	"PHB.fbs":  {Table: "PHB", FileID: "$PHB"},
