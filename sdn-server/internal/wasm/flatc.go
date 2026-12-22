@@ -28,16 +28,16 @@ var ErrNoModule = errors.New("WASM module not loaded")
 // a sibling checkout):
 //
 //   - npm: flatc-wasm@26.2.1, file
-//     dist/flatc-wasi.wasm, consumed through the root package.json alias
-//     "flatc-wasi": "npm:flatc-wasm@26.2.1"
+//     dist/flatc-wasi.wasm, consumed directly through the root package.json
+//     devDependency "flatc-wasm": "26.2.1"
 //   - source: DigitalArsenal/flatbuffers tag wasm-v26.2.1
 //   - sha256: FlatcWasiSHA256 below, equal to the package's
 //     dist/flatc-wasi.wasm.sha256
 //
-// To move the pin: bump the alias in package.json, `npm install`, run
+// To move the pin: bump "flatc-wasm" in package.json, `npm install`, run
 // `npm run sync:flatc-wasi` (copies and verifies the artifact), then update
-// FlatcWasiPackage and FlatcWasiSHA256. TestEmbeddedFlatcArtifact asserts the
-// embed, the constants and package.json agree.
+// FlatcWasiPackage and FlatcWasiSHA256. scripts/check-committed-outputs.mjs
+// asserts the embed, the constants and package.json agree.
 //
 //go:embed flatc-wasi.wasm
 var flatcWasiWasm []byte

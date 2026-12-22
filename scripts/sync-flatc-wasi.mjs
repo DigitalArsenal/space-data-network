@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Copies the published flatc-wasi.wasm (npm alias "flatc-wasi" ->
-// flatc-wasm@<wasm tag>) into sdn-server/internal/wasm, where the node embeds
-// it, after checking the package's own sha256 digest. --check compares
-// without writing and exits non-zero on drift.
+// Copies the published dist/flatc-wasi.wasm from flatc-wasm into
+// sdn-server/internal/wasm, where the node embeds it, after checking the
+// package's own sha256 digest. --check compares without writing and exits
+// non-zero on drift.
 //
 //   npm install && npm run sync:flatc-wasi
 //
 // Then set FlatcWasiPackage / FlatcWasiSHA256 in internal/wasm/flatc.go to
-// what this prints; TestEmbeddedFlatcArtifact holds them together.
+// what this prints; check-committed-outputs.mjs holds them together.
 
 import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const pkgDir = join(root, 'node_modules', 'flatc-wasi');
+const pkgDir = join(root, 'node_modules', 'flatc-wasm');
 const source = join(pkgDir, 'dist', 'flatc-wasi.wasm');
 const target = join(root, 'sdn-server', 'internal', 'wasm', 'flatc-wasi.wasm');
 const check = process.argv.includes('--check');
@@ -28,7 +28,7 @@ try {
   pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
   bytes = readFileSync(source);
 } catch (err) {
-  console.error(`flatc-wasi is not installed (${err.message}); run npm install at the repo root`);
+  console.error(`flatc-wasm is not installed (${err.message}); run npm install at the repo root`);
   process.exit(1);
 }
 
