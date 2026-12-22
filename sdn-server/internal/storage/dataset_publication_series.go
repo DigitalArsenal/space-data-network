@@ -231,6 +231,24 @@ func (s *FlatSQLStore) unfinishedDatasetPublicationWindows(lane DatasetPublicati
 	return out, rows.Err()
 }
 
+// BindWindows identifies the completed revision in producer order. The
+// series hash uses the window ordinal and actual count; the signed DPM
+// DPMRecordWindow binds the absolute offset, requested limit, and total count.
+func (s *DatasetPublicationSeries) BindWindows(windows []DatasetShardPublication) {
+	parts := make([]DatasetShardPublication, len(windows))
+	s.Members = make([]DatasetPublicationSeriesMember, 0, 3*len(windows))
+	for i, part := range windows {
+		parts[i] = DatasetShardPublication{
+			Offset: i, Limit: part.RecordCount, ShardCID: part.ShardCID, IndexCID: part.IndexCID, ManifestCID: part.ManifestCID,
+		}
+		s.Members = append(s.Members,
+			DatasetPublicationSeriesMember{CID: part.ShardCID, Role: PinLedgerRoleShard},
+			DatasetPublicationSeriesMember{CID: part.IndexCID, Role: PinLedgerRoleIndex},
+			DatasetPublicationSeriesMember{CID: part.ManifestCID, Role: PinLedgerRoleManifest})
+	}
+	s.SeriesID = DatasetPublicationSeriesID(s.lane(), s.BatchID, parts)
+}
+
 // DatasetPublicationSeriesID is a deterministic id over a series' windows and
 // their CIDs: republishing an unchanged set yields the same id.
 func DatasetPublicationSeriesID(lane DatasetPublicationLane, batchID string, parts []DatasetShardPublication) string {

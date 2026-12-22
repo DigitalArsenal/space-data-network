@@ -350,27 +350,54 @@ func (s *ConcreteDatasetPublicationService) publicationFingerprint(req DatasetPu
 	return fingerprint
 }
 
-// planAndFingerprintPublication is publicationFingerprint that, on a
-// format-4 store, also keeps the lane's publication plan (s.plan) for the
-// series to read its windows from; one read of the lane gives both.
+// planAndFingerprintPublication is publicationFingerprint that also captures
+// the exact pre-pagination selectionTotal (and, on a format-4 store, keeps the
+// lane's publication plan s.plan for the series to read its windows from).
 func (s *ConcreteDatasetPublicationService) planAndFingerprintPublication(ctx context.Context, req DatasetPublicationRequest, schema string) string {
-	if s == nil || s.store == nil || s.selection != nil || strings.TrimSpace(req.DatastoreKey) != "" || req.Limit > 0 ||
-		strings.TrimSpace(req.ProviderID) == "" || strings.TrimSpace(req.SourceName) == "" {
+	if s == nil || s.store == nil || strings.TrimSpace(req.DatastoreKey) != "" {
+		return s.publicationFingerprint(req, schema)
+	}
+	if s.selection != nil {
+		h, count := s.selection.Fingerprint()
+		s.selectionTotal = count
+		s.selectionTotalSet = true
+		if req.Limit > 0 {
+			return ""
+		}
+		return h
+	}
+	if strings.TrimSpace(req.ProviderID) == "" || strings.TrimSpace(req.SourceName) == "" {
 		return s.publicationFingerprint(req, schema)
 	}
 	started := time.Now()
-	plan, err := s.store.PlanDatasetPublication(ctx, schema, req.ProviderID, req.SourceName, req.BatchID)
+	if req.Limit <= 0 {
+		plan, err := s.store.PlanDatasetPublication(ctx, schema, req.ProviderID, req.SourceName, req.BatchID)
+		if err != nil {
+			log.Warnf("publication fingerprint %s %s/%s: %v", schema, req.ProviderID, req.SourceName, err)
+			return ""
+		}
+		if plan != nil {
+			s.plan = plan
+			fingerprint, count := plan.Fingerprint()
+			s.selectionTotal = count
+			s.selectionTotalSet = true
+			log.Infof("publication fingerprint %s %s/%s/%s: %s over %d records in %s", schema, req.ProviderID, req.SourceName, req.BatchID,
+				fingerprint, count, time.Since(started).Round(time.Millisecond))
+			return fingerprint
+		}
+	}
+	fingerprint, count, err := s.store.PagedDatasetPublicationSetFingerprintContext(ctx, schema, req.ProviderID, req.SourceName, req.BatchID)
 	if err != nil {
 		log.Warnf("publication fingerprint %s %s/%s: %v", schema, req.ProviderID, req.SourceName, err)
 		return ""
 	}
-	if plan == nil {
-		return s.publicationFingerprint(req, schema)
-	}
-	s.plan = plan
-	fingerprint, count := plan.Fingerprint()
+	s.selectionTotal = count
+	s.selectionTotalSet = true
 	log.Infof("publication fingerprint %s %s/%s/%s: %s over %d records in %s", schema, req.ProviderID, req.SourceName, req.BatchID,
 		fingerprint, count, time.Since(started).Round(time.Millisecond))
+	if req.Limit > 0 {
+		return ""
+	}
 	return fingerprint
 }
 
@@ -423,6 +450,12 @@ func (s *ConcreteDatasetPublicationService) afterPublication(ctx context.Context
 	if s == nil || s.store == nil || result == nil {
 		return fmt.Errorf("cannot record publication completion without a store and result")
 	}
+	// A partial head request (explicit Limit smaller than the full selection)
+	// stays published as its own signed page with the true total count, without
+	// falsely marking the full batch series complete or retiring prior series.
+	if req.Limit > 0 && s.selectionTotalSet && result.RecordCount < s.selectionTotal {
+		return nil
+	}
 	retention, pointers := s.hygiene.policy()
 	lane := storage.DatasetPublicationLane{SchemaName: schema, ProviderID: req.ProviderID, SourceName: req.SourceName}
 
@@ -440,18 +473,14 @@ func (s *ConcreteDatasetPublicationService) afterPublication(ctx context.Context
 		Fingerprint: fingerprint,
 		PublishedAt: startedAt,
 	}
-	windows := make([]storage.DatasetShardPublication, 0, len(parts))
+	windows := make([]storage.DatasetShardPublication, len(parts))
 	for i, part := range parts {
-		windows = append(windows, storage.DatasetShardPublication{Offset: i, Limit: part.RecordCount, ShardCID: part.ShardCID, IndexCID: part.IndexCID, ManifestCID: part.ManifestCID})
-		series.Members = append(series.Members,
-			storage.DatasetPublicationSeriesMember{CID: part.ShardCID, Role: storage.PinLedgerRoleShard},
-			storage.DatasetPublicationSeriesMember{CID: part.IndexCID, Role: storage.PinLedgerRoleIndex},
-			storage.DatasetPublicationSeriesMember{CID: part.ManifestCID, Role: storage.PinLedgerRoleManifest})
+		windows[i] = storage.DatasetShardPublication{RecordCount: part.RecordCount, ShardCID: part.ShardCID, IndexCID: part.IndexCID, ManifestCID: part.ManifestCID}
 	}
+	series.BindWindows(windows)
 	for _, carCID := range carCIDs {
 		series.Members = append(series.Members, storage.DatasetPublicationSeriesMember{CID: carCID, Role: storage.PinLedgerRoleShardGroupCAR})
 	}
-	series.SeriesID = storage.DatasetPublicationSeriesID(lane, req.BatchID, windows)
 
 	if err := s.store.RecordDatasetPublicationSeries(series, s.providerPeerID); err != nil {
 		return fmt.Errorf("record publication completion: %w", err)

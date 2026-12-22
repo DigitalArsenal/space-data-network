@@ -24,6 +24,8 @@ import (
 type DatasetExport struct {
 	SchemaName       string
 	RecordCount      int
+	QuerySelection   DPMQuerySelection
+	RecordWindow     *DatasetRecordWindow
 	CanonicalQuery   string
 	QuerySHA256      string
 	ResultSHA256     string
@@ -144,6 +146,10 @@ func (s *FlatSQLStore) ExportDatasetWindow(outputDir string, filter IndexedRecor
 	}
 	if selection != nil {
 		filter.Selection = selection
+		if filter.TotalRecordCount == nil {
+			total := uint64(len(selection.refs))
+			filter.TotalRecordCount = &total
+		}
 		records, err := selection.window(filter)
 		if err != nil {
 			return nil, err
@@ -173,6 +179,18 @@ func (s *FlatSQLStore) ExportDatasetWindow(outputDir string, filter IndexedRecor
 	}
 	if len(records) == 0 {
 		return nil, fmt.Errorf("no records match export query")
+	}
+	if filter.TotalRecordCount == nil && (filter.Limit > 0 || filter.Offset > 0) {
+		if filter.Offset == 0 && (filter.Limit == 0 || len(records) < filter.Limit) {
+			total := uint64(len(records))
+			filter.TotalRecordCount = &total
+		} else if filter.CIDs == nil {
+			total, countErr := s.countMatchingExportRecords(filter)
+			if countErr != nil {
+				return nil, fmt.Errorf("count matching export records: %w", countErr)
+			}
+			filter.TotalRecordCount = &total
+		}
 	}
 
 	sourceTags := make([]SourceTags, len(records))
@@ -389,7 +407,9 @@ func ExportDatasetRecords(outputDir string, filter IndexedRecordQuery, records [
 		return nil, fmt.Errorf("no records match export query")
 	}
 
-	queryText := canonicalExportQuery(filter)
+	recordWindow := exportRecordWindowForFilter(filter, len(records))
+	querySelection := DPMQuerySelectionFromFilter(filter, recordWindow)
+	queryText := FormatCanonicalDPMQuery(querySelection)
 	querySHA := sha256Hex(queryText)
 
 	if err := os.MkdirAll(filepath.Join(outputDir, "shards"), 0700); err != nil {
@@ -540,6 +560,8 @@ func ExportDatasetRecords(outputDir string, filter IndexedRecordQuery, records [
 	return &DatasetExport{
 		SchemaName:     filter.SchemaName,
 		RecordCount:    len(records),
+		QuerySelection: querySelection,
+		RecordWindow:   recordWindow.Clone(),
 		CanonicalQuery: string(queryText),
 		QuerySHA256:    querySHA,
 		ResultSHA256:   shardSHA,
@@ -554,6 +576,56 @@ func ExportDatasetRecords(outputDir string, filter IndexedRecordQuery, records [
 		SourceBatches:  summarizeExportSourceBatches(indexRecords),
 		StaleFiles:     stale,
 	}, nil
+}
+
+func (s *FlatSQLStore) countMatchingExportRecords(filter IndexedRecordQuery) (uint64, error) {
+	if filter.Day == "" && filter.NoradCatID == nil && filter.EntityID == "" &&
+		filter.ObjectType == "" && filter.OpsStatusCode == "" &&
+		!filter.ActivePayloads && !filter.CAReadyResidentSet &&
+		filter.From == nil && filter.To == nil {
+		count, err := s.CountRawRecords(RawRecordQuery{
+			SchemaName: filter.SchemaName,
+			ProviderID: filter.ProviderID,
+			SourceName: filter.SourceName,
+			BatchID:    filter.BatchID,
+		})
+		if err != nil {
+			return 0, err
+		}
+		if count < 0 {
+			return 0, fmt.Errorf("negative matching record count %d", count)
+		}
+		return uint64(count), nil
+	}
+	full := filter
+	full.Offset = 0
+	full.Limit = 0
+	full.TotalRecordCount = nil
+	full.AllowLargeResultSet = true
+	all, err := s.QueryIndexedRecords(full)
+	if err != nil {
+		return 0, err
+	}
+	return uint64(len(all)), nil
+}
+
+func exportRecordWindowForFilter(filter IndexedRecordQuery, recordCount int) *DatasetRecordWindow {
+	if filter.TotalRecordCount != nil {
+		return &DatasetRecordWindow{
+			RecordOffset:     uint64(max(0, filter.Offset)),
+			RequestedLimit:   uint64(max(0, filter.Limit)),
+			TotalRecordCount: *filter.TotalRecordCount,
+		}
+	}
+	if filter.Offset > 0 || filter.Limit > 0 {
+		offset := uint64(max(0, filter.Offset))
+		return &DatasetRecordWindow{
+			RecordOffset:     offset,
+			RequestedLimit:   uint64(max(0, filter.Limit)),
+			TotalRecordCount: offset + uint64(max(0, recordCount)),
+		}
+	}
+	return nil
 }
 
 func summarizeExportSourceBatches(records []DatasetExportIndexRecord) []DatasetExportSourceBatch {
@@ -636,76 +708,34 @@ func isActiveCatalogOpsStatus(status string) bool {
 // canonicalExportQuery encodes an IndexedRecordQuery as deterministic
 // non-JSON canonical query text (key=value pairs in fixed alphabetical order,
 // URL-percent-encoded, omitting empty/zero fields) for DPM.QUERY.CANONICAL_QUERY
-// (SDS DPMQueryBinding canonical query text, stack #2368).
+// (SDS DPMQueryBinding canonical query text, v1.372.0 / stack #2112, #2368).
 func canonicalExportQuery(filter IndexedRecordQuery) []byte {
-	pairs := make([]string, 0, 20)
-	addStr := func(k, v string) {
-		if v != "" {
-			pairs = append(pairs, k+"="+url.QueryEscape(v))
+	var window *DatasetRecordWindow
+	if filter.TotalRecordCount != nil {
+		window = &DatasetRecordWindow{
+			RecordOffset:     uint64(max(0, filter.Offset)),
+			RequestedLimit:   uint64(max(0, filter.Limit)),
+			TotalRecordCount: *filter.TotalRecordCount,
+		}
+	} else if filter.Offset > 0 || filter.Limit > 0 {
+		window = &DatasetRecordWindow{
+			RecordOffset:   uint64(max(0, filter.Offset)),
+			RequestedLimit: uint64(max(0, filter.Limit)),
 		}
 	}
-	addBool := func(k string, v bool) {
-		if v {
-			pairs = append(pairs, k+"=true")
-		}
-	}
-	addInt := func(k string, v int) {
-		if v != 0 {
-			pairs = append(pairs, k+"="+strconv.Itoa(v))
-		}
-	}
-	addUint64 := func(k string, v uint64) {
-		if v != 0 {
-			pairs = append(pairs, k+"="+strconv.FormatUint(v, 10))
-		}
-	}
-	// Fixed alphabetical key order for byte-deterministic QUERY_SHA256.
-	addBool("activePayloads", filter.ActivePayloads)
-	addBool("allowLargeResultSet", filter.AllowLargeResultSet)
-	addStr("batchId", filter.BatchID)
-	addBool("caReadyResidentSet", filter.CAReadyResidentSet)
-	addStr("day", filter.Day)
-	addStr("entityId", filter.EntityID)
-	if filter.From != nil {
-		addStr("from", filter.From.UTC().Format(time.RFC3339Nano))
-	}
-	addInt("limit", filter.Limit)
-	if filter.NoradCatID != nil {
-		pairs = append(pairs, "noradCatId="+strconv.FormatUint(uint64(*filter.NoradCatID), 10))
-	}
-	addStr("objectType", filter.ObjectType)
-	addInt("offset", filter.Offset)
-	addStr("opsStatusCode", filter.OpsStatusCode)
-	addBool("orderByCid", filter.OrderByCID)
-	addStr("providerId", filter.ProviderID)
-	if filter.Selection != nil {
-		addUint64("publicationCutoff", filter.Selection.Cutoff)
-		addUint64("publicationSourceCutoff", filter.Selection.SourceCutoff)
-		if filter.Selection.Batch != "" && len(filter.Selection.SourceSequences) > 0 {
-			seqs := make([]string, len(filter.Selection.SourceSequences))
-			for i, s := range filter.Selection.SourceSequences {
-				seqs[i] = strconv.FormatUint(s, 10)
-			}
-			addStr("publicationSourceSequences", strings.Join(seqs, ","))
-		}
-	}
-	addStr("schemaName", filter.SchemaName)
-	addStr("sourceName", filter.SourceName)
-	if filter.To != nil {
-		addStr("to", filter.To.UTC().Format(time.RFC3339Nano))
-	}
-	return []byte(strings.Join(pairs, "&"))
+	return FormatCanonicalDPMQuery(DPMQuerySelectionFromFilter(filter, window))
 }
 
 // ParseCanonicalExportQuery parses canonical query text produced by
-// canonicalExportQuery back into an IndexedRecordQuery. JSON text is refused
-// (zero backward compatibility; stack #2368).
+// FormatCanonicalDPMQuery / canonicalExportQuery back into an
+// IndexedRecordQuery. JSON text is refused (zero backward compatibility;
+// stack #2112, #2368).
 func ParseCanonicalExportQuery(data []byte) (IndexedRecordQuery, error) {
 	raw := strings.TrimSpace(string(data))
 	if raw == "" {
 		return IndexedRecordQuery{}, fmt.Errorf("canonical query is empty")
 	}
-	if strings.HasPrefix(raw, "{") {
+	if strings.HasPrefix(raw, "{") || strings.HasPrefix(raw, "[") {
 		return IndexedRecordQuery{}, fmt.Errorf("canonical query must be canonical query text, not JSON")
 	}
 	values, err := url.ParseQuery(raw)
@@ -778,6 +808,12 @@ func ParseCanonicalExportQuery(data []byte) (IndexedRecordQuery, error) {
 				return IndexedRecordQuery{}, fmt.Errorf("parse offset: %w", err)
 			}
 			filter.Offset = n
+		case "totalRecordCount":
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return IndexedRecordQuery{}, fmt.Errorf("parse totalRecordCount: %w", err)
+			}
+			filter.TotalRecordCount = &n
 		case "allowLargeResultSet":
 			b, err := strconv.ParseBool(v)
 			if err != nil {

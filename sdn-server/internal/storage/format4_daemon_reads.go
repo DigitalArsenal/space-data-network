@@ -415,9 +415,10 @@ func (b format4Backend) exportSourceTags(filter IndexedRecordQuery, records []*R
 		return nil, fmt.Errorf("query source tags: %w", err)
 	}
 	out := make([]SourceTags, len(records))
+	batch := strings.TrimSpace(filter.BatchID)
 	for i, r := range records {
 		for _, t := range rows[r.CID] { // newest first
-			if t.Provider == r.SourceTags.ProviderID && t.Source == r.SourceTags.SourceName {
+			if t.Provider == r.SourceTags.ProviderID && t.Source == r.SourceTags.SourceName && (batch == "" || t.Batch == batch) {
 				out[i] = f4SourceTags(t.Tag)
 				break
 			}

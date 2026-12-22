@@ -173,12 +173,13 @@ func (s *FlatSQLStore) RecordFollowedDatasetPublicationCompletion(lane DatasetPu
 		return false, err
 	}
 	type windowKey struct {
-		offset, records      int
-		shard, index, manife string
+		offset, records        int
+		shard, index, manifest string
 	}
-	heldWindows := map[windowKey]time.Time{}
+	heldWindows := map[windowKey]*DatasetShardPublication{}
 	heldShards := map[string]bool{}
-	for _, row := range held {
+	for i := range held {
+		row := &held[i]
 		// The filter matches the lane exactly: an empty provider or source in
 		// the query is "any", and the lane may be the one with none.
 		if row.ProviderID != lane.ProviderID || row.SourceName != lane.SourceName {
@@ -188,31 +189,48 @@ func (s *FlatSQLStore) RecordFollowedDatasetPublicationCompletion(lane DatasetPu
 		if row.BatchID != batchID {
 			continue
 		}
-		heldWindows[windowKey{row.Offset, row.RecordCount, row.ShardCID, row.IndexCID, row.ManifestCID}] = row.PublishedAt
+		heldWindows[windowKey{row.Offset, row.RecordCount, row.ShardCID, row.IndexCID, row.ManifestCID}] = row
+	}
+	matched := make([]*DatasetShardPublication, 0, len(ordered))
+	for i, window := range ordered {
+		key := windowKey{window.Offset, window.RecordCount, parts[i].ShardCID, parts[i].IndexCID, parts[i].ManifestCID}
+		if row := heldWindows[key]; row != nil {
+			matched = append(matched, row)
+		}
+	}
+	if missing := len(ordered) - len(matched); missing > 0 {
+		return false, fmt.Errorf("%w: %d of the %d window(s) of revision %s", ErrDatasetPublicationWindowsNotHeld, missing, len(ordered), revision)
 	}
 	series := DatasetPublicationSeries{
 		SchemaName: lane.SchemaName, ProviderID: lane.ProviderID, SourceName: lane.SourceName,
 		SeriesID: revision, BatchID: batchID, RecordCount: int(totalRecords), ManifestCID: parts[0].ManifestCID,
 	}
-	missing := 0
-	for i, window := range ordered {
-		publishedAt, ok := heldWindows[windowKey{window.Offset, window.RecordCount, parts[i].ShardCID, parts[i].IndexCID, parts[i].ManifestCID}]
-		if !ok {
-			missing++
-			continue
+	verifiedPages := make([]DatasetPublicationManifestTrustEvidence, 0, len(matched))
+	for _, row := range matched {
+		if row.ManifestCID != "" {
+			pageEvidence, err := s.verifyFollowedBatchPage(*row, totalRecords)
+			if err != nil {
+				return false, fmt.Errorf("revision %s: %w", revision, err)
+			}
+			verifiedPages = append(verifiedPages, pageEvidence)
 		}
 		// The newest window's signed publish time orders this lane's
 		// revisions, as the producer's start time orders them on its side.
-		if publishedAt.After(series.PublishedAt) {
-			series.PublishedAt = publishedAt
+		if row.PublishedAt.After(series.PublishedAt) {
+			series.PublishedAt = row.PublishedAt
 		}
 		series.Members = append(series.Members,
-			DatasetPublicationSeriesMember{CID: parts[i].ShardCID, Role: PinLedgerRoleShard},
-			DatasetPublicationSeriesMember{CID: parts[i].IndexCID, Role: PinLedgerRoleIndex},
-			DatasetPublicationSeriesMember{CID: parts[i].ManifestCID, Role: PinLedgerRoleManifest})
+			DatasetPublicationSeriesMember{CID: row.ShardCID, Role: PinLedgerRoleShard},
+			DatasetPublicationSeriesMember{CID: row.IndexCID, Role: PinLedgerRoleIndex},
+			DatasetPublicationSeriesMember{CID: row.ManifestCID, Role: PinLedgerRoleManifest})
 	}
-	if missing > 0 {
-		return false, fmt.Errorf("%w: %d of the %d window(s) of revision %s", ErrDatasetPublicationWindowsNotHeld, missing, len(ordered), revision)
+	if len(verifiedPages) > 0 {
+		if len(verifiedPages) != len(matched) {
+			return false, fmt.Errorf("%w: revision %s mixes signed and unsigned windows", ErrDatasetPublicationCompletionMisstated, revision)
+		}
+		if err := VerifyDatasetWindowPlan(verifiedPages); err != nil {
+			return false, fmt.Errorf("%w: revision %s signed window plan invalid: %v", ErrDatasetPublicationCompletionMisstated, revision, err)
+		}
 	}
 	if series.PublishedAt.IsZero() {
 		series.PublishedAt = time.Now().UTC()
