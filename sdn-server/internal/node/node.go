@@ -1053,8 +1053,9 @@ func (n *Node) init() error {
 	// but libp2p commons. Topic membership is what makes it OURS.
 	n.peerAdmission.SetTopicMembers(n.sdnTopicMembers)
 	if stats := n.peerAdmission.Stats(); stats.Enabled {
-		log.Infof("Peer admission: %d peers protected from trimming (bootstrap + config trusted + pins + registry trust >= %s)",
-			stats.ProtectedPeers, stats.ProtectTrustLevel)
+		n.peerAdmission.AttachNetwork(n.host)
+		log.Infof("Peer admission: %d peers protected from trimming (bootstrap + config trusted + pins + registry trust >= %s); browser-transport protection cap=%d",
+			stats.ProtectedPeers, stats.ProtectTrustLevel, stats.BrowserProtectCap)
 		go func() {
 			if err := n.peerAdmission.Run(n.ctx, n.host); err != nil && !errors.Is(err, context.Canceled) {
 				log.Warnf("Peer admission reputation tagger stopped: %v — SDN peers will no longer outrank anonymous churn in connection-manager trims", err)
