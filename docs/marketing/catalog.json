@@ -345,6 +345,7 @@
       "summary": "Screen one satellite against the whole catalog or a chosen object, compute collision probability and plan an avoidance burn. Free on spaceaware.io with no account.",
       "capabilities": [
         "Screen against the full catalog or a single object",
+        "Open a close approach from the status list: both objects framed at closest approach with the distance between them, their covariances, the collision probability and avoidance burns at several lead times",
         "Group-vs-group conjunction screening (CNJ:SCREEN GROUP) across constellations, SQL cohorts or selections",
         "Collision probability where available (2D Pc validated against NASA CARA / Foster-Estes and Alfano benchmarks); unavailable results remain unassessed",
         "Source or empirical covariance provenance retained when probability is unavailable",
