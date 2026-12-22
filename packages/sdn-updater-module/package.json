@@ -8,7 +8,7 @@
     "check": "npx --no-install space-data-module check --manifest ./manifest.json --wasm ./dist/isomorphic/module.wasm"
   },
   "dependencies": {
-    "space-data-module-sdk": "0.23.4"
+    "space-data-module-sdk": "0.24.0"
   },
   "devDependencies": {
     "esbuild": "0.25.12"

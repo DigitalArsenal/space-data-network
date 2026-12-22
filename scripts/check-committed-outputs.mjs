@@ -274,11 +274,11 @@ if (!flatcPkgMatch || !flatcShaMatch) {
   if (rootPkg.devDependencies?.['flatc-wasm'] !== flatcPkgMatch[1]) {
     fail(`package.json devDependencies["flatc-wasm"] (${rootPkg.devDependencies?.['flatc-wasm']}) != flatc.go (${flatcPkgMatch[1]})`);
   }
-  const installedFlatc = path.join(repoRoot, 'node_modules/flatc-wasi/dist/flatc-wasi.wasm');
+  const installedFlatc = path.join(repoRoot, 'node_modules/flatc-wasm/dist/flatc-wasi.wasm');
   if (fs.existsSync(installedFlatc)) {
-    const installedSha = statAndHashFile(repoRoot, 'node_modules/flatc-wasi/dist/flatc-wasi.wasm').sha256;
+    const installedSha = statAndHashFile(repoRoot, 'node_modules/flatc-wasm/dist/flatc-wasi.wasm').sha256;
     if (installedSha !== actualFlatcSha) {
-      fail(`sdn-server/internal/wasm/flatc-wasi.wasm (${actualFlatcSha.slice(0, 12)}) drifted from node_modules/flatc-wasi (${installedSha.slice(0, 12)})`);
+      fail(`sdn-server/internal/wasm/flatc-wasi.wasm (${actualFlatcSha.slice(0, 12)}) drifted from node_modules/flatc-wasm (${installedSha.slice(0, 12)})`);
     }
   }
 }
