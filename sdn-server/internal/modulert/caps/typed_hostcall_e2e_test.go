@@ -7,13 +7,16 @@ package caps
 // view, the operator capability policy.
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +28,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/modulert/hostops"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	ingq "github.com/spacedatanetwork/sdn-server/internal/typedfb/ingestrequest"
 )
 
 // typedP2POptions is the stubbed network view the p2p ops read: this node, the provider (connected, with an $EPM) and
@@ -131,7 +135,8 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 
 	registry := modulert.NewCapabilityRegistry()
 	storageFactory := NewStorageCapFactoryWithOptions(store, StorageCapOptions{FallbackProducer: "typed-test", MinFreeDiskBytes: 1, RawRoot: rawRoot})
-	for _, c := range []string{"storage_query", "storage_write", "storage_adapter", "storage_ingest"} {
+	storageCapabilities := []string{"storage_query", "storage_write", "storage_adapter", "storage_ingest"}
+	for _, c := range storageCapabilities {
 		registry.RegisterBridgeAware(c, storageFactory)
 	}
 	for _, c := range []string{"crypto_hash", "crypto_sign", "crypto_verify", "crypto_encrypt", "crypto_decrypt", "crypto_key_agreement", "crypto_kdf"} {
@@ -175,7 +180,7 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		return typedGuest{t: t, mod: module.Mod()}
 	}
 	guest := load("guest.wasm", "storage_ingest", "storage_write", "storage_query", "http")
-	run, mod := guest.run, guest.mod
+	run := guest.run
 
 	clock := strings.Fields(run("t_clock"))
 	ms, _ := strconv.ParseInt(clock[1], 10, 64)
@@ -221,39 +226,89 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		t.Fatalf("host.listOperations lists storage.expire and storage.query: %q", got)
 	}
 
-	// storage: ingest a record stream (raw "records"), expire it by arrival, and be refused a query
+	// The first instance keeps its shared service. Run the same SDK guest
+	// with distinct adapters on the same store and observe actual calls.
+	var routes []string
+	for _, capability := range storageCapabilities {
+		registry.RegisterBridgeAware(capability, func(m *modulert.Module, bridge *modulert.HostBridge) modulert.CapHandler {
+			service := storageFactory(m, bridge)
+			return func(op string, payload []byte) ([]byte, error) {
+				routes = append(routes, capability+"/"+op)
+				response, err := service(op, payload)
+				if op == "storage.ingest_with_source" && (!modulert.IsTypedHostcall(payload) || !modulert.IsTypedHostcall(response)) {
+					return nil, fmt.Errorf("storage service expected typed ingest frames")
+				}
+				return response, err
+			}
+		})
+	}
+	split := load("guest.wasm")
+	if got := run("t_duplicate_provenance"); !strings.HasPrefix(got, "0 invalid-params storage.ingest_with_source: expected at most one provenance record") {
+		t.Fatalf("duplicate provenance: %q", got)
+	}
+
+	// Ingest through the split service. The original guest reads the same
+	// rows through its shared service before the split writer expires them.
 	records := [][]byte{buildIngestTestOMM(t, 25544, 1791900000), buildIngestTestOMM(t, 43013, 1791900060)}
 	stream := sizePrefixedStream(records)
-	ptr, err := mod.Allocate(stream)
+	ptr, err := split.mod.Allocate(stream)
 	if err != nil {
 		t.Fatalf("allocate: %v", err)
 	}
-	ingest := run("t_ingest", int32(ptr), int32(len(stream)))
+	ingest := split.run("t_ingest", int32(ptr), int32(len(stream)))
 	if !strings.HasPrefix(ingest, "1 2 OMM.fbs ") || !strings.HasSuffix(ingest, "|") {
 		t.Fatalf("storage.ingest_with_source: %q", ingest)
 	}
-	// list "provenance_attributes" lands in the stored provenance document as "attributes", in order, beside the
-	// "provenance" record's fields (a 200-byte ETAG and a 100-byte PARSER: the widened bounds)
+	// The emitted sidecar is an SDK INGQ. Check every submitted field and the
+	// independent original archive after the host has closed both files.
 	provenanceFile := strings.TrimSuffix(strings.Fields(ingest)[3], "|")
+	provenanceDir := filepath.Join(rawRoot, "provenance", "typed-src")
+	if filepath.Dir(provenanceFile) != provenanceDir || filepath.Ext(provenanceFile) != ".ingq" {
+		t.Fatalf("unexpected provenance path %q", provenanceFile)
+	}
+	files, err := os.ReadDir(provenanceDir)
+	if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(provenanceFile) {
+		t.Fatalf("expected one typed receipt, got %v (%v)", files, err)
+	}
 	body, err := os.ReadFile(provenanceFile)
-	if err != nil || !strings.HasPrefix(provenanceFile, rawRoot) {
-		t.Fatalf("provenance file %q: %v", provenanceFile, err)
+	if err != nil || !ingq.IngestRequestBufferHasIdentifier(body) {
+		t.Fatalf("read INGQ %q: %v", provenanceFile, err)
 	}
-	var provenance struct {
-		Attributes []struct{ Name, Value string } `json:"attributes"`
-		SourceURL  string                         `json:"source_url"`
-		HTTPStatus int                            `json:"http_status"`
-		ETag       string                         `json:"etag"`
-		Parser     string                         `json:"parser"`
-		Count      int                            `json:"normalized_count"`
+	receipt := ingq.GetRootAsIngestRequest(body, 0)
+	tags := receipt.Tags(nil)
+	if string(receipt.Schema()) != "OMM.fbs" || receipt.Reconcile().String() != "None" || tags == nil ||
+		string(tags.ProviderId()) != "typed-test" || string(tags.SourceName()) != "typed-src" ||
+		string(tags.BatchId()) != "typed-batch-1" || string(tags.License()) != "LicenseRef-"+strings.Repeat("L", 117) {
+		t.Fatalf("receipt lost the original source tags or reconciliation mode")
 	}
-	if err := json.Unmarshal(body, &provenance); err != nil {
-		t.Fatalf("provenance document %s: %v", body, err)
+	archive := receipt.Archive(nil)
+	if archive == nil || string(archive.Source()) != "typed-provider" || string(archive.Name()) != "raw.bin" {
+		t.Fatal("receipt lost the archive target")
 	}
-	attributes, _ := json.Marshal(provenance.Attributes)
-	if string(attributes) != `[{"Name":"method","Value":"SGP4 mean elements"},{"Name":"units","Value":"rev/day"},{"Name":"date_range","Value":"2026-10-13/2026-10-14"}]` ||
-		provenance.SourceURL != "https://example.test/omm.csv" || provenance.HTTPStatus != 200 || len(provenance.ETag) != 200 || len(provenance.Parser) != 100 || provenance.Count != 2 {
-		t.Fatalf("provenance document: %s", body)
+	paths, err := filepath.Glob(filepath.Join(rawRoot, "typed-provider", "*", "raw.bin"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("expected one raw document, got %v (%v)", paths, err)
+	}
+	raw, err := os.ReadFile(paths[0])
+	if err != nil || !bytes.Equal(raw, []byte{0, 255, 1, 0, 2}) {
+		t.Fatalf("raw archive changed (%v)", err)
+	}
+	proof := receipt.Provenance(nil)
+	if proof == nil || string(proof.SourceUrl()) != "https://example.test/omm.csv" || proof.HttpStatus() != 200 ||
+		string(proof.Etag()) != strings.Repeat("e", 200) || string(proof.Parser()) != strings.Repeat("p", 100) ||
+		proof.NormalizedCount() != 2 || proof.RetrievedMs() != 9007199254740993 || !proof.FromCache() ||
+		proof.LastModified() != nil || proof.ContentType() == nil || len(proof.ContentType()) != 0 {
+		t.Fatal("receipt lost provenance fields or string presence")
+	}
+	wantAttrs := [][2]string{{"method", "SGP4 mean elements"}, {"units", "rev/day"}, {"date_range", "2026-10-13/2026-10-14"}, {"method", "repeat"}}
+	if proof.AttributesLength() != len(wantAttrs) {
+		t.Fatalf("attributes = %d, want %d", proof.AttributesLength(), len(wantAttrs))
+	}
+	for i, want := range wantAttrs {
+		var attr ingq.Header
+		if !proof.Attributes(&attr, i) || string(attr.Name()) != want[0] || string(attr.Value()) != want[1] {
+			t.Fatalf("attribute %d, want %q", i, want)
+		}
 	}
 	if license := storedLicense(t, store); len(license.License) != 128 || len(license.HTTPETag) != 200 || len(license.ParserVersion) != 100 {
 		t.Fatalf("stored batch metadata: license=%dB etag=%dB parserVersion=%dB (want 128/200/100)",
@@ -266,19 +321,162 @@ func TestTypedHostcallsFromAnSDKModule(t *testing.T) {
 		t.Fatalf("storage.flatsql_query_stream with raw params: %q", got)
 	}
 	// rows answer: list "columns", raw "cells" row-major (integer -> i64, other number -> f64, string, null)
-	if got := run("t_rows"); got != "1 1 2 5 NORAD_CAT_ID,OBJECT_NAME,empty,half,word|"+
+	if got := split.run("t_rows"); got != "1 1 2 5 NORAD_CAT_ID,OBJECT_NAME,empty,half,word|"+
 		"i25544 sING-SAT-25544 null f0.5 styped i43013 sING-SAT-43013 null f0.5 styped|" {
 		t.Fatalf("storage.query_sandboxed rows: %q", got)
 	}
-	if got := run("t_expire"); !strings.HasPrefix(got, "1 2 0") {
+	if got := split.run("t_expire"); !strings.HasPrefix(got, "1 2 0") {
 		t.Fatalf("storage.expire (MAX_DELETES 1000000): %q", got)
 	}
 	if left, err := store.QueryByIndexedFields("OMM.fbs", "", nil, "", 10); err != nil || len(left) != 0 {
 		t.Fatalf("records left after expire: %d (%v)", len(left), err)
 	}
 	// a module that did not declare storage_query is refused, typed
-	if got := load("guest-no-query.wasm", "storage_ingest", "storage_write", "http").run("t_denied"); got != "0 not-authorized" {
+	noQuery := load("guest-no-query.wasm", "storage_ingest", "storage_write", "http")
+	if got := noQuery.run("t_ops"); got != "1 1 0" {
+		t.Fatalf("host.listOperations without storage_query: %q", got)
+	}
+	if got := noQuery.run("t_denied"); got != "0 not-authorized" {
 		t.Fatalf("storage.query without storage_query: %q", got)
+	}
+	wantRoutes := []string{"storage_ingest/storage.ingest_with_source", "storage_query/storage.query_sandboxed", "storage_write/storage.expire"}
+	if !slices.Equal(routes, wantRoutes) {
+		t.Fatalf("storage service calls %v, want %v", routes, wantRoutes)
+	}
+
+	// Flow-bundle provisioning (mod == nil) uses the exact same per-capability
+	// binding: distinct factories for storage_query, storage_write, and
+	// storage_ingest route independently, and an ungranted tier is refused.
+	{
+		flowStore, err := storage.NewFlatSQLStore(filepath.Join(dir, "flow-store"), validator)
+		if err != nil {
+			t.Fatalf("NewFlatSQLStore(flow): %v", err)
+		}
+		t.Cleanup(func() { flowStore.Close() })
+		flowFactory := NewStorageCapFactoryWithOptions(flowStore, StorageCapOptions{FallbackProducer: "flow-split", MinFreeDiskBytes: 1, RawRoot: filepath.Join(dir, "flow-raw")})
+
+		var flowRoutes []string
+		flowReg := modulert.NewCapabilityRegistry()
+		for _, capName := range []string{"storage_query", "storage_write", "storage_ingest"} {
+			c := capName
+			flowReg.RegisterBridgeAware(c, func(m *modulert.Module, b *modulert.HostBridge) modulert.CapHandler {
+				svc := flowFactory(m, b)
+				return func(op string, payload []byte) ([]byte, error) {
+					flowRoutes = append(flowRoutes, c+"/"+op)
+					return svc(op, payload)
+				}
+			})
+		}
+		flowHash := strings.Repeat("a", 64)
+		for _, c := range []string{"storage_query", "storage_write", "storage_ingest"} {
+			if _, err := policy.Approve(modulert.CapabilityApproval{ModuleHash: flowHash, Capability: c}); err != nil {
+				t.Fatalf("approve flow %s: %v", c, err)
+			}
+		}
+		flowBridge := modulert.NewHostBridge(nodeCtx, nil)
+		if err := modulert.ProvisionBridge(flowBridge, flowReg, []string{"storage_query", "storage_write", "storage_ingest"}, nil, modulert.ProvisionIdentity{
+			PluginID: "flow-split-test", ContentHash: flowHash, Policy: policy,
+		}); err != nil {
+			t.Fatalf("ProvisionBridge(all): %v", err)
+		}
+		flowBridge.Dispatch("storage.query", []byte(`{"schema":"OMM.fbs"}`))
+		flowBridge.Dispatch("storage.write", []byte(`{"schema":"OMM.fbs","data":"`+base64.StdEncoding.EncodeToString(records[0])+`"}`))
+		flowIngestParams, err := hostops.Write("StorageIngestParams", map[string]any{
+			"SCHEMA": "OMM.fbs", "PROVIDER_ID": "flow-p", "SOURCE_NAME": "flow-s", "BATCH_ID": "flow-b1",
+		})
+		if err != nil {
+			t.Fatalf("hostops.Write flow ingest params: %v", err)
+		}
+		flowIngestResp := flowBridge.DispatchTyped(buildTestPIVRequest("storage.ingest_with_source", []testPIVInput{
+			{port: "params", root: "StorageIngestParams", aligned: true, bytes: flowIngestParams},
+			{port: "records", bytes: stream},
+		}))
+		if resp := piv.GetRootAsPIV(flowIngestResp, 0).Response(nil); resp == nil || resp.StatusCode() != 0 {
+			t.Fatalf("flow split ingest failed: status=%v code=%q msg=%q", resp.Status(), resp.ErrorCode(), resp.ErrorMessage())
+		}
+		wantFlowRoutes := []string{"storage_query/storage.query", "storage_write/storage.write", "storage_ingest/storage.ingest_with_source"}
+		if !slices.Equal(flowRoutes, wantFlowRoutes) {
+			t.Fatalf("flow storage routes %v, want %v", flowRoutes, wantFlowRoutes)
+		}
+		// Flow bridge granted only storage_write must refuse storage.query and storage.ingest_with_source.
+		writeOnlyHash := strings.Repeat("b", 64)
+		if _, err := policy.Approve(modulert.CapabilityApproval{ModuleHash: writeOnlyHash, Capability: "storage_write"}); err != nil {
+			t.Fatalf("approve write-only: %v", err)
+		}
+		writeOnlyBridge := modulert.NewHostBridge(nodeCtx, nil)
+		if err := modulert.ProvisionBridge(writeOnlyBridge, flowReg, []string{"storage_write"}, nil, modulert.ProvisionIdentity{
+			PluginID: "flow-write-only", ContentHash: writeOnlyHash, Policy: policy,
+		}); err != nil {
+			t.Fatalf("ProvisionBridge(write-only): %v", err)
+		}
+		deniedQuery := writeOnlyBridge.DispatchTyped(buildTestPIVRequest("storage.query", nil))
+		if resp := piv.GetRootAsPIV(deniedQuery, 0).Response(nil); resp == nil || string(resp.ErrorCode()) != "not-authorized" {
+			t.Fatalf("write-only flow storage.query must fail not-authorized, got %q %q", resp.ErrorCode(), resp.ErrorMessage())
+		}
+		deniedIngest := writeOnlyBridge.DispatchTyped(buildTestPIVRequest("storage.ingest_with_source", []testPIVInput{
+			{port: "params", root: "StorageIngestParams", aligned: true, bytes: flowIngestParams},
+			{port: "records", bytes: stream},
+		}))
+		if resp := piv.GetRootAsPIV(deniedIngest, 0).Response(nil); resp == nil || string(resp.ErrorCode()) != "not-authorized" {
+			t.Fatalf("write-only flow storage.ingest_with_source must fail not-authorized, got %q %q", resp.ErrorCode(), resp.ErrorMessage())
+		}
+	}
+
+	// A second reader can return its row objects in any field order.
+	// Observe the names, types, dimensions and cells through the same guest.
+	var page []byte
+	registry.Register("storage_query", func(*modulert.Module) modulert.CapHandler {
+		return func(op string, _ []byte) ([]byte, error) {
+			if op != "storage.query_sandboxed" {
+				return errCapJSON("unexpected read operation"), nil
+			}
+			return page, nil
+		}
+	})
+	reader := load("guest.wasm")
+	readPage := func(doc string, rows, columns any) string {
+		result := map[string]any{"kind": "rows", "json": map[string]int{"$bin": 0}}
+		if rows != nil {
+			result["rows"] = rows
+		}
+		if columns != nil {
+			result["columns"] = columns
+		}
+		page = modulert.PreEncodedEnvelope(map[string]any{"ok": true, "result": result}, [][]byte{[]byte(doc)})
+		return reader.run("t_rows")
+	}
+	doc := `[{"2":9223372036854775807,"1":1.0,"z":null},{"z":9007199254740993,"1":2e0,"2":-9223372036854775808}]`
+	if got := readPage(doc, 2, 3); got != "1 1 2 3 2,1,z|i9223372036854775807 f1 null i-9223372036854775808 f2 i9007199254740993|" {
+		t.Fatalf("storage.query_sandboxed reordered projections: %q", got)
+	}
+	if got := readPage("[]", 0, 5); got != "1 1 0 0 ||" {
+		t.Fatalf("storage.query_sandboxed empty projection: %q", got)
+	}
+	if got := readPage(`[{"\ud83c\udf0d":"\\ud800"}]`, nil, nil); got != `1 1 1 1 🌍|s\ud800|` {
+		t.Fatalf("storage.query_sandboxed escaped Unicode: %q", got)
+	}
+	for _, invalid := range []struct {
+		doc           string
+		rows, columns any
+	}{
+		{`[{"a":1,"b":2},{"a":3}]`, nil, nil},
+		{`[{"a":1},{"b":2}]`, nil, nil},
+		{`[{"a":1,"a":2}]`, nil, nil},
+		{`[{"":1}]`, nil, nil},
+		{`[{"\ud800":1}]`, nil, nil},
+		{`[{"a":"\udc00"}]`, nil, nil},
+		{`[{"a":"` + "\xff" + `"}]`, nil, nil},
+		{`[{"` + strings.Repeat("é", 128) + `":1}]`, nil, nil},
+		{`[{}]`, nil, nil},
+		{`[{"a":9223372036854775808}]`, nil, nil},
+		{`[{"a":1e400}]`, nil, nil},
+		{`[{"a":1}`, nil, nil},
+		{`[] []`, nil, nil},
+		{doc, 1, 3}, {doc, 2, 4}, {doc, "2", 3}, {"[]", 0, 1 << 32},
+	} {
+		if got := readPage(invalid.doc, invalid.rows, invalid.columns); !strings.HasPrefix(got, "0 -1 0 0 ||storage.query_sandboxed: ") {
+			t.Fatalf("expected a complete refusal for %+v, got %q", invalid, got)
+		}
 	}
 
 	// crypto: sha256, ed25519 sign / verify, AES-GCM round trip and a refused short nonce
