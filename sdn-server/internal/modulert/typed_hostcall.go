@@ -45,7 +45,8 @@ func typedErr(code, format string, args ...any) error {
 // maxRandomBytes is the one bound for random.bytes and crypto.random: above it the call is refused (too-large).
 const maxRandomBytes = 8192
 
-func isTypedHostcall(payload []byte) bool {
+// IsTypedHostcall identifies the SDS invocation framing shared by guests and capability handlers.
+func IsTypedHostcall(payload []byte) bool {
 	return len(payload) >= 8 && string(payload[4:8]) == "$PIV"
 }
 
@@ -71,7 +72,15 @@ func (hb *HostBridge) DispatchTyped(payload []byte) (response []byte) {
 			response = encodeTypedFailure(typedErr("failed", "hostcall failed in the host: %v", r))
 		}
 	}()
-	call, err := decodeTypedCall(payload)
+	request, err := typedRequest(payload)
+	if err != nil {
+		log.Warnf("typed hostcall refused: %v", err)
+		return encodeTypedFailure(err)
+	}
+	if string(request.MethodId()) == storageIngestOp {
+		return hb.dispatchTypedIngest(payload)
+	}
+	call, err := decodeTypedCall(request)
 	if err != nil {
 		log.Warnf("typed hostcall refused: %v", err)
 		return encodeTypedFailure(err)
@@ -92,14 +101,18 @@ func (hb *HostBridge) DispatchTyped(payload []byte) (response []byte) {
 
 // ---- the $PIV request and response -------------------------------------------------------------------------------
 
-func decodeTypedCall(payload []byte) (*typedCall, error) {
-	if !piv.PIVBufferHasIdentifier(payload) {
+func typedRequest(payload []byte) (*piv.PIVRequest, error) {
+	if !IsTypedHostcall(payload) {
 		return nil, typedErr("invalid-params", "hostcall is not an SDS $PIV buffer")
 	}
 	request := piv.GetRootAsPIV(payload, 0).Request(nil)
 	if request == nil {
 		return nil, typedErr("invalid-params", "$PIV hostcall carries no request")
 	}
+	return request, nil
+}
+
+func decodeTypedCall(request *piv.PIVRequest) (*typedCall, error) {
 	op := string(request.MethodId())
 	spec, ok := hostops.Operations[op]
 	if !ok {
@@ -114,6 +127,9 @@ func decodeTypedCall(payload []byte) (*typedCall, error) {
 			continue
 		}
 		port := string(tab.PortId())
+		if _, ok := call.raw[port]; op == storageIngestOp && (ok || call.lists[port] != nil || port == "params" && call.params != nil) {
+			return nil, typedErr("invalid-params", "%s: repeated frame %q", op, port)
+		}
 		end := uint64(tab.Offset()) + uint64(tab.Size())
 		if end > uint64(len(arena)) {
 			return nil, typedErr("invalid-params", "%s: frame %q exceeds the payload arena", op, port)

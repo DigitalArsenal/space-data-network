@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -54,14 +55,8 @@ func canonicalStoredSchemaName(schema string) string {
 	return schema
 }
 
-// NewStorageCapFactory returns a BridgeCapFactory for "storage_query" and
-// "storage_write" capabilities. Both capabilities share the same handler —
-// the operation prefix distinguishes them ("storage.query" vs
-// "storage.write") — but every operation independently re-checks its own
-// capability grant against the calling bridge (least privilege / defense in
-// depth): storage_query does NOT imply storage_write and vice versa, even
-// though both land in this one handler. See the per-case "POLICY" comments
-// in handle() below.
+// NewStorageCapFactory can serve multiple storage capabilities on one
+// FlatSQL store. Each operation rechecks its own grant on the calling bridge.
 //
 // Supported operations:
 //
@@ -105,9 +100,9 @@ type StorageCapOptions struct {
 	NodePeerID string
 
 	// RawRoot is the raw-archive root directory used by
-	// storage.ingest_with_source archive/provenance segments (the same
-	// layout the in-daemon ingest runner writes: <raw>/<source>/<day>/<name>
-	// and <raw>/provenance/<source>/<ts>.json). Empty disables archiving —
+	// storage.ingest_with_source archive/provenance segments under
+	// <raw>/<source>/<day>/<name> and <raw>/provenance/<source>/<ts>.ingq.
+	// Empty disables archiving —
 	// archive requests then fail loudly rather than silently dropping.
 	RawRoot string
 
@@ -195,6 +190,9 @@ type storageCapAdapter struct {
 }
 
 func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, error) {
+	if operation == "storage.ingest_with_source" && modulert.IsTypedHostcall(payload) {
+		return modulert.AnswerStorageIngest(payload, s.handleIngestWithSource)
+	}
 	if operation == "storage.index_page" {
 		return s.indexPage(payload), nil
 	}
@@ -214,14 +212,8 @@ func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, er
 
 	switch operation {
 	case "storage.query":
-		// POLICY (least privilege, defense-in-depth): all four storage_*
-		// manifest capabilities (query/write/adapter/ingest) share this one
-		// hostcall handler under the "storage" prefix (capPrefixFromName in
-		// module.go) — the handler itself is the ONLY place that can tell
-		// them apart. storage_write/storage_ingest do NOT imply read access:
-		// a module approved only for writing must not silently gain query
-		// access, so this checks storage_query specifically rather than
-		// "any storage_* grant".
+		// Recheck the grant even when this factory serves all storage tiers.
+		// Write and ingest permissions do not imply query access.
 		if s.bridge == nil || !s.bridge.HasCapability("storage_query") {
 			return refuseCapJSON("storage.query", "requires the storage_query capability grant"), nil
 		}
@@ -364,7 +356,20 @@ func (s *storageCapAdapter) handle(operation string, payload []byte) ([]byte, er
 		return okCapJSON(res), nil
 
 	case "storage.ingest_with_source":
-		return logIngestRefusal(s.handleIngestWithSource(p, str)), nil
+		// The direct record-only API cannot author a provenance receipt.
+		if _, present := p["provenance"]; present {
+			return errCapJSON("provenance requires a typed storage.ingest_with_source request"), nil
+		}
+		batch := modulert.StorageIngest{Fields: p, Records: decodeBase64Cap(str("records"))}
+		if archive, ok := p["archive"].(map[string]any); ok {
+			p["archive_source"], p["archive_name"] = archive["source"], archive["name"]
+			batch.Archive = decodeBase64Cap(capText(archive["raw"]))
+		}
+		result, err := s.handleIngestWithSource(batch)
+		if err != nil {
+			return errCapJSON(err.Error()), nil
+		}
+		return okCapJSON(result), nil
 
 	// Engine-native ops (loop C.1): results are ALIGNED size-prefixed
 	// FlatBuffer streams delivered as raw binary envelope segments (the
@@ -590,69 +595,11 @@ func capBool(p map[string]interface{}, key string) bool {
 	}
 }
 
-// handleIngestWithSource is the provenance/batch-capable flow ingest op
-// (loop C.8a): the WASM side (provider parser nodes) delivers a size-prefixed
-// aligned FlatBuffer record stream plus full SourceTags attribution; the host
-// performs ONLY resource-guarded persistence — disk guardrail, batch store
-// with source tags, optional source-batch reconcile, optional raw-payload +
-// provenance archiving under the ingest raw root. No parsing, no fetch, no
-// scheduling decisions live here.
-//
-// POLICY: this op requires the dedicated "storage_ingest" capability grant
-// (checked against the calling bridge), not just any storage_* capability —
-// provider attribution is a heavier privilege than storage.write.
-//
-// Payload meta (records/raw/provenance are binary envelope segments,
-// delivered by the bridge as base64 at their {"$bin":N} references):
-//
-//	{
-//	  "schema": "OMM.fbs",
-//	  "provider_id": "space-data-network-02",     (required)
-//	  "source_name": "provider-gp",              (required)
-//	  "source_url":  "https://...",               (optional)
-//	  "batch_id":    "<sha256 of source payload>",(required)
-//	  "content_key_id": "public",                 (optional)
-//	  "license":     "CC-BY-SA-4.0",              (optional, SPDX id)
-//	  "license_url": "https://...",               (optional)
-//	  "citation":    "SatNOGS DB contributors",   (optional)
-//	  "share_alike": true,                        (optional)
-//	  "source_peer": "source:provider",          (optional)
-//	  "records": {"$bin":0},                      (size-prefixed record stream)
-//	  "reconcile": "none"|"duplicates"|"current", (default "duplicates")
-//	  "archive": {"source":"provider","name":"catalog.csv","raw":{"$bin":1}},
-//	  "provenance": {"source":"provider-gp","json":{"$bin":2}}
-//	}
-//
-// logIngestRefusal writes a REFUSED batch down.
-//
-// The guarded-persistence answer travels back INTO the guest, and every node of
-// a linked-direct flow runs inside the guest, so a refusal here used to leave
-// the host with nothing to say beyond "the run landed no batch" (graph:
-// sdn-cellular-ingest-lands-no-batch, where a refusal at exactly this boundary
-// was invisible until the flow runtime started reading node status). The host
-// already computed the reason; not writing it down was the whole defect. This
-// logs the connector's own verdict and nothing about what the records mean.
-func logIngestRefusal(response []byte) []byte {
-	var envelope struct {
-		OK    *bool `json:"ok"`
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(response, &envelope); err != nil {
-		return response
-	}
-	if envelope.OK != nil && !*envelope.OK && envelope.Error.Message != "" {
-		log.Warnf("storage.ingest_with_source refused a batch: %s", envelope.Error.Message)
-	}
-	return response
-}
-
 // validateStorageIngestBounds enforces the HostOps StorageIngestParams string
 // length limits loudly with the offending field named so oversized metadata
 // (such as CITATION > 255 bytes) is refused rather than silently truncated or
 // dropped (stack #189).
-func validateStorageIngestBounds(schema string, tags storage.SourceTags, sourcePeer string, p map[string]interface{}) error {
+func validateStorageIngestBounds(schema string, tags storage.SourceTags, sourcePeer string, fields map[string]interface{}) error {
 	checks := []struct {
 		field string
 		value string
@@ -669,21 +616,19 @@ func validateStorageIngestBounds(schema string, tags storage.SourceTags, sourceP
 		{"LICENSE_URL", tags.LicenseURL, hostops.StorageIngestParamsLICENSE_URLMaxLength},
 		{"CITATION", tags.Citation, hostops.StorageIngestParamsCITATIONMaxLength},
 	}
-	if archive, ok := p["archive"].(map[string]interface{}); ok {
-		if src, ok := archive["source"].(string); ok {
-			checks = append(checks, struct {
-				field string
-				value string
-				limit int
-			}{"ARCHIVE_SOURCE", src, hostops.StorageIngestParamsARCHIVE_SOURCEMaxLength})
-		}
-		if name, ok := archive["name"].(string); ok {
-			checks = append(checks, struct {
-				field string
-				value string
-				limit int
-			}{"ARCHIVE_NAME", name, hostops.StorageIngestParamsARCHIVE_NAMEMaxLength})
-		}
+	if src := capText(fields["archive_source"]); src != "" {
+		checks = append(checks, struct {
+			field string
+			value string
+			limit int
+		}{"ARCHIVE_SOURCE", src, hostops.StorageIngestParamsARCHIVE_SOURCEMaxLength})
+	}
+	if name := capText(fields["archive_name"]); name != "" {
+		checks = append(checks, struct {
+			field string
+			value string
+			limit int
+		}{"ARCHIVE_NAME", name, hostops.StorageIngestParamsARCHIVE_NAMEMaxLength})
 	}
 	for _, c := range checks {
 		if len(c.value) > c.limit {
@@ -693,22 +638,27 @@ func validateStorageIngestBounds(schema string, tags storage.SourceTags, sourceP
 	return nil
 }
 
-func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str func(string) string) []byte {
+// The service receives native record and archive bytes. Validate optional
+// destinations before changing the batch or its source summary.
+func (s *storageCapAdapter) handleIngestWithSource(batch modulert.StorageIngest) (result map[string]any, err error) {
+	defer func() {
+		if err != nil {
+			log.Warnf("storage.ingest_with_source refused a batch: %s", err)
+		}
+	}()
 	// POLICY: a data_proxy never ingests (stack #2360). Provisioning already
 	// refuses a data_proxy that declares storage_ingest; this holds even if a
 	// grant were present.
 	if s.bridge.DataProxy() {
-		return refuseCapJSON("storage.ingest_with_source",
-			"a data_proxy serves its source by pass-through and persists no records")
+		return nil, errors.New("a data_proxy serves its source by pass-through and persists no records")
 	}
 	if s.bridge == nil || !s.bridge.HasCapability("storage_ingest") {
-		return refuseCapJSON("storage.ingest_with_source",
-			"requires the storage_ingest capability grant")
+		return nil, errors.New("requires the storage_ingest capability grant")
 	}
-
+	str := func(key string) string { return capText(batch.Fields[key]) }
 	schema := canonicalStoredSchemaName(str("schema"))
 	if schema == "" {
-		return errCapJSON("missing schema")
+		return nil, errors.New("missing schema")
 	}
 	tags := storage.SourceTags{
 		ProviderID:   str("provider_id"),
@@ -724,7 +674,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		License:          str("license"),
 		LicenseURL:       str("license_url"),
 		Citation:         str("citation"),
-		ShareAlike:       capBool(p, "share_alike"),
+		ShareAlike:       capBool(batch.Fields, "share_alike"),
 		HTTPETag:         str("http_etag"),
 		HTTPLastModified: str("http_last_modified"),
 		RetrievedAt:      str("retrieved_at"),
@@ -735,27 +685,44 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		ProducerPeerID: s.nodePeerID,
 	}
 	if strings.TrimSpace(tags.ProviderID) == "" || strings.TrimSpace(tags.SourceName) == "" || strings.TrimSpace(tags.BatchID) == "" {
-		return errCapJSON("provider_id, source_name and batch_id are required for provenance attribution")
+		return nil, errors.New("provider_id, source_name and batch_id are required for provenance attribution")
 	}
 	sourcePeer := str("source_peer")
-	if err := validateStorageIngestBounds(schema, tags, sourcePeer, p); err != nil {
-		return refuseCapJSON("storage.ingest_with_source", err.Error())
+	if err := validateStorageIngestBounds(schema, tags, sourcePeer, batch.Fields); err != nil {
+		return nil, err
 	}
 	if sourcePeer == "" {
 		sourcePeer = "module:" + s.producerID
 	}
 
-	recordsB64 := str("records")
-	if recordsB64 == "" {
-		return errCapJSON("missing records stream")
+	archiveSource := sanitizePathComponent(str("archive_source"))
+	archiveName := sanitizePathComponent(str("archive_name"))
+	provenanceSource := sanitizePathComponent(tags.SourceName)
+	if batch.Archive != nil {
+		if s.rawRoot == "" {
+			return nil, errors.New("archive requested but the host has no raw-archive root configured")
+		}
+		if archiveSource == "" || archiveName == "" || len(batch.Archive) == 0 {
+			return nil, errors.New("archive requires source, name and raw bytes")
+		}
 	}
-	stream := decodeBase64Cap(recordsB64)
-	records, err := splitSizePrefixedStream(stream)
+	if batch.Provenance != nil {
+		if s.rawRoot == "" {
+			return nil, errors.New("provenance requested but the host has no raw-archive root configured")
+		}
+		if provenanceSource == "" {
+			return nil, errors.New("provenance requires a source")
+		}
+	}
+	if len(batch.Records) == 0 {
+		return nil, errors.New("missing records stream")
+	}
+	records, err := splitSizePrefixedStream(batch.Records)
 	if err != nil {
-		return errCapJSON("invalid records stream: " + err.Error())
+		return nil, fmt.Errorf("invalid records stream: %w", err)
 	}
 	if len(records) == 0 {
-		return errCapJSON("records stream contains no records")
+		return nil, errors.New("records stream contains no records")
 	}
 
 	// Disk guardrail (parity with ingest.Runner.requireFreeDisk): refuse the
@@ -771,18 +738,17 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	for _, path := range guardPaths {
 		free, err := storage.FreeDiskBytes(existingDirOrParent(path))
 		if err != nil {
-			return refuseCapJSON("storage.ingest_with_source",
-				"free-disk check failed for "+path+": "+err.Error())
+			return nil, fmt.Errorf("free-disk check failed for %s: %w", path, err)
 		}
 		if int64(free) < minFree {
 			// This refusal discards a batch the node already paid a publisher
 			// to fetch, so it is reported in the units an operator acts on.
-			return refuseCapJSON("storage.ingest_with_source", fmt.Sprintf(
+			return nil, fmt.Errorf(
 				"ingest requires at least %d free bytes at %s; only %d available "+
 					"(%.1f GiB floor, %.1f GiB free) — schema %s, source %s/%s: the whole batch is being dropped",
 				minFree, path, free,
 				float64(minFree)/(1024*1024*1024), float64(free)/(1024*1024*1024),
-				schema, tags.ProviderID, tags.SourceName))
+				schema, tags.ProviderID, tags.SourceName)
 		}
 	}
 
@@ -793,7 +759,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	switch reconcile {
 	case "none", "duplicates", "current":
 	default:
-		return errCapJSON("unknown reconcile mode " + reconcile + " (none|duplicates|current)")
+		return nil, errors.New("unknown reconcile mode " + reconcile + " (none|duplicates|current)")
 	}
 
 	// Pre-ingest duplicate reconcile: replaying the SAME source batch (same
@@ -806,7 +772,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	dupReconcile := reconcile != "none" && !s.store.PartitionedRecords()
 	if dupReconcile {
 		if _, err := s.store.ReconcileSourceBatchIndexedDuplicates(schema, tags.ProviderID, tags.SourceName, tags.BatchID, true); err != nil {
-			return errCapJSON("pre-ingest reconcile failed: " + err.Error())
+			return nil, fmt.Errorf("pre-ingest reconcile failed: %w", err)
 		}
 	}
 
@@ -819,14 +785,14 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	if reconcile == "current" {
 		before, err := s.store.ReconcileSourceBatch(schema, tags.ProviderID, tags.SourceName, tags.BatchID, false)
 		if err != nil {
-			return errCapJSON("pre-ingest current-batch count failed: " + err.Error())
+			return nil, fmt.Errorf("pre-ingest current-batch count failed: %w", err)
 		}
 		oldBatchRows = before.Matched
 	}
 
 	inserted, err := s.store.StoreBatchWithSourceTags(schema, records, sourcePeer, nil, tags)
 	if err != nil {
-		return errCapJSON("ingest failed: " + err.Error())
+		return nil, fmt.Errorf("ingest failed: %w", err)
 	}
 
 	// pullBytes is filled in by the optional raw-archive block below; when the
@@ -834,7 +800,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	// connector recorded for this source_url.
 	var pullBytes int64
 
-	result := map[string]interface{}{
+	result = map[string]any{
 		"schema":   schema,
 		"inserted": inserted,
 		"batch_id": tags.BatchID,
@@ -845,7 +811,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		// semantics for this provider/source.
 		batchResult, err := s.store.ReconcileSourceBatch(schema, tags.ProviderID, tags.SourceName, tags.BatchID, true)
 		if err != nil {
-			return errCapJSON("post-ingest current-batch reconcile failed: " + err.Error())
+			return nil, fmt.Errorf("post-ingest current-batch reconcile failed: %w", err)
 		}
 		if batchResult.Deleted > oldBatchRows {
 			oldBatchRows = batchResult.Deleted
@@ -855,7 +821,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	if dupReconcile {
 		dupResult, err := s.store.ReconcileSourceBatchIndexedDuplicates(schema, tags.ProviderID, tags.SourceName, tags.BatchID, true)
 		if err != nil {
-			return errCapJSON("post-ingest duplicate reconcile failed: " + err.Error())
+			return nil, fmt.Errorf("post-ingest duplicate reconcile failed: %w", err)
 		}
 		result["reconciled_duplicates"] = dupResult.Deleted
 	} else if reconcile != "none" {
@@ -872,63 +838,39 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 	// sitting in the store — an ingest that worked and looked exactly like one
 	// that never ran (graph: sdn-cellular-ingest-lands-no-batch).
 	if err := s.store.RefreshSourceBatchSummary(schema, tags.ProviderID, tags.SourceName, tags.BatchID); err != nil {
-		return errCapJSON("refresh source batch summary failed: " + err.Error())
+		return nil, fmt.Errorf("refresh source batch summary failed: %w", err)
 	}
 
 	// Optional raw-payload archive (runner archiveRaw layout:
 	// <raw>/<source>/<yyyy-mm-dd>/<name>).
-	if archive, ok := p["archive"].(map[string]interface{}); ok {
-		source := sanitizePathComponent(fmt.Sprintf("%v", archive["source"]))
-		name := sanitizePathComponent(fmt.Sprintf("%v", archive["name"]))
-		rawB64, _ := archive["raw"].(string)
-		if s.rawRoot == "" {
-			return errCapJSON("archive requested but the host has no raw-archive root configured")
-		}
-		if source == "" || name == "" || rawB64 == "" {
-			return errCapJSON("archive requires source, name and raw bytes")
-		}
-		raw := decodeBase64Cap(rawB64)
+	if batch.Archive != nil {
+		raw := batch.Archive
 		// The raw archive IS the retrieved payload, so its length is the
 		// honest "last pull size" for this source's operational ledger.
 		pullBytes = int64(len(raw))
 		day := time.Now().UTC().Format("2006-01-02")
-		dir := filepath.Join(s.rawRoot, source, day)
+		dir := filepath.Join(s.rawRoot, archiveSource, day)
 		if err := os.MkdirAll(dir, 0755); err != nil {
-			return errCapJSON("create raw archive dir: " + err.Error())
+			return nil, fmt.Errorf("create raw archive dir: %w", err)
 		}
-		archivePath := filepath.Join(dir, name)
+		archivePath := filepath.Join(dir, archiveName)
 		if err := os.WriteFile(archivePath, raw, 0644); err != nil {
-			return errCapJSON("write raw archive: " + err.Error())
+			return nil, fmt.Errorf("write raw archive: %w", err)
 		}
 		result["archived"] = archivePath
 	}
 
-	// Optional provenance record (runner recordIngestBatchProvenance layout:
-	// <raw>/provenance/<source>/<ts>.json). The JSON body is authored by the
-	// wasm side — the host only places it.
-	if prov, ok := p["provenance"].(map[string]interface{}); ok {
-		source := sanitizePathComponent(fmt.Sprintf("%v", prov["source"]))
-		jsonB64, _ := prov["json"].(string)
-		if s.rawRoot == "" {
-			return errCapJSON("provenance requested but the host has no raw-archive root configured")
-		}
-		if source == "" || jsonB64 == "" {
-			return errCapJSON("provenance requires source and json bytes")
-		}
-		body := decodeBase64Cap(jsonB64)
-		if !json.Valid(body) {
-			return errCapJSON("provenance json is not valid JSON")
-		}
-		dir := filepath.Join(s.rawRoot, "provenance", source)
+	if batch.Provenance != nil {
+		dir := filepath.Join(s.rawRoot, "provenance", provenanceSource)
 		if err := os.MkdirAll(dir, 0755); err != nil {
-			return errCapJSON("create provenance dir: " + err.Error())
+			return nil, fmt.Errorf("create provenance dir: %w", err)
 		}
-		filename := time.Now().UTC().Format("20060102T150405.000000000Z") + ".json"
+		filename := time.Now().UTC().Format("20060102T150405.000000000Z") + ".ingq"
 		provPath := filepath.Join(dir, filename)
-		if err := os.WriteFile(provPath, body, 0644); err != nil {
-			return errCapJSON("write provenance: " + err.Error())
+		if err := os.WriteFile(provPath, batch.Provenance, 0644); err != nil {
+			return nil, fmt.Errorf("write provenance: %w", err)
 		}
-		result["provenance"] = provPath
+		result["provenance_file"] = provPath
 	}
 
 	// Record on the run context that at least one ingest batch landed, so
@@ -959,7 +901,7 @@ func (s *storageCapAdapter) handleIngestWithSource(p map[string]interface{}, str
 		DatasetID:  strings.TrimSpace(str("dataset_id")),
 	})
 
-	return okCapJSON(result)
+	return result, nil
 }
 
 // DataSourceRecordSchema is the one schema a data_proxy may write: the $DSR

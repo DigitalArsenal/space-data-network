@@ -315,19 +315,28 @@ func main() {
 	customReg.Register("storage_ingest", func(*modulert.Module) modulert.CapHandler {
 		return func(op string, payload []byte) ([]byte, error) {
 			require(op == "storage.ingest_with_source", "unexpected op %s", op)
-			if recordIngestOnDirect.Load() {
-				// Simulate a batch landing directly in the ledger WITHOUT modulert.RecordRunIngest.
-				ledger.RecordIngest(sourcemetrics.Ingest{
-					AppID:      id,
-					ProviderID: "e2e-direct",
-					SourceName: "direct-gp",
-					SourceURL:  upstream.URL,
-					Schema:     "OMM.fbs",
-					BatchID:    "direct-batch-1",
-					Records:    1,
-					Inserted:   1,
+			record := func() map[string]any {
+				if recordIngestOnDirect.Load() {
+					// Simulate a batch landing directly in the ledger WITHOUT modulert.RecordRunIngest.
+					ledger.RecordIngest(sourcemetrics.Ingest{
+						AppID:      id,
+						ProviderID: "e2e-direct",
+						SourceName: "direct-gp",
+						SourceURL:  upstream.URL,
+						Schema:     "OMM.fbs",
+						BatchID:    "direct-batch-1",
+						Records:    1,
+						Inserted:   1,
+					})
+				}
+				return map[string]any{"schema": "OMM.fbs", "inserted": 1, "batch_id": "direct-batch-1"}
+			}
+			if modulert.IsTypedHostcall(payload) {
+				return modulert.AnswerStorageIngest(payload, func(modulert.StorageIngest) (map[string]any, error) {
+					return record(), nil
 				})
 			}
+			record()
 			return []byte(`{"ok":true,"result":{"schema":"OMM.fbs","inserted":1,"batch_id":"direct-batch-1"}}`), nil
 		}
 	})

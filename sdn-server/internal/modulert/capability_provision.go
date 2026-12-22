@@ -155,7 +155,7 @@ func ProvisionBridge(bridge *HostBridge, reg *CapabilityRegistry, capabilities [
 			missing = append(missing, capability)
 			continue
 		}
-		bridge.RegisterCapHandler(capPrefixFromName(capability), factory(mod, bridge))
+		bridge.bindCapability(capability, factory(mod, bridge))
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("host cannot satisfy required capabilities: %s", strings.Join(missing, ", "))

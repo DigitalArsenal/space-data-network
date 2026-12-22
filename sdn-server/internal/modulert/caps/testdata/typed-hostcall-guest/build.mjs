@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const sdk = path.resolve(process.argv[2] || "");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { compileModuleFromSource, cleanupCompilation } = await import(path.join(sdk, "src/index.js"));
-const methods = ["t_clock", "t_random", "t_config", "t_big_config", "t_ops", "t_ingest", "t_sql", "t_rows", "t_expire", "t_denied", "t_sha", "t_sign", "t_gcm",
+const methods = ["t_clock", "t_random", "t_config", "t_big_config", "t_ops", "t_ingest", "t_duplicate_provenance", "t_sql", "t_rows", "t_expire", "t_denied", "t_sha", "t_sign", "t_gcm",
   "t_http", "t_peers", "t_pnms", "t_latest", "guest_out_ptr", "guest_out_len"];
 const base = ["clock", "random", "storage_ingest", "storage_write", "crypto_hash", "crypto_sign", "crypto_verify", "crypto_encrypt", "crypto_decrypt", "http", "p2p_read"];
 const sourceCode = fs.readFileSync(path.join(here, "guest.cpp"), "utf8");

@@ -501,7 +501,7 @@ func (m *Module) instantiateWASM(wasmBytes []byte) (*wasmrt.Module, *HostBridge,
 		for _, cap := range manifest.Capabilities {
 			if factory, ok := m.capReg.lookupLocked(cap); ok {
 				handler := factory(m, bridge)
-				bridge.RegisterCapHandler(capPrefixFromName(cap), handler)
+				bridge.bindCapability(cap, handler)
 				log.Debugf("Module %q: provisioned capability %q", manifest.PluginID, cap)
 			}
 		}
