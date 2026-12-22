@@ -12,6 +12,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/connmgr"
 	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	coreprotocol "github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/multiformats/go-multiaddr"
@@ -113,11 +114,12 @@ const (
 	// reports whether the peer is still protected by another, so a peer that is
 	// both config-trusted and registry-trusted survives a trust demotion
 	// without losing its config protection.
-	admissionTagConfigTrusted = "sdn-config-trusted"
-	admissionTagPinned        = "sdn-pinned"
-	admissionTagBootstrap     = "sdn-bootstrap"
-	admissionTagRegistryTrust = "sdn-registry-trust"
-	admissionTagAuthOrgPeer   = "sdn-auth-org-peer"
+	admissionTagConfigTrusted    = "sdn-config-trusted"
+	admissionTagPinned           = "sdn-pinned"
+	admissionTagBootstrap        = "sdn-bootstrap"
+	admissionTagRegistryTrust    = "sdn-registry-trust"
+	admissionTagAuthOrgPeer      = "sdn-auth-org-peer"
+	admissionTagBrowserTransport = "sdn-browser-transport"
 
 	// admissionTagSDNPeer is a VALUE tag, not a protection tag: it feeds
 	// BasicConnMgr's ascending value sort so anonymous churn is trimmed first.
@@ -266,6 +268,14 @@ type admissionPolicy struct {
 	// protected from trimming.
 	ProtectTrustLevel peers.TrustLevel
 
+	// BrowserProtectCap is the maximum number of simultaneous inbound
+	// browser-transport peers (/ws, /wss, /tls/ws, /webtransport,
+	// /webrtc-direct) protected from connection-manager trimming (#1717).
+	// Derived from the trim band (HighWater - LowWater) so even at full browser
+	// capacity plus LowWater unprotected peers, total connections stay at or
+	// below HighWater and never stall trimming or consume reserved headroom.
+	BrowserProtectCap int
+
 	// Notes records every clamp, correction and fallback applied while
 	// resolving, so the boot log can say WHY the active numbers differ from the
 	// configured ones instead of silently substituting them.
@@ -378,6 +388,17 @@ func resolveAdmissionPolicy(cfg config.NetworkConfig) admissionPolicy {
 		}
 	}
 
+	if p.HighWater >= 2 {
+		capSlots := p.HighWater - p.LowWater
+		if capSlots < 1 {
+			capSlots = 1
+		}
+		if maxSlots := p.HighWater / 2; capSlots > maxSlots {
+			capSlots = maxSlots
+		}
+		p.BrowserProtectCap = capSlots
+	}
+
 	return p
 }
 
@@ -420,11 +441,11 @@ func (p admissionPolicy) Summary() string {
 		"PEER ADMISSION POLICY: ceiling=%d (network.max_connections), trim band %d..%d, headroom=%d slots reserved "+
 			"below the ceiling for pinned peers; grace=%s (an inbound peer's window to prove it speaks an SDN "+
 			"protocol), trim check every %s; protected from trimming: config trusted peers + pins + bootstrap peers + "+
-			"registry trust >= %s; tagged +%d so anonymous churn is trimmed first: peers advertising an SDN "+
-			"protocol, peers subscribed to one of this node's SDN pubsub topics (browsers), and peers arriving "+
-			"through the local websocket upgrade tunnel",
+			"registry trust >= %s + inbound browser-transport peers (cap=%d); tagged +%d so anonymous churn is trimmed "+
+			"first: peers advertising an SDN protocol, peers subscribed to one of this node's SDN pubsub topics "+
+			"(browsers), inbound browser-transport peers, and peers arriving through the local websocket upgrade tunnel",
 		p.Ceiling, p.LowWater, p.HighWater, p.Headroom,
-		p.GracePeriod, p.SilencePeriod, p.ProtectTrustLevel.String(), admissionSDNPeerTagValue)
+		p.GracePeriod, p.SilencePeriod, p.ProtectTrustLevel.String(), p.BrowserProtectCap, admissionSDNPeerTagValue)
 	if len(p.Notes) > 0 {
 		s += " | ADJUSTED: " + strings.Join(p.Notes, "; ")
 	}
@@ -514,6 +535,67 @@ func anyTunneledAddr(remoteAddrs []multiaddr.Multiaddr) bool {
 	return false
 }
 
+func hasMultiaddrProtocol(addr multiaddr.Multiaddr, code int) bool {
+	if addr == nil {
+		return false
+	}
+	found := false
+	multiaddr.ForEach(addr, func(c multiaddr.Component) bool {
+		if c.Protocol().Code == code {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// isBrowserTransportAddr reports whether addr carries a direct
+// browser-dialable transport protocol (/ws, /wss, /tls/ws, /webtransport,
+// /webrtc-direct, /webrtc) and is not circuit-relayed.
+func isBrowserTransportAddr(addr multiaddr.Multiaddr) bool {
+	if addr == nil {
+		return false
+	}
+	browser := false
+	circuit := false
+	multiaddr.ForEach(addr, func(c multiaddr.Component) bool {
+		switch c.Protocol().Code {
+		case multiaddr.P_CIRCUIT:
+			circuit = true
+			return false
+		case multiaddr.P_WS, multiaddr.P_WSS, multiaddr.P_WEBTRANSPORT, multiaddr.P_WEBRTC_DIRECT, multiaddr.P_WEBRTC:
+			browser = true
+		}
+		return true
+	})
+	return browser && !circuit
+}
+
+// isBrowserTransportConn reports whether conn is a direct inbound connection
+// accepted on one of this host's browser-dialable listeners (WebSocket /ws,
+// AutoTLS /tls/ws -> /wss, WebTransport /webtransport, WebRTC /webrtc-direct).
+//
+// Inspecting conn.LocalMultiaddr() (constructed by our own transport listener,
+// never remote-supplied) together with DirInbound and !Limited guarantees:
+//   - plain TCP and QUIC peers cannot spoof browser protection,
+//   - outbound dials from this node to remote WS/WT listeners are excluded,
+//   - circuit-relayed (/p2p-circuit) connections are excluded, and
+//   - WebRTC Direct (whose remote multiaddr carries only /udp) is detected.
+func isBrowserTransportConn(conn network.Conn) bool {
+	if conn == nil {
+		return false
+	}
+	stat := conn.Stat()
+	if stat.Direction != network.DirInbound || stat.Limited {
+		return false
+	}
+	if hasMultiaddrProtocol(conn.RemoteMultiaddr(), multiaddr.P_CIRCUIT) {
+		return false
+	}
+	return isBrowserTransportAddr(conn.LocalMultiaddr())
+}
+
 // PeerAdmissionStats is the observable state of the policy. Exposed for the
 // same reason InboundAdmission is: "is this node keeping the right peers?"
 // must be answerable from the node, not inferred from `ss` on the host.
@@ -542,6 +624,15 @@ type PeerAdmissionStats struct {
 	// arrived through the node's own loopback websocket tunnel (:443 root-path
 	// upgrade proxy).
 	TunneledPeers int64 `json:"tunneled_peers"`
+	// BrowserProtectCap is the maximum number of simultaneous inbound
+	// browser-transport peers protected from connection-manager trimming.
+	BrowserProtectCap int `json:"browser_protect_cap"`
+	// BrowserProtectedPeers is how many active inbound browser-transport peers
+	// are currently protected from trimming.
+	BrowserProtectedPeers int64 `json:"browser_protected_peers"`
+	// BrowserTaggedPeers is how many active inbound browser-transport peers
+	// currently hold the browser-transport value tag.
+	BrowserTaggedPeers int64 `json:"browser_tagged_peers"`
 }
 
 // peerAdmissionController applies the resolved policy to a live host.
@@ -561,27 +652,44 @@ type peerAdmissionController struct {
 	// topicSweep is the membership re-read interval; zero means the default.
 	topicSweep time.Duration
 
-	protectedPeers   atomic.Int64
-	sdnTaggedPeers   atomic.Int64
-	identifiedPeers  atomic.Uint64
-	anonymousPeers   atomic.Uint64
-	topicMemberPeers atomic.Int64
-	tunneledPeers    atomic.Int64
+	protectedPeers        atomic.Int64
+	sdnTaggedPeers        atomic.Int64
+	identifiedPeers       atomic.Uint64
+	anonymousPeers        atomic.Uint64
+	topicMemberPeers      atomic.Int64
+	tunneledPeers         atomic.Int64
+	browserProtectedPeers atomic.Int64
+	browserTaggedPeers    atomic.Int64
+
+	protectMu sync.Mutex
 
 	taggedTopicMu sync.Mutex
 	taggedTopic   map[peer.ID]struct{}
 
 	authPeersMu sync.RWMutex
 	authPeers   map[peer.ID]struct{}
+
+	notifeeMu sync.Mutex
+	notifee   *browserTransportNotifee
+
+	browserMu        sync.Mutex
+	browserDetached  bool
+	browserConns     map[peer.ID]map[network.Conn]struct{}
+	browserProtected map[peer.ID]struct{}
+	browserWaiting   map[peer.ID]struct{}
+	browserWaitQueue []peer.ID
 }
 
 func newPeerAdmissionController(policy admissionPolicy, cm connmgr.ConnManager, registry *peers.Registry) *peerAdmissionController {
 	return &peerAdmissionController{
-		policy:      policy,
-		connMgr:     cm,
-		registry:    registry,
-		taggedTopic: make(map[peer.ID]struct{}),
-		authPeers:   make(map[peer.ID]struct{}),
+		policy:           policy,
+		connMgr:          cm,
+		registry:         registry,
+		taggedTopic:      make(map[peer.ID]struct{}),
+		authPeers:        make(map[peer.ID]struct{}),
+		browserConns:     make(map[peer.ID]map[network.Conn]struct{}),
+		browserProtected: make(map[peer.ID]struct{}),
+		browserWaiting:   make(map[peer.ID]struct{}),
 	}
 }
 
@@ -639,6 +747,8 @@ func (c *peerAdmissionController) protect(id peer.ID, tag string) {
 	if c == nil || c.connMgr == nil || !c.policy.Enabled || id == "" {
 		return
 	}
+	c.protectMu.Lock()
+	defer c.protectMu.Unlock()
 	if c.connMgr.IsProtected(id, "") {
 		c.connMgr.Protect(id, tag)
 		return
@@ -651,6 +761,11 @@ func (c *peerAdmissionController) unprotect(id peer.ID, tag string) {
 	if c == nil || c.connMgr == nil || !c.policy.Enabled || id == "" {
 		return
 	}
+	c.protectMu.Lock()
+	defer c.protectMu.Unlock()
+	if !c.connMgr.IsProtected(id, "") {
+		return
+	}
 	if stillProtected := c.connMgr.Unprotect(id, tag); !stillProtected {
 		if c.connMgr.IsProtected(id, "") {
 			return
@@ -658,6 +773,228 @@ func (c *peerAdmissionController) unprotect(id peer.ID, tag string) {
 		if c.protectedPeers.Load() > 0 {
 			c.protectedPeers.Add(-1)
 		}
+	}
+}
+
+type browserTransportNotifee struct {
+	controller *peerAdmissionController
+}
+
+func (n *browserTransportNotifee) Listen(network.Network, multiaddr.Multiaddr)      {}
+func (n *browserTransportNotifee) ListenClose(network.Network, multiaddr.Multiaddr) {}
+
+func (n *browserTransportNotifee) Connected(_ network.Network, conn network.Conn) {
+	if n == nil || n.controller == nil {
+		return
+	}
+	n.controller.onBrowserConnOpened(conn)
+}
+
+func (n *browserTransportNotifee) Disconnected(net network.Network, conn network.Conn) {
+	if n == nil || n.controller == nil {
+		return
+	}
+	n.controller.onBrowserConnClosed(net, conn)
+}
+
+// AttachNetwork installs the browser-transport connection-manager notifiee on h
+// and reconciles any already-open inbound browser-transport connections.
+// Idempotent; safe to call synchronously before starting Run.
+func (c *peerAdmissionController) AttachNetwork(h host.Host) {
+	if c == nil || !c.policy.Enabled || c.connMgr == nil || h == nil || h.Network() == nil {
+		return
+	}
+	c.notifeeMu.Lock()
+	if c.notifee != nil {
+		c.notifeeMu.Unlock()
+		return
+	}
+	n := &browserTransportNotifee{controller: c}
+	c.notifee = n
+	c.notifeeMu.Unlock()
+
+	c.browserMu.Lock()
+	c.browserDetached = false
+	c.browserMu.Unlock()
+
+	h.Network().Notify(n)
+	for _, conn := range h.Network().Conns() {
+		if isBrowserTransportConn(conn) && !conn.IsClosed() {
+			c.onBrowserConnOpened(conn)
+			if conn.IsClosed() {
+				c.onBrowserConnClosed(h.Network(), conn)
+			}
+		}
+	}
+}
+
+// DetachNetwork unregisters the browser-transport notifiee from h and releases
+// all browser-transport connection-manager protections and tags.
+func (c *peerAdmissionController) DetachNetwork(h host.Host) {
+	if c == nil {
+		return
+	}
+	c.notifeeMu.Lock()
+	n := c.notifee
+	c.notifee = nil
+	c.notifeeMu.Unlock()
+
+	if n != nil && h != nil && h.Network() != nil {
+		h.Network().StopNotify(n)
+	}
+
+	c.browserMu.Lock()
+	defer c.browserMu.Unlock()
+	c.browserDetached = true
+	for id := range c.browserConns {
+		if c.connMgr != nil {
+			c.connMgr.UntagPeer(id, admissionTagBrowserTransport)
+		}
+		delete(c.browserConns, id)
+	}
+	for id := range c.browserProtected {
+		c.unprotect(id, admissionTagBrowserTransport)
+		delete(c.browserProtected, id)
+	}
+	clear(c.browserWaiting)
+	c.browserWaitQueue = nil
+	c.browserProtectedPeers.Store(0)
+	c.browserTaggedPeers.Store(0)
+}
+
+func (c *peerAdmissionController) onBrowserConnOpened(conn network.Conn) {
+	if c == nil || !c.policy.Enabled || c.connMgr == nil || !isBrowserTransportConn(conn) {
+		return
+	}
+	id := conn.RemotePeer()
+	if id == "" {
+		return
+	}
+
+	c.browserMu.Lock()
+	defer c.browserMu.Unlock()
+
+	if c.browserDetached || conn.IsClosed() {
+		return
+	}
+	conns := c.browserConns[id]
+	firstForPeer := len(conns) == 0
+	if conns == nil {
+		conns = make(map[network.Conn]struct{}, 1)
+		c.browserConns[id] = conns
+	}
+	if _, already := conns[conn]; already {
+		return
+	}
+	conns[conn] = struct{}{}
+	if !firstForPeer {
+		return
+	}
+
+	// Tag every active inbound browser-transport peer with a positive value so
+	// even peers beyond BrowserProtectCap outrank anonymous TCP churn.
+	c.connMgr.UpsertTag(id, admissionTagBrowserTransport, func(int) int { return admissionSDNPeerTagValue })
+	c.browserTaggedPeers.Store(int64(len(c.browserConns)))
+
+	if c.policy.BrowserProtectCap > 0 && len(c.browserProtected) < c.policy.BrowserProtectCap {
+		c.browserProtected[id] = struct{}{}
+		c.protect(id, admissionTagBrowserTransport)
+		c.browserProtectedPeers.Store(int64(len(c.browserProtected)))
+	} else {
+		c.browserWaiting[id] = struct{}{}
+		c.browserWaitQueue = append(c.browserWaitQueue, id)
+	}
+}
+
+func (c *peerAdmissionController) onBrowserConnClosed(net network.Network, conn network.Conn) {
+	if c == nil || !c.policy.Enabled || c.connMgr == nil || !isBrowserTransportConn(conn) {
+		return
+	}
+	id := conn.RemotePeer()
+	if id == "" {
+		return
+	}
+
+	c.browserMu.Lock()
+	defer c.browserMu.Unlock()
+
+	conns := c.browserConns[id]
+	if len(conns) == 0 {
+		return
+	}
+	delete(conns, conn)
+	for existing := range conns {
+		if existing.IsClosed() {
+			delete(conns, existing)
+		}
+	}
+	if len(conns) > 0 {
+		return
+	}
+	if net != nil {
+		for _, live := range net.ConnsToPeer(id) {
+			if live != conn && !live.IsClosed() && isBrowserTransportConn(live) {
+				conns[live] = struct{}{}
+			}
+		}
+		if len(conns) > 0 {
+			return
+		}
+	}
+
+	delete(c.browserConns, id)
+	delete(c.browserWaiting, id)
+	c.connMgr.UntagPeer(id, admissionTagBrowserTransport)
+	c.browserTaggedPeers.Store(int64(len(c.browserConns)))
+
+	if _, wasProtected := c.browserProtected[id]; wasProtected {
+		delete(c.browserProtected, id)
+		c.unprotect(id, admissionTagBrowserTransport)
+		c.promoteWaitingBrowserPeerLocked()
+		c.browserProtectedPeers.Store(int64(len(c.browserProtected)))
+	}
+	c.compactBrowserWaitQueueLocked()
+}
+
+func (c *peerAdmissionController) promoteWaitingBrowserPeerLocked() {
+	if c.policy.BrowserProtectCap <= 0 {
+		return
+	}
+	for len(c.browserProtected) < c.policy.BrowserProtectCap && len(c.browserWaitQueue) > 0 {
+		candidate := c.browserWaitQueue[0]
+		c.browserWaitQueue[0] = ""
+		c.browserWaitQueue = c.browserWaitQueue[1:]
+		if _, waiting := c.browserWaiting[candidate]; !waiting {
+			continue
+		}
+		delete(c.browserWaiting, candidate)
+		if len(c.browserConns[candidate]) == 0 {
+			continue
+		}
+		c.browserProtected[candidate] = struct{}{}
+		c.protect(candidate, admissionTagBrowserTransport)
+	}
+}
+
+func (c *peerAdmissionController) compactBrowserWaitQueueLocked() {
+	if len(c.browserWaiting) == 0 {
+		c.browserWaitQueue = nil
+		return
+	}
+	if len(c.browserWaitQueue) > len(c.browserWaiting)*2 && len(c.browserWaitQueue) > 64 {
+		compacted := make([]peer.ID, 0, len(c.browserWaiting))
+		seen := make(map[peer.ID]struct{}, len(c.browserWaiting))
+		for _, id := range c.browserWaitQueue {
+			if _, waiting := c.browserWaiting[id]; !waiting {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			compacted = append(compacted, id)
+		}
+		c.browserWaitQueue = compacted
 	}
 }
 
@@ -729,6 +1066,9 @@ func (c *peerAdmissionController) Run(ctx context.Context, h host.Host) error {
 	if c == nil || !c.policy.Enabled || h == nil {
 		return nil
 	}
+	c.AttachNetwork(h)
+	defer c.DetachNetwork(h)
+
 	sub, err := h.EventBus().Subscribe(new(event.EvtPeerIdentificationCompleted))
 	if err != nil {
 		return fmt.Errorf("subscribe to peer identification events: %w", err)
@@ -895,7 +1235,10 @@ func (c *peerAdmissionController) Stats() PeerAdmissionStats {
 		SDNTaggedPeers:     c.sdnTaggedPeers.Load(),
 		IdentifiedPeers:    c.identifiedPeers.Load(),
 		AnonymousPeers:     c.anonymousPeers.Load(),
-		TopicMemberPeers:   c.topicMemberPeers.Load(),
-		TunneledPeers:      c.tunneledPeers.Load(),
+		TopicMemberPeers:      c.topicMemberPeers.Load(),
+		TunneledPeers:         c.tunneledPeers.Load(),
+		BrowserProtectCap:     c.policy.BrowserProtectCap,
+		BrowserProtectedPeers: c.browserProtectedPeers.Load(),
+		BrowserTaggedPeers:    c.browserTaggedPeers.Load(),
 	}
 }
