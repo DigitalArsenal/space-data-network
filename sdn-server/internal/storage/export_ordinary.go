@@ -19,7 +19,9 @@ func exportOrdinaryDatasetRecords(outputDir string, filter IndexedRecordQuery, r
 		return nil, fmt.Errorf("no records match export query")
 	}
 
-	queryText := canonicalExportQuery(filter)
+	recordWindow := exportRecordWindowForFilter(filter, len(records))
+	querySelection := DPMQuerySelectionFromFilter(filter, recordWindow)
+	queryText := FormatCanonicalDPMQuery(querySelection)
 	querySHA := sha256Hex(queryText)
 
 	shard := bytes.Buffer{}
@@ -108,6 +110,8 @@ func exportOrdinaryDatasetRecords(outputDir string, filter IndexedRecordQuery, r
 	return &DatasetExport{
 		SchemaName:     filter.SchemaName,
 		RecordCount:    len(records),
+		QuerySelection: querySelection,
+		RecordWindow:   recordWindow.Clone(),
 		CanonicalQuery: string(queryText),
 		QuerySHA256:    querySHA,
 		ResultSHA256:   shardSHA,

@@ -274,8 +274,8 @@ func names(ctx context.Context, k kubo, manifest []byte) (err error) {
 	if got := root.SOURCESLength(); got != batches {
 		return fmt.Errorf("manifest names %d source batches, want %d", got, batches)
 	}
-	if got := root.QUERY(nil).BATCH_IDSLength(); got != batches {
-		return fmt.Errorf("manifest query names %d batch ids, want %d", got, batches)
+	if got := root.QUERY(nil).BATCH_IDSLength(); got != 0 {
+		return fmt.Errorf("unfiltered source manifest query names %d batch ids, want 0 (sources carry batch provenance)", got)
 	}
 	var asset dpm.DPMAsset
 	for i := 0; i < root.ASSETSLength(); i++ {

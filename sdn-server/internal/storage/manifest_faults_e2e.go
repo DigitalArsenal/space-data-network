@@ -25,6 +25,15 @@ func init() {
 		case strings.HasPrefix(source, "understate-records-"):
 			if export.SourceBatches[0].RecordCount > 0 {
 				export.SourceBatches[0].RecordCount--
+				if export.RecordWindow != nil && export.RecordWindow.TotalRecordCount > 0 {
+					w := *export.RecordWindow
+					w.TotalRecordCount--
+					export.RecordWindow = &w
+					export.QuerySelection.RecordWindow = &w
+					q := FormatCanonicalDPMQuery(export.QuerySelection)
+					export.CanonicalQuery = string(q)
+					export.QuerySHA256 = sha256Hex(q)
+				}
 			}
 		}
 	}

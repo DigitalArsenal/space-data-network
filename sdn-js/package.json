@@ -83,7 +83,8 @@
     "test:standard-enum-parity": "node scripts/standard-enum-parity.e2e.mjs",
     "test:catalog-cache-threads": "npm run build:core && node scripts/catalog-cache-threads.e2e.mjs",
     "test:cursor-walk-restart": "npm run build:core && node scripts/cursor-walk-snapshot-restart.e2e.mjs",
-    "test:publication-signature-verify": "npm run build:core && node scripts/publication-signature-verify.e2e.mjs"
+    "test:publication-signature-verify": "npm run build:core && node scripts/publication-signature-verify.e2e.mjs",
+    "test:signed-window-plan": "npm run build:core && node scripts/signed-window-plan.e2e.mjs"
   },
   "keywords": [
     "space",
@@ -140,7 +141,7 @@
     "monaco-editor": "^0.55.1",
     "multiformats": "^14.0.5",
     "qrcode": "^1.5.3",
-    "space-data-module-sdk": "0.23.5",
+    "space-data-module-sdk": "0.24.0",
     "spacedatastandards.org": "1.374.0",
     "uint8arraylist": "^3.0.2",
     "uint8arrays": "^6.1.1",

@@ -45,6 +45,15 @@ type DatasetPublicationManifestOptions struct {
 	IndexSchemaHash string
 	QueryEngine     string
 	QueryEngineVers string
+	CanonicalOrder  string
+	QueryProtocol   string
+	// RecordWindow optionally binds this manifest to an explicit SDS
+	// DPMRecordWindow (offset, limit, full pre-pagination count). When nil,
+	// Export.RecordWindow is used if present.
+	RecordWindow *DatasetRecordWindow
+	// QuerySelection optionally supplies the complete typed FlatSQL selection.
+	// When nil, Export.QuerySelection is used.
+	QuerySelection *DPMQuerySelection
 	// AuxiliaryAssets are extra OTHER-kind content-addressed DPM assets bound
 	// under the provider signature alongside the shard and index (e.g. the
 	// archive plane's source feed-head provenance references). They use only
@@ -273,6 +282,20 @@ type DatasetPublicationManifestTrustEvidence struct {
 	Encrypted      bool
 	ContentKeyID   string
 	PolicyID       string
+	RecordWindow   *DatasetRecordWindow
+	RecordCount    uint64
+	QuerySelection DPMQuerySelection
+	CanonicalQuery string
+	QuerySHA256    string
+	ResultSHA256   string
+	CanonicalOrder string
+	ShardCID       string
+	ShardSHA256    string
+	ShardBytes     uint64
+	IndexCID       string
+	IndexSHA256    string
+	IndexBytes     uint64
+	page           *dpm.DPM
 }
 
 func VerifySignedDatasetPublicationManifest(manifestBytes []byte, providerPublicKey crypto.PubKey) (DatasetPublicationManifestTrustEvidence, error) {
@@ -280,16 +303,45 @@ func VerifySignedDatasetPublicationManifest(manifestBytes []byte, providerPublic
 	if err != nil {
 		return DatasetPublicationManifestTrustEvidence{}, err
 	}
+	return datasetManifestTrustEvidenceFromVerified(manifest, manifestBytes)
+}
+
+func datasetManifestTrustEvidenceFromVerified(manifest *dpm.DPM, manifestBytes []byte) (DatasetPublicationManifestTrustEvidence, error) {
+	sel, recordCount, err := ValidateDPMQueryBinding(manifest)
+	if err != nil {
+		return DatasetPublicationManifestTrustEvidence{}, err
+	}
 	manifestCID, err := DatasetManifestCID(manifestBytes)
 	if err != nil {
 		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("compute manifest CID: %w", err)
 	}
+	assets, err := manifestAssetMapStrict(manifest, sel.RecordWindow != nil)
+	if err != nil {
+		return DatasetPublicationManifestTrustEvidence{}, err
+	}
+	shard := assets["DATA_SHARD"]
+	index := assets["QUERY_INDEX"]
+	query := manifest.QUERY(nil)
 	evidence := DatasetPublicationManifestTrustEvidence{
 		ManifestCID:    manifestCID,
 		FileID:         strings.TrimSpace(string(manifest.FILE_ID())),
 		SignatureType:  strings.TrimSpace(string(manifest.SIGNATURE_TYPE())),
 		ProviderPeer:   strings.TrimSpace(string(manifest.PROVIDER_PEER_ID())),
 		ProviderEPMCID: strings.TrimSpace(string(manifest.PROVIDER_EPM_CID())),
+		RecordWindow:   sel.RecordWindow.Clone(),
+		RecordCount:    recordCount,
+		QuerySelection: sel.Clone(),
+		CanonicalQuery: string(query.CANONICAL_QUERY()),
+		QuerySHA256:    string(query.QUERY_SHA256()),
+		ResultSHA256:   string(query.RESULT_SHA256()),
+		CanonicalOrder: string(query.CANONICAL_ORDER()),
+		ShardCID:       shard.CID,
+		ShardSHA256:    shard.SHA256,
+		ShardBytes:     shard.Bytes,
+		IndexCID:       index.CID,
+		IndexSHA256:    index.SHA256,
+		IndexBytes:     index.Bytes,
+		page:           manifest,
 	}
 	if enc := manifest.ENCRYPTION(nil); enc != nil {
 		evidence.Encrypted = enc.ENCRYPTED()
@@ -297,6 +349,80 @@ func VerifySignedDatasetPublicationManifest(manifestBytes []byte, providerPublic
 		evidence.PolicyID = strings.TrimSpace(string(enc.POLICY_ID()))
 	}
 	return evidence, nil
+}
+
+// MatchesPage verifies that a listed publication row matches this verified
+// manifest's signed window, scope, and asset digests.
+func (e DatasetPublicationManifestTrustEvidence) MatchesPage(pub DatasetShardPublication) bool {
+	return e.page != nil && e.ManifestCID == pub.ManifestCID && datasetPageMatches(e.page, pub)
+}
+
+func datasetPageMatches(manifest *dpm.DPM, pub DatasetShardPublication) bool {
+	sel, recordCount, err := ValidateDPMQueryBinding(manifest)
+	if err != nil || sel.RecordWindow == nil || pub.RecordCount <= 0 {
+		return false
+	}
+	if uint64(pub.RecordCount) != recordCount {
+		return false
+	}
+	q, err := sel.ToIndexedRecordQuery()
+	if err != nil {
+		return false
+	}
+	assets, err := manifestAssetMapStrict(manifest, true)
+	if err != nil {
+		return false
+	}
+	query := manifest.QUERY(nil)
+	shard, index := assets["DATA_SHARD"], assets["QUERY_INDEX"]
+	return pub.SchemaName == q.SchemaName &&
+		pub.ProviderID == q.ProviderID &&
+		pub.SourceName == q.SourceName &&
+		pub.BatchID == q.BatchID &&
+		pub.Offset == q.Offset &&
+		pub.Limit == q.Limit &&
+		uint64(pub.ByteCount) == shard.Bytes &&
+		pub.ShardCID == shard.CID &&
+		pub.IndexCID == index.CID &&
+		pub.ShardSHA256 == shard.SHA256 &&
+		pub.IndexSHA256 == index.SHA256 &&
+		pub.QuerySHA256 == string(query.QUERY_SHA256()) &&
+		pub.ResultSHA256 == string(query.RESULT_SHA256())
+}
+
+// RestorePageIndex repairs a signed page's cached index file from IPFS without
+// creating a replacement revision.
+func (e DatasetPublicationManifestTrustEvidence) RestorePageIndex(ctx context.Context, store *FlatSQLStore, pub DatasetShardPublication, ipfsAPIURL string) error {
+	if !e.MatchesPage(pub) {
+		return fmt.Errorf("publication does not match the signed DPM page")
+	}
+	assets, err := manifestAssetMapStrict(e.page, true)
+	if err != nil {
+		return err
+	}
+	asset := assets["QUERY_INDEX"]
+	data, err := FetchIPFSBlockByCIDUpTo(ctx, ipfsAPIURL, asset.CID, datasetStatedBytes(asset))
+	if err != nil {
+		return err
+	}
+	if err := verifyBytesCIDAndHash("index", data, asset.CID, asset.SHA256); err != nil {
+		return err
+	}
+	index, err := parseDatasetExportIndexBytes(data)
+	if err != nil {
+		return err
+	}
+	if err := validateDatasetImportIndex(e.page, index, pub.ByteCount, int64(len(data))); err != nil {
+		return err
+	}
+	path, err := store.DatasetPublicationIndexPath(pub)
+	if err != nil {
+		return err
+	}
+	if asset.Schema == publicationstate.SchemaName {
+		path = strings.TrimSuffix(path, ".json") + ".fb"
+	}
+	return writeImmutableExportFile(path, data)
 }
 
 // BuildDatasetPublicationPNM creates one PNM announcing a signed DPM manifest CID.
@@ -446,13 +572,50 @@ func VerifyDatasetPublicationReplay(ctx context.Context, store *FlatSQLStore, op
 	if query == nil {
 		return nil, fmt.Errorf("DPM missing query binding")
 	}
-	filter, err := ParseCanonicalExportQuery(query.CANONICAL_QUERY())
+	sel, statedWindowCount, err := ValidateDPMQueryBinding(manifest)
 	if err != nil {
-		return nil, fmt.Errorf("parse canonical query: %w", err)
+		return nil, fmt.Errorf("validate DPM query binding: %w", err)
+	}
+	filter, err := sel.ToIndexedRecordQuery()
+	if err != nil {
+		return nil, fmt.Errorf("project DPM query binding: %w", err)
+	}
+	if sel.RecordWindow != nil {
+		index, err := parseDatasetExportIndexBytes(indexBytes)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateDatasetImportIndex(manifest, index, int64(len(shardBytes)), int64(len(indexBytes))); err != nil {
+			return nil, err
+		}
+		if sel.PublicationCutoff != 0 {
+			view := store.publicationView()
+			defer view.publicationRelease()
+			selection, err := view.retainedSelectionLocked(filter.SchemaName, filter.ProviderID, filter.SourceName, filter.BatchID, sel.PublicationCutoff)
+			if err != nil {
+				return nil, fmt.Errorf("replay publication selection: %w", err)
+			}
+			if uint64(len(selection.refs)) != sel.RecordWindow.TotalRecordCount {
+				return nil, fmt.Errorf("retained selection has %d records, signed DPM total is %d", len(selection.refs), sel.RecordWindow.TotalRecordCount)
+			}
+			filter.Selection = selection
+		} else {
+			count, err := store.countMatchingExportRecords(filter)
+			if err != nil {
+				return nil, fmt.Errorf("count replay selection: %w", err)
+			}
+			if count != sel.RecordWindow.TotalRecordCount {
+				return nil, fmt.Errorf("replay selection holds %d records, signed DPM total is %d", count, sel.RecordWindow.TotalRecordCount)
+			}
+		}
 	}
 	replayed, err := store.ExportDatasetWindow(opts.WorkDir, filter)
 	if err != nil {
 		return nil, fmt.Errorf("replay export: %w", err)
+	}
+	if sel.RecordWindow != nil && (replayed.QuerySHA256 != string(query.QUERY_SHA256()) ||
+		uint64(replayed.RecordCount) != statedWindowCount) {
+		return nil, fmt.Errorf("replayed selection or record count differs from the signed DPM page")
 	}
 	replayedBytes, err := os.ReadFile(replayed.ShardPath)
 	if err != nil {
@@ -552,7 +715,8 @@ func MaterializeDatasetPublication(ctx context.Context, store *FlatSQLStore, opt
 			}
 		}
 	}
-	if pub, ok := store.replicatedDatasetShardPublication(shardAsset, indexAsset); ok {
+	if pub, ok := store.replicatedDatasetShardPublication(shardAsset, indexAsset); ok &&
+		(manifest.QUERY(nil) == nil || manifest.QUERY(nil).RECORD_WINDOW(nil) == nil || (pub.ManifestCID == manifestCID && datasetPageMatches(manifest, pub))) {
 		if err := recordManifestSourceBatchLicenses(store, manifest, pub.SchemaName); err != nil {
 			return nil, err
 		}
@@ -605,9 +769,9 @@ func MaterializeDatasetPublication(ctx context.Context, store *FlatSQLStore, opt
 		defer release()
 	}
 	if opts.FetchByCIDToFile != nil {
-		return materializeDatasetPublicationFromFiles(ctx, fetchCtx, store, opts, manifest, manifestCID, shardAsset, indexAsset, statedRecords)
+		return materializeDatasetPublicationFromFiles(ctx, fetchCtx, store, opts, manifest, manifestCID, shardAsset, indexAsset)
 	}
-	return materializeDatasetPublicationFromBytes(ctx, fetchCtx, store, opts, manifest, manifestCID, shardAsset, indexAsset, statedRecords)
+	return materializeDatasetPublicationFromBytes(ctx, fetchCtx, store, opts, manifest, manifestCID, shardAsset, indexAsset)
 }
 
 // replicatedDatasetShardPublication finds the store's publication row for
@@ -647,7 +811,7 @@ func sameSHA256IfBothKnown(a, b string) bool {
 
 // materializeDatasetPublicationFromBytes fetches under fetchCtx and imports
 // under ctx.
-func materializeDatasetPublicationFromBytes(ctx, fetchCtx context.Context, store *FlatSQLStore, opts DatasetPublicationReplayOptions, manifest *dpm.DPM, manifestCID string, shardAsset, indexAsset publicationAsset, statedRecords int64) (*DatasetPublicationReplayResult, error) {
+func materializeDatasetPublicationFromBytes(ctx, fetchCtx context.Context, store *FlatSQLStore, opts DatasetPublicationReplayOptions, manifest *dpm.DPM, manifestCID string, shardAsset, indexAsset publicationAsset) (*DatasetPublicationReplayResult, error) {
 	shardBytes, err := fetchDatasetPublicationCID(fetchCtx, opts.FetchByCID, opts.FetchRetryDelays, shardAsset.CID, datasetStatedBytes(shardAsset))
 	if err != nil {
 		return nil, fmt.Errorf("fetch shard CID %s: %w", shardAsset.CID, misstatedFetch("shard", err))
@@ -662,7 +826,7 @@ func materializeDatasetPublicationFromBytes(ctx, fetchCtx context.Context, store
 	if err := verifyBytesCIDAndHash("index", indexBytes, indexAsset.CID, indexAsset.SHA256); err != nil {
 		return nil, err
 	}
-	imported, index, err := store.importDatasetShardBytes(ctx, shardBytes, indexBytes, string(manifest.PROVIDER_PEER_ID()), statedRecords)
+	imported, index, err := store.importDatasetShardBytes(ctx, shardBytes, indexBytes, string(manifest.PROVIDER_PEER_ID()), manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -690,7 +854,7 @@ func materializeDatasetPublicationFromBytes(ctx, fetchCtx context.Context, store
 
 // materializeDatasetPublicationFromFiles fetches under fetchCtx and imports
 // under ctx, in a work directory of its own that it removes on return.
-func materializeDatasetPublicationFromFiles(ctx, fetchCtx context.Context, store *FlatSQLStore, opts DatasetPublicationReplayOptions, manifest *dpm.DPM, manifestCID string, shardAsset, indexAsset publicationAsset, statedRecords int64) (*DatasetPublicationReplayResult, error) {
+func materializeDatasetPublicationFromFiles(ctx, fetchCtx context.Context, store *FlatSQLStore, opts DatasetPublicationReplayOptions, manifest *dpm.DPM, manifestCID string, shardAsset, indexAsset publicationAsset) (*DatasetPublicationReplayResult, error) {
 	workDir, cleanup, err := datasetPublicationMaterializationWorkDir(opts.WorkDir)
 	if err != nil {
 		return nil, err
@@ -715,7 +879,7 @@ func materializeDatasetPublicationFromFiles(ctx, fetchCtx context.Context, store
 	if err != nil {
 		return nil, err
 	}
-	imported, index, err := store.importDatasetShardFiles(ctx, shardPath, indexPath, string(manifest.PROVIDER_PEER_ID()), statedRecords)
+	imported, index, err := store.importDatasetShardFiles(ctx, shardPath, indexPath, string(manifest.PROVIDER_PEER_ID()), manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -805,16 +969,17 @@ func RegisterMaterializedDatasetPublication(ctx context.Context, store *FlatSQLS
 		return nil, nil
 	}
 	var filter IndexedRecordQuery
-	if query := manifest.QUERY(nil); query != nil && len(query.CANONICAL_QUERY()) > 0 {
-		if parsed, parseErr := ParseCanonicalExportQuery(query.CANONICAL_QUERY()); parseErr == nil {
-			filter = parsed
+	var hasWindow bool
+	if query := manifest.QUERY(nil); query != nil {
+		hasWindow = query.RECORD_WINDOW(nil) != nil
+		if sel, selErr := ExtractDPMQuerySelection(query); selErr == nil {
+			if parsed, convErr := sel.ToIndexedRecordQuery(); convErr == nil {
+				filter = parsed
+			}
 		}
 	}
 	var index *DatasetExportIndex
-	// Source-scope snapshots (empty BatchID) may carry paired PublicationCutoff
-	// metadata in the index; ordinary batch publications carry all required
-	// listing metadata inside the signed DPM.
-	if filter.BatchID == "" || datasetManifestRecords(manifest) <= 0 {
+	if hasWindow || filter.BatchID == "" || datasetManifestRecords(manifest) <= 0 {
 		indexBytes, held, readErr := readLocalPublicationContent(store, indexAsset.CID, datasetStatedBytes(indexAsset))
 		if readErr != nil || !held {
 			return nil, readErr
@@ -825,6 +990,9 @@ func RegisterMaterializedDatasetPublication(ctx context.Context, store *FlatSQLS
 		parsed, parseErr := parseDatasetExportIndexBytes(indexBytes)
 		if parseErr != nil {
 			return nil, parseErr
+		}
+		if err := validateDatasetImportIndex(manifest, parsed, shardSize, indexSize); err != nil {
+			return nil, err
 		}
 		index = parsed
 	}
@@ -856,6 +1024,45 @@ func RegisterMaterializedDatasetPublication(ctx context.Context, store *FlatSQLS
 		PublishedAt:     pub.PublishedAt,
 		AlreadyImported: true,
 	}, nil
+}
+
+// verifyFollowedBatchPage reopens the local signed DPM manifest by CID and
+// verifies that it binds pub's exact offset, limit, record count, digests, and
+// total record count before a follower completion statement is accepted.
+func (s *FlatSQLStore) verifyFollowedBatchPage(pub DatasetShardPublication, total int64) (DatasetPublicationManifestTrustEvidence, error) {
+	if strings.TrimSpace(pub.ManifestCID) == "" {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: batch %s has no manifest at offset %d", ErrDatasetPublicationCompletionMisstated, pub.BatchID, pub.Offset)
+	}
+	data, held, err := readLocalPublicationContent(s, pub.ManifestCID, -1)
+	if err != nil {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("read local manifest %s: %w", pub.ManifestCID, err)
+	}
+	if !held {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: manifest %s is unavailable", ErrDatasetPublicationWindowsNotHeld, pub.ManifestCID)
+	}
+	if localCID, err := DatasetManifestCID(data); err != nil {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("compute manifest CID: %w", err)
+	} else if localCID != pub.ManifestCID {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: manifest CID %s disagrees with local bytes %s", ErrDatasetPublicationCompletionMisstated, pub.ManifestCID, localCID)
+	}
+	if len(data) < 8 || !dpm.DPMBufferHasIdentifier(data) {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: manifest %s is not a DPM", ErrDatasetPublicationCompletionMisstated, pub.ManifestCID)
+	}
+	manifest := dpm.GetRootAsDPM(data, 0)
+	evidence, err := datasetManifestTrustEvidenceFromVerified(manifest, data)
+	if err != nil {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: manifest %s invalid query binding: %v", ErrDatasetPublicationCompletionMisstated, pub.ManifestCID, err)
+	}
+	if evidence.RecordWindow == nil {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: manifest %s missing signed DPMRecordWindow", ErrDatasetPublicationCompletionMisstated, pub.ManifestCID)
+	}
+	if !datasetPageMatches(manifest, pub) {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: manifest %s does not bind the listed batch page at offset %d", ErrDatasetPublicationCompletionMisstated, pub.ManifestCID, pub.Offset)
+	}
+	if evidence.RecordWindow.TotalRecordCount != uint64(total) {
+		return DatasetPublicationManifestTrustEvidence{}, fmt.Errorf("%w: manifest %s states %d total records, completion states %d", ErrDatasetPublicationCompletionMisstated, pub.ManifestCID, evidence.RecordWindow.TotalRecordCount, total)
+	}
+	return evidence, nil
 }
 
 // DatasetManifestLaneFromLocalContent returns the (providerID, sourceName) of
@@ -919,12 +1126,19 @@ func readLocalPublicationContent(store *FlatSQLStore, cid string, maxBytes int64
 func datasetShardPublicationFromMaterialized(pnmBytes []byte, manifest *dpm.DPM, manifestCID string, shardAsset, indexAsset publicationAsset, shardByteCount int64, shardSHA256, indexSHA256 string, index *DatasetExportIndex) DatasetShardPublication {
 	var filter IndexedRecordQuery
 	var querySHA256, resultSHA256 string
+	var pubCutoff, pubSourceCutoff uint64
 	if manifest != nil {
 		if query := manifest.QUERY(nil); query != nil {
 			querySHA256 = strings.TrimSpace(string(query.QUERY_SHA256()))
 			resultSHA256 = strings.TrimSpace(string(query.RESULT_SHA256()))
-			if len(query.CANONICAL_QUERY()) > 0 {
-				if parsed, err := ParseCanonicalExportQuery(query.CANONICAL_QUERY()); err == nil {
+			if sel, err := ExtractDPMQuerySelection(query); err == nil {
+				pubCutoff = sel.PublicationCutoff
+				pubSourceCutoff = sel.PublicationSourceCutoff
+				if parsed, convErr := sel.ToIndexedRecordQuery(); convErr == nil {
+					filter = parsed
+				}
+			} else if len(query.CANONICAL_QUERY()) > 0 {
+				if parsed, parseErr := ParseCanonicalExportQuery(query.CANONICAL_QUERY()); parseErr == nil {
 					filter = parsed
 				}
 			}
@@ -952,6 +1166,12 @@ func datasetShardPublicationFromMaterialized(pnmBytes []byte, manifest *dpm.DPM,
 		QuerySHA256:  querySHA256,
 		ResultSHA256: resultSHA256,
 		PublishedAt:  datasetManifestPublishedAt(manifest),
+	}
+	if pubCutoff > 0 || pubSourceCutoff > 0 {
+		cutoff := int64(pubCutoff)
+		sourceCutoff := int64(pubSourceCutoff)
+		pub.PublicationCutoff = &cutoff
+		pub.PublicationSourceCutoff = &sourceCutoff
 	}
 	if len(pnmBytes) > 0 {
 		pub.PNMCID = computeCID(pnmBytes)
@@ -1286,22 +1506,86 @@ func (s *FlatSQLStore) ImportDatasetShard(shardBytes, indexBytes []byte, provide
 // ImportDatasetShardContext is ImportDatasetShard under ctx: see
 // importDatasetShardRecords for how the deadline holds.
 func (s *FlatSQLStore) ImportDatasetShardContext(ctx context.Context, shardBytes, indexBytes []byte, providerPeerID string) (int, *DatasetExportIndex, error) {
-	return s.importDatasetShardBytes(ctx, shardBytes, indexBytes, providerPeerID, -1)
+	return s.importDatasetShardBytes(ctx, shardBytes, indexBytes, providerPeerID, nil)
 }
 
-// statedRecordsKept refuses an index listing more records than a
-// publication states (statedRecords; none stated when negative), before
-// any is stored.
-func statedRecordsKept(index *DatasetExportIndex, statedRecords int64) error {
-	if statedRecords >= 0 && int64(index.RecordCount) > statedRecords {
-		return fmt.Errorf("%w: its DPM states %d records and its index lists %d; none was stored", ErrDatasetPublicationMisstated, statedRecords, index.RecordCount)
+// validateDatasetImportIndex verifies the complete export index sidecar against
+// the verified DPM manifest (including signed DPMRecordWindow bounds, canonical
+// selection scope, digests, cutoffs, and shard framing) before storing any row.
+func validateDatasetImportIndex(manifest *dpm.DPM, index *DatasetExportIndex, shardSize, indexSize int64) error {
+	if manifest == nil {
+		return nil
+	}
+	stated := datasetManifestRecords(manifest)
+	if int64(index.RecordCount) > stated {
+		return fmt.Errorf("%w: its DPM states %d records and its index lists %d; none was stored", ErrDatasetPublicationMisstated, stated, index.RecordCount)
+	}
+	sel, statedWindowRecords, err := ValidateDPMQueryBinding(manifest)
+	if err != nil {
+		return err
+	}
+	if sel.RecordWindow == nil {
+		return nil
+	}
+	assets, err := manifestAssetMapStrict(manifest, true)
+	if err != nil {
+		return err
+	}
+	if uint64(index.RecordCount) != statedWindowRecords || uint64(shardSize) != assets["DATA_SHARD"].Bytes || uint64(indexSize) != assets["QUERY_INDEX"].Bytes {
+		return fmt.Errorf("%w: signed DPM window does not match index record count (%d vs %d) or asset sizes", ErrDatasetPublicationMisstated, index.RecordCount, statedWindowRecords)
+	}
+	filter, err := sel.ToIndexedRecordQuery()
+	if err != nil {
+		return err
+	}
+	query := manifest.QUERY(nil)
+	if index.SchemaName != filter.SchemaName ||
+		index.ProviderID != filter.ProviderID ||
+		index.SourceName != filter.SourceName ||
+		index.BatchID != filter.BatchID ||
+		index.QuerySHA256 != string(query.QUERY_SHA256()) ||
+		index.ResultSHA256 != string(query.RESULT_SHA256()) ||
+		index.ShardSHA256 != index.ResultSHA256 {
+		return fmt.Errorf("index differs from the signed DPM record window scope or digests")
+	}
+	if sel.PublicationCutoff != index.PublicationCutoff ||
+		sel.PublicationSourceCutoff != index.PublicationSourceCutoff {
+		return fmt.Errorf("index publication cutoffs disagree with the signed DPM selection")
+	}
+	if len(sel.PublicationSourceSequences) != len(index.PublicationSourceSequences) {
+		return fmt.Errorf("index publication source sequences disagree with the signed DPM selection")
+	}
+	for i := range sel.PublicationSourceSequences {
+		if sel.PublicationSourceSequences[i] != index.PublicationSourceSequences[i] {
+			return fmt.Errorf("index publication source sequences disagree with the signed DPM selection")
+		}
+	}
+	var offset int64
+	for _, record := range index.Records {
+		tags := record.SourceTags
+		if filter.ProviderID != "" && tags.ProviderID != filter.ProviderID {
+			return fmt.Errorf("index record %s provider %q differs from signed query %q", record.CID, tags.ProviderID, filter.ProviderID)
+		}
+		if filter.SourceName != "" && tags.SourceName != filter.SourceName {
+			return fmt.Errorf("index record %s source %q differs from signed query %q", record.CID, tags.SourceName, filter.SourceName)
+		}
+		if filter.BatchID != "" && tags.BatchID != filter.BatchID {
+			return fmt.Errorf("index record %s batch %q differs from signed query %q", record.CID, tags.BatchID, filter.BatchID)
+		}
+		if record.Offset != offset || record.Length <= 0 || record.Length > shardSize-offset-4 {
+			return fmt.Errorf("%w: index record %s does not cover the next shard frame", ErrDatasetPublicationMisstated, record.CID)
+		}
+		offset += 4 + record.Length
+	}
+	if offset != shardSize {
+		return fmt.Errorf("%w: index does not cover the complete shard", ErrDatasetPublicationMisstated)
 	}
 	return nil
 }
 
-// importDatasetShardBytes is ImportDatasetShardContext storing nothing when
-// the index lists more records than statedRecords (no limit when negative).
-func (s *FlatSQLStore) importDatasetShardBytes(ctx context.Context, shardBytes, indexBytes []byte, providerPeerID string, statedRecords int64) (int, *DatasetExportIndex, error) {
+// importDatasetShardBytes is ImportDatasetShardContext validating the index
+// against manifest when provided.
+func (s *FlatSQLStore) importDatasetShardBytes(ctx context.Context, shardBytes, indexBytes []byte, providerPeerID string, manifest *dpm.DPM) (int, *DatasetExportIndex, error) {
 	if s == nil {
 		return 0, nil, fmt.Errorf("store is required")
 	}
@@ -1309,7 +1593,7 @@ func (s *FlatSQLStore) importDatasetShardBytes(ctx context.Context, shardBytes, 
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := statedRecordsKept(index, statedRecords); err != nil {
+	if err := validateDatasetImportIndex(manifest, index, int64(len(shardBytes)), int64(len(indexBytes))); err != nil {
 		return 0, nil, err
 	}
 	if err := verifyBytesCIDAndHash("shard", shardBytes, index.ShardCID, index.ShardSHA256); err != nil {
@@ -1346,13 +1630,12 @@ func (s *FlatSQLStore) ImportDatasetShardFromFiles(shardPath, indexPath, provide
 // ImportDatasetShardFromFilesContext is ImportDatasetShardFromFiles under ctx:
 // see importDatasetShardRecords for how the deadline holds.
 func (s *FlatSQLStore) ImportDatasetShardFromFilesContext(ctx context.Context, shardPath, indexPath, providerPeerID string) (int, *DatasetExportIndex, error) {
-	return s.importDatasetShardFiles(ctx, shardPath, indexPath, providerPeerID, -1)
+	return s.importDatasetShardFiles(ctx, shardPath, indexPath, providerPeerID, nil)
 }
 
-// importDatasetShardFiles is ImportDatasetShardFromFilesContext storing
-// nothing when the index lists more records than statedRecords (no limit
-// when negative).
-func (s *FlatSQLStore) importDatasetShardFiles(ctx context.Context, shardPath, indexPath, providerPeerID string, statedRecords int64) (int, *DatasetExportIndex, error) {
+// importDatasetShardFiles is ImportDatasetShardFromFilesContext validating the
+// index against manifest when provided.
+func (s *FlatSQLStore) importDatasetShardFiles(ctx context.Context, shardPath, indexPath, providerPeerID string, manifest *dpm.DPM) (int, *DatasetExportIndex, error) {
 	if s == nil {
 		return 0, nil, fmt.Errorf("store is required")
 	}
@@ -1372,11 +1655,11 @@ func (s *FlatSQLStore) importDatasetShardFiles(ctx context.Context, shardPath, i
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := statedRecordsKept(index, statedRecords); err != nil {
-		return 0, nil, err
-	}
 	shardSHA, shardSize, err := verifyFileCIDAndHash("shard", shardPath, index.ShardCID, index.ShardSHA256)
 	if err != nil {
+		return 0, nil, err
+	}
+	if err := validateDatasetImportIndex(manifest, index, shardSize, int64(len(indexBytes))); err != nil {
 		return 0, nil, err
 	}
 	if index.ResultSHA256 != "" && shardSHA != index.ResultSHA256 {
@@ -1746,10 +2029,15 @@ func BuildSignedDatasetPublicationManifest(outputDir string, opts DatasetPublica
 	if opts.QueryEngineVers == "" {
 		opts.QueryEngineVers = "sdn-index-v1"
 	}
+	if err := validateExportForSignedManifest(opts); err != nil {
+		return nil, err
+	}
 
 	if datasetManifestMisstate != nil && opts.Export != nil {
 		export := *opts.Export
 		export.SourceBatches = append([]DatasetExportSourceBatch(nil), opts.Export.SourceBatches...)
+		export.QuerySelection = opts.Export.QuerySelection.Clone()
+		export.RecordWindow = opts.Export.RecordWindow.Clone()
 		datasetManifestMisstate(&export)
 		opts.Export = &export
 	}
@@ -1784,6 +2072,88 @@ func BuildSignedDatasetPublicationManifest(outputDir string, opts DatasetPublica
 	}, nil
 }
 
+func validateExportForSignedManifest(opts DatasetPublicationManifestOptions) error {
+	export := opts.Export
+	if export == nil {
+		return fmt.Errorf("dataset export is required")
+	}
+	sel, err := resolvedDPMQuerySelection(export, opts)
+	if err != nil {
+		return err
+	}
+	if sel.RecordWindow == nil {
+		return nil
+	}
+	expectedCount, err := sel.RecordWindow.ExpectedRecordCount()
+	if err != nil {
+		return err
+	}
+	if export.RecordCount < 0 || uint64(export.RecordCount) != expectedCount {
+		return fmt.Errorf("exported %d records outside signed DPM window offset=%d limit=%d total=%d (want %d)",
+			export.RecordCount, sel.RecordWindow.RecordOffset, sel.RecordWindow.RequestedLimit, sel.RecordWindow.TotalRecordCount, expectedCount)
+	}
+	if export.ShardSHA256 != export.ResultSHA256 || export.ShardBytes <= 0 || export.IndexBytes <= 0 {
+		return fmt.Errorf("DPM record window requires matching shard/result digest and positive asset sizes")
+	}
+	if !isLowerHexSHA256(export.ShardSHA256) || !isLowerHexSHA256(export.IndexSHA256) {
+		return fmt.Errorf("DPM record window requires lowercase 64-hex SHA-256 asset digests")
+	}
+	var sourceCount uint64
+	for _, src := range export.SourceBatches {
+		if src.RecordCount > expectedCount-sourceCount {
+			return fmt.Errorf("DPM source batch record count exceeds signed window expectation %d", expectedCount)
+		}
+		sourceCount += src.RecordCount
+	}
+	if sourceCount != expectedCount {
+		return fmt.Errorf("DPM source batch count %d differs from signed window expectation %d", sourceCount, expectedCount)
+	}
+	return nil
+}
+
+func resolvedDPMQuerySelection(export *DatasetExport, opts DatasetPublicationManifestOptions) (DPMQuerySelection, error) {
+	if export == nil {
+		return DPMQuerySelection{}, fmt.Errorf("dataset export is required")
+	}
+	var sel DPMQuerySelection
+	switch {
+	case opts.QuerySelection != nil:
+		sel = opts.QuerySelection.Clone()
+	case len(export.QuerySelection.SchemaNames) > 0:
+		sel = export.QuerySelection.Clone()
+	case strings.TrimSpace(export.CanonicalQuery) != "":
+		parsed, err := ParseCanonicalExportQuery([]byte(export.CanonicalQuery))
+		if err != nil {
+			return DPMQuerySelection{}, fmt.Errorf("parse export canonical query: %w", err)
+		}
+		window := export.RecordWindow.Clone()
+		if window == nil && parsed.TotalRecordCount != nil {
+			window = &DatasetRecordWindow{
+				RecordOffset:     uint64(max(0, parsed.Offset)),
+				RequestedLimit:   uint64(max(0, parsed.Limit)),
+				TotalRecordCount: *parsed.TotalRecordCount,
+			}
+		}
+		sel = DPMQuerySelectionFromFilter(parsed, window)
+	default:
+		sel = DPMQuerySelection{
+			SchemaNames:  canonicalStringSet(singleNonEmptySlice(export.SchemaName)),
+			RecordWindow: export.RecordWindow.Clone(),
+		}
+	}
+	if opts.RecordWindow != nil {
+		sel.RecordWindow = opts.RecordWindow.Clone()
+	}
+	if len(sel.SchemaNames) == 0 && strings.TrimSpace(export.SchemaName) != "" {
+		sel.SchemaNames = canonicalStringSet([]string{export.SchemaName})
+	}
+	sel.SchemaNames = canonicalStringSet(sel.SchemaNames)
+	sel.ProviderIDs = canonicalStringSet(sel.ProviderIDs)
+	sel.SourceNames = canonicalStringSet(sel.SourceNames)
+	sel.BatchIDs = canonicalStringSet(sel.BatchIDs)
+	return sel, nil
+}
+
 func buildDatasetPublicationManifestBytes(opts DatasetPublicationManifestOptions, signature []byte, signatureType string) ([]byte, error) {
 	export := opts.Export
 	if strings.TrimSpace(export.ShardCID) == "" || strings.TrimSpace(export.IndexCID) == "" {
@@ -1791,6 +2161,25 @@ func buildDatasetPublicationManifestBytes(opts DatasetPublicationManifestOptions
 	}
 	if strings.TrimSpace(export.QuerySHA256) == "" || strings.TrimSpace(export.ResultSHA256) == "" {
 		return nil, fmt.Errorf("export query and result hashes are required")
+	}
+	sel, err := resolvedDPMQuerySelection(export, opts)
+	if err != nil {
+		return nil, err
+	}
+	expectedCanonical := string(FormatCanonicalDPMQuery(sel))
+	expectedQuerySHA := sha256Hex([]byte(expectedCanonical))
+	canonicalQueryText := export.CanonicalQuery
+	querySHAText := export.QuerySHA256
+	if canonicalQueryText == "" {
+		canonicalQueryText = expectedCanonical
+	} else if canonicalQueryText != expectedCanonical {
+		return nil, fmt.Errorf("export CANONICAL_QUERY %q does not match typed DPMQueryBinding %q", canonicalQueryText, expectedCanonical)
+	}
+	if querySHAText != expectedQuerySHA {
+		return nil, fmt.Errorf("export QUERY_SHA256 %q does not match typed canonical query digest %q", querySHAText, expectedQuerySHA)
+	}
+	if !isLowerHexSHA256(export.ResultSHA256) {
+		return nil, fmt.Errorf("export RESULT_SHA256 %q must be lowercase 64-hex SHA-256", export.ResultSHA256)
 	}
 
 	builder := flatbuffers.NewBuilder(1024)
@@ -1831,7 +2220,7 @@ func buildDatasetPublicationManifestBytes(opts DatasetPublicationManifestOptions
 		sourceOffsets = append(sourceOffsets, buildDPMSourceBatch(builder, source))
 	}
 	sourcesVector := buildOffsetVector(builder, sourceOffsets, dpm.DPMStartSOURCESVector)
-	queryOffset := buildDPMQueryBinding(builder, export, opts)
+	queryOffset := buildDPMQueryBinding(builder, canonicalQueryText, querySHAText, export.ResultSHA256, opts, sel)
 	encryptionOffset := buildDPMEncryptionBinding(builder, export)
 	signatureOffset := flatbuffers.UOffsetT(0)
 	if len(signature) > 0 {
@@ -1941,21 +2330,54 @@ func buildDPMSourceBatch(builder *flatbuffers.Builder, source DatasetExportSourc
 	return dpm.DPMSourceBatchEnd(builder)
 }
 
-func buildDPMQueryBinding(builder *flatbuffers.Builder, export *DatasetExport, opts DatasetPublicationManifestOptions) flatbuffers.UOffsetT {
-	canonicalQuery := builder.CreateString(export.CanonicalQuery)
-	querySHA := builder.CreateString(export.QuerySHA256)
-	resultSHA := builder.CreateString(export.ResultSHA256)
+func buildDPMQueryBinding(builder *flatbuffers.Builder, canonicalQueryText, querySHAText, resultSHAText string, opts DatasetPublicationManifestOptions, sel DPMQuerySelection) flatbuffers.UOffsetT {
+	canonicalOrderVal := opts.CanonicalOrder
+	if canonicalOrderVal == "" {
+		canonicalOrderVal = datasetCanonicalOrder
+	}
+	canonicalQuery := builder.CreateString(canonicalQueryText)
+	querySHA := builder.CreateString(querySHAText)
+	resultSHA := builder.CreateString(resultSHAText)
 	queryEngine := builder.CreateString(opts.QueryEngine)
 	queryEngineVersion := builder.CreateString(opts.QueryEngineVers)
-	canonicalOrder := builder.CreateString("FlatSQL export order v1")
-	queryProtocol := builder.CreateString("")
-	windowStart, windowEnd := queryWindowFromCanonical(export.CanonicalQuery)
-	windowStartOffset := builder.CreateString(windowStart)
-	windowEndOffset := builder.CreateString(windowEnd)
-	schemaNames := buildStringVector(builder, []string{export.SchemaName}, dpm.DPMQueryBindingStartSCHEMA_NAMESVector)
-	providerIDs := buildStringVector(builder, uniqueNonEmptySourceField(export.SourceBatches, func(s DatasetExportSourceBatch) string { return s.ProviderID }), dpm.DPMQueryBindingStartPROVIDER_IDSVector)
-	sourceNames := buildStringVector(builder, uniqueNonEmptySourceField(export.SourceBatches, func(s DatasetExportSourceBatch) string { return s.SourceName }), dpm.DPMQueryBindingStartSOURCE_NAMESVector)
-	batchIDs := buildStringVector(builder, uniqueNonEmptySourceField(export.SourceBatches, func(s DatasetExportSourceBatch) string { return s.SourceSHA256 }), dpm.DPMQueryBindingStartBATCH_IDSVector)
+	canonicalOrder := builder.CreateString(canonicalOrderVal)
+	queryProtocol := builder.CreateString(opts.QueryProtocol)
+	windowStartOffset := builder.CreateString(sel.WindowStart)
+	windowEndOffset := builder.CreateString(sel.WindowEnd)
+	schemaNames := buildStringVector(builder, canonicalStringSet(sel.SchemaNames), dpm.DPMQueryBindingStartSCHEMA_NAMESVector)
+	providerIDs := buildStringVector(builder, canonicalStringSet(sel.ProviderIDs), dpm.DPMQueryBindingStartPROVIDER_IDSVector)
+	sourceNames := buildStringVector(builder, canonicalStringSet(sel.SourceNames), dpm.DPMQueryBindingStartSOURCE_NAMESVector)
+	batchIDs := buildStringVector(builder, canonicalStringSet(sel.BatchIDs), dpm.DPMQueryBindingStartBATCH_IDSVector)
+
+	var recordWindowOffset flatbuffers.UOffsetT
+	if sel.RecordWindow != nil {
+		dpm.DPMRecordWindowStart(builder)
+		dpm.DPMRecordWindowAddRECORD_OFFSET(builder, sel.RecordWindow.RecordOffset)
+		dpm.DPMRecordWindowAddREQUESTED_LIMIT(builder, sel.RecordWindow.RequestedLimit)
+		dpm.DPMRecordWindowAddTOTAL_RECORD_COUNT(builder, sel.RecordWindow.TotalRecordCount)
+		recordWindowOffset = dpm.DPMRecordWindowEnd(builder)
+	}
+	var pubSourceSeqsOffset flatbuffers.UOffsetT
+	if len(sel.PublicationSourceSequences) > 0 {
+		dpm.DPMQueryBindingStartPUBLICATION_SOURCE_SEQUENCESVector(builder, len(sel.PublicationSourceSequences))
+		for i := len(sel.PublicationSourceSequences) - 1; i >= 0; i-- {
+			builder.PrependUint64(sel.PublicationSourceSequences[i])
+		}
+		pubSourceSeqsOffset = builder.EndVector(len(sel.PublicationSourceSequences))
+	}
+	var epochDayOffset, entityIDOffset, objectTypeOffset, opsStatusCodeOffset flatbuffers.UOffsetT
+	if sel.EpochDay != "" {
+		epochDayOffset = builder.CreateString(sel.EpochDay)
+	}
+	if sel.EntityID != "" {
+		entityIDOffset = builder.CreateString(sel.EntityID)
+	}
+	if sel.ObjectType != "" {
+		objectTypeOffset = builder.CreateString(sel.ObjectType)
+	}
+	if sel.OpsStatusCode != "" {
+		opsStatusCodeOffset = builder.CreateString(sel.OpsStatusCode)
+	}
 
 	dpm.DPMQueryBindingStart(builder)
 	dpm.DPMQueryBindingAddCANONICAL_QUERY(builder, canonicalQuery)
@@ -1971,6 +2393,46 @@ func buildDPMQueryBinding(builder *flatbuffers.Builder, export *DatasetExport, o
 	dpm.DPMQueryBindingAddBATCH_IDS(builder, batchIDs)
 	dpm.DPMQueryBindingAddWINDOW_START(builder, windowStartOffset)
 	dpm.DPMQueryBindingAddWINDOW_END(builder, windowEndOffset)
+	if recordWindowOffset != 0 {
+		dpm.DPMQueryBindingAddRECORD_WINDOW(builder, recordWindowOffset)
+	}
+	if sel.PublicationCutoff != 0 {
+		dpm.DPMQueryBindingAddPUBLICATION_CUTOFF(builder, sel.PublicationCutoff)
+	}
+	if sel.PublicationSourceCutoff != 0 {
+		dpm.DPMQueryBindingAddPUBLICATION_SOURCE_CUTOFF(builder, sel.PublicationSourceCutoff)
+	}
+	if pubSourceSeqsOffset != 0 {
+		dpm.DPMQueryBindingAddPUBLICATION_SOURCE_SEQUENCES(builder, pubSourceSeqsOffset)
+	}
+	if epochDayOffset != 0 {
+		dpm.DPMQueryBindingAddEPOCH_DAY(builder, epochDayOffset)
+	}
+	if sel.HasNoradCatID {
+		dpm.DPMQueryBindingAddHAS_NORAD_CAT_ID(builder, true)
+		dpm.DPMQueryBindingAddNORAD_CAT_ID(builder, sel.NoradCatID)
+	}
+	if entityIDOffset != 0 {
+		dpm.DPMQueryBindingAddENTITY_ID(builder, entityIDOffset)
+	}
+	if objectTypeOffset != 0 {
+		dpm.DPMQueryBindingAddOBJECT_TYPE(builder, objectTypeOffset)
+	}
+	if opsStatusCodeOffset != 0 {
+		dpm.DPMQueryBindingAddOPS_STATUS_CODE(builder, opsStatusCodeOffset)
+	}
+	if sel.ActivePayloads {
+		dpm.DPMQueryBindingAddACTIVE_PAYLOADS(builder, true)
+	}
+	if sel.CAReadyResidentSet {
+		dpm.DPMQueryBindingAddCA_READY_RESIDENT_SET(builder, true)
+	}
+	if sel.AllowLargeResultSet {
+		dpm.DPMQueryBindingAddALLOW_LARGE_RESULT_SET(builder, true)
+	}
+	if sel.OrderByCID {
+		dpm.DPMQueryBindingAddORDER_BY_CID(builder, true)
+	}
 	return dpm.DPMQueryBindingEnd(builder)
 }
 
@@ -2002,27 +2464,6 @@ func buildStringVector(builder *flatbuffers.Builder, values []string, start func
 	return buildOffsetVector(builder, offsets, start)
 }
 
-func uniqueNonEmptySourceField(sources []DatasetExportSourceBatch, selectValue func(DatasetExportSourceBatch) string) []string {
-	seen := map[string]bool{}
-	values := make([]string, 0, len(sources))
-	for _, source := range sources {
-		value := strings.TrimSpace(selectValue(source))
-		if value == "" || seen[value] {
-			continue
-		}
-		seen[value] = true
-		values = append(values, value)
-	}
-	return values
-}
-
-func queryWindowFromCanonical(canonical string) (string, string) {
-	// The canonical query JSON already carries the full replay filter. These
-	// fields are optional DPM conveniences, so leave them empty here rather than
-	// parsing the canonical document a second time.
-	return "", ""
-}
-
 // datasetFileIDSchema is the "<name>.fbs" part of a publication FILE_ID.
 func datasetFileIDSchema(fileID string) string {
 	for _, part := range strings.Split(fileID, ":") {
@@ -2045,12 +2486,13 @@ func datasetPublicationFileID(opts DatasetPublicationManifestOptions) string {
 }
 
 type publicationAsset struct {
-	Kind   string
-	CID    string
-	File   string
-	SHA256 string
-	Bytes  uint64
-	Schema string
+	DataRoot string
+	Kind     string
+	CID      string
+	File     string
+	SHA256   string
+	Bytes    uint64
+	Schema   string
 }
 
 func parseAndVerifyDatasetManifest(manifestBytes []byte, providerPublicKey crypto.PubKey) (*dpm.DPM, []byte, error) {
@@ -2083,11 +2525,12 @@ func parseAndVerifyDatasetManifest(manifestBytes []byte, providerPublicKey crypt
 }
 
 func rebuildUnsignedDatasetManifest(manifest *dpm.DPM) ([]byte, error) {
-	query := manifest.QUERY(nil)
-	if query == nil {
-		return nil, fmt.Errorf("DPM missing query binding")
+	sel, _, err := ValidateDPMQueryBinding(manifest)
+	if err != nil {
+		return nil, err
 	}
-	assetMap, err := manifestAssetMap(manifest)
+	query := manifest.QUERY(nil)
+	assetMap, err := manifestAssetMapStrict(manifest, sel.RecordWindow != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2103,12 +2546,9 @@ func rebuildUnsignedDatasetManifest(manifest *dpm.DPM) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse DPM publish timestamp: %w", err)
 	}
-	// The provider exactly as signed: a publication of records without source
-	// tags lists none, and naming the provider peer in its place rebuilt other
-	// bytes than were signed, so such a manifest never verified (stack #2585).
 	providerID := ""
-	if providerIDs := dpmStringVectorValues(query.PROVIDER_IDSLength(), query.PROVIDER_IDS); len(providerIDs) > 0 {
-		providerID = providerIDs[0]
+	if len(sel.ProviderIDs) > 0 {
+		providerID = sel.ProviderIDs[0]
 	}
 	sourceBatches := make([]DatasetExportSourceBatch, 0, manifest.SOURCESLength())
 	for i := 0; i < manifest.SOURCESLength(); i++ {
@@ -2136,6 +2576,8 @@ func rebuildUnsignedDatasetManifest(manifest *dpm.DPM) ([]byte, error) {
 	}
 	export := &DatasetExport{
 		SchemaName:     shard.Schema,
+		QuerySelection: sel.Clone(),
+		RecordWindow:   sel.RecordWindow.Clone(),
 		CanonicalQuery: string(query.CANONICAL_QUERY()),
 		QuerySHA256:    string(query.QUERY_SHA256()),
 		ResultSHA256:   string(query.RESULT_SHA256()),
@@ -2188,6 +2630,10 @@ func rebuildUnsignedDatasetManifest(manifest *dpm.DPM) ([]byte, error) {
 		IndexSchemaHash: shardSchemaHash(manifest, index.Kind),
 		QueryEngine:     string(query.QUERY_ENGINE()),
 		QueryEngineVers: string(query.QUERY_ENGINE_VERSION()),
+		CanonicalOrder:  string(query.CANONICAL_ORDER()),
+		QueryProtocol:   string(query.QUERY_PROTOCOL()),
+		QuerySelection:  &sel,
+		RecordWindow:    sel.RecordWindow.Clone(),
 		AuxiliaryAssets: auxiliaryAssets,
 	}, nil, "")
 }
@@ -2214,6 +2660,10 @@ func shardSchemaHash(manifest *dpm.DPM, kind string) string {
 }
 
 func manifestAssetMap(manifest *dpm.DPM) (map[string]publicationAsset, error) {
+	return manifestAssetMapStrict(manifest, false)
+}
+
+func manifestAssetMapStrict(manifest *dpm.DPM, rejectDuplicates bool) (map[string]publicationAsset, error) {
 	assets := make(map[string]publicationAsset, manifest.ASSETSLength())
 	for i := 0; i < manifest.ASSETSLength(); i++ {
 		var asset dpm.DPMAsset
@@ -2225,13 +2675,19 @@ func manifestAssetMap(manifest *dpm.DPM) (map[string]publicationAsset, error) {
 		if cidValue == "" {
 			return nil, fmt.Errorf("DPM %s asset missing CID", kind)
 		}
+		if rejectDuplicates && (kind == "DATA_SHARD" || kind == "QUERY_INDEX") {
+			if _, exists := assets[kind]; exists {
+				return nil, fmt.Errorf("DPM record window has duplicate %s assets", kind)
+			}
+		}
 		assets[kind] = publicationAsset{
-			Kind:   kind,
-			CID:    cidValue,
-			File:   strings.TrimSpace(string(asset.FILE_NAME())),
-			SHA256: strings.TrimSpace(string(asset.BYTE_SHA256())),
-			Bytes:  asset.BYTE_LENGTH(),
-			Schema: strings.TrimSpace(string(asset.SCHEMA_NAME())),
+			DataRoot: strings.TrimSpace(string(asset.DATA_ROOT())),
+			Kind:     kind,
+			CID:      cidValue,
+			File:     strings.TrimSpace(string(asset.FILE_NAME())),
+			SHA256:   strings.TrimSpace(string(asset.BYTE_SHA256())),
+			Bytes:    asset.BYTE_LENGTH(),
+			Schema:   strings.TrimSpace(string(asset.SCHEMA_NAME())),
 		}
 	}
 	return assets, nil

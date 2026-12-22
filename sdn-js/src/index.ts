@@ -275,8 +275,22 @@ export type {
   SignedPnmEvidence,
   RawTopicPublisher,
 } from './pnm-publisher';
-export { verifySignedDatasetManifest, rebuildUnsignedDatasetManifest } from './dataset-manifest-verifier';
-export type { DatasetManifestEvidence } from './dataset-manifest-verifier';
+export {
+  verifySignedDatasetManifest,
+  verifySignedDatasetWindowPlan,
+  rebuildUnsignedDatasetManifest,
+  formatCanonicalDPMQuery,
+  extractDPMQuerySelection,
+} from './dataset-manifest-verifier';
+export type {
+  DatasetManifestEvidence,
+  DatasetManifestAssetEvidence,
+  DatasetRecordWindow,
+  DPMQuerySelection,
+  VerifyDatasetManifestOptions,
+  VerifyDatasetWindowPlanOptions,
+  VerifiedDatasetWindowPlan,
+} from './dataset-manifest-verifier';
 export {
   createModuleRuntimeManager,
   MemoryModuleBytesStore,

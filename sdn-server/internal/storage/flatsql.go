@@ -2640,6 +2640,7 @@ type IndexedRecordQuery struct {
 	BatchID             string
 	Limit               int
 	Offset              int
+	TotalRecordCount    *uint64 `json:"-"`
 	AllowLargeResultSet bool
 	OrderByCID          bool
 }
