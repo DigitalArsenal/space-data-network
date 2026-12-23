@@ -2,7 +2,8 @@
 // $OXC and $PFT on a node (stack #3656, #3600, #3633): a scratch native SDN node built from this checkout embeds both
 // standards (wide ordinals 352, 353) with their search schemas, stores a record of each through the publish lane, signs
 // each as a dataset publication, and answers each byte-for-byte over the $QRP query API. What a record leaves out reads
-// as not given, and a zero stays a zero. A $LAM keeps whose motion its ascent shows (REFERENCE_ASCENT, stack #3737).
+// as not given, and a zero stays a zero. A $LAM keeps whose motion its ascent shows (REFERENCE_ASCENT, stack #3737),
+// and a $SCN keeps an object's rotations next to its orbit (ATTITUDE_CID, stack #3776).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -120,6 +121,8 @@ const { LAM, LAMT } = await lib("LAM/LAM.js");
 const { lamReferenceAscentT } = await lib("LAM/lamReferenceAscent.js");
 const { lamReferenceMatch } = await lib("LAM/lamReferenceMatch.js");
 const { lamReferenceOrigin } = await lib("LAM/lamReferenceOrigin.js");
+const { SCN, SCNT } = await lib("SCN/SCN.js");
+const { SCNReferenceT } = await lib("SCN/SCNReference.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -162,6 +165,15 @@ function buildLamBytes() {
   return b.asUint8Array();
 }
 
+function buildScnBytes() {
+  const rec = Object.assign(new SCNT(), {
+    REFERENCES: [Object.assign(new SCNReferenceT(), { TRAJECTORY_CID: "e2e-orbit-cid", ATTITUDE_CID: "e2e-attitude-cid" })],
+  });
+  const b = new fb.Builder(1024);
+  SCN.finishSCNBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
 function frame(records) {
   const out = new Uint8Array(records.reduce((n, bytes) => n + 4 + bytes.length, 0));
   const view = new DataView(out.buffer);
@@ -177,6 +189,7 @@ function frame(records) {
 const oxcRecord = buildOxcBytes();
 const pftRecord = buildPftBytes();
 const lamRecord = buildLamBytes();
+const scnRecord = buildScnBytes();
 check(OXC.bufferHasIdentifier(new fb.ByteBuffer(oxcRecord)), `built $OXC (${oxcRecord.length} B)`);
 check(PFT.bufferHasIdentifier(new fb.ByteBuffer(pftRecord)), `built $PFT (${pftRecord.length} B)`);
 
@@ -318,8 +331,11 @@ try {
     [lamReferenceMatch.OTHER_VEHICLE, lamReferenceOrigin.PRODUCER, "Falcon 9", "CRS-16", 518.5]);
   assert.ok(Number.isNaN(own.SCALED_AFTER_S), "a scaling that was not given is NaN, never zero");
 
+  const { REFERENCES: [placed] } = SCN.getRootAsSCN(new fb.ByteBuffer(await roundTripLane(lane("SCN.fbs"), scnRecord))).unpack();
+  assert.deepEqual([placed.TRAJECTORY_CID, placed.ATTITUDE_CID], ["e2e-orbit-cid", "e2e-attitude-cid"]);
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT and $LAM stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM and $SCN stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);
