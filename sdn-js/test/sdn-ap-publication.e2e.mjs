@@ -38,11 +38,11 @@ const key = issuer.publicKey.export({ format: 'der', type: 'spki' }).subarray(-3
 const publisher = { peerId: '16Uiu2HAmFixturePeer', signingKeyHex: key.toString('hex'), signingKeySHA256: sha(key) };
 const profile = 'dataset-publication-offset-v1';
 
-async function elements(time) {
+async function elements(time, objects = 2) {
   const gp = [], advanced = [];
   const host = await openModuleHost('ap');
   try {
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < objects; i++) {
       const row = {
         NORAD_CAT_ID: 90100 + i, OBJECT_NAME: 'SDK FIXTURE ' + i, OBJECT_ID: '2026-99' + i + 'A', ORIGINATOR: 'SDN',
         EPOCH: new Date(time - 3600_000).toISOString().replace('Z', '000'), MEAN_MOTION: 14.7 + i * 0.2,
@@ -271,6 +271,64 @@ try {
     store = edition(pair);
     checkEdition(await snapshots.sync(), store, now, 1);
   } finally { await snapshots.close(); }
+  const last = store;
+
+  // A new issue of 10 objects lands window by window: 4 GP windows, 7 advanced
+  // ones. A serving node lists the windows it holds without a completion
+  // until the last one is there.
+  const issued = now - 500;
+  const large = Object.entries(await elements(issued, 10)).flatMap(([schema, records]) => publish(schema, records, issued));
+  const lane = (rows, schema) => rows.filter(r => r.row.SCHEMA_NAME === schema);
+  const landing = (schema, windows, at) => lane(large, schema).slice(0, windows).map(r => {
+    const row = { ...r.row, BATCH_COMPLETION: '', BATCH_REVISION: '', BATCH_TOTAL_RECORDS: 0, PUBLISHED_AT_MS: at };
+    return { ...r, row };
+  });
+  const gp = lane(large, 'OMM.fbs'), advanced = lane(large, 'OCM.fbs');
+  assert.deepEqual([gp.length, advanced.length], [4, 7]);
+  const arriving = memoryCache();
+  const following = createSdnApSnapshotSource({ cache: arriving, catalogRelay: address, publisher, now: () => now });
+  const reader = await open(memoryCache());
+  try {
+    for (const [name, at, state, rows, gpLane] of [
+      ['GP landing', issued, 'arriving', landing('OMM.fbs', 2, issued), { windows: 2, complete: false }],
+      ['4 of 7 windows', issued, 'arriving', [...gp, ...landing('OCM.fbs', 4, issued)], { windows: 4, complete: true }],
+    ]) {
+      store = [...rows, ...first];
+      const newer = { issued, state, lastWindowAt: at,
+        lanes: { omm: gpLane, ocm: { windows: rows.length - gpLane.windows, complete: false } } };
+      const kept = await following.sync();
+      checkEdition(kept, first, before, 2);
+      assert.deepEqual(kept.newer, newer, name);
+      const synced = await reader.sync();
+      assert.deepEqual([synced.source, synced.issued, synced.offline], ['peer', before, null], name);
+      assert.deepEqual(synced.newer, newer, name);
+      assert.deepEqual(reader.status().newer, newer, name);
+    }
+    // The same 4 windows, and no other for an hour: broken off.
+    const later = createSdnApSnapshotSource({ cache: memoryCache(), catalogRelay: address, publisher, now: () => now + 3600_000 });
+    try {
+      const kept = await later.sync();
+      checkEdition(kept, first, before, 2);
+      assert.equal(kept.newer.state, 'stopped');
+    } finally { await later.close(); }
+    // The relay retired the old GP set: neither issue is complete in both lanes.
+    const image = await arriving.read();
+    store = [...gp, ...landing('OCM.fbs', 4, issued), ...lane(first, 'OCM.fbs')];
+    await assert.rejects(following.sync(), /no issue is complete in both lanes; the newest is still arriving \(OMM 4 windows, complete; OCM 4 windows, incomplete\)/);
+    assert.deepEqual(await arriving.read(), image);
+    checkEdition(await following.restore(), first, before, 2);
+    // The last windows land: the new issue is read, whole.
+    store = [...large, ...first];
+    const replaced = await following.sync();
+    checkEdition(replaced, large, issued, 10);
+    assert.equal(replaced.newer, null);
+    const synced = await reader.sync();
+    assert.deepEqual([synced.source, synced.issued, synced.offline, synced.newer], ['peer', issued, null, null]);
+  } finally {
+    await reader.close();
+    await following.close();
+  }
+  store = last;
   assert.deepEqual(errors, []);
   await server.stop();
   const offline = createSdnApSnapshotSource({ cache: exact, publisher, now: () => now });
@@ -295,7 +353,7 @@ try {
   const restored = await createSdnAp({ cache, transport: null, now: () => now });
   try { await restored.restore(); assert.deepEqual(await fly(restored), latest); }
   finally { await restored.close(); }
-  console.log('PASS scoped signed batches, interleaved publisher datasets, failed replacements, replay and offline restart');
+  console.log('PASS scoped signed batches, an issue still landing or broken off, interleaved publisher datasets, failed replacements, replay and offline restart');
 } finally {
   await client.close();
   await server.stop();
