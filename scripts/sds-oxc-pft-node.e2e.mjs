@@ -2,7 +2,7 @@
 // $OXC and $PFT on a node (stack #3656, #3600, #3633): a scratch native SDN node built from this checkout embeds both
 // standards (wide ordinals 352, 353) with their search schemas, stores a record of each through the publish lane, signs
 // each as a dataset publication, and answers each byte-for-byte over the $QRP query API. What a record leaves out reads
-// as not given, and a zero stays a zero.
+// as not given, and a zero stays a zero. A $LAM keeps whose motion its ascent shows (REFERENCE_ASCENT, stack #3737).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -116,6 +116,10 @@ const { PFTPuffT } = await lib("PFT/PFTPuff.js");
 const { PFTLoadT } = await lib("PFT/PFTLoad.js");
 const { pftMatter } = await lib("PFT/pftMatter.js");
 const { pftSourceKind } = await lib("PFT/pftSourceKind.js");
+const { LAM, LAMT } = await lib("LAM/LAM.js");
+const { lamReferenceAscentT } = await lib("LAM/lamReferenceAscent.js");
+const { lamReferenceMatch } = await lib("LAM/lamReferenceMatch.js");
+const { lamReferenceOrigin } = await lib("LAM/lamReferenceOrigin.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -146,6 +150,18 @@ function buildPftBytes() {
   return b.asUint8Array();
 }
 
+function buildLamBytes() {
+  const rec = Object.assign(new LAMT(), {
+    MISSION_NAME: "e2e-launch", VEHICLE_NAME: "Vehicle X",
+    REFERENCE_ASCENT: Object.assign(new lamReferenceAscentT(), {
+      MATCH: lamReferenceMatch.OTHER_VEHICLE, ORIGIN: lamReferenceOrigin.PRODUCER, VEHICLE_NAME: "Falcon 9", MISSION_NAME: "CRS-16", CUTOFF_TIME: 518.5,
+    }),
+  });
+  const b = new fb.Builder(1024);
+  LAM.finishLAMBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
 function frame(records) {
   const out = new Uint8Array(records.reduce((n, bytes) => n + 4 + bytes.length, 0));
   const view = new DataView(out.buffer);
@@ -160,6 +176,7 @@ function frame(records) {
 
 const oxcRecord = buildOxcBytes();
 const pftRecord = buildPftBytes();
+const lamRecord = buildLamBytes();
 check(OXC.bufferHasIdentifier(new fb.ByteBuffer(oxcRecord)), `built $OXC (${oxcRecord.length} B)`);
 check(PFT.bufferHasIdentifier(new fb.ByteBuffer(pftRecord)), `built $PFT (${pftRecord.length} B)`);
 
@@ -296,8 +313,13 @@ try {
   assert.ok(Number.isNaN(pft.PUFFS[0].WIND_E_M_PER_S), "a wind that was not given is NaN, never zero");
   assert.deepEqual([pft.PUFFS[0].LOADS[0].MATTER, pft.PUFFS[0].LOADS[0].MASS_KG, pft.PUFFS[0].LOADS[0].END_S], [pftMatter.WATER_ICE, 12.5, Infinity]);
 
+  const { REFERENCE_ASCENT: own } = LAM.getRootAsLAM(new fb.ByteBuffer(await roundTripLane(lane("LAM.fbs"), lamRecord))).unpack();
+  assert.deepEqual([own.MATCH, own.ORIGIN, own.VEHICLE_NAME, own.MISSION_NAME, own.CUTOFF_TIME],
+    [lamReferenceMatch.OTHER_VEHICLE, lamReferenceOrigin.PRODUCER, "Falcon 9", "CRS-16", 518.5]);
+  assert.ok(Number.isNaN(own.SCALED_AFTER_S), "a scaling that was not given is NaN, never zero");
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC and $PFT stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT and $LAM stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);
