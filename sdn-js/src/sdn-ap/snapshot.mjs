@@ -92,7 +92,7 @@ export function bindSnapshot(loadClient) {
           requireSnapshot(next?.omm && next.ocm && next.notices.length === 2, 'missing signed streams');
           const result = admission(next, now(), cacheDays);
           await cache.write({ omm: next.omm, ocm: next.ocm, notices: next.notices });
-          return result;
+          return { ...result, newer: transport.newer() };
         });
       },
       async close() {
