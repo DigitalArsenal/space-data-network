@@ -5598,6 +5598,13 @@
   ],
   "plannedCapabilities": [
     {
+      "id": "launch-smoke-trail",
+      "name": "Launch smoke trail",
+      "plan": "analysis",
+      "status": "Built; not offered yet",
+      "summary": "The smoke of a launch in 3D, from the cloud at the pad to the trail behind the rocket. It drifts with the wind where wind data are at hand, spreads and fades. Worked out from the rocket's published thrust and masses and from its exhaust, with each assumption named. Falcon 9 and Electron first; a rocket without figures of its own shows none. The height of the pad cloud can be well off."
+    },
+    {
       "id": "hd-weather-clouds",
       "name": "High-definition weather clouds",
       "plan": "plus",
