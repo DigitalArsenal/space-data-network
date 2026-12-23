@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-21",
+  "updated": "2026-12-23",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -689,6 +689,39 @@
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:293-380; modes/mnv/surface.ts:101-117; engine/applyManeuvers.ts; live modules.pmm maneuver-planner 0.6.1, com.orbpro.lambert-izzo 0.2.0; source upgraded to analysis/lambert-izzo 0.3.0 (modules 13265eb01, PR #261, stack #1920/#1921: multi-revolution short/long branches with safeguarded Halley T_min(M) detection and WASI invoke fix); analysis/maneuver 0.8.0 externally validated end-to-end with analysis/conjunction-assessment 0.20.3 for pre-burn -> CAM -> post-burn 2D Pc across 0.5/1.0/1.5 rev leads in modules fbf18b11d (PR #278, stack #738 / CAP-190; not yet published to live modules.pmm); CAP-081/XG-08 (#718) SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): modes/modeCards.ts (MNV:LAMBERT PLANNER CAP-081/XG-08), modes/mnv/LambertDragEditor.svelte, modes/mnv/lambertDragController.ts, modes/mnv/MnvPanel.svelte, modes/mnv/surface.ts, store/maneuverPlan.ts",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
+    },
+    {
+      "id": "orbit-change-burn-plan",
+      "name": "Orbit change and burn plan demo",
+      "category": "flight-dynamics",
+      "tagline": "See why an orbit changed, then see the burn as a signed plan",
+      "summary": "A demo on a simulated satellite. It compares a burn with natural causes of an orbit change, then shows the burn as a signed plan with reaction wheels and a star tracker, read the way a satellite would read it. Nothing is sent to a real satellite.",
+      "capabilities": [
+        "Compares an impulsive burn and sustained thrust with drag, air density and solar storm explanations",
+        "Scores each explanation on later positions that its fit did not use",
+        "Shows the burn, the turn and hold on reaction wheels, the wheel unload and the star tracker's view",
+        "Checks the plan's signature in the browser before reading it, and refuses a changed plan",
+        "Runs the plan's two onboard commands in the browser and compares the answers with the recorded onboard run",
+        "The comparison as an SDS record and CSV, and the signed plan as it was sent"
+      ],
+      "standards": [
+        "SDS OXC",
+        "SDS MNV",
+        "SDS GNC",
+        "SDS ACU",
+        "CCSDS APM",
+        "SDS PNM",
+        "SDS REC"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "MNV:ORBIT CHANGE",
+        "MNV:BURN PLAN"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/mnv/orbitChange and burnPlan (stack #3600). src/tools/orbit-change-verify.mjs passed on https://spaceaware.io 2026-12-23 01:38Z and src/tools/burn-plan-card-verify.mjs 2026-12-23 03:29Z. One simulated case and one recorded plan; no real satellite is taken yet",
+      "plan": "free"
     },
     {
       "id": "ffm",
@@ -4959,6 +4992,7 @@
       "audience": "Mission designers and flight dynamics teams",
       "modules": [
         "maneuver-planning",
+        "orbit-change-burn-plan",
         "mission-maneuvers",
         "dual-mode-propulsion",
         "cislunar-design-od",
@@ -5171,6 +5205,7 @@
         "orbit-estimation",
         "catalog-composer",
         "maneuver-planning",
+        "orbit-change-burn-plan",
         "ffm",
         "propagator-suite",
         "orbit-analysis-toolkit",
@@ -5357,6 +5392,8 @@
     "TRK:CORRIDOR MONITOR",
     "CNJ:SCREEN GROUP",
     "MNV:CATALOG MANEUVERS",
+    "MNV:ORBIT CHANGE",
+    "MNV:BURN PLAN",
     "MNV:OPTIMAL CONTROL",
     "MNV:INTERPLANETARY",
     "MNV:ATTITUDE",

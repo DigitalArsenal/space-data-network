@@ -126,14 +126,21 @@ if (!readConsole) {
   if (!modeKeys.length) fail("no MODE_SURFACE_LOADERS keys found in registry.ts");
 
   // Cards: card("hotkey", "glyph", "LABEL", ...) under each mode's key; the
-  // sensor-planning cards live on the TRK panel.
+  // sensor-planning cards live on the TRK panel. A label may be a constant
+  // that modeCards.ts imports: it is read from the file that exports it.
   const source = readConsole(`${modesDir}/modeCards.ts`);
   const cardKeys = new Set();
+  const constantLabel = (name) => {
+    const from = [...source.matchAll(/import \{([^}]*)\} from "\.\/([^"]+)"/g)].find((m) => m[1].split(",").some((n) => n.trim() === name));
+    const label = from && readConsole(`${modesDir}/${from[2]}.ts`).match(new RegExp(`export const ${name}[^=]*= "([^"]+)"`))?.[1];
+    if (!label) fail(`console card label ${name} was not found: this check cannot tell which card it is`);
+    return label;
+  };
   let mode = null;
-  for (const m of source.matchAll(/key:\s*"([A-Z]+)"|SENSOR_PLANNING_CARDS[^=]*=|card\(\s*"[^"]*",\s*"[^"]*",\s*"([^"]+)"/g)) {
+  for (const m of source.matchAll(/key:\s*"([A-Z]+)"|SENSOR_PLANNING_CARDS[^=]*=|card\(\s*"[^"]*",\s*"[^"]*",\s*(?:"([^"]+)"|([A-Z][A-Z0-9_]*))/g)) {
     if (m[1]) mode = m[1];
     else if (m[0].startsWith("SENSOR_PLANNING_CARDS")) mode = "TRK";
-    else if (mode) cardKeys.add(`${mode}:${m[2]}`);
+    else if (mode) cardKeys.add(`${mode}:${m[2] ?? constantLabel(m[3])}`);
   }
 
   const covered = new Set(catalog.modules.flatMap((m) => m.covers || []));
