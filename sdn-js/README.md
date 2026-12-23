@@ -512,6 +512,15 @@ issue time across the two lanes. Another dataset from the same publisher
 cannot replace these streams. A rejected update keeps the verified cache
 under the reader's usual expiry rules. `restore()` reads that cache offline.
 
+It reads the newest issue that is complete in both lanes. While a newer one is
+landing, or after its announcement broke off, `newer` in the results of
+`sync()`, `start()` and `status()` describes it, and is null otherwise:
+`issued`, `state` (`arriving`, or `stopped` when no window came for 30
+minutes), `lastWindowAt`, and for each of `lanes.omm` and `lanes.ocm` the
+listed `windows` and whether they are `complete`. When the relay no longer
+holds an issue that is complete in both lanes, the update is rejected and the
+cache stays.
+
 Set `catalogRelay` to an authorized relay's libp2p multiaddr ending in its
 `/p2p/<peer-id>`. Set `catalogClient` to reuse a FlatSQL client and stop
 that client yourself. The issuer remains pinned independently. An explicit
@@ -544,7 +553,7 @@ The returned `omm` and `ocm` are original size-prefixed SDS streams. Each
 member has a GP, XP and AP product. `issued` and `validUntil` are Unix
 milliseconds. Stop using the edition when the oldest element expires.
 Restore verifies publisher signatures, stream digests, common issue, member
-identities and ages. A sync failure rejects and leaves the previous cache
+identities and ages. `sync()` also returns `newer`, as above. A sync failure rejects and leaves the previous cache
 intact. Reuse the source for successive updates and close it on disposal.
 The Node entry accepts a dedicated `fileCache` or `memoryCache` in the same
 interface.

@@ -34,9 +34,10 @@ async function revision(lane, batch, rows) {
   return sha256Hex(new TextEncoder().encode([fields.join('\0'), ...lines, ''].join('\n')));
 }
 
-async function latest(client, lane, context) {
-  let cursor = '', seen = 0, total, issued = 0;
-  const rows = [];
+// The lane's issues, newest first, each with its listed windows in offset order.
+async function issues(client, lane, context) {
+  let cursor = '', seen = 0, total;
+  const byTime = new Map();
   do {
     const page = await client.listFlatSqlPublished({ ...lane, cursor, limit: 1000, includeUnavailable: true });
     total ??= page.totalCount;
@@ -47,17 +48,25 @@ async function latest(client, lane, context) {
       const match = batchPattern.exec(row.batchId);
       requireMatch(match, 'invalid catalog batch');
       const time = Number(match[1]);
-      if (time > issued) { rows.length = 0; issued = time; }
-      if (time === issued) rows.push(row);
+      if (!byTime.has(time)) byTime.set(time, []);
+      byTime.get(time).push(row);
     }
     seen += page.publications.length;
     cursor = page.nextCursor;
     requireMatch(cursor ? cursor === String(seen) && seen < total : seen === total, 'incomplete publication list');
   } while (cursor);
+  const listed = [...byTime].map(([issued, rows]) => ({ issued, rows: rows.sort((a, b) => a.offset - b.offset) }))
+    .sort((a, b) => b.issued - a.issued);
+  requireMatch(listed[0].issued <= context.now(), 'expired or future generation');
+  return listed;
+}
 
-  const now = context.now();
-  requireMatch(issued <= now && issued >= now - context.cacheDays * DAY_MS, 'expired or future generation');
-  rows.sort((a, b) => a.offset - b.offset);
+// The serving node states a completion only once it holds every window of the
+// producer's revision. Until then the issue is landing, or was broken off.
+const stated = issue => issue.rows.every(r => r.batchCompletion === 'complete' && r.availability === 'available');
+
+async function whole(lane, { issued, rows }, context) {
+  requireMatch(issued >= context.now() - context.cacheDays * DAY_MS, 'expired or future generation');
   const first = rows[0];
   let count = 0;
   for (const [i, r] of rows.entries()) {
@@ -74,6 +83,38 @@ async function latest(client, lane, context) {
   requireMatch(count === first.batchTotalRecords && await revision(lane, first.batchId, rows) === first.batchRevision,
     'published revision disagrees with its windows');
   return { rows, count };
+}
+
+// No window for this long: the announcement broke off (the producer announces
+// a lane's windows within minutes). Before that, the issue is still arriving.
+const STOPPED_AFTER_MS = 30 * 60_000;
+
+function progress(issued, listed, now) {
+  const lanes = {};
+  let last = issued;
+  for (const [name, all] of Object.entries(listed)) {
+    const issue = all.find(e => e.issued === issued);
+    lanes[name] = { windows: issue?.rows.length ?? 0, complete: Boolean(issue && stated(issue)) };
+    for (const r of issue?.rows ?? []) last = Math.max(last, r.publishedAtMs);
+  }
+  return { issued, state: now - last > STOPPED_AFTER_MS ? 'stopped' : 'arriving', lastWindowAt: last, lanes };
+}
+
+// The GP and the advanced lane are one catalog: take the newest issue that is
+// complete in both, and report a newer one that is not.
+function choose(listed, now) {
+  const complete = Object.fromEntries(Object.entries(listed).map(([name, all]) => [name, all.filter(stated)]));
+  const both = complete.omm.find(e => complete.ocm.some(o => o.issued === e.issued))?.issued;
+  const newest = Math.max(...Object.values(listed).map(all => all[0].issued));
+  const newer = newest === both ? null : progress(newest, listed, now);
+  // An earlier issue can be gone from one lane while the next is short in the other.
+  if (both === undefined && complete.omm.length && complete.ocm.length && Object.values(listed).some(all => !stated(all[0])))
+    requireMatch(false, 'inconsistent generation: no issue is complete in both lanes; the newest is ' +
+      (newer.state === 'stopped' ? 'broken off' : 'still arriving') + ' (' +
+      Object.entries(newer.lanes).map(([name, l]) => name.toUpperCase() + ' ' + l.windows + ' windows, ' +
+        (l.complete ? 'complete' : 'incomplete')).join('; ') + ')');
+  const pick = name => listed[name].find(e => e.issued === both) ?? complete[name][0] ?? listed[name][0];
+  return { omm: pick('omm'), ocm: pick('ocm'), newer };
 }
 
 // read-chunk returns records keyed by the CID of the bytes actually read.
@@ -134,10 +175,12 @@ async function readShard(client, lane, row) {
   return streamBytes;
 }
 
-function publishedLane(client, target, publisher, standard) {
-  const lane = { ...target, ...SCOPE, schema: standard + '.fbs' };
+const laneOf = (target, standard) => ({ ...target, ...SCOPE, schema: standard + '.fbs' });
+
+function publishedLane(client, target, publisher, standard, issue) {
+  const lane = laneOf(target, standard);
   return { async pull(context) {
-    const { rows, count } = await latest(client, lane, context);
+    const { rows, count } = await whole(lane, issue, context);
     const notice = await notices(client, target, lane, publisher, rows, context.now());
     const parts = [];
     for (const row of rows) parts.push(await readShard(client, lane, row));
@@ -153,17 +196,22 @@ export function publishedCatalogTransport({ catalogRelay = RELAY, catalogClient,
   const peer = /\/p2p\/([1-9A-HJ-NP-Za-km-z]+)$/.exec(catalogRelay)?.[1];
   requireMatch(peer, 'the catalog relay must identify a libp2p peer');
   const target = { targetPeerId: peer, candidateAddrs: [catalogRelay] };
-  let session;
+  let session, newer = null;
   function connect() {
     session ??= loadClient().then(sdk => sdk.createDefaultLibp2pFlatSqlSyncClient(target.candidateAddrs))
       .catch(error => { session = null; throw error; });
     return session;
   }
-  return { kind: 'published', async pull(context) {
+  // newer(): the issue after the one last read that is not complete in both lanes, or null.
+  return { kind: 'published', newer: () => newer, async pull(context) {
+    newer = null;
     const client = catalogClient ?? await connect();
+    const [omm, ocm] = await Promise.all(['OMM', 'OCM'].map(standard => issues(client, laneOf(target, standard), context)));
+    const chosen = choose({ omm, ocm }, context.now());
+    newer = chosen.newer;
     return catalogLanes({
-      omm: publishedLane(client, target, publisher, 'OMM'),
-      ocm: publishedLane(client, target, publisher, 'OCM'),
+      omm: publishedLane(client, target, publisher, 'OMM', chosen.omm),
+      ocm: publishedLane(client, target, publisher, 'OCM', chosen.ocm),
     }).pull(context);
   }, async close() {
     if (!session) return;
@@ -178,8 +226,13 @@ export function bindCatalog(createReader, loadClient) {
     if (options.transport !== undefined || options.gateways !== undefined) return createReader(options);
     const transport = publishedCatalogTransport(options, loadClient);
     const reader = await createReader({ ...options, transport });
-    return { ...reader, async close() {
-      try { await reader.close(); } finally { await transport.close(); }
-    } };
+    const withNewer = status => ({ ...status, newer: transport.newer() });
+    return { ...reader,
+      async sync() { return withNewer(await reader.sync()); },
+      async start() { return withNewer(await reader.start()); },
+      status() { return withNewer(reader.status()); },
+      async close() {
+        try { await reader.close(); } finally { await transport.close(); }
+      } };
   };
 }
