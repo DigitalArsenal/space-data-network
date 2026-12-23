@@ -154,7 +154,7 @@ function buildLamBytes() {
   const rec = Object.assign(new LAMT(), {
     MISSION_NAME: "e2e-launch", VEHICLE_NAME: "Vehicle X",
     REFERENCE_ASCENT: Object.assign(new lamReferenceAscentT(), {
-      MATCH: lamReferenceMatch.OTHER_VEHICLE, ORIGIN: lamReferenceOrigin.PRODUCER, VEHICLE_NAME: "Falcon 9", MISSION_NAME: "CRS-16", CUTOFF_TIME: 518.5,
+      MATCH: lamReferenceMatch.OTHER_VEHICLE, ORIGIN: lamReferenceOrigin.PRODUCER, VEHICLE_NAME: "Falcon 9", MISSION_NAME: "CRS-16", CUTOFF_TIME_FROM_LAUNCH_S: 518.5,
     }),
   });
   const b = new fb.Builder(1024);
@@ -314,7 +314,7 @@ try {
   assert.deepEqual([pft.PUFFS[0].LOADS[0].MATTER, pft.PUFFS[0].LOADS[0].MASS_KG, pft.PUFFS[0].LOADS[0].END_S], [pftMatter.WATER_ICE, 12.5, Infinity]);
 
   const { REFERENCE_ASCENT: own } = LAM.getRootAsLAM(new fb.ByteBuffer(await roundTripLane(lane("LAM.fbs"), lamRecord))).unpack();
-  assert.deepEqual([own.MATCH, own.ORIGIN, own.VEHICLE_NAME, own.MISSION_NAME, own.CUTOFF_TIME],
+  assert.deepEqual([own.MATCH, own.ORIGIN, own.VEHICLE_NAME, own.MISSION_NAME, own.CUTOFF_TIME_FROM_LAUNCH_S],
     [lamReferenceMatch.OTHER_VEHICLE, lamReferenceOrigin.PRODUCER, "Falcon 9", "CRS-16", 518.5]);
   assert.ok(Number.isNaN(own.SCALED_AFTER_S), "a scaling that was not given is NaN, never zero");
 
