@@ -62,6 +62,7 @@ import (
 	"hash"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,11 +80,11 @@ const (
 
 // publicationRetentionRoles are the roles retention may release. PNM entries
 // name store records, not kubo pins, and are left alone.
-var publicationRetentionRoles = map[string]bool{
-	PinLedgerRoleShard:         true,
-	PinLedgerRoleIndex:         true,
-	PinLedgerRoleManifest:      true,
-	PinLedgerRoleShardGroupCAR: true,
+var publicationRetentionRoles = []string{
+	PinLedgerRoleShard,
+	PinLedgerRoleIndex,
+	PinLedgerRoleManifest,
+	PinLedgerRoleShardGroupCAR,
 }
 
 // DatasetPublicationLane is the unit retention counts series in.
@@ -787,11 +788,14 @@ func (s *FlatSQLStore) planDatasetPublicationRetention(lane DatasetPublicationLa
 	}
 
 	entries, err := s.ListPinLedgerEntries(PinLedgerQuery{
-		SchemaName:        lane.SchemaName,
-		ProviderPeerID:    providerPeerID,
-		ProviderID:        lane.ProviderID,
-		SourceName:        lane.SourceName,
-		QueryProfile:      DatasetPublicationQueryProfile,
+		SchemaName:     lane.SchemaName,
+		ProviderPeerID: providerPeerID,
+		ProviderID:     lane.ProviderID,
+		SourceName:     lane.SourceName,
+		QueryProfile:   DatasetPublicationQueryProfile,
+		// The lane also holds one PNM pin per publication ever made; reading
+		// them here held the engine for seconds (stack #3769).
+		Roles:             publicationRetentionRoles,
 		VerificationState: "verified",
 	})
 	if err != nil {
@@ -799,7 +803,7 @@ func (s *FlatSQLStore) planDatasetPublicationRetention(lane DatasetPublicationLa
 	}
 	seen := map[string]bool{}
 	for _, entry := range entries {
-		if !publicationRetentionRoles[entry.Role] || entry.CID == "" || protected[entry.CID] || seen[entry.CID] {
+		if entry.CID == "" || protected[entry.CID] || seen[entry.CID] {
 			continue
 		}
 		if entry.VerifiedAt.After(inFlightAfter) {
@@ -873,7 +877,7 @@ func (s *FlatSQLStore) pinLedgerCIDNeededOutsideLane(cid string, lane DatasetPub
 			entry.ProviderID == lane.ProviderID &&
 			entry.SourceName == lane.SourceName &&
 			entry.QueryProfile == DatasetPublicationQueryProfile &&
-			publicationRetentionRoles[entry.Role]
+			slices.Contains(publicationRetentionRoles, entry.Role)
 		if !ours {
 			return true, nil
 		}
@@ -933,7 +937,7 @@ func (s *FlatSQLStore) ApplyDatasetPublicationRetention(plan DatasetPublicationR
 			return result, err
 		}
 		for _, laneEntry := range laneEntries {
-			if !publicationRetentionRoles[laneEntry.Role] {
+			if !slices.Contains(publicationRetentionRoles, laneEntry.Role) {
 				continue
 			}
 			laneEntry.VerificationState = PinLedgerStateRetired

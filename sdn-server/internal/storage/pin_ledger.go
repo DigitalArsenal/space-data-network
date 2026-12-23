@@ -42,6 +42,8 @@ type PinLedgerQuery struct {
 	BatchID           string
 	QueryProfile      string
 	Role              string
+	// Roles keeps rows of any of these roles; empty keeps every role.
+	Roles             []string
 	VerificationState string
 }
 
@@ -239,6 +241,12 @@ func pinLedgerWhere(query PinLedgerQuery) (string, []interface{}) {
 	add("query_profile", query.QueryProfile)
 	add("role", query.Role)
 	add("verification_state", query.VerificationState)
+	if len(query.Roles) > 0 {
+		where = append(where, "role IN (?"+strings.Repeat(", ?", len(query.Roles)-1)+")")
+		for _, role := range query.Roles {
+			args = append(args, role)
+		}
+	}
 	if len(where) == 0 {
 		return "1 = 1", args
 	}
