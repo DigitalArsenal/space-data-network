@@ -41,7 +41,10 @@ type Handler struct {
 	challenges map[string]pendingChallenge
 	// delegations maps a session key to the wallet that delegated it
 	// (delegation.go). Guarded by mu.
-	delegations          map[string]delegation
+	delegations map[string]delegation
+	// accountSessions are the session keys an account key admitted
+	// (account_key_proof.go); mu guards them too.
+	accountSessions      map[string]accountSession
 	mu                   sync.Mutex
 	challengeTTL         time.Duration
 	sessionTTL           time.Duration
