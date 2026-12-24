@@ -342,6 +342,8 @@ export interface NodeTransport {
   /** 1952-byte ML-DSA-65 key (sealed_transport.signing_key). */
   signingKey: Uint8Array;
   fingerprint: string;
+  /** The node keeps an enrolled account's own profile (sealed_transport.account_profiles). */
+  accountProfiles?: boolean;
 }
 
 export interface RpcResult {
