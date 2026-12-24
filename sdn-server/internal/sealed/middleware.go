@@ -31,7 +31,10 @@ const (
 	clockSkew = 2 * time.Minute
 )
 
-type admittedKey struct{}
+type (
+	admittedKey struct{}
+	accountKey  struct{}
+)
 
 // Admitted reports whether a request is the unwrapped inner request of a
 // verified sealed command from an admin.
@@ -44,6 +47,30 @@ func Admitted(ctx context.Context) bool {
 // admin's session, and the mark Admitted reads.
 func AdmittedContext(ctx context.Context, session *auth.Session) context.Context {
 	return context.WithValue(auth.ContextWithSession(ctx, session), admittedKey{}, true)
+}
+
+// AccountTrust is the least trust an account below Admin needs for the
+// commands AccountMay allows it.
+const AccountTrust = peers.Standard
+
+// AccountMay reports whether an account below Admin may send this command: the
+// exact route of its own profile (stack #3982), whose handler reads the account
+// from the session and nothing in the request can name another one. Every other
+// command needs an admin.
+func AccountMay(method, route string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "", http.MethodGet, http.MethodPut:
+		return route == "/api/auth/epm"
+	}
+	return false
+}
+
+// AccountAdmitted reports whether a request is the unwrapped inner request of a
+// verified sealed command that AccountMay allows an account below Admin.
+// Admitted stays false for it.
+func AccountAdmitted(ctx context.Context) bool {
+	v, _ := ctx.Value(accountKey{}).(bool)
+	return v
 }
 
 // Delegations is the session-key registry (auth/delegation.go). Session keys
@@ -62,9 +89,10 @@ type Admins interface {
 	GetUserBySigningPubKey(signingPubKeyHex string) (*auth.User, error)
 }
 
-// Handler serves Route: it opens a sealed command, admits it only when the
-// signer is an admin, runs the inner request through Next as that admin, and
-// seals the response back to the reply key.
+// Handler serves Route: it opens a sealed command, admits it when the signer is
+// an admin (or an account sending a command AccountMay allows), runs the inner
+// request through Next as that signer, and seals the response back to the reply
+// key.
 type Handler struct {
 	// EncryptionPriv is the 96-byte X25519+ML-KEM-768 seed of the encryption
 	// key the node advertises; requests are sealed to it.
@@ -117,7 +145,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trust, account := h.trustOfFor(r, env.Signer)
-	if trust < peers.Admin {
+	if trust < AccountTrust || (trust < peers.Admin && account == "") {
 		http.Error(w, "admin access required", http.StatusForbidden)
 		return
 	}
@@ -130,6 +158,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sealed command refused", http.StatusBadRequest)
 		return
 	}
+	// What an account below Admin asks for is known only now. Signing out ends
+	// its own session key and nothing else.
+	revoke := body.Route == RevokeRoute && h.Delegations != nil
+	if trust < peers.Admin && !revoke && !AccountMay(body.Method, body.Route) {
+		http.Error(w, "admin access required", http.StatusForbidden)
+		return
+	}
 	if pqcrypto.ValidateHybridPublicKey(body.ReplyKey) != nil {
 		// A classical (32/33-byte) reply key is refused like a missing one.
 		http.Error(w, "sealed command has no usable reply key", http.StatusBadRequest)
@@ -139,7 +174,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var status int
 	var contentType string
 	var out []byte
-	if body.Route == RevokeRoute && h.Delegations != nil {
+	if revoke {
 		h.Delegations.RevokeDelegation(env.Signer)
 		status, contentType, out = http.StatusOK, "application/json", []byte(`{"status":"revoked"}`)
 	} else {
@@ -167,7 +202,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(reply)
 }
 
-// dispatch runs the inner request through Next with the admin's session on
+// dispatch runs the inner request through Next with the signer's session on
 // its context, the same way the auth wall hands a session to a gated route.
 func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust peers.TrustLevel) (int, string, []byte) {
 	method := strings.ToUpper(strings.TrimSpace(body.Method))
@@ -179,7 +214,12 @@ func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust
 		return http.StatusBadRequest, "text/plain; charset=utf-8", []byte("sealed command has an invalid route")
 	}
 	session := &auth.Session{XPub: account, TrustLevel: trust, CreatedAt: h.now(), ExpiresAt: h.now()}
-	ctx := AdmittedContext(context.WithoutCancel(outer.Context()), session)
+	ctx := context.WithoutCancel(outer.Context())
+	if trust >= peers.Admin {
+		ctx = AdmittedContext(ctx, session)
+	} else {
+		ctx = context.WithValue(auth.ContextWithSession(ctx, session), accountKey{}, true)
+	}
 	inner := httptest.NewRequest(method, route, bytes.NewReader(body.Body)).WithContext(ctx)
 	inner.RemoteAddr = outer.RemoteAddr
 	inner.Host = outer.Host
