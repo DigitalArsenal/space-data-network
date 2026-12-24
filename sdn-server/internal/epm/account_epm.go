@@ -36,6 +36,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -145,6 +147,29 @@ func AccountEPMSubjectKeyHex(epmData []byte) string {
 		}
 	}
 	return ""
+}
+
+// SameAccountEPM reports whether two account EPMs say the same: the same
+// profile about the same keys, whenever each was signed.
+func SameAccountEPM(a, b []byte) bool {
+	pa, err := DecodeProfileEPM(a)
+	if err != nil {
+		return false
+	}
+	pb, err := DecodeProfileEPM(b)
+	return err == nil && reflect.DeepEqual(pa, pb) && slices.Equal(accountEPMKeys(a), accountEPMKeys(b))
+}
+
+func accountEPMKeys(epmData []byte) []string {
+	record := EPM.GetSizePrefixedRootAsEPM(epmData, 0)
+	key := new(EPM.CryptoKey)
+	var keys []string
+	for i := 0; i < record.KEYSLength(); i++ {
+		if record.KEYS(key, i) {
+			keys = append(keys, string(key.PUBLIC_KEY()))
+		}
+	}
+	return keys
 }
 
 // AccountEPMJSON projects a stored account EPM through the SAME projection the

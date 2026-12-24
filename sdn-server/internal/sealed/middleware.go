@@ -114,6 +114,16 @@ type Handler struct {
 
 	mu     sync.Mutex
 	nonces map[string]time.Time
+	recent map[string]accountMinute
+}
+
+// accountCommandsPerMinute bounds what one account below Admin may send,
+// refused commands included: each one costs a decryption and a remembered nonce.
+const accountCommandsPerMinute = 30
+
+type accountMinute struct {
+	start time.Time
+	count int
 }
 
 func (h *Handler) now() time.Time {
@@ -147,6 +157,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	trust, account := h.trustOfFor(r, env.Signer)
 	if trust < AccountTrust || (trust < peers.Admin && account == "") {
 		http.Error(w, "admin access required", http.StatusForbidden)
+		return
+	}
+	if trust < peers.Admin && !h.accountMaySend(account) {
+		http.Error(w, "too many sealed commands", http.StatusTooManyRequests)
 		return
 	}
 	if !h.claimNonce(env) {
@@ -285,6 +299,28 @@ func (h *Handler) keyTrust(signer []byte) (peers.TrustLevel, string) {
 		return peers.Never, ""
 	}
 	return user.TrustLevel, user.XPub
+}
+
+// accountMaySend counts one command of an account below Admin.
+func (h *Handler) accountMaySend(account string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	if h.recent == nil {
+		h.recent = make(map[string]accountMinute)
+	}
+	for k, seen := range h.recent {
+		if now.Sub(seen.start) >= time.Minute {
+			delete(h.recent, k)
+		}
+	}
+	seen, ok := h.recent[account]
+	if !ok {
+		seen.start = now
+	}
+	seen.count++
+	h.recent[account] = seen
+	return seen.count <= accountCommandsPerMinute
 }
 
 // claimNonce records signer+nonce, refusing one seen inside the window.
