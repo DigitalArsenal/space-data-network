@@ -35,10 +35,17 @@ import (
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/peers"
 )
 
-// maxAccountEPMProfileBytes bounds the proposed FlatBuffer record.
-const maxAccountEPMProfileBytes = 6 << 20
+const (
+	// maxAccountEPMProfileBytes bounds the record an admin proposes: the node's
+	// dashboard sends the photo along. Every other account gets epm.MaxEPMSize.
+	maxAccountEPMProfileBytes = 6 << 20
+	// maxAccountEPMSavesPerDay bounds the records an account below Admin can
+	// leave on the node: every version it saves stays stored and pinned.
+	maxAccountEPMSavesPerDay = 60
+)
 
 // AccountEPMBuilder builds a signed $EPM record for one account subject.
 // *epm.Service satisfies it: the node lane's builder, different subject.
@@ -95,17 +102,30 @@ func (s *UserStore) SaveAccountEPM(xpub string, epmBytes []byte, cid, photoDataU
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	result, err := s.db.Exec(
-		`UPDATE users SET epm_data = ?, epm_cid = ?, epm_updated_at = ?, epm_photo_data_url = ? WHERE xpub = ?`,
-		epmBytes, strings.TrimSpace(cid), time.Now().Unix(), strings.TrimSpace(photoDataURL), trimmed,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to persist account EPM binding: %w", err)
+	save := func() (bool, error) {
+		result, err := s.db.Exec(
+			`UPDATE users SET epm_data = ?, epm_cid = ?, epm_updated_at = ?, epm_photo_data_url = ? WHERE xpub = ?`,
+			epmBytes, strings.TrimSpace(cid), time.Now().Unix(), strings.TrimSpace(photoDataURL), trimmed,
+		)
+		if err != nil {
+			return false, fmt.Errorf("failed to persist account EPM binding: %w", err)
+		}
+		affected, _ := result.RowsAffected()
+		return affected > 0, nil
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return fmt.Errorf("user not found")
+	saved, err := save()
+	if err != nil || saved {
+		return err
 	}
-	return nil
+	// An account the config file names has no row until it first needs one.
+	if created, err := s.insertConfigUserLocked(trimmed, sql.NullInt64{}, 0); err != nil {
+		return fmt.Errorf("failed to create the account's row: %w", err)
+	} else if created {
+		if saved, err = save(); err != nil || saved {
+			return err
+		}
+	}
+	return fmt.Errorf("user not found")
 }
 
 // AccountEPM reads back one account's binding. ok is false when the account has
@@ -274,16 +294,17 @@ func (h *Handler) storeAccountEPM(w http.ResponseWriter, r *http.Request, sessio
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxAccountEPMProfileBytes+1))
+	limit := maxAccountEPMProfileBytes
+	if session.TrustLevel < peers.Admin {
+		limit = epm.MaxEPMSize
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: "could not read the request body"})
 		return
 	}
-	if len(body) > maxAccountEPMProfileBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{
-			Code:    "profile_too_large",
-			Message: fmt.Sprintf("a profile must be %d bytes or smaller", maxAccountEPMProfileBytes),
-		})
+	if len(body) > limit {
+		writeProfileTooLarge(w, limit)
 		return
 	}
 	profile, err := epm.DecodeProfileEPM(body)
@@ -302,11 +323,35 @@ func (h *Handler) storeAccountEPM(w http.ResponseWriter, r *http.Request, sessio
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the identity record could not be built"})
 		return
 	}
+	if len(epmBytes) > epm.MaxEPMSize {
+		writeProfileTooLarge(w, epm.MaxEPMSize)
+		return
+	}
 	// The node signed it; verify its own output before anything is stored. A
 	// record that cannot be verified is never filed under an account's name.
 	if err := epm.VerifyEPMSignature(epmBytes); err != nil {
 		log.Warnf("account EPM self-verification failed for %s: %v", XPubFingerprint(session.XPub), err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the identity record did not verify"})
+		return
+	}
+
+	current, stored, err := h.userStore.AccountEPM(session.XPub)
+	if err != nil {
+		log.Warnf("account EPM read failed for %s: %v", XPubFingerprint(session.XPub), err)
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the stored identity could not be read"})
+		return
+	}
+	// Saving what is already stored makes no second record of it.
+	if stored && epm.SameAccountEPM(current.EPMData, epmBytes) {
+		writeAccountEPM(w, current.CID, current.EPMData)
+		return
+	}
+	if session.TrustLevel < peers.Admin &&
+		!h.allowRateLimitedIn("account-epm:"+session.XPub, maxAccountEPMSavesPerDay, 24*time.Hour, time.Now()) {
+		writeJSON(w, http.StatusTooManyRequests, errorResponse{
+			Code:    "too_many_saves",
+			Message: fmt.Sprintf("a profile can change %d times a day", maxAccountEPMSavesPerDay),
+		})
 		return
 	}
 
@@ -318,18 +363,25 @@ func (h *Handler) storeAccountEPM(w http.ResponseWriter, r *http.Request, sessio
 	}
 	// PHOTO is not present in the current canonical EPM schema. Keep any
 	// previously stored photo rather than erasing it on a FlatBuffer update.
-	photoDataURL := ""
-	if current, ok, readErr := h.userStore.AccountEPM(session.XPub); readErr == nil && ok {
-		photoDataURL = current.PhotoDataURL
-	}
-	if err := h.userStore.SaveAccountEPM(session.XPub, epmBytes, cid, photoDataURL); err != nil {
+	if err := h.userStore.SaveAccountEPM(session.XPub, epmBytes, cid, current.PhotoDataURL); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: err.Error()})
 		return
 	}
+	writeAccountEPM(w, cid, epmBytes)
+}
+
+func writeAccountEPM(w http.ResponseWriter, cid string, epmBytes []byte) {
 	w.Header().Set("Content-Type", epm.EPMContentType)
 	w.Header().Set("X-SDN-EPM-CID", cid)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(epmBytes)
+}
+
+func writeProfileTooLarge(w http.ResponseWriter, limit int) {
+	writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{
+		Code:    "profile_too_large",
+		Message: fmt.Sprintf("a profile must be %d bytes or smaller", limit),
+	})
 }
 
 // AccountEPMSourceName is the SourceName every account EPM is tagged with: a

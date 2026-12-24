@@ -825,10 +825,20 @@ func profileFromEPMBytes(epmBytes []byte) (profile *Profile, err error) {
 		}
 	}
 
+	// The count and the offsets come from the sender. A record cannot name more
+	// strings, or hold more text, than its own bytes have room for; without this
+	// a 100-byte record could ask for gigabytes.
 	if n := epm.ALTERNATE_NAMESLength(); n > 0 {
+		if n > len(epmBytes)/flatbuffers.SizeUOffsetT {
+			return nil, errors.New("invalid EPM FlatBuffer: ALTERNATE_NAMES is longer than the record")
+		}
+		text := 0
 		p.AlternateNames = make([]string, 0, n)
 		for i := 0; i < n; i++ {
 			if v := epm.ALTERNATE_NAMES(i); v != nil {
+				if text += len(v); text > len(epmBytes) {
+					return nil, errors.New("invalid EPM FlatBuffer: ALTERNATE_NAMES holds more text than the record")
+				}
 				p.AlternateNames = append(p.AlternateNames, string(v))
 			}
 		}

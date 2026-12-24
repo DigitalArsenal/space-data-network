@@ -6,8 +6,10 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -69,6 +71,72 @@ func profileRecord(name string) []byte {
 	return append([]byte(nil), b.FinishedBytes()...)
 }
 
+// altNames is a record whose ALTERNATE_NAMES holds count entries that all point
+// at one string of size bytes.
+func altNames(count, size int) []byte {
+	b := flatbuffers.NewBuilder(size + 4*count + 256)
+	name := b.CreateString(strings.Repeat("n", size))
+	EPM.EPMStartALTERNATE_NAMESVector(b, count)
+	for i := 0; i < count; i++ {
+		b.PrependUOffsetT(name)
+	}
+	names := b.EndVector(count)
+	EPM.EPMStart(b)
+	EPM.EPMAddALTERNATE_NAMES(b, names)
+	EPM.FinishSizePrefixedEPMBuffer(b, EPM.EPMEnd(b))
+	return append([]byte(nil), b.FinishedBytes()...)
+}
+
+// claimedNames is a small record that claims four billion alternate names.
+func claimedNames(t *testing.T) []byte {
+	t.Helper()
+	record := altNames(1, 9)
+	text := bytes.Index(record, []byte("nnnnnnnnn")) - 4
+	for at := 4; at+4 <= len(record); at += 4 {
+		if at+int(binary.LittleEndian.Uint32(record[at:])) == text && binary.LittleEndian.Uint32(record[at-4:]) == 1 {
+			binary.LittleEndian.PutUint32(record[at-4:], 0xFFFFFFF0)
+			if n := EPM.GetSizePrefixedRootAsEPM(record, 0).ALTERNATE_NAMESLength(); n != 0xFFFFFFF0 {
+				t.Fatalf("the record claims %d names", n)
+			}
+			return record
+		}
+	}
+	t.Fatal("no ALTERNATE_NAMES vector in the record")
+	return nil
+}
+
+// oneTextEverywhere repeats one long string in every name field.
+func oneTextEverywhere(size int) []byte {
+	b := flatbuffers.NewBuilder(size + 256)
+	text := b.CreateString(strings.Repeat("t", size))
+	EPM.EPMStart(b)
+	EPM.EPMAddDN(b, text)
+	EPM.EPMAddLEGAL_NAME(b, text)
+	EPM.EPMAddFAMILY_NAME(b, text)
+	EPM.EPMAddGIVEN_NAME(b, text)
+	EPM.EPMAddJOB_TITLE(b, text)
+	EPM.FinishSizePrefixedEPMBuffer(b, EPM.EPMEnd(b))
+	return append([]byte(nil), b.FinishedBytes()...)
+}
+
+// recordAbout is a profile that claims to be about another key.
+func recordAbout(name, key string) []byte {
+	b := flatbuffers.NewBuilder(512)
+	dn, pub := b.CreateString(name), b.CreateString(key)
+	EPM.CryptoKeyStart(b)
+	EPM.CryptoKeyAddPUBLIC_KEY(b, pub)
+	EPM.CryptoKeyAddKEY_TYPE(b, EPM.KeyTypeSigning)
+	claimed := EPM.CryptoKeyEnd(b)
+	EPM.EPMStartKEYSVector(b, 1)
+	b.PrependUOffsetT(claimed)
+	keys := b.EndVector(1)
+	EPM.EPMStart(b)
+	EPM.EPMAddDN(b, dn)
+	EPM.EPMAddKEYS(b, keys)
+	EPM.FinishSizePrefixedEPMBuffer(b, EPM.EPMEnd(b))
+	return append([]byte(nil), b.FinishedBytes()...)
+}
+
 func awayRequest(t *testing.T, client *http.Client, method, url, contentType string, body []byte) (int, []byte) {
 	t.Helper()
 	req, err := http.NewRequest(method, url, bytes.NewReader(body))
@@ -105,7 +173,18 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	if !strings.Contains(string(raw), "remote_requires_sealed: false") {
 		t.Fatal("the test config no longer names remote_requires_sealed")
 	}
-	if err := os.WriteFile(d.cfg, []byte(strings.Replace(string(raw), "remote_requires_sealed: false", "remote_requires_sealed: true", 1)), 0o600); err != nil {
+	// Casey is an account the config file names, so it starts without a row.
+	casey := newProfileAccount(t, "Casey")
+	entry := fmt.Sprintf("users:\n  - xpub: %q\n    name: Casey\n    trust_level: standard\n    signing_pubkey_hex: %q\n", casey.xpub, casey.key())
+	cfg := strings.Replace(string(raw), "remote_requires_sealed: false", "remote_requires_sealed: true", 1)
+	if strings.Contains(cfg, "\nusers: []\n") {
+		cfg = strings.Replace(cfg, "users: []\n", entry, 1)
+	} else if !strings.Contains(cfg, "\nusers:") {
+		cfg += entry
+	} else {
+		t.Fatal("the test config already names accounts")
+	}
+	if err := os.WriteFile(d.cfg, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d.start(t)
@@ -237,6 +316,59 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	got, body = call(blake, http.MethodGet, "/api/auth/epm", nil)
 	want("Blake's own profile is still empty", got, http.StatusNotFound, body)
 
+	// Saving it again unchanged keeps the one record; a change makes a new one.
+	saved := func(a *profileAccount, record []byte) []byte {
+		t.Helper()
+		got, body := call(a, http.MethodPut, "/api/auth/epm", record)
+		want(a.name+" saves a profile", got, http.StatusOK, body)
+		return body
+	}
+	first := saved(blake, profileRecord("Blake Reyes"))
+	time.Sleep(1100 * time.Millisecond) // records are stamped in whole seconds
+	if !bytes.Equal(first, saved(blake, profileRecord("Blake Reyes"))) {
+		t.Fatal("saving an unchanged profile made a second record")
+	}
+	if bytes.Equal(first, saved(blake, profileRecord("Blake M. Reyes"))) {
+		t.Fatal("a changed profile kept the old record")
+	}
+	if got, body = call(avery, http.MethodGet, "/api/auth/epm", nil); got != http.StatusOK || !bytes.Contains(body, []byte("Avery Quinn")) || bytes.Contains(body, []byte("Blake")) {
+		t.Fatalf("Avery reads another profile: HTTP %d %.300q", got, body)
+	}
+	if got := epm.AccountEPMSubjectKeyHex(saved(blake, recordAbout("Blake", avery.key()))); got != blake.key() {
+		t.Fatalf("Blake's record is about %s", got)
+	}
+
+	// Records made to exhaust the node are refused, and it keeps answering.
+	for _, c := range []struct {
+		what   string
+		record []byte
+		wanted int
+	}{
+		{"four billion claimed names", claimedNames(t), http.StatusBadRequest},
+		{"10,000 names of one 20 KB text", altNames(10_000, 20_000), http.StatusBadRequest},
+		{"one 60 KB text in five fields", oneTextEverywhere(60_000), http.StatusRequestEntityTooLarge},
+		{"a record of 70 KB", oneTextEverywhere(70_000), http.StatusRequestEntityTooLarge},
+		{"no record at all", []byte("not a record"), http.StatusBadRequest},
+	} {
+		got, body := call(blake, http.MethodPut, "/api/auth/epm", c.record)
+		want(c.what, got, c.wanted, body)
+	}
+	saved(blake, profileRecord("Blake Reyes"))
+
+	// The account of the config file stores its profile too.
+	want("Casey signs in", signIn(casey), http.StatusOK, nil)
+	saved(casey, profileRecord("Casey Lind"))
+	if got, body = call(casey, http.MethodGet, "/api/auth/epm", nil); got != http.StatusOK || !bytes.Contains(body, []byte("Casey Lind")) {
+		t.Fatalf("Casey reads it back: HTTP %d %.300q", got, body)
+	}
+
+	// An admin's sealed commands work as before.
+	admin := newProfileAccount(t, "Admin")
+	enroll(admin, "admin")
+	want("Admin signs in", signIn(admin), http.StatusOK, nil)
+	got, body = call(admin, http.MethodGet, "/api/auth/users", nil)
+	want("Admin lists the accounts", got, http.StatusOK, body)
+
 	// Nothing else, however it is spelled.
 	for _, c := range []struct{ method, route string }{
 		{http.MethodDelete, "/api/auth/epm"}, {http.MethodPost, "/api/auth/epm"},
@@ -255,7 +387,24 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	status, body = awayRequest(t, away, http.MethodPut, d.base+"/api/auth/epm", epm.EPMContentType, profileRecord("Unsealed"))
 	want("a profile sent unsealed", status, http.StatusForbidden, body)
 
-	// An account removed from the node, or signed out, saves nothing more.
+	// One account cannot flood the node with commands.
+	chatty := newProfileAccount(t, "Chatty")
+	enroll(chatty, "standard")
+	want("Chatty signs in", signIn(chatty), http.StatusOK, nil)
+	began, answered := time.Now(), 0
+	for got = http.StatusNotFound; got == http.StatusNotFound && answered < 60; answered++ {
+		got, body = call(chatty, http.MethodGet, "/api/auth/epm", nil)
+	}
+	want(fmt.Sprintf("Chatty's command %d after %s", answered, time.Since(began).Round(time.Second)), got, http.StatusTooManyRequests, body)
+
+	// An account below Standard, removed from the node, or signed out, saves
+	// nothing more, whatever its session key could do before.
+	d.request(t, http.MethodPut, "/api/auth/users/"+blake.xpub, "application/json", []byte(`{"trust_level":"limited"}`), http.StatusOK)
+	got, body = call(blake, http.MethodPut, "/api/auth/epm", profileRecord("Blake"))
+	want("Blake at Limited", got, http.StatusForbidden, body)
+	d.request(t, http.MethodPut, "/api/auth/users/"+blake.xpub, "application/json", []byte(`{"trust_level":"standard"}`), http.StatusOK)
+	got, body = call(blake, http.MethodGet, "/api/auth/epm", nil)
+	want("Blake at Standard again", got, http.StatusOK, body)
 	d.request(t, http.MethodDelete, "/api/auth/users/"+blake.xpub, "", nil, http.StatusOK)
 	got, body = call(blake, http.MethodPut, "/api/auth/epm", profileRecord("Blake"))
 	want("Blake after being removed", got, http.StatusForbidden, body)
