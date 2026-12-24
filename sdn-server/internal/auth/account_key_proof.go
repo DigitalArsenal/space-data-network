@@ -153,13 +153,15 @@ func (h *Handler) delegateByAccountKey(w http.ResponseWriter, r *http.Request, n
 		h.writeAuthenticationFailure(w)
 		return
 	}
-	if !h.allowRateLimited("verify:pubkey:"+proof.xpub, maxVerifyPerMinutePerXPub, now) {
+	// For each address: a server that keeps this record must not use up the
+	// account's own turn.
+	if !h.allowRateLimited("verify:account:"+proof.xpub+":"+clientIPForRequest(r), maxVerifyPerMinutePerXPub, now) {
 		writeJSON(w, http.StatusTooManyRequests, errorResponse{Code: "too_many_requests", Message: "rate limit exceeded"})
 		return
 	}
-	// Only the account's own page reaches this line, so it may learn whether the
-	// account is on this node. That is an answer, not a failure: any signed-in
-	// page may ask.
+	// Only the account's page, and a server it showed this record, get here and
+	// learn whether the account is on this node. That is an answer, not a
+	// failure: any signed-in page may ask.
 	user, err := h.userStore.GetUser(proof.xpub)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the account could not be read"})
