@@ -15,15 +15,22 @@ import (
 // the buffer. Without it, a peer that advertises the epm-exchange protocol
 // could answer with a 12-byte EPM whose field offset points past its end and
 // crash the node inside VerifyEPMSignature.
+//
+// A card is also read whole before its signature is checked, so what its
+// strings expand to is bounded too: many entries may name one long string.
 func VerifyEPMBuffer(epmData []byte) error {
 	if len(epmData) == 0 {
 		return fmt.Errorf("empty EPM")
 	}
-	if err := sds.VerifySizePrefixedStructure("EPM.fbs", epmData); err != nil {
+	if err := sds.VerifySizePrefixedStructureWithin("EPM.fbs", epmData, maxEPMExpansion*int64(len(epmData))); err != nil {
 		return fmt.Errorf("malformed EPM: %w", err)
 	}
 	return nil
 }
+
+// maxEPMExpansion is how many times its own size a card's strings may hold. A
+// card that repeats no string holds less than its size.
+const maxEPMExpansion = 16
 
 // verifyPNMBuffer is VerifyEPMBuffer's counterpart for the PNM announcements
 // that carry EPMs over pubsub.
