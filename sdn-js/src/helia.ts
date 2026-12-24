@@ -62,6 +62,7 @@ import { getBootstrapRelays } from './edge-discovery';
 import { resolveConnectionMonitorInit } from './connection-monitor-policy';
 import { initHDWallet } from './crypto/hd-wallet';
 import type { DerivedIdentity } from './crypto/types';
+import { contentWorkerReady, streamFromContentWorker } from './workers/content-worker-client';
 
 const BOOTSTRAP_DIAL_TIMEOUT_MS = 3_000;
 
@@ -155,7 +156,12 @@ function libp2pRouter(libp2p: Libp2p): AnyRouter {
       await anyLibp2p.contentRouting.provide(cid, options);
     },
     async cancelReprovide(key: unknown, options?: unknown) {
-      await anyLibp2p.contentRouting.cancelReprovide(key, options);
+      try {
+        await anyLibp2p.contentRouting.cancelReprovide(key, options);
+      } catch (error) {
+        // Without a DHT nothing was announced, so a deleted block has no announcement to cancel.
+        if ((error as Error)?.name !== 'NoContentRoutersError') throw error;
+      }
     },
     async *findProviders(cid: CID, options?: unknown) {
       for await (const provider of anyLibp2p.contentRouting.findProviders(cid, options)) {
@@ -341,6 +347,22 @@ function providerSessionMaxProviders(
   return Math.max(providerCount, configuredMaxProviders ?? providerCount);
 }
 
+/** The nodes whose reads any node of the page could make: no identity, private address or gateway of their own. */
+const plainNodes = new WeakSet<Helia>();
+
+/**
+ * The providers the content worker reads this from: the ones named, else the peers this node is connected to. None
+ * when the read stays here: no worker yet, a node of its own kind, or options a worker cannot be handed.
+ */
+function contentWorkerProviders(helia: Helia, options: FetchCIDBytesFromHeliaOptions): string[] {
+  if (!contentWorkerReady() || !plainNodes.has(helia) || options.providers?.length || options.onProgress) return [];
+  if (options.providerAddrs?.length) return options.providerAddrs;
+  return heliaLibp2p(helia).getConnections().map(({ remoteAddr, remotePeer }) => {
+    const addr = remoteAddr.toString();
+    return multiaddrPeerId(remoteAddr) ? addr : `${addr}/p2p/${remotePeer}`;
+  });
+}
+
 /**
  * Stream verified UnixFS content on demand. Early return closes the iterator
  * and provider session. Copy a chunk if it must outlive the next iteration.
@@ -358,6 +380,11 @@ export async function* streamCIDFromHelia(
   let unixFsTarget: Parameters<typeof unixfs>[0] = helia;
   let totalBytes = 0;
   const { providerAddrs = [], maxBytes: _maxBytes, ...catOptions } = options;
+  const workerProviders = contentWorkerProviders(helia, options);
+  if (workerProviders.length > 0) {
+    yield* streamFromContentWorker(cid, { signal: options.signal, providerAddrs: workerProviders, maxProviders: options.maxProviders, maxBytes });
+    return;
+  }
   if (providerAddrs.length > 0) {
     const providerMultiaddrs = providerAddrs.map((addr) => multiaddr(addr));
     const providerHints = providerHintsFromAddrs(providerMultiaddrs);
@@ -465,7 +492,8 @@ export async function createHeliaSDNNode(config: SDNConfig = {}): Promise<HeliaS
     transports: [
       webSockets(),
       webTransport(),
-      webRTCDirect(),
+      // A worker has no RTCPeerConnection (see SDNNode.init).
+      ...(typeof globalThis.RTCPeerConnection === 'function' ? [webRTCDirect()] : []),
       circuitRelayTransport(),
     ],
     connectionEncrypters: [noise()],
@@ -500,6 +528,7 @@ export async function createHeliaSDNNode(config: SDNConfig = {}): Promise<HeliaS
 
   const libp2p = await createLibp2p(libp2pOpts);
   const helia = await createHeliaFromLibp2p(libp2p, { ipfsTrustlessGateways });
+  if (!config.identity && !config.allowPrivateAddressDial && !ipfsTrustlessGateways.length) plainNodes.add(helia);
   await dialBootstrapAddrs(heliaLibp2p(helia), bootstrapList);
 
   return {
