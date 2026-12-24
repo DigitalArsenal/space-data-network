@@ -3935,6 +3935,9 @@ func serveAdminMuxRequest(
 			minTrust := peers.Admin
 			if isAnyTierAuthenticatedAPIPath(requestPath) {
 				minTrust = anyTierAuthenticatedTrust
+			} else if sealed.AccountAdmitted(r.Context()) {
+				// An account's own profile, sent sealed (stack #3982).
+				minTrust = sealed.AccountTrust
 			} else if remoteRequiresSealed && !requestOriginatedOnThisBox(r) && !sealed.Admitted(r.Context()) {
 				// A remote admin speaks only through the sealed transport; a
 				// cookie or bearer session from another machine is refused.
@@ -4251,6 +4254,17 @@ func adminSecurityMiddleware(next http.Handler, tlsMode string, publicAPIRequest
 			} else {
 				applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
 			}
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+
+		// A sealed command proves its signer by itself and no cookie counts for
+		// it, so a page of another site may send one: the console on
+		// spaceaware.io stores its account's profile here (stack #3982).
+		if r.URL.Path == sealed.Route {
+			applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return
