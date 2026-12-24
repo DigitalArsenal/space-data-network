@@ -54,6 +54,7 @@ import (
 	flatbuffers "github.com/google/flatbuffers/go"
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
+	epmservice "github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
@@ -797,7 +798,12 @@ func parseOrganizationEPMEntry(rec *storage.Record) (entry entityIndexEntry, ok 
 	nAliases := epm.ALTERNATE_NAMESLength()
 	aliases := make([]string, 0, nAliases)
 	aliasesLower := make([]string, 0, nAliases)
+	aliasBytes := 0
 	for i := 0; i < nAliases; i++ {
+		// Many entries may name one long string.
+		if aliasBytes += len(epm.ALTERNATE_NAMES(i)); aliasBytes > epmservice.MaxEPMExpansion*len(body) {
+			return entityIndexEntry{}, false
+		}
 		if a := strings.TrimSpace(string(epm.ALTERNATE_NAMES(i))); a != "" {
 			aliases = append(aliases, a)
 			aliasesLower = append(aliasesLower, strings.ToLower(a))
