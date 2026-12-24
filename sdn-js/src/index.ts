@@ -9,6 +9,8 @@ export { SDNNode } from './node';
 export { createHeliaSDNNode, fetchCIDBytesFromHelia, streamCIDFromHelia } from './helia';
 export type { FetchCIDBytesFromHeliaOptions } from './helia';
 export type { HeliaSDNNode } from './helia';
+export { startContentWorker } from './workers/content-worker-client';
+export { attachContentWorker } from './workers/content-worker';
 export type { SDNConfig, SDNNodeEvents } from './node';
 export { IPFS_BOOTSTRAP_PEERS, LEGACY_ID_EXCHANGE_PROTOCOL } from './node';
 export {
