@@ -41,7 +41,10 @@ type Handler struct {
 	challenges map[string]pendingChallenge
 	// delegations maps a session key to the wallet that delegated it
 	// (delegation.go). Guarded by mu.
-	delegations          map[string]delegation
+	delegations map[string]delegation
+	// accountSessions are the session keys an account key admitted
+	// (account_key_proof.go); mu guards them too.
+	accountSessions      map[string]accountSession
 	mu                   sync.Mutex
 	challengeTTL         time.Duration
 	sessionTTL           time.Duration
@@ -91,6 +94,7 @@ type pendingChallenge struct {
 type rateEntry struct {
 	count       int
 	windowStart time.Time
+	window      time.Duration
 }
 
 // challenge request/response types
@@ -1398,6 +1402,10 @@ func (h *Handler) getNodeAttestedXPubBySigningKey(pubKey []byte) string {
 }
 
 func (h *Handler) allowRateLimited(key string, limit int, now time.Time) bool {
+	return h.allowRateLimitedIn(key, limit, authRateWindow, now)
+}
+
+func (h *Handler) allowRateLimitedIn(key string, limit int, window time.Duration, now time.Time) bool {
 	if limit <= 0 || key == "" {
 		return false
 	}
@@ -1413,10 +1421,11 @@ func (h *Handler) allowRateLimited(key string, limit int, now time.Time) bool {
 	}
 
 	entry := h.rates[key]
-	if entry.windowStart.IsZero() || now.Sub(entry.windowStart) >= authRateWindow {
+	if entry.windowStart.IsZero() || now.Sub(entry.windowStart) >= window {
 		h.rates[key] = rateEntry{
 			count:       1,
 			windowStart: now,
+			window:      window,
 		}
 		return true
 	}
@@ -1432,7 +1441,7 @@ func (h *Handler) allowRateLimited(key string, limit int, now time.Time) bool {
 
 func (h *Handler) compactRateLimits(now time.Time) {
 	for k, entry := range h.rates {
-		if entry.windowStart.IsZero() || now.Sub(entry.windowStart) >= authRateWindow {
+		if entry.windowStart.IsZero() || now.Sub(entry.windowStart) >= entry.window {
 			delete(h.rates, k)
 		}
 	}

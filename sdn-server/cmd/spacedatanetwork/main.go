@@ -2969,6 +2969,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 						"encryption_key":      hex.EncodeToString(encPub),
 						"fingerprint":         walletderive.Fingerprint(encPub),
 						"signing_key":         hex.EncodeToString(pqID.AuthPublicKey),
+						// An enrolled account keeps its own profile here (stack #3982).
+						"account_profiles": true,
 					})
 					pqID.Zero()
 					log.Infof("Sealed admin transport at %s://%s%s (X25519_MLKEM768 + AES-256-GCM, ML-DSA-65; fingerprint %s)", adminScheme, adminAddr, sealed.Route, walletderive.Fingerprint(encPub))
@@ -3935,6 +3937,9 @@ func serveAdminMuxRequest(
 			minTrust := peers.Admin
 			if isAnyTierAuthenticatedAPIPath(requestPath) {
 				minTrust = anyTierAuthenticatedTrust
+			} else if sealed.AccountAdmitted(r.Context()) {
+				// An account's own profile, sent sealed (stack #3982).
+				minTrust = sealed.AccountTrust
 			} else if remoteRequiresSealed && !requestOriginatedOnThisBox(r) && !sealed.Admitted(r.Context()) {
 				// A remote admin speaks only through the sealed transport; a
 				// cookie or bearer session from another machine is refused.
@@ -4251,6 +4256,17 @@ func adminSecurityMiddleware(next http.Handler, tlsMode string, publicAPIRequest
 			} else {
 				applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
 			}
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+
+		// A sealed command proves its signer by itself and no cookie counts for
+		// it, so a page of another site may send one: the console on
+		// spaceaware.io stores its account's profile here (stack #3982).
+		if r.URL.Path == sealed.Route {
+			applyPublicAPICORSHeaders(w.Header(), r.Header.Get("Origin"))
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return

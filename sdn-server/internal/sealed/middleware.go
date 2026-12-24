@@ -31,7 +31,10 @@ const (
 	clockSkew = 2 * time.Minute
 )
 
-type admittedKey struct{}
+type (
+	admittedKey struct{}
+	accountKey  struct{}
+)
 
 // Admitted reports whether a request is the unwrapped inner request of a
 // verified sealed command from an admin.
@@ -46,11 +49,38 @@ func AdmittedContext(ctx context.Context, session *auth.Session) context.Context
 	return context.WithValue(auth.ContextWithSession(ctx, session), admittedKey{}, true)
 }
 
+// AccountTrust is the least trust an account below Admin needs for the
+// commands AccountMay allows it.
+const AccountTrust = peers.Standard
+
+// AccountMay reports whether an account below Admin may send this command: the
+// exact route of its own profile (stack #3982), whose handler reads the account
+// from the session and nothing in the request can name another one. Every other
+// command needs an admin.
+func AccountMay(method, route string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "", http.MethodGet, http.MethodPut:
+		return route == "/api/auth/epm"
+	}
+	return false
+}
+
+// AccountAdmitted reports whether a request is the unwrapped inner request of a
+// verified sealed command that AccountMay allows an account below Admin.
+// Admitted stays false for it.
+func AccountAdmitted(ctx context.Context) bool {
+	v, _ := ctx.Value(accountKey{}).(bool)
+	return v
+}
+
 // Delegations is the session-key registry (auth/delegation.go). Session keys
 // are ML-DSA-65 public keys (1952 bytes) carried in the ed25519.PublicKey
 // byte-slice type the registry keys by.
 type Delegations interface {
 	DelegatedWallet(sessionPub ed25519.PublicKey) (wallet ed25519.PublicKey, root bool, ok bool)
+	// AccountSession is a session key that an account key admitted for that
+	// account alone (auth/account_key_proof.go).
+	AccountSession(sessionPub ed25519.PublicKey) (xpub string, trust peers.TrustLevel, ok bool)
 	RevokeDelegation(sessionPub ed25519.PublicKey)
 }
 
@@ -62,9 +92,10 @@ type Admins interface {
 	GetUserBySigningPubKey(signingPubKeyHex string) (*auth.User, error)
 }
 
-// Handler serves Route: it opens a sealed command, admits it only when the
-// signer is an admin, runs the inner request through Next as that admin, and
-// seals the response back to the reply key.
+// Handler serves Route: it opens a sealed command, admits it when the signer is
+// an admin (or an account sending a command AccountMay allows), runs the inner
+// request through Next as that signer, and seals the response back to the reply
+// key.
 type Handler struct {
 	// EncryptionPriv is the 96-byte X25519+ML-KEM-768 seed of the encryption
 	// key the node advertises; requests are sealed to it.
@@ -86,6 +117,16 @@ type Handler struct {
 
 	mu     sync.Mutex
 	nonces map[string]time.Time
+	recent map[string]accountMinute
+}
+
+// accountCommandsPerMinute bounds what one account below Admin may send,
+// refused commands included: each one costs a decryption and a remembered nonce.
+const accountCommandsPerMinute = 30
+
+type accountMinute struct {
+	start time.Time
+	count int
 }
 
 func (h *Handler) now() time.Time {
@@ -117,8 +158,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trust, account := h.trustOfFor(r, env.Signer)
-	if trust < peers.Admin {
+	if trust < AccountTrust {
 		http.Error(w, "admin access required", http.StatusForbidden)
+		return
+	}
+	if trust < peers.Admin && !h.accountMaySend(account) {
+		http.Error(w, "too many sealed commands", http.StatusTooManyRequests)
 		return
 	}
 	if !h.claimNonce(env) {
@@ -130,6 +175,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sealed command refused", http.StatusBadRequest)
 		return
 	}
+	// What an account below Admin asks for is known only now. Signing out ends
+	// its own session key and nothing else.
+	revoke := body.Route == RevokeRoute && h.Delegations != nil
+	if trust < peers.Admin && !revoke && !AccountMay(body.Method, body.Route) {
+		http.Error(w, "admin access required", http.StatusForbidden)
+		return
+	}
 	if pqcrypto.ValidateHybridPublicKey(body.ReplyKey) != nil {
 		// A classical (32/33-byte) reply key is refused like a missing one.
 		http.Error(w, "sealed command has no usable reply key", http.StatusBadRequest)
@@ -139,7 +191,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var status int
 	var contentType string
 	var out []byte
-	if body.Route == RevokeRoute && h.Delegations != nil {
+	if revoke {
 		h.Delegations.RevokeDelegation(env.Signer)
 		status, contentType, out = http.StatusOK, "application/json", []byte(`{"status":"revoked"}`)
 	} else {
@@ -167,7 +219,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(reply)
 }
 
-// dispatch runs the inner request through Next with the admin's session on
+// dispatch runs the inner request through Next with the signer's session on
 // its context, the same way the auth wall hands a session to a gated route.
 func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust peers.TrustLevel) (int, string, []byte) {
 	method := strings.ToUpper(strings.TrimSpace(body.Method))
@@ -179,7 +231,12 @@ func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust
 		return http.StatusBadRequest, "text/plain; charset=utf-8", []byte("sealed command has an invalid route")
 	}
 	session := &auth.Session{XPub: account, TrustLevel: trust, CreatedAt: h.now(), ExpiresAt: h.now()}
-	ctx := AdmittedContext(context.WithoutCancel(outer.Context()), session)
+	ctx := context.WithoutCancel(outer.Context())
+	if trust >= peers.Admin {
+		ctx = AdmittedContext(ctx, session)
+	} else {
+		ctx = context.WithValue(auth.ContextWithSession(ctx, session), accountKey{}, true)
+	}
 	inner := httptest.NewRequest(method, route, bytes.NewReader(body.Body)).WithContext(ctx)
 	inner.RemoteAddr = outer.RemoteAddr
 	inner.Host = outer.Host
@@ -192,6 +249,10 @@ func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust
 	inner.Header.Set("X-Requested-With", "XMLHttpRequest")
 	if body.BodyFileID != "" {
 		inner.Header.Set("Content-Type", body.BodyFileID)
+		if method == http.MethodGet {
+			// A read has no body: the type it names is the one it wants back.
+			inner.Header.Set("Accept", body.BodyFileID)
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.Next.ServeHTTP(rec, inner)
@@ -217,9 +278,24 @@ func (h *Handler) trustOfFor(r *http.Request, signer []byte) (peers.TrustLevel, 
 	return trust, account
 }
 
-// trustOf is the signer's trust now: a sign-in key directly, or a delegated
-// session key at its delegating wallet's current trust.
+// trustOf is the signer's trust now. A session key that an account key admitted
+// acts as that account and holds AccountTrust at most. Any other signer is an
+// admin or nobody: a sign-in key directly, or a delegated session key at its
+// delegating wallet's current trust.
 func (h *Handler) trustOf(signer []byte) (peers.TrustLevel, string) {
+	if h.Delegations != nil {
+		if account, trust, ok := h.Delegations.AccountSession(signer); ok {
+			return min(trust, AccountTrust), account
+		}
+	}
+	trust, account := h.walletTrust(signer)
+	if trust < peers.Admin {
+		return peers.Never, ""
+	}
+	return trust, account
+}
+
+func (h *Handler) walletTrust(signer []byte) (peers.TrustLevel, string) {
 	if h.Delegations != nil {
 		if wallet, root, ok := h.Delegations.DelegatedWallet(signer); ok {
 			if root {
@@ -245,6 +321,28 @@ func (h *Handler) keyTrust(signer []byte) (peers.TrustLevel, string) {
 		return peers.Never, ""
 	}
 	return user.TrustLevel, user.XPub
+}
+
+// accountMaySend counts one command of an account below Admin.
+func (h *Handler) accountMaySend(account string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	if h.recent == nil {
+		h.recent = make(map[string]accountMinute)
+	}
+	for k, seen := range h.recent {
+		if now.Sub(seen.start) >= time.Minute {
+			delete(h.recent, k)
+		}
+	}
+	seen, ok := h.recent[account]
+	if !ok {
+		seen.start = now
+	}
+	seen.count++
+	h.recent[account] = seen
+	return seen.count <= accountCommandsPerMinute
 }
 
 // claimNonce records signer+nonce, refusing one seen inside the window.

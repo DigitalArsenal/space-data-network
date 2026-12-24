@@ -84,6 +84,10 @@ type delegateRequest struct {
 	Scheme     string `json:"scheme,omitempty"`
 	Origin     string `json:"origin,omitempty"`
 	IssuedAtMs uint64 `json:"issued_at_ms,omitempty"`
+	// Scheme "account-key" (account_key_proof.go): SignatureHex and
+	// SessionSignatureHex sign Statement; no other field is read.
+	Statement           string `json:"statement,omitempty"`
+	SessionSignatureHex string `json:"session_signature_hex,omitempty"`
 }
 
 // handleDelegate is POST /api/auth/delegate: consume a pending challenge and
@@ -99,6 +103,10 @@ func (h *Handler) handleDelegate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
+	if req.Scheme == accountKeyScheme {
+		h.delegateByAccountKey(w, r, req, now)
+		return
+	}
 	clientPubHex := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.ClientPubKeyHex), "0x"))
 	if !h.allowRateLimited("verify:ip:"+clientIPForRequest(r), maxVerifyPerMinutePerIP, now) ||
 		!h.allowRateLimited("verify:pubkey:"+clientPubHex, maxVerifyPerMinutePerXPub, now) {
@@ -211,6 +219,7 @@ func (h *Handler) enforceLiveUserState(session *Session, rawToken string) (*Sess
 func (h *Handler) RevokeDelegation(sessionPub ed25519.PublicKey) {
 	h.mu.Lock()
 	delete(h.delegations, string(sessionPub))
+	delete(h.accountSessions, string(sessionPub))
 	h.mu.Unlock()
 	if h.userStore == nil {
 		return

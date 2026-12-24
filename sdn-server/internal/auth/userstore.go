@@ -814,19 +814,28 @@ func (s *UserStore) RecordLogin(xpub string) error {
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
 		// Config user — create a database entry to track login
-		if cu, ok := s.configUsers[xpub]; ok {
-			peerID, _ := OperatorPeerID(xpub)
-			_, err := s.db.Exec(
-				`INSERT INTO users (xpub, peer_id, name, trust_level, signing_pubkey_hex,
-				                    created_at, last_login_at, connection_count)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
-				xpub, peerID, cu.Name, int(cu.TrustLevel), cu.SigningPubKeyHex, now, now,
-			)
-			return err
-		}
+		_, err := s.insertConfigUserLocked(xpub, sql.NullInt64{Int64: now, Valid: true}, 1)
+		return err
 	}
 
 	return nil
+}
+
+// insertConfigUserLocked creates the database row of an account the config file
+// names, and reports whether the config names it. Caller holds s.mu.
+func (s *UserStore) insertConfigUserLocked(xpub string, lastLogin sql.NullInt64, connections int) (bool, error) {
+	cu, ok := s.configUsers[xpub]
+	if !ok {
+		return false, nil
+	}
+	peerID, _ := OperatorPeerID(xpub)
+	_, err := s.db.Exec(
+		`INSERT INTO users (xpub, peer_id, name, trust_level, signing_pubkey_hex,
+		                    created_at, last_login_at, connection_count)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		xpub, peerID, cu.Name, int(cu.TrustLevel), cu.SigningPubKeyHex, time.Now().Unix(), lastLogin, connections,
+	)
+	return err == nil, err
 }
 
 // Close releases the store's private engine database.

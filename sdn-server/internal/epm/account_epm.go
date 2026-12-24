@@ -36,6 +36,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,6 +75,14 @@ type AccountSubject struct {
 func (s *Service) BuildAccountEPM(profile *Profile, subject AccountSubject) ([]byte, error) {
 	if profile == nil {
 		profile = &Profile{}
+	}
+	// The photo goes on the record as on the node's own card (PHOTO, SDS
+	// 1.239.0). One the node cannot put there is left out, not an error: an
+	// editor sends whatever picture it has along with the names.
+	if photo, err := NodePhotoDataURL(profile.PhotoDataURL); photo != profile.PhotoDataURL || err != nil {
+		kept := *profile
+		kept.PhotoDataURL = photo
+		profile = &kept
 	}
 	// §18 validation runs on account input too: a rejected derivation path is
 	// operator input and must be reported verbatim, exactly as on the node lane.
@@ -147,17 +157,42 @@ func AccountEPMSubjectKeyHex(epmData []byte) string {
 	return ""
 }
 
+// SameAccountEPM reports whether two account EPMs say the same: the same
+// profile about the same keys, whenever each was signed.
+func SameAccountEPM(a, b []byte) bool {
+	pa, err := DecodeProfileEPM(a)
+	if err != nil {
+		return false
+	}
+	pb, err := DecodeProfileEPM(b)
+	return err == nil && reflect.DeepEqual(pa, pb) && slices.Equal(accountEPMKeys(a), accountEPMKeys(b))
+}
+
+func accountEPMKeys(epmData []byte) []string {
+	record := EPM.GetSizePrefixedRootAsEPM(epmData, 0)
+	key := new(EPM.CryptoKey)
+	var keys []string
+	for i := 0; i < record.KEYSLength(); i++ {
+		if record.KEYS(key, i) {
+			keys = append(keys, string(key.PUBLIC_KEY()))
+		}
+	}
+	return keys
+}
+
 // AccountEPMJSON projects a stored account EPM through the SAME projection the
 // node EPM JSON endpoint uses, so the dashboard's profile round-trip
 // (profileFrom() in spaceaware-ui data/identity.js) reads exactly the fields it
-// wrote. `photo_data_url` is not on the wire — it is carried alongside by the
-// caller, which is why it is a parameter rather than a lookup.
+// wrote. photoDataURL is the photo kept beside a record that carries none (one
+// stored before EPM had PHOTO); the record's own photo comes first.
 func AccountEPMJSON(epmData []byte, photoDataURL string) map[string]interface{} {
 	if len(epmData) == 0 || !EPM.SizePrefixedEPMBufferHasIdentifier(epmData) {
 		return nil
 	}
 	result := EPMRecordJSON(EPM.GetSizePrefixedRootAsEPM(epmData, 0))
-	if photo := strings.TrimSpace(photoDataURL); photo != "" {
+	if photo := string(EPM.GetSizePrefixedRootAsEPM(epmData, 0).PHOTO()); photo != "" {
+		result["photo_data_url"] = photo
+	} else if photo := strings.TrimSpace(photoDataURL); photo != "" {
 		result["photo_data_url"] = photo
 	}
 	result["directory_kind"] = "account"
@@ -207,13 +242,19 @@ func buildAccountEPMBytes(profile *Profile, subjectKeyHex, issuerKeyHex, signatu
 	}
 	keysOff := builder.EndVector(len(keyOffsets))
 
-	var signatureOff flatbuffers.UOffsetT
+	var signatureOff, photoOff flatbuffers.UOffsetT
 	if signatureHex != "" {
 		signatureOff = builder.CreateString(signatureHex)
+	}
+	if profile.PhotoDataURL != "" {
+		photoOff = builder.CreateString(profile.PhotoDataURL)
 	}
 
 	EPM.EPMStart(builder)
 	EPM.EPMAddENTITY_TYPE(builder, EPM.EntityTypeUser)
+	if photoOff != 0 {
+		EPM.EPMAddPHOTO(builder, photoOff)
+	}
 	addProfileFieldOffsets(builder, fields)
 	EPM.EPMAddKEYS(builder, keysOff)
 	if signatureOff != 0 {
