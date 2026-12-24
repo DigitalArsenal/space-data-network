@@ -67,7 +67,7 @@ export async function readNodeTransport(origin: string, fetchImpl: typeof fetch 
   if (encryptionKey.length !== HYBRID_PUBLIC_KEY_SIZE || signingKey.length !== MLDSA65_PUBLIC_KEY_SIZE) {
     throw new ClassicalRefusedError('a sealed transport key of the wrong size');
   }
-  return { encryptionKey, signingKey, fingerprint: String(t.fingerprint ?? '') };
+  return { encryptionKey, signingKey, fingerprint: String(t.fingerprint ?? ''), accountProfiles: t.account_profiles === true };
 }
 
 /** Compare the node's fingerprint with the one this browser pinned for it. */
