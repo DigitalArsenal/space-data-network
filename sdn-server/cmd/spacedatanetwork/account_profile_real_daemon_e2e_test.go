@@ -42,8 +42,8 @@ func (fromAway) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// profileAccount is one person: the wallet's sign-in key, and the one-day
-// session key the wallet delegated.
+// profileAccount is one person: the wallet's sign-in key and account key, and
+// the one-day session key of their page.
 type profileAccount struct {
 	name, xpub string
 	wallet     ed25519.PrivateKey
@@ -73,7 +73,8 @@ func newProfileAccount(t *testing.T, name string) *profileAccount {
 	return &profileAccount{name: name, xpub: base58.Encode(append(raw, sum[:4]...)), wallet: wallet, account: account, session: seed}
 }
 
-// accountProof is what the wallet signs with the account key at sign-in.
+// accountProof is what the page sends: the statement the wallet signed with the
+// account key at sign-in, signed by the page's session key too.
 func (a *profileAccount) accountProof(t *testing.T, origin string, expires time.Time) map[string]any {
 	t.Helper()
 	signer, err := sealed.NewSigner(a.session)
@@ -81,8 +82,22 @@ func (a *profileAccount) accountProof(t *testing.T, origin string, expires time.
 		t.Fatal(err)
 	}
 	statement := fmt.Sprintf("sdn-module-delivery-key/2\nml-dsa-65:%x\nxpub:%s\norigin:%s\nexpires:%d\n", signer.Public, a.xpub, origin, expires.Unix())
+	return a.signedProof(t, statement, a.session)
+}
+
+// signedProof is a statement signed by a's account key and by one session key.
+func (a *profileAccount) signedProof(t *testing.T, statement string, session []byte) map[string]any {
+	t.Helper()
 	digest := sha256.Sum256([]byte(statement))
-	return map[string]any{"scheme": "account-key", "statement": statement, "signature_hex": hex.EncodeToString(ecdsa.Sign(a.account, digest[:]).Serialize())}
+	bySession, err := pqcrypto.MLDSA65Sign(session, []byte("SDN-ACCOUNT-SESSION/v1\n"+statement))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{
+		"scheme": "account-key", "statement": statement,
+		"signature_hex":         hex.EncodeToString(ecdsa.Sign(a.account, digest[:]).Serialize()),
+		"session_signature_hex": hex.EncodeToString(bySession),
+	}
 }
 
 func (a *profileAccount) key() string {
@@ -258,6 +273,7 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 		body, _ := json.Marshal(map[string]string{"xpub": a.xpub, "name": a.name, "trust_level": trust, "signing_pubkey_hex": a.key()})
 		d.request(t, http.MethodPost, "/api/auth/users", "application/json", body, http.StatusCreated)
 	}
+	// The wallet's own sign-in to this node, which admins use.
 	signIn := func(a *profileAccount) int {
 		t.Helper()
 		status, body := post("/api/auth/challenge", map[string]any{"client_pubkey_hex": a.key(), "ts": time.Now().Unix()})
@@ -307,6 +323,22 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 		t.Logf("%s: HTTP %d", what, got)
 	}
 
+	// The page's sign-in, by the proof its wallet signed on the page's own site.
+	const site = "https://spaceaware.io"
+	day := time.Now().Add(24 * time.Hour)
+	byProof := func(what string, proof map[string]any, wanted int, answer string) {
+		t.Helper()
+		got, body := post("/api/auth/delegate", proof)
+		want(what, got, wanted, body)
+		if !bytes.Contains(body, []byte(`"`+answer+`"`)) {
+			t.Fatalf("%s: %.300q, want %q", what, body, answer)
+		}
+	}
+	admit := func(a *profileAccount) {
+		t.Helper()
+		byProof(a.name+"'s proof", a.accountProof(t, site, day), http.StatusOK, "delegated")
+	}
+
 	// A page of another site may send a sealed command.
 	req, _ := http.NewRequest(http.MethodOptions, d.base+sealed.Route, nil)
 	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
@@ -324,11 +356,10 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	enroll(avery, "standard")
 	enroll(blake, "standard")
 	enroll(limited, "limited")
-	for _, a := range []*profileAccount{avery, blake, limited} {
-		want(a.name+" signs in", signIn(a), http.StatusOK, nil)
-	}
-	if got := signIn(stranger); got == http.StatusOK {
-		t.Fatal("an account that is not on the node signed in")
+	admit(avery)
+	admit(blake)
+	for _, a := range []*profileAccount{limited, stranger} {
+		byProof(a.name+"'s proof", a.accountProof(t, site, day), http.StatusOK, "no_account")
 	}
 
 	// Its own profile: stored, signed and read back.
@@ -411,62 +442,90 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	saved(blake, profileRecord("Blake Reyes"))
 
 	// The account of the config file stores its profile too.
-	want("Casey signs in", signIn(casey), http.StatusOK, nil)
+	admit(casey)
 	saved(casey, profileRecord("Casey Lind"))
 	if got, body = call(casey, http.MethodGet, "/api/auth/epm", nil); got != http.StatusOK || !bytes.Contains(body, []byte("Casey Lind")) {
 		t.Fatalf("Casey reads it back: HTTP %d %.300q", got, body)
 	}
 
-	// The proof the wallet signed at sign-in on the page's own site admits the
-	// session without the wallet, for the profile only, an admin's too.
-	const site = "https://spaceaware.io"
-	byProof := func(what string, proof map[string]any, wanted int) {
-		t.Helper()
-		got, body := post("/api/auth/delegate", proof)
-		want(what, got, wanted, body)
-	}
-	day := time.Now().Add(24 * time.Hour)
+	// A proof counts from the page's own site, for a day at most, unchanged, and
+	// signed by the session key it names.
 	drew, robin := newProfileAccount(t, "Drew"), newProfileAccount(t, "Robin")
-	got, body = post("/api/auth/delegate", drew.accountProof(t, site, day))
-	want("Drew's proof before the account is active", got, http.StatusOK, body)
-	if !bytes.Contains(body, []byte(`"no_account"`)) {
-		t.Fatalf("an account that is not active: %.300q", body)
-	}
+	byProof("Drew's proof before the account is active", drew.accountProof(t, site, day), http.StatusOK, "no_account")
 	enroll(drew, "standard")
 	enroll(robin, "admin")
-	byProof("a proof for another site", drew.accountProof(t, "https://example.test", day), http.StatusForbidden)
-	byProof("a proof that has ended", drew.accountProof(t, site, time.Now().Add(-time.Minute)), http.StatusForbidden)
-	byProof("a proof for a week", drew.accountProof(t, site, time.Now().Add(7*24*time.Hour)), http.StatusForbidden)
+	const refused = "authentication_failed"
+	byProof("a proof for another site", drew.accountProof(t, "https://example.test", day), http.StatusForbidden, refused)
+	byProof("a proof that has ended", drew.accountProof(t, site, time.Now().Add(-time.Minute)), http.StatusForbidden, refused)
+	byProof("a proof for a week", drew.accountProof(t, site, time.Now().Add(7*24*time.Hour)), http.StatusForbidden, refused)
 	forged := drew.accountProof(t, site, day)
 	forged["statement"] = strings.Replace(forged["statement"].(string), drew.xpub, robin.xpub, 1)
-	byProof("Drew's proof in Robin's name", forged, http.StatusForbidden)
-	got, body = call(drew, http.MethodPut, "/api/auth/epm", profileRecord("Drew"))
-	want("Drew before any good proof", got, http.StatusForbidden, body)
-	byProof("Drew's proof", drew.accountProof(t, site, day), http.StatusOK)
-	saved(drew, profileRecord("Drew Vale"))
-	byProof("Robin's proof", robin.accountProof(t, site, day), http.StatusOK)
+	byProof("Drew's proof in Robin's name", forged, http.StatusForbidden, refused)
+	unsigned := drew.accountProof(t, site, day)
+	delete(unsigned, "session_signature_hex")
+	byProof("a proof the session key did not sign", unsigned, http.StatusForbidden, refused)
+
+	// Blake, and Robin the admin, claim the session key of Drew's page. It never
+	// acts as either of them.
+	claimed := strings.Replace(drew.accountProof(t, site, day)["statement"].(string), drew.xpub, blake.xpub, 1)
+	byProof("Blake's proof naming Drew's session key", blake.signedProof(t, claimed, blake.session), http.StatusForbidden, refused)
+	for _, a := range []*profileAccount{blake, robin} {
+		claimant := *a
+		claimant.session = drew.session
+		want(a.name+"'s wallet delegates Drew's session key", signIn(&claimant), http.StatusOK, nil)
+		if a == blake {
+			got, body = call(drew, http.MethodPut, "/api/auth/epm", profileRecord("Drew"))
+			want("Drew's page before its own proof", got, http.StatusForbidden, body)
+		}
+		admit(drew)
+		saved(drew, profileRecord("Drew Vale"))
+		if got, body = call(a, http.MethodGet, "/api/auth/epm", nil); bytes.Contains(body, []byte("Drew")) {
+			t.Fatalf("Drew's profile went to %s: HTTP %d %.300q", a.name, got, body)
+		}
+	}
+
+	// A wallet's sign-in to the node opens nothing for an account below Admin,
+	// and a page's proof makes no admin.
+	lee := newProfileAccount(t, "Lee")
+	enroll(lee, "standard")
+	want("Lee signs in with the wallet", signIn(lee), http.StatusOK, nil)
+	got, body = call(lee, http.MethodGet, "/api/auth/epm", nil)
+	want("Lee, signed in with the wallet: reads the profile", got, http.StatusForbidden, body)
+	admit(robin)
 	saved(robin, profileRecord("Robin Oak"))
 	got, body = call(robin, http.MethodGet, "/api/auth/users", nil)
-	want("Robin, an admin, by proof only: lists the accounts", got, http.StatusForbidden, body)
-	want("Robin signs in with the wallet", signIn(robin), http.StatusOK, nil)
-	byProof("Robin's proof after that", robin.accountProof(t, site, day), http.StatusOK)
-	got, body = call(robin, http.MethodGet, "/api/auth/users", nil)
-	want("Robin, signed in with the wallet: lists the accounts", got, http.StatusOK, body)
+	want("Robin, an admin, by proof: lists the accounts", got, http.StatusForbidden, body)
 
-	// An account enrolled with someone else's sign-in key does not become them.
-	thief := newProfileAccount(t, "Thief")
-	thief.wallet = drew.wallet
-	enroll(thief, "standard")
-	thiefStatus, _ := post("/api/auth/delegate", thief.accountProof(t, site, day))
-	drewStatus, _ := post("/api/auth/delegate", drew.accountProof(t, site, day))
-	if (thiefStatus == http.StatusOK) == (drewStatus == http.StatusOK) {
-		t.Fatalf("one sign-in key on two accounts: HTTP %d and %d", thiefStatus, drewStatus)
+	// Two accounts enrolled with one sign-in key stay two accounts.
+	twin := newProfileAccount(t, "Twin")
+	twin.wallet = drew.wallet
+	enroll(twin, "standard")
+	admit(twin)
+	saved(twin, profileRecord("Twin Moss"))
+	for _, a := range []struct {
+		who        *profileAccount
+		its, other string
+	}{{drew, "Drew Vale", "Twin Moss"}, {twin, "Twin Moss", "Drew Vale"}} {
+		got, body = call(a.who, http.MethodGet, "/api/auth/epm", nil)
+		if got != http.StatusOK || !bytes.Contains(body, []byte(a.its)) || bytes.Contains(body, []byte(a.other)) {
+			t.Fatalf("%s's profile: HTTP %d %.300q", a.who.name, got, body)
+		}
 	}
-	d.request(t, http.MethodDelete, "/api/auth/users/"+thief.xpub, "", nil, http.StatusOK)
-	byProof("Drew's proof once the other account is gone", drew.accountProof(t, site, day), http.StatusOK)
-	if got, body = call(drew, http.MethodGet, "/api/auth/epm", nil); got != http.StatusOK || !bytes.Contains(body, []byte("Drew Vale")) {
-		t.Fatalf("Drew's profile after that: HTTP %d %.300q", got, body)
+
+	// Nine browsers of one account: the first is signed out, nobody else is.
+	browsers := make([]*profileAccount, 9)
+	for i := range browsers {
+		browser := *lee
+		browser.session = newProfileAccount(t, "").session
+		browsers[i] = &browser
+		admit(browsers[i])
 	}
+	for i, wanted := range map[int]int{0: http.StatusForbidden, 1: http.StatusNotFound, 8: http.StatusNotFound} {
+		got, body = call(browsers[i], http.MethodGet, "/api/auth/epm", nil)
+		want(fmt.Sprintf("Lee's browser %d", i+1), got, wanted, body)
+	}
+	got, body = call(drew, http.MethodGet, "/api/auth/epm", nil)
+	want("Drew after that", got, http.StatusOK, body)
 
 	// An admin's sealed commands work as before.
 	admin := newProfileAccount(t, "Admin")
@@ -496,7 +555,7 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	// One account cannot flood the node with commands.
 	chatty := newProfileAccount(t, "Chatty")
 	enroll(chatty, "standard")
-	want("Chatty signs in", signIn(chatty), http.StatusOK, nil)
+	admit(chatty)
 	began, answered := time.Now(), 0
 	for got = http.StatusNotFound; got == http.StatusNotFound && answered < 60; answered++ {
 		got, body = call(chatty, http.MethodGet, "/api/auth/epm", nil)

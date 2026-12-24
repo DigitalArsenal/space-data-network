@@ -14,6 +14,7 @@ import (
 	"github.com/mr-tron/base58"
 
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 )
 
 // ACCOUNT KEY PROOF — how a page of another site that already holds its
@@ -30,17 +31,35 @@ import (
 //	expires:<unix seconds>
 //
 // The module key server admits the same statement (modules
-// common/epm/epm_key_proof.cpp). It is no secret and needs no challenge: it
-// names the only key it serves, and a command counts only when that key signed
-// it. It says less than a delegation the wallet signed for this node, so it
-// carries less: whatever trust the account holds, the session it admits is an
-// account's, never an admin's (DelegatedWallet's accountOnly). It is kept in
-// memory only; the page sends it again after a restart.
+// common/epm/epm_key_proof.cpp), so it is no secret: others have seen it, and
+// anyone can sign one that names somebody else's session key. The session key
+// therefore signs it too, for this purpose (accountSessionPrefix), and both
+// signatures are checked. What the statement says is all this admits: the
+// session acts as that account, below Admin whatever trust the account holds.
+// It is kept in memory only; the page sends it again after a restart.
+//
+// These sessions are kept apart from the keys a wallet delegated to this node
+// (delegation.go): that ceremony does not ask the session key to sign, so it
+// opens nothing here.
 
 // accountKeyScheme is the delegateRequest scheme of an account key proof.
 const accountKeyScheme = "account-key"
 
 const accountKeyStatementHeader = "sdn-module-delivery-key/2"
+
+// accountSessionPrefix comes before the statement in what the session key
+// signs, apart from everything else it signs.
+const accountSessionPrefix = "SDN-ACCOUNT-SESSION/v1\n"
+
+// maxAccountSessions is how many session keys one account holds here at a time,
+// one for each browser it is signed in on; one more ends the oldest.
+const maxAccountSessions = 8
+
+type accountSession struct {
+	xpub      string
+	admitted  time.Time
+	expiresAt time.Time
+}
 
 type accountKeyProof struct {
 	session   []byte
@@ -48,9 +67,9 @@ type accountKeyProof struct {
 	expiresAt time.Time
 }
 
-// verifyAccountKeyProof checks a statement and its DER signature for the page
-// origin that sent it.
-func verifyAccountKeyProof(statement string, signature []byte, origin string, now time.Time) (accountKeyProof, bool) {
+// verifyAccountKeyProof checks a statement for the page origin that sent it:
+// signed (DER) by the account key, and by the session key it names.
+func verifyAccountKeyProof(statement string, signature, sessionSignature []byte, origin string, now time.Time) (accountKeyProof, bool) {
 	var none accountKeyProof
 	body, terminated := strings.CutSuffix(statement, "\n")
 	lines := strings.Split(body, "\n")
@@ -96,6 +115,9 @@ func verifyAccountKeyProof(statement string, signature []byte, origin string, no
 	if !parsed.Verify(digest[:], key) {
 		return none, false
 	}
+	if pqcrypto.MLDSA65Verify(session, []byte(accountSessionPrefix+statement), sessionSignature) != nil {
+		return none, false
+	}
 	return accountKeyProof{session: session, xpub: fields[1], expiresAt: expiresAt}, true
 }
 
@@ -106,11 +128,12 @@ func (h *Handler) delegateByAccountKey(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	signature, err := hex.DecodeString(req.SignatureHex)
-	if err != nil {
+	sessionSignature, err2 := hex.DecodeString(req.SessionSignatureHex)
+	if err != nil || err2 != nil {
 		h.writeAuthenticationFailure(w)
 		return
 	}
-	proof, ok := verifyAccountKeyProof(req.Statement, signature, r.Header.Get("Origin"), now)
+	proof, ok := verifyAccountKeyProof(req.Statement, signature, sessionSignature, r.Header.Get("Origin"), now)
 	if !ok || h.userStore == nil {
 		h.writeAuthenticationFailure(w)
 		return
@@ -119,7 +142,7 @@ func (h *Handler) delegateByAccountKey(w http.ResponseWriter, r *http.Request, r
 		writeJSON(w, http.StatusTooManyRequests, errorResponse{Code: "too_many_requests", Message: "rate limit exceeded"})
 		return
 	}
-	// Only the account's own key reaches this line, so it may learn whether the
+	// Only the account's own page reaches this line, so it may learn whether the
 	// account is on this node. That is an answer, not a failure: any signed-in
 	// page may ask.
 	user, err := h.userStore.GetUser(proof.xpub)
@@ -131,34 +154,46 @@ func (h *Handler) delegateByAccountKey(w http.ResponseWriter, r *http.Request, r
 		writeJSON(w, http.StatusOK, map[string]any{"status": "no_account"})
 		return
 	}
-	wallet, err := hex.DecodeString(strings.TrimSpace(user.SigningPubKeyHex))
-	if err != nil || len(wallet) != ed25519.PublicKeySize {
-		writeJSON(w, http.StatusForbidden, errorResponse{Code: "no_signing_key", Message: "this account has no sign-in key on this node"})
-		return
-	}
-	h.recordAccountDelegation(proof, wallet, now)
-	if _, _, _, ok := h.DelegatedWallet(proof.session); !ok {
-		writeJSON(w, http.StatusForbidden, errorResponse{Code: "shared_signing_key", Message: "another account on this node has this account's sign-in key"})
-		return
-	}
+	h.admitAccountSession(proof, now)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "delegated", "expires_at_ms": proof.expiresAt.UnixMilli()})
 }
 
-// recordAccountDelegation keeps an account-only session key in memory. A
-// session key the wallet delegated to this node itself stays as it is.
-func (h *Handler) recordAccountDelegation(proof accountKeyProof, wallet ed25519.PublicKey, now time.Time) {
+func (h *Handler) admitAccountSession(proof accountKeyProof, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.delegations == nil {
-		h.delegations = make(map[string]delegation)
+	if h.accountSessions == nil {
+		h.accountSessions = make(map[string]accountSession)
 	}
-	for key, d := range h.delegations {
-		if d.expiresAt.Before(now) {
-			delete(h.delegations, key)
+	h.accountSessions[string(proof.session)] = accountSession{xpub: proof.xpub, admitted: now, expiresAt: proof.expiresAt}
+	count, oldest := 0, ""
+	for key, s := range h.accountSessions {
+		switch {
+		case !s.expiresAt.After(now):
+			delete(h.accountSessions, key)
+		case s.xpub == proof.xpub:
+			count++
+			if oldest == "" || s.admitted.Before(h.accountSessions[oldest].admitted) {
+				oldest = key
+			}
 		}
 	}
-	if held, ok := h.delegations[string(proof.session)]; ok && held.account == "" {
-		return
+	if count > maxAccountSessions {
+		delete(h.accountSessions, oldest)
 	}
-	h.delegations[string(proof.session)] = delegation{wallet: wallet, expiresAt: proof.expiresAt, account: proof.xpub}
+}
+
+// AccountSession returns the account a session key was admitted for and the
+// trust that account holds now.
+func (h *Handler) AccountSession(sessionPub ed25519.PublicKey) (xpub string, trust peers.TrustLevel, ok bool) {
+	h.mu.Lock()
+	s, ok := h.accountSessions[string(sessionPub)]
+	h.mu.Unlock()
+	if !ok || !s.expiresAt.After(time.Now()) || h.userStore == nil {
+		return "", peers.Never, false
+	}
+	user, err := h.userStore.GetUser(s.xpub)
+	if err != nil || user == nil || user.Revoked {
+		return "", peers.Never, false
+	}
+	return s.xpub, user.TrustLevel, true
 }

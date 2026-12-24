@@ -77,7 +77,10 @@ func AccountAdmitted(ctx context.Context) bool {
 // are ML-DSA-65 public keys (1952 bytes) carried in the ed25519.PublicKey
 // byte-slice type the registry keys by.
 type Delegations interface {
-	DelegatedWallet(sessionPub ed25519.PublicKey) (wallet ed25519.PublicKey, root, accountOnly, ok bool)
+	DelegatedWallet(sessionPub ed25519.PublicKey) (wallet ed25519.PublicKey, root bool, ok bool)
+	// AccountSession is a session key that an account key admitted for that
+	// account alone (auth/account_key_proof.go).
+	AccountSession(sessionPub ed25519.PublicKey) (xpub string, trust peers.TrustLevel, ok bool)
 	RevokeDelegation(sessionPub ed25519.PublicKey)
 }
 
@@ -155,7 +158,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trust, account := h.trustOfFor(r, env.Signer)
-	if trust < AccountTrust || (trust < peers.Admin && account == "") {
+	if trust < AccountTrust {
 		http.Error(w, "admin access required", http.StatusForbidden)
 		return
 	}
@@ -275,20 +278,30 @@ func (h *Handler) trustOfFor(r *http.Request, signer []byte) (peers.TrustLevel, 
 	return trust, account
 }
 
-// trustOf is the signer's trust now: a sign-in key directly, or a delegated
-// session key at its delegating wallet's current trust. A session that may act
-// only as an account holds AccountTrust at most, whoever delegated it.
+// trustOf is the signer's trust now. A session key that an account key admitted
+// acts as that account and holds AccountTrust at most. Any other signer is an
+// admin or nobody: a sign-in key directly, or a delegated session key at its
+// delegating wallet's current trust.
 func (h *Handler) trustOf(signer []byte) (peers.TrustLevel, string) {
 	if h.Delegations != nil {
-		if wallet, root, accountOnly, ok := h.Delegations.DelegatedWallet(signer); ok {
-			trust, account := peers.Admin, h.RootAccount
-			if !root {
-				trust, account = h.keyTrust(wallet)
+		if account, trust, ok := h.Delegations.AccountSession(signer); ok {
+			return min(trust, AccountTrust), account
+		}
+	}
+	trust, account := h.walletTrust(signer)
+	if trust < peers.Admin {
+		return peers.Never, ""
+	}
+	return trust, account
+}
+
+func (h *Handler) walletTrust(signer []byte) (peers.TrustLevel, string) {
+	if h.Delegations != nil {
+		if wallet, root, ok := h.Delegations.DelegatedWallet(signer); ok {
+			if root {
+				return peers.Admin, h.RootAccount
 			}
-			if accountOnly {
-				trust = min(trust, AccountTrust)
-			}
-			return trust, account
+			return h.keyTrust(wallet)
 		}
 	}
 	return h.keyTrust(signer)
