@@ -77,7 +77,7 @@ func AccountAdmitted(ctx context.Context) bool {
 // are ML-DSA-65 public keys (1952 bytes) carried in the ed25519.PublicKey
 // byte-slice type the registry keys by.
 type Delegations interface {
-	DelegatedWallet(sessionPub ed25519.PublicKey) (wallet ed25519.PublicKey, root bool, ok bool)
+	DelegatedWallet(sessionPub ed25519.PublicKey) (wallet ed25519.PublicKey, root, accountOnly, ok bool)
 	RevokeDelegation(sessionPub ed25519.PublicKey)
 }
 
@@ -246,6 +246,10 @@ func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust
 	inner.Header.Set("X-Requested-With", "XMLHttpRequest")
 	if body.BodyFileID != "" {
 		inner.Header.Set("Content-Type", body.BodyFileID)
+		if method == http.MethodGet {
+			// A read has no body: the type it names is the one it wants back.
+			inner.Header.Set("Accept", body.BodyFileID)
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.Next.ServeHTTP(rec, inner)
@@ -272,14 +276,19 @@ func (h *Handler) trustOfFor(r *http.Request, signer []byte) (peers.TrustLevel, 
 }
 
 // trustOf is the signer's trust now: a sign-in key directly, or a delegated
-// session key at its delegating wallet's current trust.
+// session key at its delegating wallet's current trust. A session that may act
+// only as an account holds AccountTrust at most, whoever delegated it.
 func (h *Handler) trustOf(signer []byte) (peers.TrustLevel, string) {
 	if h.Delegations != nil {
-		if wallet, root, ok := h.Delegations.DelegatedWallet(signer); ok {
-			if root {
-				return peers.Admin, h.RootAccount
+		if wallet, root, accountOnly, ok := h.Delegations.DelegatedWallet(signer); ok {
+			trust, account := peers.Admin, h.RootAccount
+			if !root {
+				trust, account = h.keyTrust(wallet)
 			}
-			return h.keyTrust(wallet)
+			if accountOnly {
+				trust = min(trust, AccountTrust)
+			}
+			return trust, account
 		}
 	}
 	return h.keyTrust(signer)

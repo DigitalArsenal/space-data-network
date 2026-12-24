@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -18,7 +21,10 @@ import (
 	"time"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
+	"github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	flatbuffers "github.com/google/flatbuffers/go"
+	"github.com/mr-tron/base58"
 	"github.com/spacedatanetwork/sdn-server/internal/auth"
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
@@ -41,6 +47,7 @@ func (fromAway) RoundTrip(r *http.Request) (*http.Response, error) {
 type profileAccount struct {
 	name, xpub string
 	wallet     ed25519.PrivateKey
+	account    *secp256k1.PrivateKey
 	session    []byte
 }
 
@@ -54,17 +61,47 @@ func newProfileAccount(t *testing.T, name string) *profileAccount {
 	if _, err := rand.Read(seed); err != nil {
 		t.Fatal(err)
 	}
-	return &profileAccount{name: name, xpub: "account-" + hex.EncodeToString(wallet.Public().(ed25519.PublicKey))[:24], wallet: wallet, session: seed}
+	account, err := secp256k1.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A BIP-44 account xpub (depth 3) of that key.
+	raw := append([]byte{0x04, 0x88, 0xB2, 0x1E, 3, 0, 0, 0, 0, 0x80, 0, 0, 0}, seed...)
+	raw = append(raw, account.PubKey().SerializeCompressed()...)
+	sum := sha256.Sum256(raw)
+	sum = sha256.Sum256(sum[:])
+	return &profileAccount{name: name, xpub: base58.Encode(append(raw, sum[:4]...)), wallet: wallet, account: account, session: seed}
+}
+
+// accountProof is what the wallet signs with the account key at sign-in.
+func (a *profileAccount) accountProof(t *testing.T, origin string, expires time.Time) map[string]any {
+	t.Helper()
+	signer, err := sealed.NewSigner(a.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement := fmt.Sprintf("sdn-module-delivery-key/2\nml-dsa-65:%x\nxpub:%s\norigin:%s\nexpires:%d\n", signer.Public, a.xpub, origin, expires.Unix())
+	digest := sha256.Sum256([]byte(statement))
+	return map[string]any{"scheme": "account-key", "statement": statement, "signature_hex": hex.EncodeToString(ecdsa.Sign(a.account, digest[:]).Serialize())}
 }
 
 func (a *profileAccount) key() string {
 	return hex.EncodeToString(a.wallet.Public().(ed25519.PublicKey))
 }
 
-func profileRecord(name string) []byte {
+func profileRecord(name string) []byte { return profileWithPhoto(name, "") }
+
+func profileWithPhoto(name, photo string) []byte {
 	b := flatbuffers.NewBuilder(256)
 	dn, mail := b.CreateString(name), b.CreateString("person@example.test")
+	var picture flatbuffers.UOffsetT
+	if photo != "" {
+		picture = b.CreateString(photo)
+	}
 	EPM.EPMStart(b)
+	if picture != 0 {
+		EPM.EPMAddPHOTO(b, picture)
+	}
 	EPM.EPMAddDN(b, dn)
 	EPM.EPMAddEMAIL(b, mail)
 	EPM.FinishSizePrefixedEPMBuffer(b, EPM.EPMEnd(b))
@@ -338,6 +375,24 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 		t.Fatalf("Blake's record is about %s", got)
 	}
 
+	// The photo is part of the record; the record itself is read back by its type.
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 64, 64))); err != nil {
+		t.Fatal(err)
+	}
+	photo := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture.Bytes())
+	withPhoto := saved(avery, profileWithPhoto("Avery Quinn", photo))
+	if err := epm.VerifyEPMSignature(withPhoto); err != nil {
+		t.Fatalf("the record with a photo does not verify: %v", err)
+	}
+	read, err := sealed.Call(context.Background(), away, d.base, node, avery.session, http.MethodGet, "/api/auth/epm", nil, epm.EPMContentType)
+	if err != nil || read.Status != http.StatusOK || !bytes.Equal(read.Body, withPhoto) || string(EPM.GetSizePrefixedRootAsEPM(read.Body, 0).PHOTO()) != photo {
+		t.Fatalf("the record read back: HTTP %d %v", read.Status, err)
+	}
+	if string(EPM.GetSizePrefixedRootAsEPM(saved(avery, profileWithPhoto("Avery Quinn", "data:text/html;base64,PGI+")), 0).PHOTO()) != "" {
+		t.Fatal("something that is no picture became the photo")
+	}
+
 	// Records made to exhaust the node are refused, and it keeps answering.
 	for _, c := range []struct {
 		what   string
@@ -360,6 +415,57 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	saved(casey, profileRecord("Casey Lind"))
 	if got, body = call(casey, http.MethodGet, "/api/auth/epm", nil); got != http.StatusOK || !bytes.Contains(body, []byte("Casey Lind")) {
 		t.Fatalf("Casey reads it back: HTTP %d %.300q", got, body)
+	}
+
+	// The proof the wallet signed at sign-in on the page's own site admits the
+	// session without the wallet, for the profile only, an admin's too.
+	const site = "https://spaceaware.io"
+	byProof := func(what string, proof map[string]any, wanted int) {
+		t.Helper()
+		got, body := post("/api/auth/delegate", proof)
+		want(what, got, wanted, body)
+	}
+	day := time.Now().Add(24 * time.Hour)
+	drew, robin := newProfileAccount(t, "Drew"), newProfileAccount(t, "Robin")
+	got, body = post("/api/auth/delegate", drew.accountProof(t, site, day))
+	want("Drew's proof before the account is active", got, http.StatusOK, body)
+	if !bytes.Contains(body, []byte(`"no_account"`)) {
+		t.Fatalf("an account that is not active: %.300q", body)
+	}
+	enroll(drew, "standard")
+	enroll(robin, "admin")
+	byProof("a proof for another site", drew.accountProof(t, "https://example.test", day), http.StatusForbidden)
+	byProof("a proof that has ended", drew.accountProof(t, site, time.Now().Add(-time.Minute)), http.StatusForbidden)
+	byProof("a proof for a week", drew.accountProof(t, site, time.Now().Add(7*24*time.Hour)), http.StatusForbidden)
+	forged := drew.accountProof(t, site, day)
+	forged["statement"] = strings.Replace(forged["statement"].(string), drew.xpub, robin.xpub, 1)
+	byProof("Drew's proof in Robin's name", forged, http.StatusForbidden)
+	got, body = call(drew, http.MethodPut, "/api/auth/epm", profileRecord("Drew"))
+	want("Drew before any good proof", got, http.StatusForbidden, body)
+	byProof("Drew's proof", drew.accountProof(t, site, day), http.StatusOK)
+	saved(drew, profileRecord("Drew Vale"))
+	byProof("Robin's proof", robin.accountProof(t, site, day), http.StatusOK)
+	saved(robin, profileRecord("Robin Oak"))
+	got, body = call(robin, http.MethodGet, "/api/auth/users", nil)
+	want("Robin, an admin, by proof only: lists the accounts", got, http.StatusForbidden, body)
+	want("Robin signs in with the wallet", signIn(robin), http.StatusOK, nil)
+	byProof("Robin's proof after that", robin.accountProof(t, site, day), http.StatusOK)
+	got, body = call(robin, http.MethodGet, "/api/auth/users", nil)
+	want("Robin, signed in with the wallet: lists the accounts", got, http.StatusOK, body)
+
+	// An account enrolled with someone else's sign-in key does not become them.
+	thief := newProfileAccount(t, "Thief")
+	thief.wallet = drew.wallet
+	enroll(thief, "standard")
+	thiefStatus, _ := post("/api/auth/delegate", thief.accountProof(t, site, day))
+	drewStatus, _ := post("/api/auth/delegate", drew.accountProof(t, site, day))
+	if (thiefStatus == http.StatusOK) == (drewStatus == http.StatusOK) {
+		t.Fatalf("one sign-in key on two accounts: HTTP %d and %d", thiefStatus, drewStatus)
+	}
+	d.request(t, http.MethodDelete, "/api/auth/users/"+thief.xpub, "", nil, http.StatusOK)
+	byProof("Drew's proof once the other account is gone", drew.accountProof(t, site, day), http.StatusOK)
+	if got, body = call(drew, http.MethodGet, "/api/auth/epm", nil); got != http.StatusOK || !bytes.Contains(body, []byte("Drew Vale")) {
+		t.Fatalf("Drew's profile after that: HTTP %d %.300q", got, body)
 	}
 
 	// An admin's sealed commands work as before.

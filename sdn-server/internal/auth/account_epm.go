@@ -81,8 +81,8 @@ type AccountEPMBinding struct {
 }
 
 // SaveAccountEPM persists the binding: the signed record bytes, the CID the
-// node pinned them under, and the photo data URL (which is profile state, not
-// wire state — the EPM schema has no PHOTO field).
+// node pinned them under, and the photo data URL kept beside a record stored
+// before EPM had PHOTO.
 //
 // This is the durability half of the owner directive. It survives restarts
 // because it is a column write in the same operator row the account signs in
@@ -361,8 +361,7 @@ func (h *Handler) storeAccountEPM(w http.ResponseWriter, r *http.Request, sessio
 		writeJSON(w, http.StatusBadGateway, errorResponse{Code: "store_failed", Message: "the node could not store the identity record"})
 		return
 	}
-	// PHOTO is not present in the current canonical EPM schema. Keep any
-	// previously stored photo rather than erasing it on a FlatBuffer update.
+	// A photo kept beside the record from before EPM had PHOTO stays there.
 	if err := h.userStore.SaveAccountEPM(session.XPub, epmBytes, cid, current.PhotoDataURL); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: err.Error()})
 		return
