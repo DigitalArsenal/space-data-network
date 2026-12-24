@@ -2993,6 +2993,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 						"encryption_key":      hex.EncodeToString(encPub),
 						"fingerprint":         walletderive.Fingerprint(encPub),
 						"signing_key":         hex.EncodeToString(pqID.AuthPublicKey),
+						// An enrolled account keeps its own profile here (stack #3982).
+						"account_profiles": true,
 					})
 					pqID.Zero()
 					log.Infof("Sealed admin transport at %s://%s%s (X25519_MLKEM768 + AES-256-GCM, ML-DSA-65; fingerprint %s)", adminScheme, adminAddr, sealed.Route, walletderive.Fingerprint(encPub))

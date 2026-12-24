@@ -70,6 +70,10 @@ func DelegationDigest(challenge []byte, sessionPub ed25519.PublicKey, expiresAtM
 type delegation struct {
 	wallet    ed25519.PublicKey
 	expiresAt time.Time
+	// account is the xpub whose account key admitted this session
+	// (account_key_proof.go); it acts only as that account. "" for a session
+	// the wallet delegated to this node.
+	account string
 }
 
 type delegateRequest struct {
@@ -84,6 +88,9 @@ type delegateRequest struct {
 	Scheme     string `json:"scheme,omitempty"`
 	Origin     string `json:"origin,omitempty"`
 	IssuedAtMs uint64 `json:"issued_at_ms,omitempty"`
+	// Scheme "account-key": Statement is the account key proof
+	// (account_key_proof.go) SignatureHex signs; no other field is read.
+	Statement string `json:"statement,omitempty"`
 }
 
 // handleDelegate is POST /api/auth/delegate: consume a pending challenge and
@@ -99,6 +106,10 @@ func (h *Handler) handleDelegate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
+	if req.Scheme == accountKeyScheme {
+		h.delegateByAccountKey(w, r, req, now)
+		return
+	}
 	clientPubHex := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.ClientPubKeyHex), "0x"))
 	if !h.allowRateLimited("verify:ip:"+clientIPForRequest(r), maxVerifyPerMinutePerIP, now) ||
 		!h.allowRateLimited("verify:pubkey:"+clientPubHex, maxVerifyPerMinutePerXPub, now) {
@@ -159,26 +170,29 @@ func (h *Handler) handleDelegate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "delegated", "expires_at_ms": req.ExpiresAtMs})
 }
 
-// DelegatedWallet returns the wallet key that delegated sessionPub, and
-// whether that wallet is the node's own root, while the delegation is live.
-// Root is decided now, from the node's current root keys.
-func (h *Handler) DelegatedWallet(sessionPub ed25519.PublicKey) (ed25519.PublicKey, bool, bool) {
+// DelegatedWallet returns the wallet key that delegated sessionPub, whether
+// that wallet is the node's own root, and whether the session may act only as
+// an account (never as an admin), while the delegation is live. Root is decided
+// now, from the node's current root keys.
+func (h *Handler) DelegatedWallet(sessionPub ed25519.PublicKey) (wallet ed25519.PublicKey, root, accountOnly, ok bool) {
 	h.mu.Lock()
 	d, ok := h.delegations[string(sessionPub)]
 	h.mu.Unlock()
 	if !ok || !d.expiresAt.After(time.Now()) {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	isRoot := h.isNodeRootSigningKey(d.wallet)
 	// Re-evaluate live user revocation state on every delegated session check (#3358).
 	if !isRoot && h.userStore != nil {
 		u, err := h.userStore.GetUserBySigningPubKey(hex.EncodeToString(d.wallet))
-		if err != nil || u == nil || u.Revoked || u.TrustLevel <= peers.Untrusted {
+		if err != nil || u == nil || u.Revoked || u.TrustLevel <= peers.Untrusted ||
+			// Two rows can carry one sign-in key; an account key speaks for its own.
+			(d.account != "" && u.XPub != d.account) {
 			h.RevokeDelegation(sessionPub)
-			return nil, false, false
+			return nil, false, false, false
 		}
 	}
-	return d.wallet, isRoot, true
+	return d.wallet, isRoot, d.account != "", true
 }
 
 // enforceLiveUserState re-evaluates users.trust_level, revoked flag, and
