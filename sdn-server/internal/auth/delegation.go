@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
 )
 
@@ -84,10 +86,6 @@ type delegateRequest struct {
 	Scheme     string `json:"scheme,omitempty"`
 	Origin     string `json:"origin,omitempty"`
 	IssuedAtMs uint64 `json:"issued_at_ms,omitempty"`
-	// Scheme "account-key" (account_key_proof.go): SignatureHex and
-	// SessionSignatureHex sign Statement; no other field is read.
-	Statement           string `json:"statement,omitempty"`
-	SessionSignatureHex string `json:"session_signature_hex,omitempty"`
 }
 
 // handleDelegate is POST /api/auth/delegate: consume a pending challenge and
@@ -97,14 +95,14 @@ func (h *Handler) handleDelegate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	now := time.Now().UTC()
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && mediaType == epm.EPMContentType {
+		h.delegateByAccountKey(w, r, now)
+		return
+	}
 	var req delegateRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: "invalid JSON body"})
-		return
-	}
-	now := time.Now().UTC()
-	if req.Scheme == accountKeyScheme {
-		h.delegateByAccountKey(w, r, req, now)
 		return
 	}
 	clientPubHex := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.ClientPubKeyHex), "0x"))
