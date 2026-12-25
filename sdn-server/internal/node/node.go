@@ -1220,7 +1220,7 @@ func (n *Node) init() error {
 		if nodeEPM := n.epmService.GetNodeEPM(); len(nodeEPM) > 0 {
 			if nodeCID, cidErr := epm.ComputeEPMCID(nodeEPM); cidErr == nil {
 				if n.epmTTLStore != nil {
-					_ = n.epmTTLStore.PutPeerEPM(n.host.ID().String(), nodeCID, nodeEPM, "", 1, time.Now().UTC())
+					_ = n.epmTTLStore.PutPeerEPM(n.host.ID().String(), nodeCID, nodeEPM, "", n.epmService.RevisionSeq(), time.Now().UTC())
 					var kuboPinner func(context.Context, []byte) (string, error)
 					if nodeScope := n.pins.Scope(pinpolicy.NodeEPM, ""); nodeScope.Configured() {
 						kuboPinner = nodeScope.PutBlock

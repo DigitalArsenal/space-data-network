@@ -111,16 +111,18 @@ func (n *Node) directoryEPMSourceForPeer(pid peer.ID, source string) string {
 	if n.peerRegistry != nil && n.peerRegistry.IsTrusted(pid) {
 		return "trusted-peer"
 	}
-	if n.host != nil {
-		if protos, err := n.host.Peerstore().GetProtocols(pid); err == nil {
-			for _, proto := range protos {
-				if proto == epm.EPMExchangeProtocolID {
-					return "peer-identify"
-				}
-			}
-		}
+	if n.speaksEPMExchange(pid) {
+		return "peer-identify"
 	}
 	return ""
+}
+
+func (n *Node) speaksEPMExchange(pid peer.ID) bool {
+	if n.host == nil {
+		return false
+	}
+	known, err := n.host.Peerstore().SupportsProtocols(pid, epm.EPMExchangeProtocolID)
+	return err == nil && len(known) > 0
 }
 
 // SetPeerEPMUpdatedHook registers a callback triggered whenever a newly
@@ -179,18 +181,7 @@ func (n *Node) startIdentifyEPMSubscriber() {
 						continue
 					}
 				}
-				protos, err := n.host.Peerstore().GetProtocols(pid)
-				if err != nil {
-					continue
-				}
-				speaks := false
-				for _, proto := range protos {
-					if proto == epm.EPMExchangeProtocolID {
-						speaks = true
-						break
-					}
-				}
-				if !speaks {
+				if !n.speaksEPMExchange(pid) {
 					continue
 				}
 				n.requestConnectedPeerEPM(pid, "peer-identify")
