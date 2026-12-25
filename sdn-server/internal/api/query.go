@@ -44,7 +44,7 @@ func (h *CoreAPIHandler) handleSandboxQuery(w http.ResponseWriter, r *http.Reque
 		WriteErrorFrame(w, http.StatusBadRequest, "bad_request", err.Error(), 0)
 		return
 	}
-	result, err := h.store.QuerySandboxedRows(sql, caps, params...)
+	result, err := h.store.QuerySandboxedRowsAsNode(sql, caps, params...)
 	if err != nil {
 		var sandboxErr *flatsqlrt.SandboxError
 		if errors.As(err, &sandboxErr) {

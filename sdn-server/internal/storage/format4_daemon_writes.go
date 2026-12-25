@@ -101,6 +101,52 @@ func (b format4Backend) f4Put(op, schemaName string, records [][]byte, peerID st
 // f4PutKnown is f4Put with each record's content address already computed
 // (cids[i] is computeCID(records[i])); nil computes them.
 func (b format4Backend) f4PutKnown(op, schemaName string, records [][]byte, known []string, peerID string, signature []byte, tags *SourceTags, opt f4PutOpt) ([]string, []format4.Outcome, error) {
+	if _, sealed := sds.SealedBase(schemaName); sealed {
+		return b.f4PutEncrypted(op, schemaName, records, peerID, signature, tags, opt)
+	}
+	return b.f4PutRouted(op, schemaName, records, known, peerID, signature, tags, opt)
+}
+
+// f4PutEncrypted stores encrypted records, each without its size prefix and
+// addressed so. A record changed after its writer signed it is refused.
+func (b format4Backend) f4PutEncrypted(op, schemaName string, records [][]byte, peerID string, signature []byte, tags *SourceTags, opt f4PutOpt) ([]string, []format4.Outcome, error) {
+	cids := make([]string, len(records))
+	outcomes := make([]format4.Outcome, len(records))
+	refused := &RefusedRecordsError{Schema: schemaName, Records: len(records)}
+	var bare [][]byte
+	var bareCIDs []string
+	var at []int
+	for i, r := range records {
+		r = sds.BareRecord(r)
+		cids[i] = computeCID(r)
+		if err := b.s.verifySealedRecord(r); err != nil {
+			outcomes[i].Action = format4.ActRejected
+			refused.refuse(cids[i], err)
+			continue
+		}
+		bare, bareCIDs, at = append(bare, r), append(bareCIDs, cids[i]), append(at, i)
+	}
+	if len(bare) > 0 {
+		_, stored, err := b.f4PutRouted(op, schemaName, bare, bareCIDs, peerID, signature, tags, opt)
+		for i, o := range stored {
+			outcomes[at[i]] = o
+		}
+		var some *RefusedRecordsError
+		if errors.As(err, &some) {
+			for _, cid := range some.Order {
+				refused.refuse(cid, some.Refused[cid])
+			}
+		} else if err != nil {
+			return cids, outcomes, err
+		}
+	}
+	if len(refused.Order) > 0 {
+		return cids, outcomes, refused
+	}
+	return cids, outcomes, nil
+}
+
+func (b format4Backend) f4PutRouted(op, schemaName string, records [][]byte, known []string, peerID string, signature []byte, tags *SourceTags, opt f4PutOpt) ([]string, []format4.Outcome, error) {
 	if !b.s.publicationEnabled.Load() || tags == nil {
 		return b.f4PutDirectKnown(op, schemaName, records, known, peerID, signature, tags, opt)
 	}

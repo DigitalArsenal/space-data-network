@@ -3329,6 +3329,12 @@ func (c *sandboxRowCollector) add(row []format2.Cell) error {
 // and answers typed rows. caps.MaxRows (default 1000) and caps.MaxBytes
 // (default 4 MiB) truncate; caps.Timeout (default 5 s) bounds the statement.
 func (s *FlatSQLStore) QuerySandboxedRows(sql string, caps flatsqlrt.SandboxCaps, params ...interface{}) (*SandboxRows, error) {
+	return s.querySandboxedRows(nil, sql, caps, params...)
+}
+
+// querySandboxedRows is QuerySandboxedRows with the caller's own reader keys:
+// records encrypted for one of them read as if they were in the clear.
+func (s *FlatSQLStore) querySandboxedRows(readerKeys [][]byte, sql string, caps flatsqlrt.SandboxCaps, params ...interface{}) (*SandboxRows, error) {
 	if err := s.checkSandboxedSQLPrivate(sql, params...); err != nil {
 		return nil, err
 	}
@@ -3354,6 +3360,7 @@ func (s *FlatSQLStore) QuerySandboxedRows(sql string, caps flatsqlrt.SandboxCaps
 			return nil, err
 		}
 		defer cancel()
+		req.ReaderKeys = readerKeys
 		var dec format4.QRPDecoder
 		dec.OnRow = col.add
 		_, err = b.d.api().SQL(ctx, req, func(chunk []byte) error { return dec.Feed(chunk) })

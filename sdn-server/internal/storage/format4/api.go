@@ -361,6 +361,10 @@ type SQLRequest struct {
 	Class        Class
 	Sandbox, Raw bool
 	Caps         Caps
+	// ReaderKeys are the caller's own encryption keys (96 bytes each) for this
+	// one statement: records encrypted for one of them read as if they were in
+	// the clear.
+	ReaderKeys [][]byte
 }
 
 // SQLStats are a finished statement's counters and times.
@@ -429,5 +433,8 @@ type API interface {
 	FTS(ctx context.Context) ([]FTSState, error)
 	SQL(ctx context.Context, req SQLRequest, sink func(chunk []byte) error) (SQLStats, error) // RB1 or raw bytes, streamed
 	Surface(ctx context.Context) ([]Relation, error)
+	// Encrypted records (sealed.go): of a registered encrypted type.
+	Seal(typ string, record []byte, readers [][]byte, signerKeyID [32]byte, sign func(message []byte) ([]byte, error)) ([]byte, error)
+	OpenSealed(typ string, frame []byte, readerKeys [][]byte) ([]byte, error)
 	Close(ctx context.Context) error // flatsql_p4_stop within ctx's deadline
 }

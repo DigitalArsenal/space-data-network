@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 type NativeStreamSnapshot struct {
@@ -130,6 +132,10 @@ func nativeFrameStandardCode(fileIdentifier string) (string, bool) {
 	}
 	if strings.HasPrefix(fileIdentifier, "$") {
 		code := fileIdentifier[1:]
+		return code, standardCodePattern.MatchString(code)
+	}
+	if strings.HasPrefix(fileIdentifier, "#") {
+		code := strings.TrimSuffix(sds.SealedSchemaName(fileIdentifier[1:]), ".fbs")
 		return code, standardCodePattern.MatchString(code)
 	}
 	code := fileIdentifier[:3]

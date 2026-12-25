@@ -2,7 +2,7 @@
  * Record durability belongs to FlatSQL (Node filesystem / browser OPFS).
  * The host's key-value backend stores only publication/pin metadata.
  */
-import { FlatSQL, type FlatSQLOptions } from 'flatsql';
+import { FlatSQL, type FlatSQLOptions, type SealOptions, type SealedRecord } from 'flatsql';
 import { encodeFlatSqlQuery, decodeFlatSqlResult, type FlatSqlQueryParam as QueryParam } from 'space-data-module-sdk/runtime-host';
 import { FlatcRunner } from 'flatc-wasm/runner';
 import { resolveEngineEpochQuery, DEFAULT_ENGINE_EPOCH_SPECS, type EngineEpochProfileSpec,
@@ -46,6 +46,14 @@ export interface LocalFlatSqlSchema {
 export type LocalFlatSqlRetention = 'all' | { newest: number };
 
 export const LOCAL_FLATSQL_DEFAULT_SOURCE = 'local';
+
+/**
+ * A standard's encrypted records (SDS $FET) are a type of their own: `$EPM` is kept in `EPM`, an encrypted one, whose
+ * file identifier is `#EPM`, in `EPM_SEALED`. A store that holds a standard takes both; a statement names the one it reads.
+ */
+export const SEALED_SUFFIX = '_SEALED';
+/** Whether a record, without its length prefix, is an encrypted one. */
+export function isSealedRecord(payload: Uint8Array): boolean { return payload.length >= 8 && payload[4] === 0x23; }
 
 /**
  * The record-byte budget of an in-memory store whose creator names none (1 GiB).
@@ -111,6 +119,12 @@ export interface LocalFlatSqlQueryOptions extends ReadOnlySqlValidationOptions {
    */
   maxBytesRead?: number;
   maxRowsExamined?: number;
+  /**
+   * The reader's own encryption keys (X25519 key and ML-KEM-768 seed, 96 bytes each), for this statement alone. Records
+   * encrypted for one of them are read, filtered and returned as if they were in the clear; the encrypted fields of all
+   * others are NULL.
+   */
+  readerKeys?: Uint8Array[];
 }
 
 export interface LocalFlatSqlStandardStats {
@@ -351,6 +365,7 @@ export async function createLocalFlatSqlStore(options: LocalFlatSqlStoreOptions)
     const pins = options.persistenceKey ? await readPersistedPinLedgerEntries(persistence, persistedPinLedgerKey(options.persistenceKey)) : new Map<string, LocalFlatSqlPinLedgerEntry>();
     const store = new WasmLocalFlatSqlStore(db, options, persistence, pins, budget, engine.backend === 'memory');
     for (const schema of options.schemas) await store.addStandard(schema);
+    await store.addHeldSealed();
     return store;
   } catch (error) { await db.close(); throw error; }
 }
@@ -362,12 +377,14 @@ export async function clearLocalFlatSqlStore(options: ClearLocalFlatSqlStoreOpti
     const surface = decodeFlatSqlResult(await db.surface());
     const tables = new Set(surface.rows.filter(row => row[2] === '').map(row => row[0]));
     for (const id of ids) {
-      const name = names.get(id) ?? id;
-      if (!tables.has(name)) continue;
-      for (;;) {
-        const { rows } = decodeFlatSqlResult(await db.execute(encodeFlatSqlQuery(`SELECT _data FROM ${quoteIdentifier(name)} LIMIT 64`)));
-        if (!rows.length) break;
-        for (const [payload] of rows) await db.remove(name, frame(payload as Uint8Array));
+      const plain = names.get(id) ?? id;
+      for (const name of [plain, plain + SEALED_SUFFIX]) {
+        if (!tables.has(name)) continue;
+        for (;;) {
+          const { rows } = decodeFlatSqlResult(await db.execute(encodeFlatSqlQuery(`SELECT _data FROM ${quoteIdentifier(name)} LIMIT 64`)));
+          if (!rows.length) break;
+          for (const [payload] of rows) await db.remove(name, frame(payload as Uint8Array));
+        }
       }
     }
   } finally { await db.close(); }
@@ -378,6 +395,14 @@ export async function clearLocalFlatSqlStore(options: ClearLocalFlatSqlStoreOpti
 }
 /** The in-thread store (what {@link createLocalFlatSqlStore} opens), with the single-record write the record store uses. */
 export interface LocalFlatSqlRecordStore extends LocalFlatSqlStore {
+  /** The encrypted types the store holds, e.g. `EPM_SEALED`. */
+  sealedStandards(): string[];
+  /** The record encrypted for its readers and signed: the size-prefixed frame to store and to publish. */
+  sealRecord(standardId: string, record: Uint8Array, options: SealOptions): Promise<Uint8Array>;
+  /** The size-prefixed record in the clear, or null when none of the keys opens it. */
+  openRecord(standardId: string, sealed: Uint8Array, readerKeys: Uint8Array[]): Promise<Uint8Array | null>;
+  /** Who signed an encrypted record, and what to check the signature against. */
+  inspectRecord(standardId: string, sealed: Uint8Array): Promise<SealedRecord>;
   /** One record in; the sequence (`_seq`) of its row, from the engine's receipt rather than a search of the table. */
   storeRecord(standardId: string, record: LocalFlatSqlIngestRecord, sourceOrOptions?: string | LocalFlatSqlIngestOptions | null): Promise<{ seq: number; stored: boolean }>;
 }
@@ -409,6 +434,33 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlRecordStore {
       if (this.opensEmpty) this.heldBytes.set(id, 0);
     })().finally(() => this.opening.delete(id));
     this.opening.set(id, pending); return pending;
+  }
+  /** The type a standard's encrypted records are kept in, registered with the engine at the first one. */
+  private async sealed(schema: LocalFlatSqlSchema): Promise<LocalFlatSqlSchema> {
+    if (schema.fileId.startsWith('#')) return schema;
+    const standardId = schema.standardId + SEALED_SUFFIX;
+    await this.addStandard({ ...schema, standardId, tableName: schema.tableName + SEALED_SUFFIX, fileId: `#${schema.fileId.slice(1)}` });
+    return this.schema(standardId);
+  }
+  /** The type a record belongs to: its standard's, or its standard's encrypted one. */
+  private async schemaOf(schema: LocalFlatSqlSchema, payload: Uint8Array): Promise<LocalFlatSqlSchema> {
+    return isSealedRecord(payload) ? this.sealed(schema) : schema;
+  }
+  /** Takes up the encrypted types a persisted store already holds. */
+  async addHeldSealed(): Promise<void> {
+    if (this.opensEmpty) return;
+    const held = new Set(decodeFlatSqlResult(await this.db.surface()).rows.map(row => row[0]));
+    for (const schema of [...this.schemas.values()]) if (held.has(schema.tableName + SEALED_SUFFIX)) await this.sealed(schema);
+  }
+  sealedStandards(): string[] { return [...this.schemas.keys()].filter(id => id.endsWith(SEALED_SUFFIX)); }
+  async sealRecord(id: string, record: Uint8Array, options: SealOptions): Promise<Uint8Array> {
+    return this.db.sealRecord((await this.sealed(this.schema(id))).tableName, frame(stripSdnFlatBufferSizePrefix(record)), options);
+  }
+  async openRecord(id: string, sealed: Uint8Array, readerKeys: Uint8Array[]): Promise<Uint8Array | null> {
+    return this.db.openRecord((await this.sealed(this.schema(id))).tableName, frame(stripSdnFlatBufferSizePrefix(sealed)), readerKeys);
+  }
+  async inspectRecord(id: string, sealed: Uint8Array): Promise<SealedRecord> {
+    return this.db.inspectRecord((await this.sealed(this.schema(id))).tableName, frame(stripSdnFlatBufferSizePrefix(sealed)));
   }
   private schema(id: string): LocalFlatSqlSchema {
     const schema = this.schemas.get(normalizeStandardId(id));
@@ -470,8 +522,9 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlRecordStore {
     return { seq, stored: action === 1 };
   }
   /** One record's PUT: its receipt's action and the stored row's sequence (also for a record the store already held). */
-  private async ingestOne(schema: LocalFlatSqlSchema, record: LocalFlatSqlIngestRecord, options: LocalFlatSqlIngestOptions): Promise<{ action: number; seq: number }> {
+  private async ingestOne(standard: LocalFlatSqlSchema, record: LocalFlatSqlIngestRecord, options: LocalFlatSqlIngestOptions): Promise<{ action: number; seq: number }> {
     const payload = stripSdnFlatBufferSizePrefix(record.dataBytes!);
+    const schema = await this.schemaOf(standard, payload);
     const timestamp = record.timestamp ? Math.floor(Date.parse(record.timestamp) / 1000) : undefined;
     if (timestamp !== undefined && !Number.isFinite(timestamp)) throw new Error('Invalid record timestamp');
     const receipt = decodeFlatSqlResult(await this.db.ingest(schema.tableName, frame(payload), {
@@ -483,8 +536,9 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlRecordStore {
     return { action: Number(receipt.rows[0]?.[1] ?? 0), seq: Number(receipt.rows[0]?.[2] ?? 0) };
   }
   async ingestFlatBufferStream(id: string, stream: Uint8Array, options: LocalFlatSqlStreamIngestOptions | null = null): Promise<number> {
-    const schema = this.schema(id), info = flatSqlSizePrefixedStreamInfo(stream, options?.skipRecords ?? 0);
+    const standard = this.schema(id), info = flatSqlSizePrefixedStreamInfo(stream, options?.skipRecords ?? 0);
     if (!info.allFramesHaveDirectFileIdentifier) throw new Error('FlatBuffer file identifier missing');
+    let schema = standard;
     // The frames' payload bytes (each frame is a 4-byte length and its payload).
     await this.admit(schema.standardId, stream.length - info.ingestStartOffset - 4 * info.ingestRecordCount);
     let batch: Uint8Array[] = [], size = 0, count = 0;
@@ -497,7 +551,9 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlRecordStore {
     };
     for (const payload of iterateFlatSqlSizePrefixedStream(stream.subarray(info.ingestStartOffset))) {
       if (payload.length + 4 > BATCH_BYTES) throw new Error('Record exceeds the SDN ingest request limit');
-      if (size + payload.length + 4 > BATCH_BYTES) await flush();
+      const next = await this.schemaOf(standard, payload);
+      if (next !== schema || size + payload.length + 4 > BATCH_BYTES) await flush();
+      schema = next;
       batch.push(payload); size += payload.length + 4;
     }
     await flush();
@@ -505,15 +561,17 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlRecordStore {
     return count;
   }
   async removeRecords(id: string, records: Uint8Array[]): Promise<void> {
-    const schema = this.schema(id);
+    const standard = this.schema(id);
     for (const record of records) {
       const payload = stripSdnFlatBufferSizePrefix(record);
+      const schema = await this.schemaOf(standard, payload);
       const receipt = decodeFlatSqlResult(await this.db.remove(schema.tableName, frame(payload)));
       this.addHeld(schema.standardId, -payload.length * Number(receipt.rows[0]?.[0] ?? 0));
     }
   }
   async clearStandard(id: string, options: LocalFlatSqlClearOptions = {}): Promise<void> {
     const schema = this.schema(id);
+    if (this.schemas.has(schema.standardId + SEALED_SUFFIX)) await this.clearStandard(schema.standardId + SEALED_SUFFIX, { persist: false });
     for (;;) {
       const { rows } = await this.rows(`SELECT _data FROM ${quoteIdentifier(schema.tableName)} LIMIT 64`);
       if (!rows.length) break;
@@ -579,6 +637,7 @@ class WasmLocalFlatSqlStore implements LocalFlatSqlRecordStore {
       sandbox: true, maxRows: validation.limits!.maxRows, maxResultBytes: validation.limits!.maxBytes, timeoutMs: validation.limits!.timeoutMs,
       ...(options.maxBytesRead !== undefined ? { maxBytesRead: options.maxBytesRead } : {}),
       ...(options.maxRowsExamined !== undefined ? { maxRowsExamined: options.maxRowsExamined } : {}),
+      ...(options.readerKeys?.length ? { readerKeys: options.readerKeys } : {}),
     }));
     return { ...result, records: result.rows.map(row => rowToRecord(result.columns, row)) };
   }
@@ -762,6 +821,7 @@ function hasFlatBufferFileIdentifier(bytes: Uint8Array, offset: number): boolean
     const value = bytes[index];
     if (
       value !== 36 &&
+      !(value === 35 && index === offset) && // '#': an encrypted record
       value !== 95 &&
       !(value >= 48 && value <= 57) &&
       !(value >= 65 && value <= 90) &&

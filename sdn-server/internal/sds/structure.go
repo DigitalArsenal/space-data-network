@@ -138,6 +138,15 @@ func checkIdentifierAt(s *fbverify.Schema, data []byte, base int) error {
 // A schema without one is read bare unless the prefix accounts for exactly
 // the rest of the buffer and the inner root is plausible.
 func verifyStructureForms(r *fbverify.Registry, schemaName string, data []byte) error {
+	if base, sealed := SealedBase(schemaName); sealed {
+		// Encryption never touches an offset, so an encrypted record is walked
+		// like any other of its standard.
+		record, err := ParseSealedRecord(data)
+		if err != nil {
+			return err
+		}
+		schemaName, data = base, record.Blanked()
+	}
 	s, err := r.Schema(schemaName)
 	if err != nil {
 		return err

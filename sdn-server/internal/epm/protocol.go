@@ -225,6 +225,7 @@ func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 		return fmt.Errorf("invalid peer EPM: %w", err)
 	}
 	target = verified.PeerID
+	s.signers.add(epmData)
 
 	if ttlStore := s.TTLStore(); ttlStore != nil {
 		if err := ttlStore.PutPeerEPM(

@@ -1525,6 +1525,17 @@ const engineStandardCatalogGraph = `
     VALUE_UNITS:string;
     SAMPLE_COUNT:uint32;
   }
+  table EPM {
+    DN:string;
+    LEGAL_NAME:string;
+    FAMILY_NAME:string;
+    GIVEN_NAME:string;
+    ADDITIONAL_NAME:string;
+    HONORIFIC_PREFIX:string;
+    HONORIFIC_SUFFIX:string;
+    JOB_TITLE:string;
+    OCCUPATION:string;
+  }
   table ERM {
     STRATA_SETTINGS:ubyte;
   }
@@ -5243,6 +5254,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"EOO.fbs":  {Table: "EOO", FileID: "$EOO"},
 	"EOP.fbs":  {Table: "EOP", FileID: "$EOP"},
 	"EPF.fbs":  {Table: "EPF", FileID: "$EPF"},
+	"EPM.fbs":  {Table: "EPM", FileID: "$EPM"},
 	"ERM.fbs":  {Table: "ERM", FileID: "$ERM"},
 	"ESL.fbs":  {Table: "ESL", FileID: "$ESL"},
 	"ETM.fbs":  {Table: "ETM", FileID: "$ETM"},
@@ -5517,8 +5529,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 // stops having it. TestEveryEmbeddedStandardIsRoutedOrDeclaredUnroutable fails
 // if an entry goes stale.
 var engineUnroutableSchemas = map[string]string{
-	"EPM.fbs": "declares an (encrypted) field, whose plaintext must never reach the engine's public query surface",
-	"KMF.fbs": "declares an (encrypted) field, whose plaintext must never reach the engine's public query surface",
+	"KMF.fbs": "holds keys the store seals at rest, whose plaintext must never reach the engine's public query surface",
 }
 
 // engineUnprojectableFirstFields names the standards whose root table already

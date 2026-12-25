@@ -414,7 +414,7 @@ func (s *FlatSQLStore) recognizedStandards() map[string]string {
 		return out
 	}
 	defer func() { s.recognizedCache.Store(&out) }()
-	for _, schemaName := range s.validator.Schemas() {
+	for _, schemaName := range s.recordSchemas() {
 		standard, err := sds.SchemaNameToTable(schemaName)
 		if err != nil {
 			continue

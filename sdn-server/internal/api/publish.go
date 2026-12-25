@@ -87,6 +87,7 @@ type PublishHandler struct {
 	onPublished  func(schema string, data []byte) // optional; nil = no live /ws or gossip fan-out hook
 	diskGuard    *DiskHealthGuard                 // optional; nil = no free-disk publish floor gate
 	open         openLane
+	readerKey    func(peerID string) ([]byte, error) // optional; nil = records can be encrypted for this node only
 }
 
 // NewPublishHandler creates a new publish handler.
@@ -362,14 +363,11 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 		schema = decision.Schema
 	}
 
-	// Validate FlatBuffer
-	if h.validator != nil {
-		if err := h.validator.Validate(r.Context(), schema, data); err != nil {
-			writeError(w, http.StatusBadRequest, "validation failed: "+err.Error())
-			return
-		}
+	schema, data, envelope, err := h.recordToStore(r, schema, data)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	data, envelope := h.canonicalRecordBytes(schema, data)
 
 	// Check quota
 	if h.quotas != nil {
@@ -386,7 +384,11 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 	cid, err := h.storeWithOptionalTags(schema, data, peerID, r)
 	var incomplete *storage.CatalogGenerationError
 	if err != nil && (!errors.As(err, &incomplete) || cid == "") {
-		writeError(w, http.StatusInternalServerError, "failed to store record: "+err.Error())
+		status := http.StatusInternalServerError
+		if errors.Is(err, sds.ErrSealedRecord) {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, "failed to store record: "+err.Error())
 		return
 	}
 
@@ -546,6 +548,19 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		frames = append(frames, f)
+	}
+
+	readers, encrypt, readersErr := h.requestedReaders(r)
+	for i := range frames {
+		if f := &frames[i]; encrypt && f.errMsg == "" {
+			err := readersErr
+			if err == nil {
+				f.schema, f.data, err = h.store.SealRecord(f.schema, f.data, readers)
+			}
+			if err != nil {
+				f.errMsg = "encrypt the record: " + err.Error()
+			}
+		}
 	}
 
 	// One quota check for the whole batch: the batch is admitted or refused as
@@ -808,12 +823,62 @@ func (h *PublishHandler) isSchemaAllowed(schema string) bool {
 	if len(h.cfg.AllowedSchemas) == 0 {
 		return true
 	}
+	if standard, sealed := sds.SealedBase(schema); sealed {
+		schema = standard
+	}
 	for _, allowed := range h.cfg.AllowedSchemas {
 		if strings.EqualFold(allowed, schema) {
 			return true
 		}
 	}
 	return false
+}
+
+// SetReaderKeys gives the handler the lookup of a reader's public encryption
+// key by peer ID.
+func (h *PublishHandler) SetReaderKeys(fn func(peerID string) ([]byte, error)) { h.readerKey = fn }
+
+// recordToStore checks one published record and gives the schema and the bytes
+// it is stored as: the canonical ones, encrypted when the publisher asks.
+func (h *PublishHandler) recordToStore(r *http.Request, schema string, data []byte) (string, []byte, sds.EnvelopeForm, error) {
+	if h.validator != nil {
+		if err := h.validator.Validate(r.Context(), schema, data); err != nil {
+			return "", nil, "", fmt.Errorf("validation failed: %w", err)
+		}
+	}
+	data, envelope := h.canonicalRecordBytes(schema, data)
+	readers, encrypt, err := h.requestedReaders(r)
+	if err == nil && encrypt {
+		schema, data, err = h.store.SealRecord(schema, data, readers)
+	}
+	if err != nil {
+		return "", nil, envelope, fmt.Errorf("encrypt the record: %w", err)
+	}
+	return schema, data, envelope, nil
+}
+
+// requestedReaders reads ?readers=, the publisher's choice to encrypt what it
+// publishes: comma-separated peer IDs. This node can always read what it
+// encrypts, so an empty list means this node alone.
+func (h *PublishHandler) requestedReaders(r *http.Request) (keys [][]byte, encrypt bool, err error) {
+	q := r.URL.Query()
+	if !q.Has("readers") {
+		return nil, false, nil
+	}
+	for _, id := range strings.Split(q.Get("readers"), ",") {
+		if id = strings.TrimSpace(id); id == "" {
+			continue
+		}
+		if h.readerKey == nil {
+			return nil, true, errors.New("no reader keys are available")
+		}
+		key, err := h.readerKey(id)
+		if err != nil {
+			return nil, true, fmt.Errorf("reader %s: %w", id, err)
+		}
+		keys = append(keys, key)
+	}
+	return keys, true, nil
 }
 
 // storeWithOptionalTags stores a published record, attaching SourceTags when

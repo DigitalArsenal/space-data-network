@@ -13,8 +13,10 @@ import type { StoredRecord, QueryFilter } from './storage';
 import {
   createDefaultLocalFlatSqlPersistenceStore,
   createLocalFlatSqlStore,
+  isSealedRecord,
   iterateFlatSqlSizePrefixedStream,
   LOCAL_FLATSQL_DEFAULT_SOURCE,
+  SEALED_SUFFIX,
   stripSdnFlatBufferSizePrefix,
   type LocalFlatSqlEngineOptions,
   type LocalFlatSqlIngestRecord,
@@ -218,7 +220,7 @@ export class FlatSQLEngineRecordStore {
 
     const source = options.source?.trim() || this.defaultSource;
     const shardCid = options.shardCid?.trim() || null;
-    const ingested = await standards.ingestFlatBufferStream(standardId, streamBytes, {
+    const ingested = await standards.ingestFlatBufferStream(plainId(standardId), streamBytes, {
       source,
       persist: false,
       ...(shardCid ? { recordKeyPrefix: `shard:${shardCid}` } : {}),
@@ -274,15 +276,26 @@ export class FlatSQLEngineRecordStore {
   }
 
   registeredStandards(): Array<{ standardId: string; fileId: string; tableName: string }> {
-    return Array.from(this.standardIds.values()).map((entry) => ({ ...entry }));
+    return this.registered().map((entry) => ({ ...entry }));
+  }
+
+  /** Every type a write may bring: the standards the store was opened with, in the clear and encrypted. */
+  private accepted(): RegisteredStandard[] {
+    const plain = [...this.standardIds.values()];
+    return [...plain, ...plain.map(sealedStandard)];
+  }
+
+  /** The standards the store was opened with, and the encrypted types it holds records of. */
+  private registered(): RegisteredStandard[] {
+    return this.accepted().filter(standard => !this.absent(standard));
   }
 
   private routeStreamByFileId(streamBytes: Uint8Array): { standard: RegisteredStandard; frames: number } {
-    for (const standard of this.standardIds.values()) {
+    for (const standard of this.accepted()) {
       const frames = countFlatBufferStreamFramesWithFileId(streamBytes, standard.fileId);
       if (frames > 0) return { standard, frames };
     }
-    const registered = Array.from(this.standardIds.values())
+    const registered = [...this.standardIds.values()]
       .map((entry) => `${entry.standardId} (${entry.fileId})`)
       .join(', ') || '<none>';
     throw new Error(
@@ -293,7 +306,7 @@ export class FlatSQLEngineRecordStore {
   }
 
   private refuseMultiFrameStream(data: Uint8Array): void {
-    for (const standard of this.standardIds.values()) {
+    for (const standard of this.accepted()) {
       const frames = countFlatBufferStreamFramesWithFileId(data, standard.fileId);
       if (frames > 1) {
         throw new Error(
@@ -308,7 +321,8 @@ export class FlatSQLEngineRecordStore {
 
   private requireRegisteredStandard(standardId: string): RegisteredStandard {
     const key = String(standardId).trim().split('.')[0]?.toUpperCase() ?? '';
-    const standard = this.standardIds.get(key);
+    const plain = this.standardIds.get(plainId(key));
+    const standard = plain && key !== plain.standardId ? sealedStandard(plain) : plain;
     if (!standard) {
       const registered = Array.from(this.standardIds.keys()).join(', ') || '<none>';
       throw new Error(`FlatSQL record store: standard ${JSON.stringify(standardId)} is not registered (have: ${registered})`);
@@ -594,7 +608,12 @@ export class FlatSQLEngineRecordStore {
     return this.standards;
   }
 
+  /** Whether the store holds no record of this encrypted type yet, so the engine has no table for it. */
+  private absent({ standardId }: RegisteredStandard): boolean {
+    return standardId.endsWith(SEALED_SUFFIX) && !this.standards?.sealedStandards().includes(standardId);
+  }
   private async select(standard: RegisteredStandard, where: string, parameters: EngineQueryParam[] = [], limit = 100) {
+    if (this.absent(standard)) return { rows: [] };
     return this.requireStandards().query(
       `SELECT _cid,_peer,_ts,_data,_signature,_seq FROM ${quote(standard.tableName)} ${where}`,
       standard.standardId, { parameters, defaultLimit: limit, maxLimit: limit, maxBytes: 16 * 1024 * 1024 },
@@ -607,10 +626,11 @@ export class FlatSQLEngineRecordStore {
   }
   async store(schema: SchemaName | string, data: Uint8Array, peerId: string, signature: Uint8Array): Promise<string> {
     this.refuseMultiFrameStream(data);
-    const standard = this.requireRegisteredStandard(String(schema));
+    let standard = this.requireRegisteredStandard(String(schema));
     const payload = stripSdnFlatBufferSizePrefix(data);
+    if (isSealedRecord(payload) && !standard.standardId.endsWith(SEALED_SUFFIX)) standard = sealedStandard(standard);
     if (!flatBufferMatchesFileId(payload, standard.fileId)) throw new Error('Record file identifier does not match schema');
-    const { seq } = await this.requireStandards().storeRecord(standard.standardId, { schemaName: `${standard.standardId}.fbs`, cid: '',
+    const { seq } = await this.requireStandards().storeRecord(plainId(standard.standardId), { schemaName: `${standard.standardId}.fbs`, cid: '',
       peerId, timestamp: new Date(this.nowMs()).toISOString(), dataBytes: payload, signature }, { source: this.defaultSource });
     // By the receipt's sequence (an indexed lookup), not by the bytes: WHERE _data = ? read the whole table per write.
     const result = await this.select(standard, 'WHERE _seq = ?1', [seq], 1);
@@ -645,7 +665,7 @@ export class FlatSQLEngineRecordStore {
     return { columns: result.columns, rows: result.rows, rowCount: result.rows.length };
   }
   async delete(cid: string): Promise<void> {
-    for (const standard of this.standardIds.values()) {
+    for (const standard of this.registered()) {
       const result = await this.select(standard, 'WHERE _cid = ?1', [cid], 1);
       if (result.rows.length) await this.requireStandards().removeRecords(standard.standardId, [result.rows[0][3] as Uint8Array]);
     }
@@ -653,9 +673,10 @@ export class FlatSQLEngineRecordStore {
     if (this.flushOnWrite) await this.flush();
   }
   async count(schema?: SchemaName | string): Promise<number> {
-    const selected = schema === undefined ? [...this.standardIds.values()] : [this.requireRegisteredStandard(String(schema))];
+    const selected = schema === undefined ? this.registered() : [this.requireRegisteredStandard(String(schema))];
     let count = 0;
     for (const standard of selected) {
+      if (this.absent(standard)) continue;
       const result = await this.requireStandards().query(`SELECT count(*) FROM ${quote(standard.tableName)}`, standard.standardId);
       count += Number(result.rows[0][0]);
     }
@@ -663,7 +684,7 @@ export class FlatSQLEngineRecordStore {
   }
   async listRecords(): Promise<StoredRecord[]> {
     const rows: StoredRecord[] = [];
-    for (const standard of this.standardIds.values()) rows.push(...await this.query(standard.standardId));
+    for (const standard of this.registered()) rows.push(...await this.query(standard.standardId));
     return rows;
   }
   async flush(): Promise<void> { await this.requireStandards().flush(); await this.persistSyncEnvelopes(); }
@@ -671,6 +692,14 @@ export class FlatSQLEngineRecordStore {
     if (this.closed) return;
     await this.flush(); await this.requireStandards().destroy(); this.closed = true;
   }
+}
+/** The standard a type's records follow; the store files each by its own file identifier. */
+function plainId(standardId: string): string {
+  return standardId.endsWith(SEALED_SUFFIX) ? standardId.slice(0, -SEALED_SUFFIX.length) : standardId;
+}
+/** The type a standard's encrypted records are kept in. */
+function sealedStandard({ standardId, fileId, tableName }: RegisteredStandard): RegisteredStandard {
+  return { standardId: standardId + SEALED_SUFFIX, fileId: `#${fileId.slice(1)}`, tableName: tableName + SEALED_SUFFIX };
 }
 const quote = (name: string): string => '"' + name.replace(/"/g, '""') + '"';
 

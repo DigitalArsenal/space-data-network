@@ -42,6 +42,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqldrv"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
 	"github.com/spacedatanetwork/sdn-server/internal/keys"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/remotepages"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format2"
@@ -291,13 +292,16 @@ type FlatSQLStore struct {
 	// standards, which never change.
 	partitionSnap   atomic.Pointer[partitionSnapshot]
 	recognizedCache atomic.Pointer[map[string]string]
+	// recordIdentity supplies the node's own keys (sealed_records.go).
+	recordIdentity atomic.Pointer[func() (*pqcrypto.Identity, error)]
+	// recordSigner looks up a writer's public signing key (sealed_records.go).
+	recordSigner atomic.Pointer[func(id [sha256.Size]byte) []byte]
 	// fieldEncMu guards the lazily-provisioned field-encryption identity
 	// (field_encryption.go). Deliberately separate from mu: the seal and open
 	// paths are reached while mu is already held (Lock or RLock, or not at
 	// all, depending on the caller), and sync.RWMutex is not reentrant.
-	fieldEncMu   sync.Mutex
-	fieldEncPriv []byte
-	fieldEncPub  []byte
+	fieldEncMu sync.Mutex
+	fieldEnc   *fieldKeys
 
 	// bootBudget times each boot phase against the engine's per-call budget
 	// (boot_phase_budget.go); nil outside boot.
@@ -4003,7 +4007,7 @@ func (s *FlatSQLStore) Stats() (map[string]int64, error) {
 	}
 	stats := make(map[string]int64)
 
-	for _, schemaName := range s.validator.Schemas() {
+	for _, schemaName := range s.recordSchemas() {
 		count, err := s.Count(schemaName)
 		if err != nil {
 			log.Warnf("Failed to get count for %s: %v", schemaName, err)
@@ -4952,7 +4956,7 @@ func (s *FlatSQLStore) DataSummary() (*DataSummary, error) {
 	if partErr != nil {
 		log.Warnf("DataSummary: no partition counters to read, scanning unsummarized schemas: %v", partErr)
 	}
-	for _, schemaName := range s.validator.Schemas() {
+	for _, schemaName := range s.recordSchemas() {
 		if summarizedSchemas[schemaName] {
 			continue
 		}
