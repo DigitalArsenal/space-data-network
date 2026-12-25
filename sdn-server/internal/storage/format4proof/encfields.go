@@ -75,6 +75,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
 	"github.com/spacedatanetwork/sdn-server/internal/encfield"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
@@ -281,8 +282,8 @@ type encKeys struct {
 	FieldKey  []byte `json:"field_key_hex"`
 	RecipPriv []byte `json:"recipient_x25519_priv_hex"`
 	RecipPub  []byte `json:"recipient_x25519_pub_hex"`
-	StorePriv []byte `json:"store_x25519_priv_hex"`
-	StorePub  []byte `json:"store_x25519_pub_hex"`
+	StorePriv []byte `json:"store_hybrid_seed_hex"`
+	StorePub  []byte `json:"store_hybrid_pub_hex"`
 }
 
 func rnd(n int) []byte {
@@ -294,9 +295,9 @@ func rnd(n int) []byte {
 }
 
 func newEncKeys() encKeys {
-	k := encKeys{KMFKey: rnd(32), FieldKey: rnd(32), RecipPriv: rnd(32), StorePriv: rnd(32)}
+	k := encKeys{KMFKey: rnd(32), FieldKey: rnd(32), RecipPriv: rnd(32), StorePriv: rnd(pqcrypto.HybridSeedSize)}
 	k.RecipPub, _ = curve25519.X25519(k.RecipPriv, curve25519.Basepoint)
-	k.StorePub, _ = curve25519.X25519(k.StorePriv, curve25519.Basepoint)
+	k.StorePub, _ = pqcrypto.HybridPublicKey(k.StorePriv)
 	return k
 }
 
@@ -307,8 +308,8 @@ func (k encKeys) MarshalJSON() ([]byte, error) {
 		"field_key_hex":             hex.EncodeToString(k.FieldKey),
 		"recipient_x25519_priv_hex": hex.EncodeToString(k.RecipPriv),
 		"recipient_x25519_pub_hex":  hex.EncodeToString(k.RecipPub),
-		"store_x25519_priv_hex":     hex.EncodeToString(k.StorePriv),
-		"store_x25519_pub_hex":      hex.EncodeToString(k.StorePub),
+		"store_hybrid_seed_hex":     hex.EncodeToString(k.StorePriv),
+		"store_hybrid_pub_hex":      hex.EncodeToString(k.StorePub),
 	})
 }
 
@@ -318,7 +319,7 @@ func provisionStoreKey(dir string, k encKeys) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(map[string]string{"public_key_hex": hex.EncodeToString(k.StorePub), "private_key_hex": hex.EncodeToString(k.StorePriv)}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]string{"hybrid_seed_hex": hex.EncodeToString(k.StorePriv)}, "", "  ")
 	return os.WriteFile(filepath.Join(dir, "field-encryption-identity.json"), b, 0o600)
 }
 
@@ -2034,7 +2035,7 @@ func runEncScenario(ctx context.Context, c Config, root string, keys encKeys, sc
 		if err := s.Close(); err != nil {
 			e.fail("close: %v", err)
 		}
-		if b, err := os.ReadFile(filepath.Join(dir, "field-encryption-identity.json")); err != nil || !bytes.Contains(b, []byte(hex.EncodeToString(keys.StorePub))) {
+		if b, err := os.ReadFile(filepath.Join(dir, "field-encryption-identity.json")); err != nil || !bytes.Contains(b, []byte(hex.EncodeToString(keys.StorePriv))) {
 			e.fail("the store's field-encryption identity is not the provisioned throwaway key: %v", err)
 		}
 		answers[arm] = a

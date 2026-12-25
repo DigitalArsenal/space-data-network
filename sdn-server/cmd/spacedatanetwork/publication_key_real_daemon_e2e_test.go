@@ -17,9 +17,9 @@ import (
 	kmf "github.com/DigitalArsenal/spacedatastandards.org/lib/go/KMF"
 	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/spacedatanetwork/sdn-server/internal/encfield"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
-	"golang.org/x/crypto/curve25519"
 )
 
 func TestPublicationKeyRealDaemons(t *testing.T) {
@@ -127,25 +127,21 @@ func TestPublicationKeyRealDaemons(t *testing.T) {
 // identity is read, and no key is logged or included in the test result.
 func publicationFieldKey(t *testing.T, store string) []byte {
 	t.Helper()
-	private := make([]byte, 32)
-	if _, err := rand.Read(private); err != nil {
-		t.Fatal(err)
-	}
-	public, err := curve25519.X25519(private, curve25519.Basepoint)
+	seed, _, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(store, 0700); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(map[string]string{"public_key_hex": hex.EncodeToString(public), "private_key_hex": hex.EncodeToString(private)})
+	raw, err := json.Marshal(map[string]string{"hybrid_seed_hex": hex.EncodeToString(seed)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(store, "field-encryption-identity.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	return private
+	return seed
 }
 
 func (d *publicationDaemon) requirePlainKey(t *testing.T, cid string, plain []byte, budget time.Duration) {

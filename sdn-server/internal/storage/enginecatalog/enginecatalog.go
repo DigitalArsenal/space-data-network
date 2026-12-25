@@ -36,26 +36,13 @@
 // first field is already non-representable, the projection therefore emits a
 // column for it anyway: slot 0 is still slot 0 and the table is legal.
 //
-// AN `(encrypted)` FIELD TAKES ITS STANDARD OFF THE ENGINE ENTIRELY. A field
-// carrying the `(encrypted)` attribute is SEALED AT REST by the store
-// (internal/encfield + internal/storage/field_encryption.go): the bytes that
-// reach the stream file are an envelope, and the plaintext exists only in the
-// caller's buffer. The engine mirror is fed from THAT CALLER'S BUFFER, and the
-// engine is the PUBLIC /api/v1/query surface — every routed record answers
-// `SELECT _data`, which is the whole record — so routing such a standard would
-// hand the sealed plaintext straight back out and void the at-rest boundary
-// for the life of the process. It is not fixable per column: `_data` alone is
-// enough. The standard is therefore NOT routed, and the reason
-// (SkipEncryptedField) is a property of the IDL exactly like a missing
-// file_identifier, re-validated against the IDL by
-// TestEveryEmbeddedStandardIsRoutedOrDeclaredUnroutable.
-//
-// SCOPE OF THE RULE: the standard's OWN IDL file. The seal boundary is a
-// schema's own root-table fields (that is what encfield.RegisterSchema
-// declares and what Seal/Open act on), so an `(encrypted)` attribute reached
-// through an `include` belongs to the OTHER standard and does not seal this
-// one's bytes — a nested type's plaintext is already unsealed in this
-// standard's stream file, and taking it off the engine would protect nothing.
+// A STANDARD THE STORE SEALS ITSELF IS OFF THE ENGINE ENTIRELY (sealedAtRest:
+// $KMF, whose records are keys). Its stream file holds an envelope, and the
+// plaintext exists only in the caller's buffer; the engine is fed from that
+// buffer and is the public /api/v1/query surface, where `SELECT _data` is the
+// whole record. Every other `(encrypted)` attribute names what a WRITER may
+// encrypt (SDS $FET, stack #829): the standard's records in the clear are
+// queried like any other's, and its encrypted ones are a type of their own.
 //
 // THAT FALLBACK COLUMN IS A FIXED-WIDTH READ (`ubyte`), NOT A STRING. Slot 0
 // holds an offset to a sub-table (or a vector, or a union value), and a
@@ -153,14 +140,13 @@ const SkipNoFileIdentifier = "declares no file_identifier"
 // be re-emitted.
 const SkipPinned = "table graph is pinned as a cross-host contract"
 
-// SkipEncryptedField is the reason string for a standard whose IDL declares an
-// `(encrypted)` field. Its records are SEALED AT REST by the store, and the
-// engine is fed the caller's PLAINTEXT buffer and read back by the public
-// sandboxed query surface (`SELECT _data` returns the whole record), so
-// routing it would publish exactly the bytes the seal exists to protect. Like
-// SkipNoFileIdentifier this is a property of the IDL, not a carve-out: drop
-// the attribute and the standard routes with no code change here.
-const SkipEncryptedField = "declares an (encrypted) field, whose plaintext must never reach the engine's public query surface"
+// SkipSealedAtRest is the reason string for a standard whose records the store
+// seals itself, whatever their writer chose.
+const SkipSealedAtRest = "holds keys the store seals at rest, whose plaintext must never reach the engine's public query surface"
+
+// sealedAtRest are those standards (internal/storage/field_encryption.go
+// registers their fields).
+var sealedAtRest = map[string]bool{"KMF.fbs": true}
 
 var (
 	reInclude   = regexp.MustCompile(`(?m)^\s*include\s+"([^"]+)"\s*;`)
@@ -171,12 +157,6 @@ var (
 	reFileIdent = regexp.MustCompile(`(?m)^\s*file_identifier\s*"([^"]{4})"\s*;`)
 	reField     = regexp.MustCompile(`^([A-Za-z_]\w*)\s*:\s*(.+)$`)
 	reAttrs     = regexp.MustCompile(`\(([^)]*)\)`)
-	// reAttrField matches a FIELD DECLARATION carrying an attribute list --
-	// `KEY_BYTES: [ubyte] (encrypted);`. It deliberately does not match the
-	// `attribute "encrypted";` DECLARATION (no `:`), nor a field merely NAMED
-	// encrypted (`encrypted: bool = false;` in RHD.fbs — no attribute list),
-	// so the rule fires on a real `(encrypted)` field and nothing else.
-	reAttrField = regexp.MustCompile(`(?m)^[^/\n]*?\w\s*:\s*[^;{}()]*\(([^)]*)\)\s*;`)
 )
 
 // scalarTypes are the FlatBuffers scalars the engine's schema parser maps to a
@@ -206,10 +186,6 @@ type schemaDoc struct {
 	tables  map[string]string // name -> body
 	root    string
 	fileID  string
-	// encrypted is true when the standard's OWN IDL declares a field with the
-	// `(encrypted)` attribute (see SkipEncryptedField). Includes are NOT
-	// scanned — see the package doc for why the seal boundary is per-schema.
-	encrypted bool
 }
 
 // stripComments removes `//`-to-end-of-line comments (including `///` doc
@@ -333,7 +309,6 @@ func parseSchema(dir, name string) (*schemaDoc, error) {
 			if m := reFileIdent.FindStringSubmatch(src); m != nil {
 				doc.fileID = m[1]
 			}
-			doc.encrypted = declaresEncryptedField(src)
 		}
 		for _, m := range reInclude.FindAllStringSubmatch(src, -1) {
 			for _, candidate := range includeCandidates(m[1]) {
@@ -352,22 +327,6 @@ func parseSchema(dir, name string) (*schemaDoc, error) {
 		return nil, err
 	}
 	return doc, nil
-}
-
-// declaresEncryptedField reports whether an IDL (comments already stripped)
-// declares ANY field with the `(encrypted)` attribute — in the root table or
-// in any other table of the same file, because `_data` carries the whole
-// record either way.
-func declaresEncryptedField(src string) bool {
-	for _, m := range reAttrField.FindAllStringSubmatch(src, -1) {
-		for _, attr := range strings.Split(strings.ToLower(m[1]), ",") {
-			attr = strings.TrimSpace(attr)
-			if attr == "encrypted" || strings.HasPrefix(attr, "encrypted:") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 type field struct {
@@ -483,12 +442,12 @@ func Build(schemaDir string, pinned map[string]bool) (*Catalog, error) {
 			return nil, fmt.Errorf("file identifier %q is declared by both %s and %s: routing it would send one standard's records into the other's table", doc.fileID, prev, name)
 		}
 		byFileID[doc.fileID] = name
-		if doc.encrypted {
+		if sealedAtRest[name] {
 			// SEALED AT REST STAYS SEALED. Recorded AFTER the duplicate-file-id
 			// bookkeeping above so an unrouted standard still reserves its four
 			// header bytes: two standards sharing an identifier is a routing
 			// fault regardless of which one is excluded.
-			cat.Skipped = append(cat.Skipped, Skip{Schema: name, Reason: SkipEncryptedField})
+			cat.Skipped = append(cat.Skipped, Skip{Schema: name, Reason: SkipSealedAtRest})
 			continue
 		}
 		if doc.root == "" {

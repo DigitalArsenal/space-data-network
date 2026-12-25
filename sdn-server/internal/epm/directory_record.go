@@ -2,11 +2,15 @@ package epm
 
 import (
 	"encoding/base64"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 // IsPlaceholderNodeName reports whether a name is a synthetic default rather
@@ -390,6 +394,26 @@ func peerIDFromEPM(epmRecord *EPM.EPM) string {
 		}
 	}
 	return ""
+}
+
+// EncryptionKey is the public key an EPM's owner reads records with: 1,216
+// bytes, X25519 and ML-KEM-768.
+func EncryptionKey(epmBytes []byte) ([]byte, error) {
+	if err := sds.VerifySizePrefixedStructure("EPM.fbs", epmBytes); err != nil {
+		return nil, err
+	}
+	record := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
+	var key EPM.CryptoKey
+	for i := 0; i < record.KEYSLength(); i++ {
+		if record.KEYS(&key, i) && key.KEY_TYPE() == EPM.KeyTypeEncryption && string(key.ALGORITHM()) == PQEncryptionAlgorithm {
+			pub, err := hex.DecodeString(string(key.PUBLIC_KEY()))
+			if err != nil {
+				return nil, err
+			}
+			return pub, pqcrypto.ValidateHybridPublicKey(pub)
+		}
+	}
+	return nil, errors.New("its EPM holds no X25519 and ML-KEM-768 encryption key")
 }
 
 func addLowerString(target map[string]any, key string, value []byte) {

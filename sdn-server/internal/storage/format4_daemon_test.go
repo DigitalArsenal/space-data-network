@@ -33,6 +33,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/encfield"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format2"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format4"
@@ -592,22 +593,18 @@ func TestFormat4SyncFilterPredicates(t *testing.T) {
 // can open the sealed bytes the store holds. It returns the private key.
 func sealedStoreKeyForTest(t *testing.T, dir string) []byte {
 	t.Helper()
-	priv := make([]byte, 32)
-	if _, err := rand.Read(priv); err != nil {
-		t.Fatal(err)
-	}
-	pub, err := x25519PublicKeyForTest(priv)
+	seed, _, err := pqcrypto.GenerateHybrid()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(fieldEncryptionIdentity{PublicKey: hex.EncodeToString(pub), PrivateKey: hex.EncodeToString(priv)})
+	b, err := json.Marshal(fieldEncryptionIdentity{HybridSeed: hex.EncodeToString(seed)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, fieldEncryptionIdentityFileName), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return priv
+	return seed
 }
 
 // storeFilesHolding lists the files under dir whose bytes contain any of

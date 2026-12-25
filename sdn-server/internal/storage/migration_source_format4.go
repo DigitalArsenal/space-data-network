@@ -319,19 +319,13 @@ func OpenMigrationSourceWithIdentity(basePath, identityDir string) (*MigrationSo
 		m.Close()
 		return nil, err
 	}
-	var id fieldEncryptionIdentity
-	if err := json.Unmarshal(raw, &id); err != nil {
+	_, keys, err := parseFieldKeys(raw)
+	if err != nil {
 		m.Close()
-		return nil, fmt.Errorf("parse field-encryption identity: %w", err)
-	}
-	priv, err1 := hex.DecodeString(id.PrivateKey)
-	pub, err2 := hex.DecodeString(id.PublicKey)
-	if err1 != nil || err2 != nil || len(priv) != 32 || len(pub) != 32 {
-		m.Close()
-		return nil, errors.New("field-encryption identity: malformed key")
+		return nil, fmt.Errorf("field-encryption identity: %w", err)
 	}
 	m.s.fieldEncMu.Lock()
-	m.s.fieldEncPriv, m.s.fieldEncPub = priv, pub
+	m.s.fieldEnc = keys
 	m.s.fieldEncMu.Unlock()
 	return m, nil
 }

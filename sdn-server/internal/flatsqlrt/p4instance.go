@@ -385,6 +385,40 @@ func (p *P4Instance) ControlOut(export string, capacity int) ([]byte, int32, err
 	return p.ps.mem.ReadBytes(ptr, int(rc)), rc, nil
 }
 
+// ControlRequest copies in into guest memory, calls export(op, ptr, len, &out,
+// &outLen) and returns the buffer the guest allocated, with the export's i32
+// result.
+func (p *P4Instance) ControlRequest(export string, op int32, in []byte) ([]byte, int32, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.ps.Enter() {
+		return nil, 0, ErrPSNotLive
+	}
+	defer p.ps.Exit()
+	ptr, err := p.ps.mod.Allocate(in)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer p.ps.mod.Deallocate(ptr)
+	res, err := p.ps.mod.Allocate(make([]byte, 8))
+	if err != nil {
+		return nil, 0, err
+	}
+	defer p.ps.mod.Deallocate(res)
+	v, err := p.ps.control(export, op, int32(ptr), int32(len(in)), int32(res), int32(res+4))
+	if err != nil {
+		return nil, 0, err
+	}
+	rc := wasmrt.ToInt32(v[0])
+	head := p.ps.mem.ReadBytes(res, 8)
+	at, n := binary.LittleEndian.Uint32(head), binary.LittleEndian.Uint32(head[4:])
+	if at == 0 {
+		return nil, rc, nil
+	}
+	defer p.ps.mod.Deallocate(at)
+	return p.ps.mem.ReadBytes(at, int(n)), rc, nil
+}
+
 // StopWithin stops the instance with deadline as its cooperative bound and
 // returns flatsql_stop's status (P4_OK, or P4_E_BUSY when it did not drain
 // in time). The status is valid only on a nil error. A failed or skipped
