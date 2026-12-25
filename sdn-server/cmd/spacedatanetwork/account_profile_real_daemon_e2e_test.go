@@ -73,31 +73,78 @@ func newProfileAccount(t *testing.T, name string) *profileAccount {
 	return &profileAccount{name: name, xpub: base58.Encode(append(raw, sum[:4]...)), wallet: wallet, account: account, session: seed}
 }
 
-// accountProof is what the page sends: the statement the wallet signed with the
-// account key at sign-in, signed by the page's session key too.
-func (a *profileAccount) accountProof(t *testing.T, origin string, expires time.Time) map[string]any {
+// statement is what the wallet signs with the account key at sign-in.
+func (a *profileAccount) statement(t *testing.T, origin string, expires time.Time) string {
 	t.Helper()
 	signer, err := sealed.NewSigner(a.session)
 	if err != nil {
 		t.Fatal(err)
 	}
-	statement := fmt.Sprintf("sdn-module-delivery-key/2\nml-dsa-65:%x\nxpub:%s\norigin:%s\nexpires:%d\n", signer.Public, a.xpub, origin, expires.Unix())
-	return a.signedProof(t, statement, a.session)
+	return fmt.Sprintf("sdn-module-delivery-key/2\nml-dsa-65:%x\nxpub:%s\norigin:%s\nexpires:%d\n", signer.Public, a.xpub, origin, expires.Unix())
 }
 
-// signedProof is a statement signed by a's account key and by one session key.
-func (a *profileAccount) signedProof(t *testing.T, statement string, session []byte) map[string]any {
+// proof is what the page sends: an identity record about the session key that
+// carries a statement signed by a's account key, and is signed by a session key.
+func (a *profileAccount) proof(t *testing.T, statement string, session []byte) []byte {
 	t.Helper()
 	digest := sha256.Sum256([]byte(statement))
-	bySession, err := pqcrypto.MLDSA65Sign(session, []byte("SDN-ACCOUNT-SESSION/v1\n"+statement))
+	return a.record(t, statement, hex.EncodeToString(ecdsa.Sign(a.account, digest[:]).Serialize()), session)
+}
+
+func (a *profileAccount) record(t *testing.T, statement, signature string, session []byte) []byte {
+	t.Helper()
+	sessionKey := strings.TrimPrefix(strings.Split(statement, "\n")[1], "ml-dsa-65:")
+	build := func(recordSignature string) []byte {
+		b := flatbuffers.NewBuilder(32 << 10)
+		text := func(s string) flatbuffers.UOffsetT { return b.CreateString(s) }
+		mlDSA, secp := text("ml-dsa-65"), text("secp256k1")
+		account := text(hex.EncodeToString(a.account.PubKey().SerializeCompressed()))
+		var keys []flatbuffers.UOffsetT
+		for _, k := range []struct{ public, algorithm, xpub flatbuffers.UOffsetT }{{text(sessionKey), mlDSA, 0}, {account, secp, text(a.xpub)}} {
+			EPM.CryptoKeyStart(b)
+			EPM.CryptoKeyAddPUBLIC_KEY(b, k.public)
+			EPM.CryptoKeyAddALGORITHM(b, k.algorithm)
+			EPM.CryptoKeyAddKEY_TYPE(b, EPM.KeyTypeSigning)
+			if k.xpub != 0 {
+				EPM.CryptoKeyAddXPUB(b, k.xpub)
+			}
+			keys = append(keys, EPM.CryptoKeyEnd(b))
+		}
+		signedPayload, by, der := text(hex.EncodeToString([]byte(statement))), text(signature), text("der")
+		EPM.ChainProofStart(b)
+		EPM.ChainProofAddPUBLIC_KEY(b, account)
+		EPM.ChainProofAddSIGNED_PAYLOAD(b, signedPayload)
+		EPM.ChainProofAddSIGNATURE(b, by)
+		EPM.ChainProofAddALGORITHM(b, secp)
+		EPM.ChainProofAddENCODING(b, der)
+		entry := EPM.ChainProofEnd(b)
+		EPM.EPMStartKEYSVector(b, len(keys))
+		for i := len(keys) - 1; i >= 0; i-- {
+			b.PrependUOffsetT(keys[i])
+		}
+		keyList := b.EndVector(len(keys))
+		EPM.EPMStartCHAIN_PROOFSVector(b, 1)
+		b.PrependUOffsetT(entry)
+		proofs := b.EndVector(1)
+		signed := text(recordSignature)
+		EPM.EPMStart(b)
+		EPM.EPMAddKEYS(b, keyList)
+		EPM.EPMAddCHAIN_PROOFS(b, proofs)
+		EPM.EPMAddSIGNATURE(b, signed)
+		EPM.EPMAddSIGNATURE_ALGORITHM(b, mlDSA)
+		EPM.EPMAddSIGNATURE_TIMESTAMP(b, 1_798_000_000)
+		EPM.FinishSizePrefixedEPMBuffer(b, EPM.EPMEnd(b))
+		return append([]byte(nil), b.FinishedBytes()...)
+	}
+	payload, err := epm.EPMSigningPayload(build(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]any{
-		"scheme": "account-key", "statement": statement,
-		"signature_hex":         hex.EncodeToString(ecdsa.Sign(a.account, digest[:]).Serialize()),
-		"session_signature_hex": hex.EncodeToString(bySession),
+	bySession, err := pqcrypto.MLDSA65Sign(session, payload)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return build(hex.EncodeToString(bySession))
 }
 
 func (a *profileAccount) key() string {
@@ -326,17 +373,21 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	// The page's sign-in, by the proof its wallet signed on the page's own site.
 	const site = "https://spaceaware.io"
 	day := time.Now().Add(24 * time.Hour)
-	byProof := func(what string, proof map[string]any, wanted int, answer string) {
+	byProof := func(what string, proof []byte, wanted int, answer string) {
 		t.Helper()
-		got, body := post("/api/auth/delegate", proof)
+		got, body := awayRequest(t, away, http.MethodPost, d.base+"/api/auth/delegate", epm.EPMContentType, proof)
 		want(what, got, wanted, body)
-		if !bytes.Contains(body, []byte(`"`+answer+`"`)) {
+		if !bytes.Contains(body, []byte(answer)) {
 			t.Fatalf("%s: %.300q, want %q", what, body, answer)
 		}
 	}
+	pageProof := func(a *profileAccount, origin string, expires time.Time) []byte {
+		t.Helper()
+		return a.proof(t, a.statement(t, origin, expires), a.session)
+	}
 	admit := func(a *profileAccount) {
 		t.Helper()
-		byProof(a.name+"'s proof", a.accountProof(t, site, day), http.StatusOK, "delegated")
+		byProof(a.name+"'s proof", pageProof(a, site, day), http.StatusNoContent, "")
 	}
 
 	// A page of another site may send a sealed command.
@@ -359,7 +410,7 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	admit(avery)
 	admit(blake)
 	for _, a := range []*profileAccount{limited, stranger} {
-		byProof(a.name+"'s proof", a.accountProof(t, site, day), http.StatusOK, "no_account")
+		byProof(a.name+"'s proof", pageProof(a, site, day), http.StatusOK, "no_account")
 	}
 
 	// Its own profile: stored, signed and read back.
@@ -451,24 +502,26 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	// A proof counts from the page's own site, for a day at most, unchanged, and
 	// signed by the session key it names.
 	drew, robin := newProfileAccount(t, "Drew"), newProfileAccount(t, "Robin")
-	byProof("Drew's proof before the account is active", drew.accountProof(t, site, day), http.StatusOK, "no_account")
+	byProof("Drew's proof before the account is active", pageProof(drew, site, day), http.StatusOK, "no_account")
 	enroll(drew, "standard")
 	enroll(robin, "admin")
 	const refused = "authentication_failed"
-	byProof("a proof for another site", drew.accountProof(t, "https://example.test", day), http.StatusForbidden, refused)
-	byProof("a proof that has ended", drew.accountProof(t, site, time.Now().Add(-time.Minute)), http.StatusForbidden, refused)
-	byProof("a proof for a week", drew.accountProof(t, site, time.Now().Add(7*24*time.Hour)), http.StatusForbidden, refused)
-	forged := drew.accountProof(t, site, day)
-	forged["statement"] = strings.Replace(forged["statement"].(string), drew.xpub, robin.xpub, 1)
-	byProof("Drew's proof in Robin's name", forged, http.StatusForbidden, refused)
-	unsigned := drew.accountProof(t, site, day)
-	delete(unsigned, "session_signature_hex")
-	byProof("a proof the session key did not sign", unsigned, http.StatusForbidden, refused)
+	byProof("a proof for another site", pageProof(drew, "https://example.test", day), http.StatusForbidden, refused)
+	byProof("a proof that has ended", pageProof(drew, site, time.Now().Add(-time.Minute)), http.StatusForbidden, refused)
+	byProof("a proof for a week", pageProof(drew, site, time.Now().Add(7*24*time.Hour)), http.StatusForbidden, refused)
+	its := drew.statement(t, site, day)
+	digest := sha256.Sum256([]byte(its))
+	byProof("Drew's proof in Robin's name", drew.record(t, strings.Replace(its, drew.xpub, robin.xpub, 1), hex.EncodeToString(ecdsa.Sign(drew.account, digest[:]).Serialize()), drew.session), http.StatusForbidden, refused)
+	byProof("a proof another session key signed", drew.proof(t, its, robin.session), http.StatusForbidden, refused)
+	altered := pageProof(drew, site, day)
+	altered[bytes.LastIndex(altered, []byte(hex.EncodeToString([]byte("expires:"))))+16] ^= 1
+	byProof("a proof changed on its way", altered, http.StatusForbidden, refused)
+	byProof("no record at all", []byte("not a record"), http.StatusForbidden, refused)
 
 	// Blake, and Robin the admin, claim the session key of Drew's page. It never
 	// acts as either of them.
-	claimed := strings.Replace(drew.accountProof(t, site, day)["statement"].(string), drew.xpub, blake.xpub, 1)
-	byProof("Blake's proof naming Drew's session key", blake.signedProof(t, claimed, blake.session), http.StatusForbidden, refused)
+	claimed := strings.Replace(its, drew.xpub, blake.xpub, 1)
+	byProof("Blake's proof naming Drew's session key", blake.proof(t, claimed, blake.session), http.StatusForbidden, refused)
 	for _, a := range []*profileAccount{blake, robin} {
 		claimant := *a
 		claimant.session = drew.session
