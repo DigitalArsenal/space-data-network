@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -160,26 +161,51 @@ func heldProfileFrames(n *node.Node) [][]byte {
 // contactCardReader reads contact cards the way the address book does and
 // takes only a signed profile that verifies and names its peer (owner
 // 2026-10-07: contacts are nodes and accounts). A card names its identity by
-// keys, not a peer ID (owner law 2026-08-04), so a card whose profile this
-// node does not hold is refused rather than guessed at.
+// keys or by the link to its record, not a peer ID (owner law 2026-08-04), so
+// a card whose profile this node neither holds nor finds is refused rather
+// than guessed at.
 func contactCardReader(n *node.Node) peers.CardReader {
 	held := func() [][]byte { return heldProfileFrames(n) }
+	fetch := linkedProfile(n)
 	return func(card, qr string) (peers.ContactCard, error) {
 		text, _, refusal := addressbook.CardText(card, qr)
 		if text == "" {
 			return peers.ContactCard{}, errors.New(refusal)
 		}
-		if profile, _, _ := addressbook.CardProfile(text, held, ""); profile != nil && epm.VerifyEPMSignature(profile) == nil {
+		if profile, _, _ := addressbook.CardProfile(text, held, fetch, ""); profile != nil && epm.VerifyEPMSignature(profile) == nil {
 			if named, err := epm.PeerIDFromEPM(profile); err == nil {
 				if id, err := peer.Decode(named); err == nil {
+					// A QR code's card only links the keys; the contact
+					// keeps the record's full card.
+					if full, err := vcard.EPMToVCard(profile); err == nil && len(vcard.SignKeyFromVCard(text)) == 0 {
+						text = full
+					}
 					return peers.ContactCard{ID: id, VCard: text, Profile: profile}, nil
 				}
 			}
+		}
+		if vcard.RecordCIDFromVCard(text) != "" {
+			return peers.ContactCard{}, errors.New("That card's signed profile was not found on the network.")
 		}
 		if len(vcard.SignKeyFromVCard(text)) > 0 {
 			return peers.ContactCard{}, errors.New("This node does not hold that card's signed profile yet.")
 		}
 		return peers.ContactCard{}, errors.New("That card names no node or account.")
+	}
+}
+
+// linkedProfile gets the record a scanned card links from the network. The
+// card readers check that it is the record linked and that it is signed.
+func linkedProfile(n *node.Node) func(cid string) []byte {
+	return func(cid string) []byte {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		record, err := node.FetchBlock(ctx, n.Config().Admin.IPFSAPIURL, cid, epm.MaxEPMSize)
+		if err != nil {
+			log.Debugf("The profile %s a card links was not found: %v", cid, err)
+			return nil
+		}
+		return record
 	}
 }
 

@@ -80,7 +80,7 @@ func TestEveryEntryIsPublicAndRevocationLasts(t *testing.T) {
 	}
 
 	// An entry the book signed private before every entry became public.
-	legacy, _, refusal := ReadCard(card("Katherine Johnson"), "", nil)
+	legacy, _, refusal := ReadCard(card("Katherine Johnson"), "", nil, nil)
 	if legacy == nil {
 		t.Fatal(refusal)
 	}

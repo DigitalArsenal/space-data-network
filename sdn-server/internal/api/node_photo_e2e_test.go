@@ -169,9 +169,9 @@ func TestNodePhotoSticksOnTheCard(t *testing.T) {
 	if err != nil || scanned != qrCard {
 		t.Fatalf("the QR code does not read back as its card (%v)", err)
 	}
-	// Scanned, the card still names the key that signed the record.
-	if err := epm.VerifyEPMSignatureBindingKey(record, vcard.SignKeyFromVCard(scanned)); err != nil {
-		t.Fatalf("the scanned card does not bind to the record: %v", err)
+	// Scanned, the card names the exact signed record (stack #4021).
+	if address, err := epm.ComputeEPMCID(record); err != nil || vcard.RecordCIDFromVCard(scanned) != address {
+		t.Fatalf("the scanned card links %q, not the record at %q (%v)", vcard.RecordCIDFromVCard(scanned), address, err)
 	}
 
 	// Editing the record without a photo field set keeps the photo.

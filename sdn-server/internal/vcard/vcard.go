@@ -343,22 +343,19 @@ func AppleIdentityEmailAliasLinesFromEPM(epm *EPM.EPM, epmBytes []byte, kinds ..
 	return lines
 }
 
-// CompactQRVCardKinds is the alias-kind allowlist for scannable QR cards.
-// OWNER RULING 2026-08-04 ("there's too much data, I can't scan the QR —
-// just the fields I requested, with the fields for digital signature and
-// encryption like the current node's EPM card"): the two literal-key aliases
-// and the EPM signature. §21 (2026-08-19) retired the xpub alias — the local
-// parts are now b64url(key bytes), not derivation paths, so the xpub is no
-// longer on the card at all. epmts/epmcid stay dropped from the QR — both are
-// recoverable from the record the signature already binds, and every alias
-// line costs scan density. The downloadable .vcf keeps the full alias chain.
-var CompactQRVCardKinds = []string{"sign", "encrypt", "epmsig"}
+// CompactQRVCardKinds is the alias-kind allowlist for scannable QR cards: the
+// link to the signed record, and nothing else (owner 2026-12-24, stack #4021).
+// The record holds the full signing and encryption keys and the signature;
+// since the post-quantum keys these are three times what a QR code can hold.
+// The link is the record's CID, the hash of its exact bytes, so what it leads
+// to cannot be swapped. The downloadable .vcf keeps the full alias chain.
+var CompactQRVCardKinds = []string{"epmcid"}
 
 // CompactQRVCard builds the scannable VERSION:3.0 contact card for an EPM:
 // structured name + human contact fields (email, phone, work address) plus
-// the verification-chain email aliases. This is the card behind every node
+// the link to the record, when it is signed. This is the card behind every node
 // QR — self and observed peers alike — so iPhone/Android imports carry both
-// the human identity and the machine identity.
+// the human identity and the way to the machine identity.
 func CompactQRVCard(epmBytes []byte) (string, error) {
 	if len(epmBytes) == 0 {
 		return "", ErrEmptyEPM
@@ -436,7 +433,9 @@ func CompactQRVCard(epmBytes []byte) (string, error) {
 	for i, line := range lines {
 		lines[i] = foldVCardLine(line)
 	}
-	lines = append(lines, AppleIdentityEmailAliasLinesFromEPM(epm, epmBytes, CompactQRVCardKinds...)...)
+	if held := identityKinds(epm); held["sign"] && held["epmsig"] {
+		lines = append(lines, AppleIdentityEmailAliasLinesFromEPM(epm, epmBytes, CompactQRVCardKinds...)...)
+	}
 	lines = append(lines, "END:VCARD")
 	// The record's photo rides the code as a thumbnail whenever the card
 	// still scans with it (owner 2026-10-07: "image still not showing up in
@@ -444,34 +443,38 @@ func CompactQRVCard(epmBytes []byte) (string, error) {
 	return WithQRPhoto(strings.Join(lines, "\r\n")+"\r\n", string(epm.PHOTO())), nil
 }
 
-// CardCarriesCryptoIdentity reports whether a vCard string carries the
-// minimum crypto identity a scannable card must have (OWNER LAW 2026-07-31;
-// §21 amendment 2026-08-19): the two literal-key aliases (sign + encrypt) and
-// the EPM signature chain (epmsig). The xpub alias is no longer required — it
-// is retired under §21 (the local parts are now key bytes, not derivation
-// paths, so the xpub is not on the card). Cards failing this must never be
+// RecordCarriesCryptoIdentity reports whether a record holds what a scannable
+// card must lead to (OWNER LAW 2026-07-31): a signing key, an encryption key
+// and the record's signature.
+func RecordCarriesCryptoIdentity(epmBytes []byte) bool {
+	if len(epmBytes) == 0 || !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+		return false
+	}
+	held := identityKinds(EPM.GetSizePrefixedRootAsEPM(epmBytes, 0))
+	return held["sign"] && held["encrypt"] && held["epmsig"]
+}
+
+// identityKinds is the alias kinds a record holds the material for.
+func identityKinds(epm *EPM.EPM) map[string]bool {
+	held := map[string]bool{}
+	for _, entry := range appleIdentityEntriesFromEPM(epm, nil, false) {
+		held[entry.EmailType] = true
+	}
+	return held
+}
+
+// CardCarriesCryptoIdentity reports whether a scannable card leads to the
+// identity of its signed record, by the link CompactQRVCard puts on it (owner
+// 2026-12-24, stack #4021; before that the card held the keys and the
+// signature itself, OWNER LAW 2026-07-31). Cards failing this must never be
 // served as QR.
 func CardCarriesCryptoIdentity(card string) bool {
-	// Alias lines are folded at 75 octets, so the needle must not span the
-	// fold point; the "@<domain>" needles sit directly after short local
-	// parts' unfolded prefix only for epmts — use domain needles on the
-	// UNFOLDED text to be safe.
-	unfolded := strings.ReplaceAll(strings.ReplaceAll(card, "\r\n ", ""), "\n ", "")
-	for _, domain := range []string{
-		"@" + signKeyAliasDomain,
-		"@" + encryptKeyAliasDomain,
-		"@" + epmSigAliasDomain,
-	} {
-		if !strings.Contains(unfolded, domain) {
-			return false
-		}
-	}
-	return true
+	return RecordCIDFromVCard(card) != ""
 }
 
 // CompactQRVCardForPeer was the minimal name+peer-id scannable card for
 // peers without an EPM. DELETED under owner law 2026-07-31: a QR card
-// without the full crypto identity (sign/encrypt literal keys + epmsig
+// that does not lead to the full crypto identity (sign/encrypt keys + epmsig
 // chain) must never exist — CardCarriesCryptoIdentity gates every QR
 // serving path, and a peer we hold no signed EPM for gets NO card at all.
 
@@ -995,23 +998,38 @@ func VCardToEPM(vcardStr string) ([]byte, error) {
 }
 
 // SignKeyFromVCard returns the signing key a card advertises on its sign alias
-// (§21: the literal public key bytes, base64url), or nil. A compact card, like
-// the one in a node's QR code, names its node's signed record by this key.
+// (§21: the literal public key bytes, base64url), or nil.
 func SignKeyFromVCard(vcardStr string) []byte {
-	card, err := vcard.NewDecoder(strings.NewReader(vcardStr)).Decode()
-	if err != nil {
+	key, err := base64.RawURLEncoding.DecodeString(aliasFromVCard(vcardStr, signKeyAliasDomain))
+	if err != nil || len(key) == 0 {
 		return nil
 	}
+	return key
+}
+
+// RecordCIDFromVCard returns the address of the signed record a card links on
+// its epmcid alias, or "". It is how the card in a node's QR code names the
+// record it stands for.
+func RecordCIDFromVCard(vcardStr string) string {
+	link, err := cid.Decode(aliasFromVCard(vcardStr, epmCidAliasDomain))
+	if err != nil {
+		return ""
+	}
+	return link.String()
+}
+
+// aliasFromVCard is the local part of a card's email alias at domain, or "".
+func aliasFromVCard(vcardStr, domain string) string {
+	card, err := vcard.NewDecoder(strings.NewReader(vcardStr)).Decode()
+	if err != nil {
+		return ""
+	}
 	for _, field := range card[vcard.FieldEmail] {
-		local, ok := strings.CutSuffix(strings.TrimSpace(field.Value), "@"+signKeyAliasDomain)
-		if !ok || local == "" {
-			continue
-		}
-		if key, err := base64.RawURLEncoding.DecodeString(local); err == nil {
-			return key
+		if local, ok := strings.CutSuffix(strings.TrimSpace(field.Value), "@"+domain); ok && local != "" {
+			return local
 		}
 	}
-	return nil
+	return ""
 }
 
 // EmbeddedEPMFromVCard extracts a complete signed EPM payload from an SDN vCard

@@ -68,21 +68,11 @@ func QRToVCard(pngData []byte) (string, error) {
 	return QRImageToVCard(img)
 }
 
-// EPMToQR renders an EPM as a scannable QR code.
-//
-// OWNER DIRECTIVE 2026-07-27: this used to encode the ENTIRE serialized EPM as
-// an X-SDN-EPM-B64 blob, which is why it needed a 1024px minimum — the payload
-// was the whole record. It now renders the SAME compact identity card the node
-// serves at /identity/<peer>.qr.vcf (CompactQRVCard): contact fields plus the
-// verification-chain email aliases (xpub, sign/encrypt derivation paths,
-// epmsig, epmts, epmcid).
-//
-// That card is strictly more useful at a fraction of the density. A phone can
-// actually import it as a contact, and a verifier gets the complete chain: derive
-// the secp256k1 key from xpub + path, fetch the authoritative record by CID, and
-// check the signature. The blob was redundant to that chain — the record is
-// retrievable, so shipping a copy of it inside a QR bought nothing and cost the
-// scannability.
+// EPMToQR renders an EPM as a scannable QR code: the compact card the node
+// serves at /identity/<peer>.qr.vcf (CompactQRVCard), with the contact fields
+// and the link to the signed record. A phone imports it as a contact; a
+// verifier fetches the record by its CID and reads the keys and the signature
+// there.
 func EPMToQR(epmBytes []byte, size int) ([]byte, error) {
 	if len(epmBytes) == 0 {
 		return nil, ErrEmptyEPM
@@ -102,8 +92,8 @@ func EPMToQR(epmBytes []byte, size int) ([]byte, error) {
 // ⚠ LEGACY INBOUND PATH. It works only on QR codes that carry an embedded
 // X-SDN-EPM-B64 blob — i.e. codes produced BEFORE the 2026-07-27 owner
 // directive, or by a third party that still embeds one. Codes this node emits
-// today carry the compact identity card instead (see EPMToQR), from which the
-// record is FETCHED by its epmcid alias rather than unpacked in place. The
+// today carry the compact card instead (see EPMToQR), from which the record is
+// FETCHED by its epmcid alias rather than unpacked in place. The
 // reader is kept because refusing to read older cards would strand them; it is
 // not a round trip of what we now emit.
 func QRToEPM(pngData []byte) ([]byte, error) {

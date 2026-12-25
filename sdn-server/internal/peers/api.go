@@ -567,8 +567,8 @@ func (h *APIHandler) handlePeerEPM(w http.ResponseWriter, r *http.Request, peerI
 		w.Write([]byte(vcardData))
 
 	case "qr":
-		// OWNER LAW 2026-07-31: a QR card without the full crypto identity
-		// (xpub + sign/encrypt HD paths + epmsig chain) must not exist —
+		// OWNER LAW 2026-07-31: a QR card that does not lead to the full
+		// crypto identity (the signed record it links) must not exist —
 		// no signed EPM from the peer means NO QR, never a name-only card.
 		if len(tp.EPMData) == 0 {
 			http.Error(w, "no signed EPM for this peer — QR requires the full crypto identity", http.StatusNotFound)

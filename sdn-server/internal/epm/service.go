@@ -915,8 +915,8 @@ func (s *Service) GetNodeQR(size int) ([]byte, error) {
 
 // GetNodeQRVCard returns a compact vCard intended for QR scanning.
 // The downloadable vCard keeps the full EPM identity projection; QR codes keep
-// only contact fields and the HD extended public key email alias so mobile
-// cameras receive a substantially less dense payload.
+// only contact fields and the link to the signed record, so mobile cameras
+// receive a substantially less dense payload.
 func (s *Service) GetNodeQRVCard() (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -924,12 +924,9 @@ func (s *Service) GetNodeQRVCard() (string, error) {
 		return "", fmt.Errorf("no EPM available")
 	}
 
-	// The compact card (contact fields + the complete verification-chain
-	// email aliases sourced from the EPM record itself) is shared with the
-	// anonymous /identity/<peerId>.qr.vcf surface via internal/vcard.
-	// §21 (2026-08-19): the aliases carry literal key bytes; the xpub is no
-	// longer injected — it is private, and the card's sign/encrypt aliases
-	// are the verification material.
+	// The compact card (contact fields + the link to the signed record) is
+	// shared with the anonymous /identity/<peerId>.qr.vcf surface via
+	// internal/vcard.
 	card, err := vcard.CompactQRVCard(s.epmBytes)
 	if err != nil {
 		return "", err

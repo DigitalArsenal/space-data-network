@@ -226,6 +226,11 @@ assert.match(orgQrVcard, /\r\nKIND:org\r\n/, 'sdn-js QR vCard emits KIND:org');
 const parsedOrgQr = ui.epmJsonFromVCard(orgQrVcard);
 assert.equal(parsedOrgQr.entity_type, 'organization');
 assert.equal(parsedOrgQr.directory_kind, 'organization');
+// The card in a node's QR code links its signed record (stack #4021).
+const linkedRecord = 'bafkreib5bs7nqvldy42hatntu6p6lu2qikcrzvypuktfmcwbg6ivexsuji';
+const parsedNodeQr = ui.epmJsonFromVCard(`BEGIN:VCARD\r\nVERSION:3.0\r\nN:;Relay One;;;\r\nFN:Relay One\r\nEMAIL:ops@example.org\r\nEMAIL;type=INTERNET;type=epmcid:${linkedRecord.slice(0, 40)}\r\n ${linkedRecord.slice(40)}@epmcid.spacedatanetwork.org\r\nEND:VCARD\r\n`);
+assert.equal(parsedNodeQr.epm_cid, linkedRecord, 'sdn-js reads the record a QR card links');
+assert.equal(parsedNodeQr.email, 'ops@example.org');
 
 // Build tampered and edge-case EPM buffers for the Go harness.
 const tamperBuilders = {

@@ -433,18 +433,19 @@ vcardStr, err := vcard.EPMToVCard(epmBytes)
 // vCard -> EPM
 epmBytes, err := vcard.VCardToEPM(vcardStr)
 
-// EPM -> QR Code (PNG)
+// EPM -> QR Code (PNG): the contact fields and a link to the signed record
 pngData, err := vcard.EPMToQR(epmBytes, 256) // 256x256 pixels
 
-// QR Code -> EPM
-epmBytes, err := vcard.QRToEPM(pngData)
+// QR Code -> the CID of the signed record it links
+card, err := vcard.QRToVCard(pngData)
+cid := vcard.RecordCIDFromVCard(card)
 
 // Direct vCard <-> QR
 pngData, err := vcard.VCardToQR(vcardStr, 256)
 vcardStr, err := vcard.QRToVCard(pngData)
 ```
 
-### Full Roundtrip Example
+### QR Code Example
 
 ```go
 // Create EPM
@@ -458,9 +459,10 @@ pngData, _ := vcard.EPMToQR(epmBytes, 512)
 // Save QR to file
 os.WriteFile("contact.png", pngData, 0644)
 
-// Later, scan QR and recover EPM
+// Later, scan it and fetch the signed record by its CID
 scannedPNG, _ := os.ReadFile("contact.png")
-recoveredEPM, _ := vcard.QRToEPM(scannedPNG)
+card, _ := vcard.QRToVCard(scannedPNG)
+cid := vcard.RecordCIDFromVCard(card)
 ```
 
 ---
