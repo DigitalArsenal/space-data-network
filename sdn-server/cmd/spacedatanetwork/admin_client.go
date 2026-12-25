@@ -50,6 +50,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/spacedatanetwork/sdn-server/internal/config"
+	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/keys"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
 )
@@ -379,6 +380,28 @@ func (c *adminClient) putRaw(ctx context.Context, path, contentType string, body
 		return fmt.Errorf("PUT %s: %s: %s", path, resp.Status, strings.TrimSpace(string(payload)))
 	}
 	return nil
+}
+
+// getRaw reads a FlatBuffer wire.
+func (c *adminClient) getRaw(ctx context.Context, path string) ([]byte, error) {
+	req, err := c.newRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", epm.EPMContentType)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: daemon unavailable at %s: %w", path, c.baseURL, err)
+	}
+	defer resp.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", path, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s: %s", path, resp.Status, strings.TrimSpace(string(payload)))
+	}
+	return payload, nil
 }
 
 func (c *adminClient) get(ctx context.Context, path string, out any) error {

@@ -14,9 +14,10 @@ import (
 	"strings"
 	"time"
 
-	standardsEPM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
+	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 const (
@@ -42,6 +43,9 @@ type NodesHandlerOptions struct {
 	SelfPeerID string
 	Self       NodeProfileReader
 	Profiles   func() []NodeProfile
+	// Open is an encrypted record in the clear, or nil when it is not
+	// encrypted for this node.
+	Open func([]byte) []byte
 }
 
 // NodesHandler serves the node identity frame lanes.
@@ -49,6 +53,7 @@ type NodesHandler struct {
 	selfPeerID string
 	self       NodeProfileReader
 	profiles   func() []NodeProfile
+	open       func([]byte) []byte
 }
 
 // NewNodesHandler constructs the node identity lane.
@@ -57,13 +62,15 @@ func NewNodesHandler(options NodesHandlerOptions) *NodesHandler {
 		selfPeerID: strings.TrimSpace(options.SelfPeerID),
 		self:       options.Self,
 		profiles:   options.Profiles,
+		open:       options.Open,
 	}
 }
 
-// RegisterRoutes mounts the collection and profile routes.
-func (h *NodesHandler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc(NodesPath, h.handleList)
-	mux.HandleFunc(NodesPath+"/", h.handleProfile)
+// RegisterRoutes mounts the collection and profile routes. gate admits only
+// the node's admin to ?open, which adds what others encrypted for this node.
+func (h *NodesHandler) RegisterRoutes(mux *http.ServeMux, gate func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc(NodesPath, gate(h.handleList))
+	mux.HandleFunc(NodesPath+"/", gate(h.handleProfile))
 }
 
 func (h *NodesHandler) handleList(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +78,7 @@ func (h *NodesHandler) handleList(w http.ResponseWriter, r *http.Request) {
 		WriteErrorFrame(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET to read node profiles.", 0)
 		return
 	}
-	frames, _, ok := h.heldProfiles()
+	frames, _, ok := h.heldProfiles(r.URL.Query().Has("open"))
 	if !ok {
 		WriteErrorFrame(w, http.StatusServiceUnavailable, "profile_unavailable", "This node's signed profile is unavailable.", 5*time.Second)
 		return
@@ -98,7 +105,7 @@ func (h *NodesHandler) handleProfile(w http.ResponseWriter, r *http.Request) {
 		WriteErrorFrame(w, http.StatusBadRequest, "bad_peer_id", "The node id could not be decoded.", 0)
 		return
 	}
-	_, profiles, selfOK := h.heldProfiles()
+	_, profiles, selfOK := h.heldProfiles(r.URL.Query().Has("open"))
 	if !selfOK {
 		WriteErrorFrame(w, http.StatusServiceUnavailable, "profile_unavailable", "This node's signed profile is unavailable.", 5*time.Second)
 		return
@@ -114,7 +121,7 @@ func (h *NodesHandler) handleProfile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *NodesHandler) heldProfiles() ([][]byte, map[string][]byte, bool) {
+func (h *NodesHandler) heldProfiles(open bool) ([][]byte, map[string][]byte, bool) {
 	byPeer := make(map[string][]byte)
 	if h == nil || h.self == nil || h.selfPeerID == "" {
 		return nil, byPeer, false
@@ -123,7 +130,7 @@ func (h *NodesHandler) heldProfiles() ([][]byte, map[string][]byte, bool) {
 	if !verifiedNodeEPM(self, h.selfPeerID) {
 		return nil, byPeer, false
 	}
-	byPeer[h.selfPeerID] = append([]byte(nil), self...)
+	byPeer[h.selfPeerID] = sds.SizePrefixed(sds.BareRecord(self))
 
 	if h.profiles != nil {
 		for _, profile := range h.profiles() {
@@ -134,13 +141,22 @@ func (h *NodesHandler) heldProfiles() ([][]byte, map[string][]byte, bool) {
 			if _, exists := byPeer[peerID]; exists || !verifiedNodeEPM(profile.Frame, peerID) {
 				continue
 			}
-			byPeer[peerID] = append([]byte(nil), profile.Frame...)
+			byPeer[peerID] = sds.SizePrefixed(sds.BareRecord(profile.Frame))
 		}
 	}
 
+	if open && h.open != nil {
+		for peerID, frame := range byPeer {
+			if record := h.open(frame); record != nil {
+				byPeer[peerID] = sds.SizePrefixed(record)
+			}
+		}
+	}
+
+	// The page of a person is a peer as well, but no node to list.
 	peerIDs := make([]string, 0, len(byPeer)-1)
-	for peerID := range byPeer {
-		if peerID != h.selfPeerID {
+	for peerID, frame := range byPeer {
+		if peerID != h.selfPeerID && sds.ReadEPM(frame).ENTITY_TYPE() != EPM.EntityTypeUser {
 			peerIDs = append(peerIDs, peerID)
 		}
 	}
@@ -153,16 +169,9 @@ func (h *NodesHandler) heldProfiles() ([][]byte, map[string][]byte, bool) {
 	return frames, byPeer, true
 }
 
-func verifiedNodeEPM(frame []byte, peerID string) (ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
-		}
-	}()
-	frames, err := SplitFrames(frame)
-	if err != nil || len(frames) != 1 || FrameIdentifier(frames[0]) != standardsEPM.EPMIdentifier {
-		return false
-	}
+// verifiedNodeEPM: an $EPM, or a #EPM with its details encrypted, that the peer
+// signed.
+func verifiedNodeEPM(frame []byte, peerID string) bool {
 	if err := epm.VerifyEPMSignature(frame); err != nil {
 		return false
 	}

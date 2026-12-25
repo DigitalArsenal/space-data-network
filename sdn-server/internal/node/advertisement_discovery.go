@@ -1,12 +1,9 @@
 package node
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 	"time"
@@ -17,8 +14,7 @@ import (
 	drouting "github.com/libp2p/go-libp2p/p2p/discovery/routing"
 
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
-	"github.com/spacedatanetwork/sdn-server/internal/peers"
-	"github.com/spacedatanetwork/sdn-server/internal/vcard"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 // sdnAdvertisementDiscoveryNamespace is the canonical SDN membership flag on
@@ -172,163 +168,15 @@ func (n *Node) sdnAdvertisementDiscoveredPeerIDs() []peer.ID {
 	return out
 }
 
-func (n *Node) fetchAndIndexDiscoveredNodeEPM(pid peer.ID, source string) {
-	defer recoverPeerIngress("epm-discovery", pid, false, nil)
-	if n == nil || pid == "" {
-		return
-	}
-	if n.peerRegistry == nil || n.host == nil {
-		return
-	}
-
-	epmBytes, err := n.fetchDiscoveredNodeEPM(pid)
-	if err != nil {
-		log.Debugf("Failed to fetch EPM for discovered peer %s: %v", pid, err)
-		return
-	}
-	if len(epmBytes) == 0 {
-		return
-	}
-
-	n.indexFetchedDiscoveredNodeEPM(pid, source, epmBytes)
-}
-
-func (n *Node) fetchDiscoveredNodeEPM(pid peer.ID) ([]byte, error) {
-	if n == nil || pid == "" || n.host == nil {
-		return nil, nil
-	}
-
-	ctx, cancel := context.WithTimeout(n.ctx, 45*time.Second)
-	defer cancel()
-
-	stream, err := n.host.NewStream(ctx, pid, epm.EPMExchangeProtocolID)
-	if err != nil {
-		return nil, err
-	}
-	defer stream.Close()
-
-	if err := stream.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		return nil, err
-	}
-	header := make([]byte, 4)
-	binary.LittleEndian.PutUint32(header, 0)
-	if _, err := stream.Write(header); err != nil {
-		return nil, err
-	}
-
-	if err := stream.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
-		return nil, err
-	}
-	var respHeader [8]byte
-	if _, err := io.ReadFull(stream, respHeader[:]); err != nil {
-		return nil, err
-	}
-
-	status := binary.LittleEndian.Uint32(respHeader[0:4])
-	dataLen := binary.LittleEndian.Uint32(respHeader[4:8])
-	if dataLen > 64*1024 {
-		_ = stream.Reset()
-		log.Warnf("epm-discovery from %s refused: EPM length %d exceeds 65536", pid, dataLen)
-		return nil, fmt.Errorf("EPM exceeds size limit")
-	}
-	if status != 0 || dataLen == 0 {
-		return nil, nil
-	}
-
-	epmBytes := make([]byte, dataLen)
-	if _, err := io.ReadFull(stream, epmBytes); err != nil {
-		return nil, err
-	}
-	if err := epm.VerifyEPMBuffer(epmBytes); err != nil {
-		_ = stream.Reset()
-		log.Warnf("epm-discovery from %s refused: %v", pid, err)
-		return nil, err
-	}
-	return epmBytes, nil
-}
-
-func (n *Node) indexFetchedDiscoveredNodeEPM(pid peer.ID, source string, epmBytes []byte) {
-	if n == nil || pid == "" || n.peerRegistry == nil {
-		return
-	}
-	if err := epm.VerifyEPMBuffer(epmBytes); err != nil {
-		log.Warnf("epm-discovery from %s refused: %v", pid, err)
-		return
-	}
-	if err := epm.VerifyEPMSignature(epmBytes); err != nil {
-		log.Debugf("Skipping unverified discovered EPM for peer %s: %v", pid, err)
-		return
-	}
-	if epmPeerID, err := epm.PeerIDFromEPM(epmBytes); err == nil && epmPeerID != "" && epmPeerID != pid.String() {
-		log.Debugf("Skipping discovered EPM for peer %s: signed EPM advertises peer %s", pid, epmPeerID)
-		return
-	}
-
-	info, err := discoveredNodeEPMJSON(epmBytes, pid)
-	if err != nil {
-		log.Debugf("Failed to normalize discovered EPM for peer %s: %v", pid, err)
-		return
-	}
-
-	if err := n.cacheFetchedDiscoveredNodeEPM(pid, epmBytes); err != nil {
-		log.Debugf("Failed to cache discovered EPM for peer %s: %v", pid, err)
-	}
-
-	if n.directorySvc == nil {
-		return
-	}
-	epmCID, err := epm.ComputeEPMCID(epmBytes)
-	if err != nil {
-		log.Debugf("Failed to compute discovered EPM CID for peer %s: %v", pid, err)
-	}
-	if err := n.directorySvc.UpsertNodeEPMJSON(info, epmCID, source); err != nil {
-		log.Debugf("Failed to index discovered EPM for peer %s: %v", pid, err)
-	}
-}
-
-func (n *Node) cacheFetchedDiscoveredNodeEPM(pid peer.ID, epmBytes []byte) error {
-	tp, err := n.peerRegistry.GetPeer(pid)
-	if err != nil && err != peers.ErrPeerNotFound {
-		return err
-	}
-	if tp == nil || err == peers.ErrPeerNotFound {
-		tp = &peers.TrustedPeer{ID: pid, TrustLevel: peers.Standard}
-		if addErr := n.peerRegistry.AddPeer(tp); addErr != nil && addErr != peers.ErrPeerAlreadyExists {
-			return addErr
-		}
-		tp, _ = n.peerRegistry.GetPeer(pid)
-	}
-	if tp != nil {
-		identityChanged := epm.ApplyEPMIdentityToPeer(tp, epmBytes)
-		// The discovery loop re-runs on every re-connect; re-storing a
-		// byte-identical EPM re-triggered a registry persist each time,
-		// which starved registry readers under ingest load (graph task
-		// sdn-registry-save-lock-starvation). Identical EPM = no-op.
-		if bytes.Equal(tp.EPMData, epmBytes) && tp.VCardData != "" && !identityChanged {
-			return nil
-		}
-		tp.EPMData = append([]byte(nil), epmBytes...)
-		if vcardStr, err := vcard.EPMToVCard(epmBytes); err == nil {
-			tp.VCardData = vcardStr
-		}
-		if err := n.peerRegistry.UpdatePeer(tp); err != nil {
-			return err
-		}
-		n.notifyPeerEPMUpdated()
-		return nil
-	}
-	return nil
-}
-
 func discoveredNodeEPMJSON(epmBytes []byte, pid peer.ID) (map[string]any, error) {
 	if len(epmBytes) == 0 {
 		return nil, fmt.Errorf("empty EPM data")
 	}
-	if epm.VerifyEPMBuffer(epmBytes) != nil || !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	if epm.VerifyEPMBuffer(epmBytes) != nil {
 		return nil, fmt.Errorf("invalid EPM data")
 	}
 
-	epmRecord := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
+	epmRecord := sds.ReadEPM(epmBytes)
 	info := map[string]any{
 		"directory_kind": "node",
 		"peer_id":        pid.String(),
@@ -577,7 +425,7 @@ func (n *Node) discoverSDNAdvertisementPeersNow(ctx context.Context, target sdnA
 			n.enqueueAutoRelayCandidate(peerInfo)
 		}
 
-		n.fetchAndIndexDiscoveredNodeEPM(peerInfo.ID, "sdn-advertisement-discovery")
+		n.requestPeerEPM(peerInfo.ID)
 	}
 	return count, nil
 }

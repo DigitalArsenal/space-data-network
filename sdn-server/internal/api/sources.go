@@ -41,6 +41,7 @@ import (
 	secp256k1ecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/trust"
 )
@@ -257,9 +258,6 @@ func verifiedPublisherEPM(rec storage.DirectoryRecord, peerID string) (*standard
 // verifiedPublisherEPMBytes admits signed EPM bytes only when the signature
 // verifies and the profile advertises exactly the peer that produced the lane.
 func verifiedPublisherEPMBytes(data []byte, peerID string) (*standardsEPM.EPM, bool) {
-	if len(data) < frameIdentifierOffset+frameIdentifierLength || !standardsEPM.SizePrefixedEPMBufferHasIdentifier(data) {
-		return nil, false
-	}
 	if err := epm.VerifyEPMSignature(data); err != nil {
 		return nil, false
 	}
@@ -267,7 +265,7 @@ func verifiedPublisherEPMBytes(data []byte, peerID string) (*standardsEPM.EPM, b
 	if err != nil || strings.TrimSpace(advertisedPeerID) != strings.TrimSpace(peerID) {
 		return nil, false
 	}
-	return standardsEPM.GetSizePrefixedRootAsEPM(data, 0), true
+	return sds.ReadEPM(data), true
 }
 
 // domainProofVersion is the first line of the statement an issuer signs

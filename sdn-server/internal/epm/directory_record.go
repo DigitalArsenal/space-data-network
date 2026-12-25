@@ -33,10 +33,10 @@ func IsPlaceholderNodeName(name string) bool {
 // LEGAL_NAME, else person name) and organization (LEGAL_NAME) from a verified
 // size-prefixed $EPM buffer. Placeholder names are ignored.
 func ExtractPeerNameOrg(epmBytes []byte) (name string, org string) {
-	if len(epmBytes) == 0 || VerifyEPMBuffer(epmBytes) != nil || !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	if VerifyEPMBuffer(epmBytes) != nil {
 		return "", ""
 	}
-	rec := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
+	rec := sds.ReadEPM(epmBytes)
 	if rec == nil {
 		return "", ""
 	}
@@ -95,11 +95,10 @@ func DirectoryRecordJSONFromEPM(epmBytes []byte, fallbackPeerID string) (map[str
 	if len(epmBytes) == 0 {
 		return nil, ErrEmptyEPMData
 	}
-	if !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	epmRecord := sds.ReadEPM(epmBytes)
+	if epmRecord == nil {
 		return nil, ErrInvalidEPMData
 	}
-
-	epmRecord := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
 	var kind string
 	switch epmRecord.ENTITY_TYPE() {
 	case EPM.EntityTypeUser:
@@ -372,10 +371,11 @@ func PeerIDFromEPM(epmBytes []byte) (string, error) {
 	if len(epmBytes) == 0 {
 		return "", ErrEmptyEPMData
 	}
-	if !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	record := sds.ReadEPM(epmBytes)
+	if record == nil {
 		return "", ErrInvalidEPMData
 	}
-	return peerIDFromEPM(EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)), nil
+	return peerIDFromEPM(record), nil
 }
 
 func peerIDFromEPM(epmRecord *EPM.EPM) string {
@@ -399,10 +399,10 @@ func peerIDFromEPM(epmRecord *EPM.EPM) string {
 // EncryptionKey is the public key an EPM's owner reads records with: 1,216
 // bytes, X25519 and ML-KEM-768.
 func EncryptionKey(epmBytes []byte) ([]byte, error) {
-	if err := sds.VerifySizePrefixedStructure("EPM.fbs", epmBytes); err != nil {
+	if err := VerifyEPMBuffer(epmBytes); err != nil {
 		return nil, err
 	}
-	record := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
+	record := sds.ReadEPM(epmBytes)
 	var key EPM.CryptoKey
 	for i := 0; i < record.KEYSLength(); i++ {
 		if record.KEYS(&key, i) && key.KEY_TYPE() == EPM.KeyTypeEncryption && string(key.ALGORITHM()) == PQEncryptionAlgorithm {

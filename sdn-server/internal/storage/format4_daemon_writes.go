@@ -461,7 +461,7 @@ func (b format4Backend) Delete(schemaName, cid string) error {
 		return err
 	}
 	if !f4CIDStored(cid) {
-		return fmt.Errorf("not found: %s", cid)
+		return fmt.Errorf("%w: %s", ErrRecordNotFound, cid)
 	}
 	n, err := b.d.api().Delete(b.d.ctx, typ, []string{cid})
 	if errors.Is(err, format4.ErrNoType) {
@@ -471,7 +471,7 @@ func (b format4Backend) Delete(schemaName, cid string) error {
 		return err
 	}
 	if n == 0 {
-		return fmt.Errorf("not found: %s", cid)
+		return fmt.Errorf("%w: %s", ErrRecordNotFound, cid)
 	}
 	return nil
 }

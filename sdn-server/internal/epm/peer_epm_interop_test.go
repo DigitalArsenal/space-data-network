@@ -37,10 +37,10 @@ func TestPeerEPMInteropHost(t *testing.T) {
 	EPM.FinishSizePrefixedEPMBuffer(b, root)
 	data := b.FinishedBytes()
 	registry := peers.NewRegistry(false, nil)
-	if err := registry.AddPeer(&peers.TrustedPeer{ID: h.ID(), EPMData: data, TrustLevel: peers.Standard}); err != nil {
+	if err := registry.AddPeer(&peers.TrustedPeer{ID: h.ID(), TrustLevel: peers.Standard}); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{registry: registry, epmBytes: data}
+	svc := &Service{peerID: h.ID(), registry: registry, published: data}
 	svc.RegisterProtocol(h)
 	bad, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"), libp2p.DisableRelay())
 	if err != nil {
@@ -64,7 +64,7 @@ func TestPeerEPMInteropHost(t *testing.T) {
 		case 2:
 			binary.LittleEndian.PutUint32(header, 9)
 		case 3:
-			binary.LittleEndian.PutUint32(header[4:], 65537)
+			binary.LittleEndian.PutUint32(header[4:], MaxEPMSize+1)
 		case 4:
 			binary.LittleEndian.PutUint32(header[4:], 2)
 			header = append(header, 1)

@@ -30,8 +30,21 @@ func registerNodeFirstReadLanes(mux *http.ServeMux, n *node.Node, requireAuth bo
 		Profiles: func() []api.NodeProfile {
 			return heldNodeProfiles(n)
 		},
+		Open: func(record []byte) []byte {
+			if n.Store() == nil || !epm.IsSealedEPM(record) {
+				return nil
+			}
+			open, err := n.Store().OpenRecord("EPM.fbs", record)
+			if err != nil {
+				log.Warnf("Open an EPM encrypted for this node: %v", err)
+				return nil
+			}
+			return open
+		},
 	})
-	nodes.RegisterRoutes(mux)
+	nodes.RegisterRoutes(mux, func(inner http.HandlerFunc) http.HandlerFunc {
+		return gateNodeEPMWrite(inner, requireAuth, resolveAuth)
+	})
 
 	modules := api.NewModulesHandler(func() plugins.RuntimeSnapshot {
 		snapshot := plugins.RuntimeSnapshot{
@@ -210,8 +223,8 @@ func linkedProfile(n *node.Node) func(cid string) []byte {
 	}
 }
 
-// heldNodeProfiles joins the registry's live EPM copies with the directory's
-// durable copies. Registry bytes win when both sources know the same peer.
+// heldNodeProfiles joins the EPM records of the peers in the registry with the
+// directory's copies. The record wins when both sources know the same peer.
 func heldNodeProfiles(n *node.Node) []api.NodeProfile {
 	if n == nil {
 		return nil
@@ -219,12 +232,11 @@ func heldNodeProfiles(n *node.Node) []api.NodeProfile {
 	byPeer := make(map[string][]byte)
 	if registry := n.PeerRegistry(); registry != nil {
 		for _, known := range registry.ListPeers() {
-			if known == nil || len(known.EPMData) == 0 {
+			if known == nil {
 				continue
 			}
-			peerID := strings.TrimSpace(known.ID.String())
-			if peerID != "" {
-				byPeer[peerID] = append([]byte(nil), known.EPMData...)
+			if record := registry.EPM(known.ID); len(record) > 0 {
+				byPeer[known.ID.String()] = record
 			}
 		}
 	}

@@ -66,12 +66,12 @@ func (h *APIHandler) importContact(w http.ResponseWriter, r *http.Request) {
 			TrustLevel: h.registry.GetTrustLevel(id),
 			AddedAt:    time.Now(),
 			VCardData:  strings.TrimSpace(contact.VCard),
-			EPMData:    contact.Profile,
 		}
 		if err := h.registry.AddPeer(entry); err != nil && !errors.Is(err, ErrPeerAlreadyExists) {
 			contactProblem(w, http.StatusInternalServerError, "not_saved", "The contact could not be saved.")
 			return
 		}
+		h.registry.keepEPM(id, contact.Profile)
 	}
 	held, _ := h.registry.GetPeer(id)
 	writeJSONStatus(w, http.StatusCreated, map[string]any{"peer_id": id.String(), "peer": held})

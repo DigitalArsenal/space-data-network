@@ -146,13 +146,27 @@ func encryptedCID(t *testing.T, raw []byte) string {
 // names runs an admin query of a CID, a name and a number per row.
 func (d *publicationDaemon) names(t *testing.T, sql string) map[string]string {
 	t.Helper()
+	status, raw := d.query(t, sql)
+	if status != http.StatusOK {
+		t.Fatalf("%s: HTTP %d %.512q", sql, status, raw)
+	}
+	return namesIn(t, raw)
+}
+
+func (d *publicationDaemon) query(t *testing.T, sql string) (int, []byte) {
+	t.Helper()
 	b := flatbuffers.NewBuilder(256)
 	text := b.CreateString(sql)
 	QRP.QRPStart(b)
 	QRP.QRPAddKIND(b, QRP.EnumValuesqrpKind["Request"])
 	QRP.QRPAddSQL(b, text)
 	QRP.FinishSizePrefixedQRPBuffer(b, QRP.QRPEnd(b))
-	frames, err := syncwire.SplitFrames(d.request(t, "POST", "/api/v1/query", publicationStreamType, b.FinishedBytes(), http.StatusOK))
+	return d.answer(t, "POST", "/api/v1/query", publicationStreamType, b.FinishedBytes())
+}
+
+func namesIn(t *testing.T, raw []byte) map[string]string {
+	t.Helper()
+	frames, err := syncwire.SplitFrames(raw)
 	if err != nil || len(frames) != 1 {
 		t.Fatalf("SQL answer: %d frames, %v", len(frames), err)
 	}

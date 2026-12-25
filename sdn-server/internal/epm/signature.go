@@ -19,6 +19,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 var (
@@ -33,6 +34,12 @@ var (
 )
 
 const transportBindingDomain = "SDN-EPM-TRANSPORT-BINDING-V1\x00"
+
+// IsSealedEPM reports whether bytes are an encrypted $EPM's.
+func IsSealedEPM(epmData []byte) bool {
+	bare := sds.BareRecord(epmData)
+	return len(bare) >= 8 && string(bare[4:8]) == "#EPM"
+}
 
 // VerifiedPeerEPM summarizes a cryptographically verified peer $EPM record.
 type VerifiedPeerEPM struct {
@@ -313,30 +320,73 @@ func VerifyDetachedSignature(epmData, payload, signature []byte) error {
 	if len(epmData) == 0 {
 		return ErrEmptyEPMData
 	}
-	if VerifyEPMBuffer(epmData) != nil || !EPM.SizePrefixedEPMBufferHasIdentifier(epmData) {
+	if VerifyEPMBuffer(epmData) != nil {
 		return ErrInvalidEPMData
 	}
 	if len(payload) == 0 || len(signature) == 0 {
 		return ErrInvalidEPMSignature
 	}
-	record := EPM.GetSizePrefixedRootAsEPM(epmData, 0)
+	record := sds.ReadEPM(epmData)
 	if verifyEPMSignatureAgainstKeys(record, payload, signature) {
 		return nil
 	}
 	return ErrInvalidEPMSignature
 }
 
+// verifyAnnouncementSignature verifies the signature on an EPM's announcement
+// against the signing keys the EPM lists. The announcement names its algorithm
+// itself: it is signed with the node's classical key, the EPM with its
+// post-quantum one.
+func verifyAnnouncementSignature(epmData []byte, algorithm string, payload, signature []byte) error {
+	record, key := sds.ReadEPM(epmData), new(EPM.CryptoKey)
+	for i := 0; i < record.KEYSLength(); i++ {
+		if !record.KEYS(key, i) || key.KEY_TYPE() != EPM.KeyTypeSigning {
+			continue
+		}
+		pub, err := decodeHexString(string(key.PUBLIC_KEY()))
+		if err != nil {
+			continue
+		}
+		keyAlgorithm := strings.TrimSpace(string(key.ALGORITHM()))
+		if keyAlgorithm == "" {
+			keyAlgorithm = "ed25519"
+		}
+		if strings.EqualFold(keyAlgorithm, algorithm) && verifySignatureForKey(pub, keyAlgorithm, payload, signature) {
+			return nil
+		}
+	}
+	return ErrInvalidEPMSignature
+}
+
 // verifyEPMSignaturePrep loads and validates an EPM buffer, returning the parsed
-// record, its decoded SIGNATURE bytes, and the canonical signing payload.
+// record, its decoded SIGNATURE bytes, and the canonical signing payload. An
+// encrypted record is signed as a whole, in its trailer, by the key it names.
 func verifyEPMSignaturePrep(epmData []byte) (*EPM.EPM, []byte, []byte, error) {
 	if len(epmData) == 0 {
 		return nil, nil, nil, ErrEmptyEPMData
 	}
-	if VerifyEPMBuffer(epmData) != nil || !EPM.SizePrefixedEPMBufferHasIdentifier(epmData) {
+	if VerifyEPMBuffer(epmData) != nil {
 		return nil, nil, nil, ErrInvalidEPMData
 	}
 
-	epmRecord := EPM.GetSizePrefixedRootAsEPM(epmData, 0)
+	epmRecord := sds.ReadEPM(epmData)
+	if IsSealedEPM(epmData) {
+		sealed, err := sds.ParseSealedRecord(epmData)
+		if err != nil {
+			return nil, nil, nil, ErrInvalidEPMData
+		}
+		key := new(EPM.CryptoKey)
+		for i := 0; i < epmRecord.KEYSLength(); i++ {
+			if !epmRecord.KEYS(key, i) || key.KEY_TYPE() != EPM.KeyTypeSigning {
+				continue
+			}
+			if pub, err := decodeHexString(string(key.PUBLIC_KEY())); err == nil && sha256.Sum256(pub) == sealed.SignerKeyID {
+				message, signature := sealed.Signature()
+				return epmRecord, signature, message, nil
+			}
+		}
+		return nil, nil, nil, fmt.Errorf("%w: it is signed by a key it does not list", ErrInvalidEPMSignature)
+	}
 	signatureHex := strings.TrimSpace(string(epmRecord.SIGNATURE()))
 	if signatureHex == "" {
 		return nil, nil, nil, ErrMissingEPMSignature

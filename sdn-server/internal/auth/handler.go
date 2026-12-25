@@ -65,9 +65,10 @@ type Handler struct {
 	localConsole      bool
 	localConsoleMu    sync.Mutex
 	localConsoleToken string
-	photoStore        ProfilePhotoStore // object storage port for operator profile photos; nil = endpoint fails closed
-	accountEPMBuilder AccountEPMBuilder // builds+signs an account's $EPM; nil = /api/auth/epm PUT fails closed
-	accountEPMStore   AccountEPMStore   // record + pin lane for account $EPMs; nil = /api/auth/epm PUT fails closed
+	photoStore        ProfilePhotoStore            // object storage port for operator profile photos; nil = endpoint fails closed
+	accountEPMs       AccountEPMs                  // signs, checks and opens account $EPMs; nil = /api/auth/epm PUT fails closed
+	accountEPMStore   AccountEPMStore              // record + pin lane for account $EPMs; nil = /api/auth/epm PUT fails closed
+	readerKey         func(string) ([]byte, error) // encryption key of a peer an account names as a reader
 
 	// admin.dev_auto_admin (loopback-only dev convenience; see
 	// devAutoAdminSession). devSessionMu guards devSessionToken; the flag

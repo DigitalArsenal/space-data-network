@@ -265,11 +265,7 @@ func adminServerKeys(ctx context.Context, cfg *config.Config) (admincli.ServerKe
 		SigningPubKeyHex: info.SigningPubKeyHex,
 		SigningKeyPath:   info.SigningKeyPath,
 	}
-	var profile *epm.Profile
-	if p, err := epm.LoadProfile(cfg.Storage.Path); err == nil {
-		profile = p
-	}
-	if encPub, encPath, ok := epm.AdvertisedEncryptionKey(node.XPub, 0, profile); ok {
+	if encPub, encPath, ok := epm.AdvertisedEncryptionKey(node.XPub, 0, nil); ok {
 		keys.EncryptionPubHex, keys.EncryptionKeyPath = encPub, encPath
 	}
 	return keys, nil

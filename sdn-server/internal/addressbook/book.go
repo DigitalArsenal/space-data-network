@@ -8,12 +8,12 @@ import (
 	"sync"
 	"time"
 
-	standardsEPM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/google/uuid"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/vcard"
 )
 
@@ -228,9 +228,10 @@ func sizePrefixedEPM(b []byte) ([]byte, error) {
 	switch {
 	case len(b) == 0 || len(b) > maxProfileBytes:
 		return nil, errors.New("the card is empty or too large")
-	case len(b) >= 8 && standardsEPM.SizePrefixedEPMBufferHasIdentifier(b) && int(binary.LittleEndian.Uint32(b)) == len(b)-4:
+	case sds.EPMView(b) == nil:
+	case len(sds.BareRecord(b)) < len(b):
 		return b, nil
-	case standardsEPM.EPMBufferHasIdentifier(b):
+	default:
 		out := make([]byte, 4+len(b))
 		binary.LittleEndian.PutUint32(out, uint32(len(b)))
 		copy(out[4:], b)

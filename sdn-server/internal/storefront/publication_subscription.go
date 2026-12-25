@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"net/url"
 	"strings"
 
@@ -13,6 +13,8 @@ import (
 	sdspnm "github.com/DigitalArsenal/spacedatastandards.org/lib/go/PNM"
 	sdsstf "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STF"
 	"github.com/libp2p/go-libp2p/core/peer"
+	nodeepm "github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
@@ -133,7 +135,7 @@ func (s *Service) consumeListingPublication(data []byte, source peer.ID) {
 func (s *Service) listingSigningPublicKey(source peer.ID, epmCID string) (ed25519.PublicKey, error) {
 	epmCID = strings.TrimSpace(epmCID)
 	if epmCID != "" {
-		if data, err := s.store.flatStore.Get("EPM.fbs", epmCID); err == nil && storage.ComputeCID(data) == epmCID {
+		if data, err := nodeepm.EPMByCID(context.Background(), s.store.flatStore, epmCID); err == nil && data != nil {
 			if key, err := ed25519SigningKeyFromEPM(data); err == nil {
 				return key, nil
 			}
@@ -149,17 +151,12 @@ func (s *Service) listingSigningPublicKey(source peer.ID, epmCID string) (ed2551
 }
 
 func ed25519SigningKeyFromEPM(data []byte) (ed25519.PublicKey, error) {
-	if err := sds.VerifyStructure("EPM.fbs", data); err != nil {
-		return nil, fmt.Errorf("storefront EPM structure: %w", err)
+	epm := sds.ReadEPM(data)
+	if epm == nil {
+		return nil, errors.New("storefront EPM: not an $EPM record")
 	}
-	var epm *sdsepm.EPM
-	switch {
-	case sdsepm.SizePrefixedEPMBufferHasIdentifier(data):
-		epm = sdsepm.GetSizePrefixedRootAsEPM(data, 0)
-	case sdsepm.EPMBufferHasIdentifier(data):
-		epm = sdsepm.GetRootAsEPM(data, 0)
-	default:
-		return nil, fmt.Errorf("EPM buffer missing $EPM file identifier")
+	if err := sds.VerifyStructure("EPM.fbs", sds.EPMView(data)); err != nil {
+		return nil, fmt.Errorf("storefront EPM structure: %w", err)
 	}
 	for i := 0; i < epm.KEYSLength(); i++ {
 		var key sdsepm.CryptoKey

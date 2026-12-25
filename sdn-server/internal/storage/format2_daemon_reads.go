@@ -1680,15 +1680,6 @@ func (s *FlatSQLStore) f2QueryRawRecords(filter RawRecordQuery, hydrate bool) ([
 			return nil, fmt.Errorf("raw record query failed: %w", err)
 		}
 	}
-	if !f.index && filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) && len(records) < filter.Limit {
-		s.mu.RLock()
-		local, err := s.queryLocalEPMRecordsLocked(filter, filter.Limit-len(records))
-		s.mu.RUnlock()
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, local...)
-	}
 	return records, nil
 }
 
@@ -1811,15 +1802,6 @@ func (s *FlatSQLStore) f2CountRawRecords(filter RawRecordQuery) (int64, error) {
 		}
 		total = sum[0]
 	}
-	if !f.index && filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) {
-		s.mu.RLock()
-		local, err := s.countLocalEPMRecordsLocked(filter)
-		s.mu.RUnlock()
-		if err != nil {
-			return 0, err
-		}
-		total += local
-	}
 	return total, nil
 }
 
@@ -1913,20 +1895,6 @@ func (s *FlatSQLStore) f2RawRecordHead(filter RawRecordQuery) (RawRecordHead, er
 			head.MaxSourceUpdatedAtUnix = head.MaxCreatedAtUnix
 		}
 	}
-	if !f.index && filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) {
-		s.mu.RLock()
-		localCount, localBytes, err := s.localEPMSummaryLocked()
-		s.mu.RUnlock()
-		if err != nil {
-			return RawRecordHead{}, err
-		}
-		head.TotalBytes += localBytes
-		if localCount > 0 {
-			now := time.Now().Unix()
-			head.MaxRecordTimestampUnix = max(head.MaxRecordTimestampUnix, now)
-			head.MaxCreatedAtUnix = max(head.MaxCreatedAtUnix, now)
-		}
-	}
 	return head, nil
 }
 
@@ -1986,16 +1954,6 @@ func (s *FlatSQLStore) f2QueryRawRecordRefsByRefs(schemaName string, refs []RawR
 		matched := byCID[ref.CID]
 		if matched != nil && ref.PeerID != "" && matched.PeerID != ref.PeerID {
 			matched = nil
-		}
-		if matched == nil && schemaName == "EPM.fbs" {
-			s.mu.RLock()
-			local, err := s.queryLocalEPMRecordsLocked(RawRecordQuery{SchemaName: schemaName, CID: ref.CID, ProviderID: ref.ProviderID,
-				SourceName: ref.SourceName, BatchID: ref.BatchID, ProducerPeerID: ref.ProducerPeerID,
-				ProducerPublicKey: ref.ProducerPublicKey, PeerID: ref.PeerID, Limit: 1}, 1)
-			s.mu.RUnlock()
-			if err == nil && len(local) == 1 {
-				matched = local[0]
-			}
 		}
 		if matched == nil {
 			return nil, fmt.Errorf("raw record ref not found: %s", ref.CID)
@@ -2645,19 +2603,6 @@ func (s *FlatSQLStore) f2DataSummary() (*DataSummary, error) {
 		if sources[k].Count > 0 {
 			summary.Sources = append(summary.Sources, *sources[k])
 		}
-	}
-	s.mu.RLock()
-	localCount, localBytes, err := s.localEPMSummaryLocked()
-	s.mu.RUnlock()
-	if err != nil {
-		return nil, err
-	}
-	if localCount > 0 {
-		summary.Schemas = appendOrAddSchemaSummary(summary.Schemas, DataSchemaSummary{SchemaName: "EPM.fbs", Count: localCount, TotalBytes: localBytes})
-		summary.Sources = append(summary.Sources, DataSourceSummary{SchemaName: "EPM.fbs", ProviderID: "local-node", SourceName: "local-epm",
-			BatchID: "local", ProducerPeerID: "local-node", ProducerPublicKey: "local-node", Count: localCount, TotalBytes: localBytes})
-		summary.TotalRecords += localCount
-		summary.TotalBytes += localBytes
 	}
 	return summary, nil
 }

@@ -64,6 +64,8 @@ type UserStore struct {
 	// nothing in the auth admission path reads this map.
 	linkedEthereum map[string]User
 	mu             sync.RWMutex
+	// epmChanges holds a *sync.Mutex for each xpub (lockAccountEPM).
+	epmChanges sync.Map
 }
 
 // NewUserStore creates a user store backed by a private SQLite database plus

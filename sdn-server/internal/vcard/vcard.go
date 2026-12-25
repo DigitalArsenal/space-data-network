@@ -16,6 +16,7 @@ import (
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/emersion/go-vcard"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 // epmCIDString computes the canonical CIDv1(raw, sha2-256) of a serialized
@@ -81,12 +82,10 @@ func EPMToVCard(epmBytes []byte) (string, error) {
 		return "", ErrEmptyEPM
 	}
 
-	// Check for size-prefixed buffer
-	if !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	epm := sds.ReadEPM(epmBytes)
+	if epm == nil {
 		return "", ErrInvalidEPM
 	}
-
-	epm := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
 
 	card := vcard.Card{}
 	card.Set("VERSION", &vcard.Field{Value: "3.0"})
@@ -360,10 +359,10 @@ func CompactQRVCard(epmBytes []byte) (string, error) {
 	if len(epmBytes) == 0 {
 		return "", ErrEmptyEPM
 	}
-	if !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	epm := sds.ReadEPM(epmBytes)
+	if epm == nil {
 		return "", ErrInvalidEPM
 	}
-	epm := EPM.GetSizePrefixedRootAsEPM(epmBytes, 0)
 
 	displayName := strings.TrimSpace(safeString(epm.DN()))
 	if displayName == "" {
@@ -447,11 +446,13 @@ func CompactQRVCard(epmBytes []byte) (string, error) {
 // card must lead to (OWNER LAW 2026-07-31): a signing key, an encryption key
 // and the record's signature.
 func RecordCarriesCryptoIdentity(epmBytes []byte) bool {
-	if len(epmBytes) == 0 || !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	record := sds.ReadEPM(epmBytes)
+	if record == nil {
 		return false
 	}
-	held := identityKinds(EPM.GetSizePrefixedRootAsEPM(epmBytes, 0))
-	return held["sign"] && held["encrypt"] && held["epmsig"]
+	held := identityKinds(record)
+	// An encrypted record is signed as a whole, in its trailer.
+	return held["sign"] && held["encrypt"] && (held["epmsig"] || !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes))
 }
 
 // identityKinds is the alias kinds a record holds the material for.
@@ -1057,7 +1058,7 @@ func EmbeddedEPMFromCard(card vcard.Card) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	if sds.EPMView(epmBytes) == nil {
 		return nil, ErrInvalidEPM
 	}
 	return epmBytes, nil

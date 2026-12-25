@@ -493,10 +493,10 @@ func (h *AppsHandler) remoteProducerViews() []appSourceView {
 		if producer == "" || producer == h.selfPeerID {
 			continue
 		}
-		// The store back-fills an absent producer with the provider id, and
-		// stamps locally synthesized rows with a non-peer marker. Neither is a
-		// remote producer, and reporting them as one would invent a peer.
-		if producer == strings.TrimSpace(row.ProviderID) || producer == localProducerMarker {
+		// The store back-fills an absent producer with the provider id, which is
+		// no remote producer. What this node files as its own provider is not a
+		// source either: the profiles of the peers it met.
+		if provider := strings.TrimSpace(row.ProviderID); producer == provider || provider == h.selfPeerID {
 			continue
 		}
 		view := appSourceView{
@@ -524,10 +524,6 @@ func (h *AppsHandler) remoteProducerViews() []appSourceView {
 	sort.Slice(out, func(i, j int) bool { return out[i].SourceID < out[j].SourceID })
 	return out
 }
-
-// localProducerMarker is what the store stamps on rows it synthesized locally
-// (see storage's local-EPM row); it is not a peer identity.
-const localProducerMarker = "local-node"
 
 // refreshPNMsWithinBudget looks up the authoritative last PNM for each source,
 // abandoning the whole effort once pnmRefreshBudget expires. Results that do
