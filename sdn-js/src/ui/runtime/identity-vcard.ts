@@ -58,6 +58,9 @@ const XPUB_ALIAS_DOMAIN = 'xpub.spacedatanetwork.org';
 // bytes), not derivation paths. The xpub alias is RETIRED.
 const SIGN_ALIAS_DOMAIN = 'sign.spacedatanetwork.org';
 const ENCRYPT_ALIAS_DOMAIN = 'encrypt.spacedatanetwork.org';
+// The CID of the signed record. A node's QR code carries this link in place of
+// the keys (stack #4021).
+const EPM_CID_ALIAS_DOMAIN = 'epmcid.spacedatanetwork.org';
 
 type IdentityAliasType = keyof typeof IDENTITY_EMAIL_DOMAINS;
 export type IdentityPublicKeyType = 'signing' | 'encryption';
@@ -239,7 +242,7 @@ export function epmJsonFromVCard(text: string): Record<string, unknown> {
     fields.directory_kind = 'user';
   }
   fields.peer_id = vcardValue(lines, 'X-SDN-PEER-ID') || vcardEmailAlias(lines, PEER_ID_ALIAS_DOMAIN, 'peerid');
-  fields.epm_cid = vcardValue(lines, 'X-SDN-EPM-CID');
+  fields.epm_cid = vcardValue(lines, 'X-SDN-EPM-CID') || vcardEmailAlias(lines, EPM_CID_ALIAS_DOMAIN, 'epmcid');
   // §21: the xpub alias is retired; the sign/encrypt aliases carry b64url(key
   // bytes) at sign./encrypt. domains. Decode the b64url local part back to hex
   // for the JSON mirror. The legacy X-SDN-* and signing./encryption. domains

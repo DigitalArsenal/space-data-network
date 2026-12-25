@@ -69,6 +69,16 @@ authoritative — that principle is unchanged; only the mechanism for obtaining
 the authoritative values has moved from an embedded copy to a CID fetch, which
 is strictly stronger (a CID-addressed fetch cannot be stale or substituted).
 
+**QR codes carry the link alone** (owner, 2026-12-24). A QR code holds at most
+2,953 bytes; the post-quantum keys and signature are over three times that. So
+the card in a node's QR code has the contact fields and the `epmcid` alias, and
+no key or signature. A reader fetches the record by that CID, checks that the
+bytes hash to it, and takes the keys and the signature from the record. When
+the record names a node, the reader also checks that the node's own key vouches
+for the signing key (`VerifyPeerEPM`), because anyone can publish a record. A
+code is made only for a signed record; a node keeps the earlier versions of its
+own record pinned, so a printed code keeps working after an edit.
+
 **Key material on the record vs. on the card.** The EPM **record**'s `KEYS[]`
 still carries the ed25519 public key, and must: SLIP-10 ed25519 has no public
 derivation, so that key cannot be derived from any xpub and removing it from the
