@@ -5,12 +5,7 @@ import (
 
 	kmf "github.com/DigitalArsenal/spacedatastandards.org/lib/go/KMF"
 	flatbuffers "github.com/google/flatbuffers/go"
-	"golang.org/x/crypto/curve25519"
 )
-
-func x25519PublicKeyForTest(priv []byte) ([]byte, error) {
-	return curve25519.X25519(priv, curve25519.Basepoint)
-}
 
 // buildKMFRecordForTest constructs a fully populated $KMF FlatBuffers record
 // (mirrors internal/encfield's own test helper) so storage-level tests can

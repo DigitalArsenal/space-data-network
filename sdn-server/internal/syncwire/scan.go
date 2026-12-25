@@ -10,6 +10,7 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/QRP"
 
 	"github.com/spacedatanetwork/sdn-server/internal/datasync"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
@@ -95,7 +96,11 @@ func WriteScanPage(w io.Writer, store *storage.FlatSQLStore, page *datasync.Page
 func writeScanPage(w io.Writer, store *storage.FlatSQLStore, page *datasync.Page, records []*storage.Record, stmt *FollowStatement) error {
 	fileIdentifier := ""
 	if len(records) > 0 && len(records[0].Data) >= FrameIdentifierOffset {
-		fileIdentifier = string(records[0].Data[FramePrefixLength:FrameIdentifierOffset])
+		data := records[0].Data
+		fileIdentifier = string(data[FramePrefixLength:FrameIdentifierOffset])
+		if int(binary.LittleEndian.Uint32(data)) == len(data)-FramePrefixLength && FrameIdentifier(data) == sds.FileIdentifierOf(page.Schema) {
+			fileIdentifier = FrameIdentifier(data)
+		}
 	}
 	retracted := stmt != nil && stmt.Retracted
 	header := func(lane scanLane, count int, total int64) []byte {

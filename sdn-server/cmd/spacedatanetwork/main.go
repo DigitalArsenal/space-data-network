@@ -2306,6 +2306,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					quotas := api.NewStorageQuotaManager(n.Store(), cfg.Publishing.DefaultQuotaBytes)
 					publishAPI := api.NewPublishHandler(n.Store(), n.Validator(), quotas, &cfg.Publishing, authHandler)
 					publishAPI.SetLogService(n.LogService())
+					publishAPI.SetReaderKeys(n.ReaderKey)
 					publishAPI.SetRecordBlockstore(recordBlockstore(cfg, pins))
 					publishAPI.SetOnPublished(n.BroadcastPublishedRecord)
 					publishAPI.SetDiskGuard(diskGuard)
@@ -2402,6 +2403,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				quotas := api.NewStorageQuotaManager(n.Store(), cfg.Publishing.DefaultQuotaBytes)
 				publishAPI := api.NewPublishHandler(n.Store(), n.Validator(), quotas, &cfg.Publishing, nil)
 				publishAPI.SetLogService(n.LogService())
+				publishAPI.SetReaderKeys(n.ReaderKey)
 				publishAPI.SetRecordBlockstore(recordBlockstore(cfg, pins))
 				publishAPI.SetOnPublished(n.BroadcastPublishedRecord)
 				publishAPI.SetDiskGuard(diskGuard)
@@ -3141,6 +3143,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		localQuotas := api.NewStorageQuotaManager(n.Store(), cfg.Publishing.DefaultQuotaBytes)
 		localPublishAPI := api.NewPublishHandler(n.Store(), n.Validator(), localQuotas, &cfg.Publishing, nil)
 		localPublishAPI.SetLogService(n.LogService())
+		localPublishAPI.SetReaderKeys(n.ReaderKey)
 		localPublishAPI.SetDiskGuard(diskGuard)
 		localPublishAPI.RegisterLocalLaneRoutes(localMux, n.PeerID().String())
 

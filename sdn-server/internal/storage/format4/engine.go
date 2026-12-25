@@ -1193,6 +1193,13 @@ func (e *Engine) SQL(ctx context.Context, req SQLRequest, sink func(chunk []byte
 	if encodeErr != nil {
 		return SQLStats{}, encodeErr
 	}
+	if len(req.ReaderKeys) > 0 {
+		flags |= flagKeyed
+		if body, encodeErr = keyedRequest(req.ReaderKeys, body); encodeErr != nil {
+			return SQLStats{}, encodeErr
+		}
+		defer clear(body)
+	}
 	ctx, cancel := e.bound(ctx, opSQL)
 	defer cancel()
 	var busy busyRetry

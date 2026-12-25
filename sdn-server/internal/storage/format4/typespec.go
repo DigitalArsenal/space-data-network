@@ -2,7 +2,9 @@ package format4
 
 import (
 	"encoding/binary"
+	"fmt"
 
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format2"
 )
 
@@ -67,7 +69,22 @@ func CIDOnlyTypeSpec(typ string, fid [4]byte) TypeSpec {
 // Stored bytes can retain unsealed fields. The rules are format 2's,
 // unchanged (contract v15: one file per source feed x standard, no bucket
 // rule).
+//
+// The encrypted records of a standard ("EPM_SEALED") are a type of their own
+// with the standard's schema and rules; the engine reads only what is in the
+// clear (sealed.go).
 func TypeSpecFor(schemaName string) (TypeSpec, error) {
+	if standard, sealed := sds.SealedBase(schemaName); sealed {
+		base, err := format2.TypeSpecFor(standard)
+		if err != nil {
+			return TypeSpec{}, err
+		}
+		if len(base.BFBS) == 0 {
+			return TypeSpec{}, fmt.Errorf("format5: %s has no binary schema, so its records cannot be encrypted", standard)
+		}
+		base.SchemaName, base.FID[0] = sds.SealedSchemaName(standard), '#'
+		return TypeSpec{TypeSpec: base, PageSize: 4096, UnlimitedVisibility: true, FullText: true}, nil
+	}
 	base, err := format2.TypeSpecFor(schemaName)
 	if err != nil {
 		return TypeSpec{}, err

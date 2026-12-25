@@ -13,7 +13,7 @@ const DiscoveryTopicPrefix = "/spacedatanetwork/channels/"
 
 var (
 	uuidPattern          = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	standardCodePattern  = regexp.MustCompile(`^[A-Z]{3}$`)
+	standardCodePattern  = regexp.MustCompile(`^[A-Z]{3}(_SEALED)?$`)
 	internalSchemaSuffix = string([]byte{'.', 'f', 'b', 's'})
 )
 
@@ -106,8 +106,12 @@ func AssertStandardCode(value string) (string, error) {
 	if err := sds.ValidateSchemaName(code + internalSchemaSuffix); err != nil {
 		return "", fmt.Errorf("invalid standardCode %q: %w", value, err)
 	}
+	standard := code
+	if base, sealed := sds.SealedBase(code); sealed {
+		standard = base
+	}
 	for _, schemaName := range sds.SupportedSchemas {
-		if schemaName == code+internalSchemaSuffix {
+		if schemaName == standard+internalSchemaSuffix {
 			return code, nil
 		}
 	}

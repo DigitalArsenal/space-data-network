@@ -1012,6 +1012,7 @@ func (n *Node) init() error {
 	// content in full (storage/dataset_publication_content.go).
 	if n.store != nil {
 		n.store.SetPublicationContent(n.kubo)
+		n.store.SetRecordIdentity(n.PQIdentity)
 	}
 	n.wg.Add(1)
 	go func() {
@@ -2037,6 +2038,12 @@ func (n *Node) schemaForStandard(standard string) string {
 	standard = strings.TrimSpace(standard)
 	standard = strings.TrimSuffix(strings.TrimSuffix(standard, ".fbs"), ".FBS")
 	if standard == "" || n.validator == nil {
+		return ""
+	}
+	if base, sealed := sds.SealedBase(strings.ToUpper(standard)); sealed {
+		if schema := n.schemaForStandard(base); schema != "" {
+			return sds.SealedSchemaName(schema)
+		}
 		return ""
 	}
 	for _, schema := range n.validator.Schemas() {
@@ -5813,8 +5820,14 @@ func (n *Node) Publish(schema string, data []byte) error {
 	if n.config != nil && n.config.Storage.IsPrivateSchema(schema) {
 		return fmt.Errorf("schema %s is private and cannot be published to pubsub", schema)
 	}
-	topicName := fmt.Sprintf("/spacedatanetwork/sds/%s", schema)
-	topic, err := n.joinAndStoreTopic(schema, topicName)
+	// Encrypted records travel on their standard's topic; receivers route on
+	// the record's own identifier.
+	channel := schema
+	if standard, sealed := sds.SealedBase(schema); sealed {
+		channel = standard
+	}
+	topicName := fmt.Sprintf("/spacedatanetwork/sds/%s", channel)
+	topic, err := n.joinAndStoreTopic(channel, topicName)
 	if err != nil {
 		return fmt.Errorf("join topic %s: %w", topicName, err)
 	}
@@ -6153,6 +6166,20 @@ func (n *Node) Host() host.Host {
 // PubSub returns the GossipSub PubSub instance.
 func (n *Node) PubSub() *pubsub.PubSub {
 	return n.pubsub
+}
+
+// ReaderKey is the public key another peer reads records with, from the EPM
+// this node holds of it.
+func (n *Node) ReaderKey(peerID string) ([]byte, error) {
+	id, err := peer.Decode(peerID)
+	if err != nil {
+		return nil, err
+	}
+	record := n.epmService.PeerEPMBytes(id)
+	if len(record) == 0 {
+		return nil, errors.New("this node holds no EPM of that peer")
+	}
+	return epm.EncryptionKey(record)
 }
 
 // EPMService returns the node's EPM service for identity card management.
@@ -6854,10 +6881,6 @@ func (n *Node) retentionSweep() {
 			producers[key] = strings.TrimSpace(src.ProducerPeerID)
 		}
 	}
-	known := map[string]bool{}
-	for _, schema := range n.validator.Schemas() {
-		known[schema] = true
-	}
 	pubs, err := n.store.ListDatasetShardPublicationsForProfile(storage.DatasetPublicationQueryProfile, "")
 	if err != nil {
 		log.Warnf("Retention sweep skipped: publication ledger unavailable: %v", err)
@@ -6867,7 +6890,7 @@ func (n *Node) retentionSweep() {
 	lanes := make([]laneID, 0)
 	for i := range pubs {
 		key := laneID{strings.TrimSpace(pubs[i].SchemaName), strings.TrimSpace(pubs[i].ProviderID), strings.TrimSpace(pubs[i].SourceName)}
-		if key.schema == "" || key.providerID == "" || key.sourceName == "" || !known[key.schema] || seen[key] {
+		if key.schema == "" || key.providerID == "" || key.sourceName == "" || !n.validator.HasSchema(key.schema) || seen[key] {
 			continue
 		}
 		seen[key] = true

@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -92,7 +93,11 @@ type format4Daemon struct {
 	// disk; a write registers a schema the open did not).
 	typesMu sync.Mutex
 	types   map[string]bool
-	ident   func(schema string) (string, bool)
+	// sealed are the encrypted types this store has registered ("EPM_SEALED.fbs"):
+	// each on its first record, and at start those the store already holds.
+	sealed      []string
+	sealedAdded func()
+	ident       func(schema string) (string, bool)
 
 	// derived is what the reads derive from the engine's counters, kept
 	// under its counter-state stamp (f4Keep).
@@ -395,7 +400,7 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &format4Daemon{ctx: ctx, cancel: cancel, types: map[string]bool{}}
+	d := &format4Daemon{ctx: ctx, cancel: cancel, types: map[string]bool{}, sealedAdded: func() {}}
 	if validator != nil {
 		d.ident = validator.FileIdentifier
 	}
@@ -546,6 +551,7 @@ func newFormat4Store(basePath string, validator *sds.Validator, cfg storeConfig)
 			return fail(err)
 		}
 	}
+	d.sealedAdded = func() { store.recognizedCache.Store(nil) }
 	if err := d.registerTypes(validator); err != nil {
 		return fail(err)
 	}
@@ -727,6 +733,17 @@ func (d *format4Daemon) registerTypes(validator *sds.Validator) error {
 			log.Warnf("format 5: %s is not registered: %v", schema, err)
 		}
 	}
+	held, err := d.api().Types(d.ctx)
+	if err != nil {
+		return fmt.Errorf("format 5: list the stored types: %w", err)
+	}
+	for _, t := range held {
+		if _, sealed := sds.SealedBase(t.Type); sealed {
+			if err := d.ensureType(t.Type + ".fbs"); err != nil {
+				log.Warnf("format 5: %s is not registered: %v", t.Type, err)
+			}
+		}
+	}
 	return nil
 }
 
@@ -762,6 +779,10 @@ func (d *format4Daemon) ensureType(schema string) error {
 		log.Infof("format 5: SQL visibility registration complete; stream format %d layout %d", after.Format, after.Layout)
 	}
 	d.types[schema] = true
+	if _, sealed := sds.SealedBase(schema); sealed && !slices.Contains(d.sealed, schema) {
+		d.sealed = append(d.sealed, schema)
+		d.sealedAdded()
+	}
 	return nil
 }
 

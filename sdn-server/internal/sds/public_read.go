@@ -81,6 +81,9 @@ func IsPublicReadSchema(schema string) bool {
 	if name == "" {
 		return false
 	}
+	if base, sealed := SealedBase(name); sealed {
+		name = base
+	}
 	_, ok := publicReadSchemas[name]
 	return ok
 }

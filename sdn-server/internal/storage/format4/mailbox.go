@@ -92,6 +92,7 @@ const (
 
 	flagRaw     uint32 = 1
 	flagSandbox uint32 = 2
+	flagKeyed   uint32 = 4 // reader keys precede the request
 )
 
 // Thread states (the u32 after each doorbell).

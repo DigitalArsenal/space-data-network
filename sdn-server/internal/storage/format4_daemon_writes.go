@@ -101,6 +101,14 @@ func (b format4Backend) f4Put(op, schemaName string, records [][]byte, peerID st
 // f4PutKnown is f4Put with each record's content address already computed
 // (cids[i] is computeCID(records[i])); nil computes them.
 func (b format4Backend) f4PutKnown(op, schemaName string, records [][]byte, known []string, peerID string, signature []byte, tags *SourceTags, opt f4PutOpt) ([]string, []format4.Outcome, error) {
+	if _, sealed := sds.SealedBase(schemaName); sealed {
+		// An encrypted record is stored, and addressed, without a size prefix.
+		bare := make([][]byte, len(records))
+		for i, r := range records {
+			bare[i] = sds.BareRecord(r)
+		}
+		records, known = bare, nil
+	}
 	if !b.s.publicationEnabled.Load() || tags == nil {
 		return b.f4PutDirectKnown(op, schemaName, records, known, peerID, signature, tags, opt)
 	}

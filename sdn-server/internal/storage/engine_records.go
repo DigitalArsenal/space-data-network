@@ -26,9 +26,8 @@ package storage
 // schema by construction) and $TBS keeps the lat/lon R-Tree the engine derives
 // from its column names — both sit ON TOP of the generic route.
 //
-// FIELD-ENCRYPTED STANDARDS ARE THE ONE THING THE DEFAULT DOES NOT SWALLOW.
-// A standard whose IDL declares an `(encrypted)` field is SEALED AT REST
-// (internal/encfield, field_encryption.go): the stored row holds an envelope
+// STANDARDS THE STORE SEALS ITSELF ARE THE ONE THING THE DEFAULT DOES NOT
+// SWALLOW ($KMF, internal/encfield, field_encryption.go): the stored row holds an envelope
 // and the plaintext lives only in the caller's buffer — which is exactly the
 // buffer this file mirrors into the engine, and the engine is the PUBLIC
 // /api/v1/query surface where `SELECT _data` returns the whole record. Routing
@@ -36,7 +35,7 @@ package storage
 // protect. It is refused in THREE places, and they are not interchangeable:
 //
 //   - The generated catalog never emits a table OR a file id for it
-//     (enginecatalog.SkipEncryptedField). This is the refusal that removes the
+//     (enginecatalog.SkipSealedAtRest). This is the refusal that removes the
 //     NAME from SQL: `SELECT ... FROM KMF` answers "no such table" because the
 //     schema text never declared the table, so CreateUnifiedViews — which
 //     builds a view for every table the schema DOES declare, whatever file ids

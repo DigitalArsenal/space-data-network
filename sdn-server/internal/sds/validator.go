@@ -349,9 +349,16 @@ func parseFileIdentifier(content []byte) (string, bool) {
 
 // FileIdentifier returns the FlatBuffers file_identifier declared by a schema.
 func (v *Validator) FileIdentifier(schemaName string) (string, bool) {
+	base, sealed := SealedBase(schemaName)
+	if !sealed {
+		base = schemaName
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	ident, ok := v.identifiers[schemaName]
+	ident, ok := v.identifiers[base]
+	if ok && sealed {
+		ident = "#" + ident[1:]
+	}
 	return ident, ok
 }
 
@@ -366,11 +373,7 @@ func (v *Validator) FileIdentifier(schemaName string) (string, bool) {
 // (full conformance against the schema) runs additionally only when
 // FieldLevelValidation is on.
 func (v *Validator) Validate(ctx context.Context, schemaName string, data []byte) error {
-	v.mu.RLock()
-	_, ok := v.schemas[schemaName]
-	v.mu.RUnlock()
-
-	if !ok {
+	if !v.HasSchema(schemaName) {
 		return fmt.Errorf("unknown schema: %s", schemaName)
 	}
 
@@ -463,9 +466,7 @@ const (
 // file_identifier — the buffer must actually carry it. Junk bytes fail all of
 // these, which is the point.
 func (v *Validator) VerifyEnvelope(schemaName string, data []byte) error {
-	v.mu.RLock()
-	ident, hasIdent := v.identifiers[schemaName]
-	v.mu.RUnlock()
+	ident, hasIdent := v.FileIdentifier(schemaName)
 
 	if len(data) == 0 {
 		return fmt.Errorf("empty data for schema %s", schemaName)
@@ -517,9 +518,7 @@ const (
 // schemaName, applying the same structural and identifier checks as
 // VerifyEnvelope. A buffer that satisfies neither form returns an error.
 func (v *Validator) DetectEnvelopeForm(schemaName string, data []byte) (EnvelopeForm, error) {
-	v.mu.RLock()
-	ident, hasIdent := v.identifiers[schemaName]
-	v.mu.RUnlock()
+	ident, hasIdent := v.FileIdentifier(schemaName)
 
 	if len(data) < minFlatBufferLength {
 		return "", fmt.Errorf(
@@ -688,6 +687,9 @@ func (v *Validator) Schemas() []string {
 
 // HasSchema checks if a schema is loaded.
 func (v *Validator) HasSchema(name string) bool {
+	if base, sealed := SealedBase(name); sealed {
+		name = base
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	_, ok := v.schemas[name]

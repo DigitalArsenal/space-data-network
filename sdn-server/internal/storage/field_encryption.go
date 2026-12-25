@@ -1,17 +1,16 @@
 package storage
 
 import (
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	"golang.org/x/crypto/curve25519"
-
 	"github.com/spacedatanetwork/sdn-server/internal/ecies"
 	"github.com/spacedatanetwork/sdn-server/internal/encfield"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/storage/format2"
 )
 
@@ -61,79 +60,102 @@ func init() {
 }
 
 // fieldEncryptionIdentity is the on-disk JSON shape of
-// fieldEncryptionIdentityFileName.
+// fieldEncryptionIdentityFileName. Records are sealed with the hybrid key
+// (X25519 and ML-KEM-768); the X25519 key of an older store stays, to read what
+// was sealed with it.
 type fieldEncryptionIdentity struct {
-	PublicKey  string `json:"public_key_hex"`
-	PrivateKey string `json:"private_key_hex"`
+	HybridSeed string `json:"hybrid_seed_hex"`
+	PublicKey  string `json:"public_key_hex,omitempty"`
+	PrivateKey string `json:"private_key_hex,omitempty"`
 }
 
-// fieldEncryptionKeys returns this store's X25519 field-encryption keypair,
-// generating and durably persisting one (fieldEncryptionIdentityFileName,
-// under this store's own basePath) the first time a writable store needs it.
-// This is the DEFAULT RECIPIENT decision documented in E1: with no
-// per-consumer recipient list wired in yet, every `(encrypted)` field is
-// sealed to the node's own key so it round-trips transparently for this
-// node; delivering individually to OTHER recipients is the documented
-// follow-up (encfield.SealForRecipients / OpenAny already implement the
-// multi-recipient primitive for when that plumbing lands -- see
-// internal/encfield).
+// fieldKeys are a store's keys for its own sealed fields.
+type fieldKeys struct {
+	seed, public []byte // hybrid: 96-byte seed, 1,216-byte public key
+	classical    []byte // X25519 private key, nil for a store that never had one
+}
+
+// fieldEncryptionKeys returns this store's field-encryption keys, generating
+// and durably persisting them (fieldEncryptionIdentityFileName, under this
+// store's own basePath) the first time they are needed.
 //
 // Guarded by fieldEncMu, which is intentionally separate from s.mu: this is
 // called from inside Append (holding s.mu.Lock, via storeOne/storeBatchChunk)
 // and from inside readFlatSQLStreamRecord (holding s.mu.RLock or no lock at
 // all, depending on caller), and sync.RWMutex is not reentrant.
-func (s *FlatSQLStore) fieldEncryptionKeys() (priv, pub []byte, err error) {
+func (s *FlatSQLStore) fieldEncryptionKeys() (*fieldKeys, error) {
 	s.fieldEncMu.Lock()
 	defer s.fieldEncMu.Unlock()
-	if len(s.fieldEncPriv) == 32 && len(s.fieldEncPub) == 32 {
-		return s.fieldEncPriv, s.fieldEncPub, nil
+	if s.fieldEnc != nil {
+		return s.fieldEnc, nil
 	}
 
 	path := s.fieldEncryptionIdentityPath()
-	raw, readErr := os.ReadFile(path)
-	switch {
-	case readErr == nil:
-		var identity fieldEncryptionIdentity
-		if err := json.Unmarshal(raw, &identity); err != nil {
-			return nil, nil, fmt.Errorf("parse field-encryption identity file %s: %w", path, err)
-		}
-		priv, err = hex.DecodeString(identity.PrivateKey)
-		if err != nil {
-			return nil, nil, fmt.Errorf("decode field-encryption private key: %w", err)
-		}
-		pub, err = hex.DecodeString(identity.PublicKey)
-		if err != nil {
-			return nil, nil, fmt.Errorf("decode field-encryption public key: %w", err)
-		}
-	case os.IsNotExist(readErr):
-		priv = make([]byte, 32)
-		if _, err := rand.Read(priv); err != nil {
-			return nil, nil, fmt.Errorf("generate field-encryption private key: %w", err)
-		}
-		pub, err = curve25519.X25519(priv, curve25519.Basepoint)
-		if err != nil {
-			return nil, nil, fmt.Errorf("derive field-encryption public key: %w", err)
-		}
-		encoded, err := json.MarshalIndent(fieldEncryptionIdentity{
-			PublicKey:  hex.EncodeToString(pub),
-			PrivateKey: hex.EncodeToString(priv),
-		}, "", "  ")
-		if err != nil {
-			return nil, nil, fmt.Errorf("encode field-encryption identity: %w", err)
-		}
-		tmpPath := path + ".tmp"
-		if err := os.WriteFile(tmpPath, encoded, 0600); err != nil {
-			return nil, nil, fmt.Errorf("write field-encryption identity file: %w", err)
-		}
-		if err := os.Rename(tmpPath, path); err != nil {
-			return nil, nil, fmt.Errorf("finalize field-encryption identity file: %w", err)
-		}
-	default:
-		return nil, nil, fmt.Errorf("read field-encryption identity file %s: %w", path, readErr)
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read field-encryption identity file %s: %w", path, err)
 	}
+	identity, keys, err := parseFieldKeys(raw)
+	if err != nil {
+		return nil, fmt.Errorf("field-encryption identity file %s: %w", path, err)
+	}
+	if keys.seed == nil {
+		if keys.seed, keys.public, err = pqcrypto.GenerateHybrid(); err != nil {
+			return nil, fmt.Errorf("generate field-encryption key: %w", err)
+		}
+		identity.HybridSeed = hex.EncodeToString(keys.seed)
+		if err := writeFieldIdentity(path, identity); err != nil {
+			return nil, fmt.Errorf("write field-encryption identity file: %w", err)
+		}
+	}
+	s.fieldEnc = keys
+	return keys, nil
+}
 
-	s.fieldEncPriv, s.fieldEncPub = priv, pub
-	return priv, pub, nil
+// parseFieldKeys reads an identity file; no bytes are a store with no keys yet.
+func parseFieldKeys(raw []byte) (identity fieldEncryptionIdentity, keys *fieldKeys, err error) {
+	keys = &fieldKeys{}
+	if len(raw) == 0 {
+		return identity, keys, nil
+	}
+	if err = json.Unmarshal(raw, &identity); err != nil {
+		return identity, nil, err
+	}
+	if identity.PrivateKey != "" {
+		if keys.classical, err = hex.DecodeString(identity.PrivateKey); err == nil && len(keys.classical) != 32 {
+			err = errors.New("malformed X25519 key")
+		}
+	}
+	if err == nil && identity.HybridSeed != "" {
+		if keys.seed, err = hex.DecodeString(identity.HybridSeed); err == nil {
+			keys.public, err = pqcrypto.HybridPublicKey(keys.seed)
+		}
+	}
+	return identity, keys, err
+}
+
+// writeFieldIdentity replaces the identity file only once the new one, which
+// carries every key the old one held, is on disk.
+func writeFieldIdentity(path string, identity fieldEncryptionIdentity) error {
+	encoded, err := json.MarshalIndent(identity, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(encoded)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
 // sealRecordFields encrypts schemaName's registered `(encrypted)` fields
@@ -155,12 +177,12 @@ func (s *FlatSQLStore) sealRecordFields(schemaName string, data []byte) ([]byte,
 	if err := format2.SealedRuleField(schemaName); err != nil {
 		return nil, err
 	}
-	_, pub, err := s.fieldEncryptionKeys()
+	keys, err := s.fieldEncryptionKeys()
 	if err != nil {
 		return nil, fmt.Errorf("field-encryption identity: %w", err)
 	}
-	sealed, err := encfield.Seal(schemaName, data, pub, ecies.WrapOptions{
-		KeyExchange: ecies.X25519,
+	sealed, err := encfield.Seal(schemaName, data, keys.public, ecies.WrapOptions{
+		KeyExchange: ecies.X25519MLKEM768,
 		Context:     fieldEncryptionContext,
 	})
 	if err != nil {
@@ -177,11 +199,14 @@ func (s *FlatSQLStore) openRecordFields(schemaName string, data []byte) ([]byte,
 	if !encfield.IsSealed(data) {
 		return data, nil
 	}
-	priv, _, err := s.fieldEncryptionKeys()
+	keys, err := s.fieldEncryptionKeys()
 	if err != nil {
 		return nil, fmt.Errorf("field-encryption identity: %w", err)
 	}
-	opened, _, err := encfield.Open(schemaName, data, priv, fieldEncryptionContext)
+	opened, _, err := encfield.Open(schemaName, data, keys.seed, fieldEncryptionContext)
+	if err != nil && keys.classical != nil {
+		opened, _, err = encfield.Open(schemaName, data, keys.classical, fieldEncryptionContext)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("decrypt %s encrypted fields: %w", schemaName, err)
 	}

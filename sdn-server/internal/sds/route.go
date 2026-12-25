@@ -68,8 +68,15 @@ func (v *Validator) SchemaForIdentifier(identifier string) (string, bool) {
 	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	name, ok := v.identifierSchemas[identifier]
-	return name, ok
+	if name, ok := v.identifierSchemas[identifier]; ok {
+		return name, true
+	}
+	if identifier[0] == '#' { // an encrypted record of the standard
+		if name, ok := v.identifierSchemas["$"+identifier[1:]]; ok {
+			return SealedSchemaName(name), true
+		}
+	}
+	return "", false
 }
 
 // RouteDecision is the outcome of routing one buffer at the host boundary.
