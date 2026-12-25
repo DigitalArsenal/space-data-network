@@ -277,7 +277,7 @@ func publicationGroupsFromFB(groups []*pst.IndexGroupT) map[string][]int {
 func publicationExportFB(x DatasetExportIndex) *pst.ExportIndexT {
 	out := &pst.ExportIndexT{PublicationCutoff: x.PublicationCutoff, PublicationSourceCutoff: x.PublicationSourceCutoff, PublicationSourceSequences: x.PublicationSourceSequences, Version: int32(x.Version), SchemaName: x.SchemaName, ProviderId: x.ProviderID, SourceName: x.SourceName, BatchId: x.BatchID, QuerySha256: x.QuerySHA256, ResultSha256: x.ResultSHA256, ShardSha256: x.ShardSHA256, ShardCid: x.ShardCID, ShardFile: x.ShardFile, RecordCount: int32(x.RecordCount)}
 	for _, r := range x.Records {
-		out.Records = append(out.Records, &pst.IndexRecordT{Cid: r.CID, Offset: r.Offset, Length: r.Length, NoradCatId: r.NoradCatID, EntityId: r.EntityID, ObjectType: r.ObjectType, OpsStatusCode: r.OpsStatusCode, EpochUnix: r.EpochUnix, EpochDay: r.EpochDay, Tags: publicationTagsFB(r.SourceTags)})
+		out.Records = append(out.Records, &pst.IndexRecordT{Cid: r.CID, FrameCid: r.FrameCID, Offset: r.Offset, Length: r.Length, NoradCatId: r.NoradCatID, EntityId: r.EntityID, ObjectType: r.ObjectType, OpsStatusCode: r.OpsStatusCode, EpochUnix: r.EpochUnix, EpochDay: r.EpochDay, Tags: publicationTagsFB(r.SourceTags)})
 	}
 	m := x.Indexes
 	out.Indexes = &pst.MaterializedIndexesT{ByNorad: publicationGroupsFB(m.ByNORAD), ByEntityId: publicationGroupsFB(m.ByEntityID), ByObjectType: publicationGroupsFB(m.ByObjectType), ByOpsStatusCode: publicationGroupsFB(m.ByOpsStatusCode), CaReadyResident: publicationRowsFB(m.CAReadyResident), ActivePayloads: publicationRowsFB(m.ActivePayloads)}
@@ -286,7 +286,7 @@ func publicationExportFB(x DatasetExportIndex) *pst.ExportIndexT {
 func publicationExportFromFB(x *pst.ExportIndexT) DatasetExportIndex {
 	out := DatasetExportIndex{PublicationCutoff: x.PublicationCutoff, PublicationSourceCutoff: x.PublicationSourceCutoff, PublicationSourceSequences: x.PublicationSourceSequences, Version: int(x.Version), SchemaName: x.SchemaName, ProviderID: x.ProviderId, SourceName: x.SourceName, BatchID: x.BatchId, QuerySHA256: x.QuerySha256, ResultSHA256: x.ResultSha256, ShardSHA256: x.ShardSha256, ShardCID: x.ShardCid, ShardFile: x.ShardFile, RecordCount: int(x.RecordCount)}
 	for _, r := range x.Records {
-		out.Records = append(out.Records, DatasetExportIndexRecord{CID: r.Cid, Offset: r.Offset, Length: r.Length, NoradCatID: r.NoradCatId, EntityID: r.EntityId, ObjectType: r.ObjectType, OpsStatusCode: r.OpsStatusCode, EpochUnix: r.EpochUnix, EpochDay: r.EpochDay, SourceTags: publicationTagsFromFB(r.Tags)})
+		out.Records = append(out.Records, DatasetExportIndexRecord{CID: r.Cid, FrameCID: r.FrameCid, Offset: r.Offset, Length: r.Length, NoradCatID: r.NoradCatId, EntityID: r.EntityId, ObjectType: r.ObjectType, OpsStatusCode: r.OpsStatusCode, EpochUnix: r.EpochUnix, EpochDay: r.EpochDay, SourceTags: publicationTagsFromFB(r.Tags)})
 	}
 	if m := x.Indexes; m != nil {
 		out.Indexes = DatasetExportMaterializedMap{ByNORAD: publicationGroupsFromFB(m.ByNorad), ByEntityID: publicationGroupsFromFB(m.ByEntityId), ByObjectType: publicationGroupsFromFB(m.ByObjectType), ByOpsStatusCode: publicationGroupsFromFB(m.ByOpsStatusCode), CAReadyResident: publicationRowsFromFB(m.CaReadyResident), ActivePayloads: publicationRowsFromFB(m.ActivePayloads)}
