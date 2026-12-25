@@ -1525,17 +1525,6 @@ const engineStandardCatalogGraph = `
     VALUE_UNITS:string;
     SAMPLE_COUNT:uint32;
   }
-  table EPM {
-    DN:string;
-    LEGAL_NAME:string;
-    FAMILY_NAME:string;
-    GIVEN_NAME:string;
-    ADDITIONAL_NAME:string;
-    HONORIFIC_PREFIX:string;
-    HONORIFIC_SUFFIX:string;
-    JOB_TITLE:string;
-    OCCUPATION:string;
-  }
   table ERM {
     STRATA_SETTINGS:ubyte;
   }
@@ -1681,6 +1670,9 @@ const engineStandardCatalogGraph = `
     FACTION_ID:string;
     TARGET_ENTITY_ID:string;
     TIME_TO_INTERCEPT_S:double;
+  }
+  table FET {
+    SPANS:ubyte;
   }
   table FIL {
     PATH:string;
@@ -5251,7 +5243,6 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"EOO.fbs":  {Table: "EOO", FileID: "$EOO"},
 	"EOP.fbs":  {Table: "EOP", FileID: "$EOP"},
 	"EPF.fbs":  {Table: "EPF", FileID: "$EPF"},
-	"EPM.fbs":  {Table: "EPM", FileID: "$EPM"},
 	"ERM.fbs":  {Table: "ERM", FileID: "$ERM"},
 	"ESL.fbs":  {Table: "ESL", FileID: "$ESL"},
 	"ETM.fbs":  {Table: "ETM", FileID: "$ETM"},
@@ -5262,6 +5253,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"FBL.fbs":  {Table: "FBL", FileID: "$FBL"},
 	"FCK.fbs":  {Table: "FCK", FileID: "$FCK"},
 	"FCS.fbs":  {Table: "FCS", FileID: "$FCS"},
+	"FET.fbs":  {Table: "FET", FileID: "$FET"},
 	"FIL.fbs":  {Table: "FIL", FileID: "$FIL"},
 	"FLW.fbs":  {Table: "FLW", FileID: "$FLW"},
 	"FMB.fbs":  {Table: "FMB", FileID: "$FMB"},
@@ -5525,6 +5517,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 // stops having it. TestEveryEmbeddedStandardIsRoutedOrDeclaredUnroutable fails
 // if an entry goes stale.
 var engineUnroutableSchemas = map[string]string{
+	"EPM.fbs": "declares an (encrypted) field, whose plaintext must never reach the engine's public query surface",
 	"KMF.fbs": "declares an (encrypted) field, whose plaintext must never reach the engine's public query surface",
 }
 
@@ -5546,6 +5539,7 @@ var engineUnprojectableFirstFields = map[string]string{
 	"CSM.fbs": "OBJECT_1",
 	"ERM.fbs": "STRATA_SETTINGS",
 	"EVL.fbs": "LOCATION_REQUEST",
+	"FET.fbs": "SPANS",
 	"FPC.fbs": "GRAPH_DEFINITION",
 	"FRM.fbs": "FRAME_TRANSFORM_REQUEST",
 	"GJN.fbs": "FEATURES",

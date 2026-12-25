@@ -10,6 +10,6 @@
   },
   "dependencies": {
     "flatbuffers": "^24.0.0",
-    "spacedatastandards.org": "1.382.0"
+    "spacedatastandards.org": "1.385.0"
   }
 }
