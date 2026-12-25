@@ -1080,6 +1080,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to start tor runtime: %w", err)
 	}
+	onion := []string{}
 	if torRuntime != nil {
 		// Stopped by the deferred Stop below on every return, before a restart
 		// through the installed path; a forced restart (startTrialTimer)
@@ -1102,11 +1103,17 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		}
 		log.Infof("Outbound HTTP proxying enabled via TOR (%s)", torRuntime.ProxyURL())
 
-		if epmSvc := n.EPMService(); epmSvc != nil && torRuntime.OnionHost() != "" {
+		if torRuntime.OnionHost() != "" {
 			useTLS := cfg.Admin.EffectiveTLSMode() != tlsmgr.ModeDisabled || hiddenServicePort == 443
-			if err := epmSvc.SetRuntimeAddresses([]string{torRuntime.OnionURL(useTLS)}); err != nil {
-				log.Warnf("Failed to inject onion metadata into EPM: %v", err)
-			}
+			onion = append(onion, torRuntime.OnionURL(useTLS))
+		}
+	}
+	// Also without one: the record the node kept may name an earlier address.
+	if epmSvc := n.EPMService(); epmSvc != nil {
+		if err := epmSvc.SetRuntimeAddresses(onion); err != nil {
+			log.Warnf("Failed to inject onion metadata into EPM: %v", err)
+		} else if err := n.IndexLocalNodeEPM(); err != nil {
+			log.Warnf("Failed to index local node EPM: %v", err)
 		}
 	}
 

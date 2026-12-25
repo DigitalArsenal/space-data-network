@@ -23,6 +23,8 @@ import (
 // TestNodeQRCodeLinksItsRecord: a node's QR code links the node's signed record
 // instead of holding its keys, which no longer fit (owner 2026-12-24, stack
 // #4021), and a node that reads such a code gets the record from the network.
+// A restart keeps the signed record, and so the code (owner 2026-12-25: "restarting
+// shouldn't resign EPM", stack #4029).
 func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 	if os.Getenv("SDN_E2E_PUBLICATION") != "1" {
 		t.Skip("set SDN_E2E_PUBLICATION=1 for a node's QR code on a real daemon")
@@ -34,6 +36,7 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	// ownCode reads the node's code and checks that it leads to the node's record.
+	var revision uint64
 	ownCode := func() (card, address string) {
 		t.Helper()
 		record := d.request(t, http.MethodGet, "/api/node/epm", "", nil, http.StatusOK)
@@ -56,10 +59,23 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 		served := d.request(t, http.MethodGet, "/ipfs/"+address, "", nil, http.StatusOK)
 		if verified, err := epm.VerifyPeerEPM(served, self, time.Now()); err != nil || verified.SigningAlgorithm != epm.PQSigningAlgorithm {
 			t.Fatalf("the record the code links does not prove this node: %+v, %v", verified, err)
+		} else {
+			revision = verified.RevisionSeq
 		}
 		return card, address
 	}
+	restartKeeps := func(address string) {
+		t.Helper()
+		before := revision
+		d.stop(t)
+		d.start(t)
+		if _, after := ownCode(); after != address || revision != before {
+			t.Fatalf("a restart signed the record again: %s revision %d, was %s revision %d", after, revision, address, before)
+		}
+	}
 	_, printed := ownCode()
+	restartKeeps(printed)
+	first := revision
 
 	// An edit moves the code to the new record; the printed one still leads
 	// to the record it was made for.
@@ -79,6 +95,10 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 	if current == printed {
 		t.Fatal("the code did not follow the edit")
 	}
+	if revision <= first {
+		t.Fatalf("the edited record is revision %d, not after %d", revision, first)
+	}
+	restartKeeps(current)
 	for _, want := range []string{"FN:Harbor Station", "ORG:Example Space", "ops@example.org", "TEL:+1 555 0100"} {
 		if !strings.Contains(card, want) {
 			t.Fatalf("the code lacks %q: %s", want, card)
@@ -146,14 +166,14 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 		return address
 	}
 	const contacts, book = "/api/peers/import/vcard", "/api/v1/address-book/entries"
-	first, firstCode := version("Relay One")
+	older, olderCode := version("Relay One")
 	second, secondCode := version("Relay Two")
 
 	// Nobody has the record: the code is refused, not guessed at.
 	if reply := send(contacts, "qr", secondCode, http.StatusUnprocessableEntity); !strings.Contains(reply["message"].(string), "not found on the network") {
 		t.Fatalf("a code whose record is nowhere: %v", reply)
 	}
-	onNetwork(first)
+	onNetwork(older)
 	onNetwork(second)
 	if reply := send(contacts, "qr", secondCode, http.StatusCreated); reply["peer_id"] != other.String() {
 		t.Fatalf("the contact is %v, want %s", reply["peer_id"], other)
@@ -164,7 +184,7 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 		t.Fatalf("the contact's card does not carry its signing key: %v", err)
 	}
 	// An older printed code enters as the newer record this node holds.
-	entry := send(book, "qr", firstCode, http.StatusCreated)["entry"].(map[string]any)
+	entry := send(book, "qr", olderCode, http.StatusCreated)["entry"].(map[string]any)
 	if entry["peer_id"] != other.String() || !strings.Contains(entry["vcard"].(string), "Relay Two") {
 		t.Fatalf("an older code of a known node: %v", entry)
 	}

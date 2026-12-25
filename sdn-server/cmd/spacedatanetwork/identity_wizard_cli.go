@@ -386,11 +386,7 @@ func runIdentityWizardWithProfile(ctx context.Context, in io.Reader, out io.Writ
 
 	service := epm.NewService(nodeIdentity.Identity, peers.NewRegistry(false, nil), peerID, nodeIdentity.XPub, dataDir)
 	service.SetProfileStore(storeHandle)
-	if runtimeAddrs := identityWizardRuntimeAddressesFromEPM(profileSource.SourceEPM, peerID.String()); len(runtimeAddrs) > 0 {
-		if err := service.SetRuntimeAddresses(runtimeAddrs); err != nil {
-			return fmt.Errorf("preserve runtime EPM addresses: %w", err)
-		}
-	}
+	service.ContinueFrom(profileSource.SourceEPM)
 	if err := service.UpdateProfile(profile); err != nil {
 		return fmt.Errorf("update EPM profile: %w", err)
 	}
@@ -679,49 +675,6 @@ func identityWizardStringValue(value any) string {
 	default:
 		return ""
 	}
-}
-
-func identityWizardRuntimeAddressesFromEPM(epmBytes []byte, peerID string) []string {
-	if len(epmBytes) == 0 {
-		return nil
-	}
-	epmJSON, err := epm.DirectoryRecordJSONFromEPM(epmBytes, peerID)
-	if err != nil {
-		return nil
-	}
-	var values []any
-	switch typed := epmJSON["multiformat_address"].(type) {
-	case []string:
-		values = make([]any, 0, len(typed))
-		for _, value := range typed {
-			values = append(values, value)
-		}
-	case []any:
-		values = typed
-	default:
-		return nil
-	}
-	out := make([]string, 0, len(values))
-	for _, raw := range values {
-		value, ok := raw.(string)
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		if value == "" || identityWizardAddressContainsPeer(value, peerID) {
-			continue
-		}
-		out = append(out, value)
-	}
-	return out
-}
-
-func identityWizardAddressContainsPeer(address, peerID string) bool {
-	peerID = strings.TrimSpace(peerID)
-	if peerID == "" {
-		return false
-	}
-	return strings.Contains(address, "/ipns/"+peerID) || strings.Contains(address, "/p2p/"+peerID)
 }
 
 func localEPMHasPublicIdentityMaterial(store *identityWizardStore, peerID peer.ID) (bool, error) {
