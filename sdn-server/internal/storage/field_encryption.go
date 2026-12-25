@@ -95,7 +95,13 @@ func (s *FlatSQLStore) fieldEncryptionKeys() (*fieldKeys, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("read field-encryption identity file %s: %w", path, err)
 	}
-	identity, keys, err := parseFieldKeys(raw)
+	var identity fieldEncryptionIdentity
+	if len(raw) > 0 { // none: a store with no keys yet
+		if err := json.Unmarshal(raw, &identity); err != nil {
+			return nil, fmt.Errorf("parse field-encryption identity file %s: %w", path, err)
+		}
+	}
+	keys, err := identity.keys()
 	if err != nil {
 		return nil, fmt.Errorf("field-encryption identity file %s: %w", path, err)
 	}
@@ -104,7 +110,11 @@ func (s *FlatSQLStore) fieldEncryptionKeys() (*fieldKeys, error) {
 			return nil, fmt.Errorf("generate field-encryption key: %w", err)
 		}
 		identity.HybridSeed = hex.EncodeToString(keys.seed)
-		if err := writeFieldIdentity(path, identity); err != nil {
+		encoded, err := json.MarshalIndent(identity, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("encode field-encryption identity: %w", err)
+		}
+		if err := replaceKeyFile(path, encoded); err != nil {
 			return nil, fmt.Errorf("write field-encryption identity file: %w", err)
 		}
 	}
@@ -112,35 +122,28 @@ func (s *FlatSQLStore) fieldEncryptionKeys() (*fieldKeys, error) {
 	return keys, nil
 }
 
-// parseFieldKeys reads an identity file; no bytes are a store with no keys yet.
-func parseFieldKeys(raw []byte) (identity fieldEncryptionIdentity, keys *fieldKeys, err error) {
-	keys = &fieldKeys{}
-	if len(raw) == 0 {
-		return identity, keys, nil
-	}
-	if err = json.Unmarshal(raw, &identity); err != nil {
-		return identity, nil, err
-	}
+func (identity fieldEncryptionIdentity) keys() (*fieldKeys, error) {
+	keys := &fieldKeys{}
+	var err error
 	if identity.PrivateKey != "" {
-		if keys.classical, err = hex.DecodeString(identity.PrivateKey); err == nil && len(keys.classical) != 32 {
-			err = errors.New("malformed X25519 key")
+		if keys.classical, err = hex.DecodeString(identity.PrivateKey); err != nil || len(keys.classical) != 32 {
+			return nil, errors.New("malformed X25519 key")
 		}
 	}
-	if err == nil && identity.HybridSeed != "" {
-		if keys.seed, err = hex.DecodeString(identity.HybridSeed); err == nil {
-			keys.public, err = pqcrypto.HybridPublicKey(keys.seed)
+	if identity.HybridSeed != "" {
+		if keys.seed, err = hex.DecodeString(identity.HybridSeed); err != nil {
+			return nil, errors.New("malformed X25519 and ML-KEM-768 seed")
+		}
+		if keys.public, err = pqcrypto.HybridPublicKey(keys.seed); err != nil {
+			return nil, err
 		}
 	}
-	return identity, keys, err
+	return keys, nil
 }
 
-// writeFieldIdentity replaces the identity file only once the new one, which
+// replaceKeyFile replaces the identity file only once the new one, which
 // carries every key the old one held, is on disk.
-func writeFieldIdentity(path string, identity fieldEncryptionIdentity) error {
-	encoded, err := json.MarshalIndent(identity, "", "  ")
-	if err != nil {
-		return err
-	}
+func replaceKeyFile(path string, encoded []byte) error {
 	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
