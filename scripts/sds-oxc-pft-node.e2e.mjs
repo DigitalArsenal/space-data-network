@@ -3,7 +3,8 @@
 // standards (wide ordinals 352, 353) with their search schemas, stores a record of each through the publish lane, signs
 // each as a dataset publication, and answers each byte-for-byte over the $QRP query API. What a record leaves out reads
 // as not given, and a zero stays a zero. A $LAM keeps whose motion its ascent shows (REFERENCE_ASCENT, stack #3737),
-// and a $SCN keeps an object's rotations next to its orbit (ATTITUDE_CID, stack #3776).
+// and a $SCN keeps an object's rotations next to its orbit (ATTITUDE_CID, stack #3776). A piloted vehicle's
+// description ($PVD) and one step of it ($PVS) go the same way (stack #4032, wide ordinals 354, 355).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -92,7 +93,7 @@ check(
 );
 
 const recSchema = readFileSync(path.join(root, "sdn-server/internal/sds/schemas/REC.fbs"), "utf8");
-for (const [code, ordinal] of [["OXC", 352], ["PFT", 353]]) {
+for (const [code, ordinal] of [["OXC", 352], ["PFT", 353], ["PVD", 354], ["PVS", 355]]) {
   check(new RegExp(`\\b${code}\\s*=\\s*${ordinal}\\b`).test(recSchema), `REC.fbs registers $${code} wide ordinal ${ordinal}`);
   const idl = readFileSync(path.join(root, `sdn-server/internal/sds/schemas/${code}.fbs`));
   check(
@@ -123,6 +124,12 @@ const { lamReferenceMatch } = await lib("LAM/lamReferenceMatch.js");
 const { lamReferenceOrigin } = await lib("LAM/lamReferenceOrigin.js");
 const { SCN, SCNT } = await lib("SCN/SCN.js");
 const { SCNReferenceT } = await lib("SCN/SCNReference.js");
+const { PVD, PVDT } = await lib("PVD/PVD.js");
+const { pvdReality } = await lib("PVD/pvdReality.js");
+const { PVS, PVST } = await lib("PVS/PVS.js");
+const { PVSOutputT } = await lib("PVS/PVSOutput.js");
+const { PVSVectorT } = await lib("PVS/PVSVector.js");
+const { PVSWheelT } = await lib("PVS/PVSWheel.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -171,6 +178,26 @@ function buildScnBytes() {
   });
   const b = new fb.Builder(1024);
   SCN.finishSCNBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildPvdBytes() {
+  const rec = Object.assign(new PVDT(), { VEHICLE_ID: "e2e-ship", NAME: "E2E ship", REALITY: pvdReality.FICTIONAL, EMPTY_MASS_KG: 9000 });
+  const b = new fb.Builder(1024);
+  PVD.finishPVDBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildPvsBytes() {
+  const rec = Object.assign(new PVST(), {
+    SESSION_ID: "e2e-drive", SEQUENCE: 7,
+    OUTPUT: Object.assign(new PVSOutputT(), {
+      SIM_TIME_S: 0.5, CENTER_NAIF_ID: 301, VELOCITY_FIXED_M_S: new PVSVectorT(0, 0.25, 0),
+      WHEELS: [Object.assign(new PVSWheelT(), { CONTACT: true, SINKAGE_M: 0 })],
+    }),
+  });
+  const b = new fb.Builder(1024);
+  PVS.finishPVSBuffer(b, rec.pack(b));
   return b.asUint8Array();
 }
 
@@ -334,8 +361,17 @@ try {
   const { REFERENCES: [placed] } = SCN.getRootAsSCN(new fb.ByteBuffer(await roundTripLane(lane("SCN.fbs"), scnRecord))).unpack();
   assert.deepEqual([placed.TRAJECTORY_CID, placed.ATTITUDE_CID], ["e2e-orbit-cid", "e2e-attitude-cid"]);
 
+  const pvd = PVD.getRootAsPVD(new fb.ByteBuffer(await roundTripLane(lane("PVD.fbs"), buildPvdBytes()))).unpack();
+  assert.deepEqual([pvd.VEHICLE_ID, pvd.REALITY, pvd.EMPTY_MASS_KG], ["e2e-ship", pvdReality.FICTIONAL, 9000]);
+  assert.ok(Number.isNaN(pvd.LENGTH_M), "a length that was not given is NaN, never zero");
+
+  const { OUTPUT: step } = PVS.getRootAsPVS(new fb.ByteBuffer(await roundTripLane(lane("PVS.fbs"), buildPvsBytes()))).unpack();
+  assert.deepEqual([step.CENTER_NAIF_ID, step.VELOCITY_FIXED_M_S.Y, step.POSITION_FIXED_M], [301, 0.25, null]);
+  assert.deepEqual([step.WHEELS[0].CONTACT, step.WHEELS[0].SINKAGE_M], [true, 0]);
+  assert.ok(Number.isNaN(step.WHEELS[0].LOAD_N), "a load that was not given is NaN, never zero");
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM and $SCN stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD and $PVS stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);

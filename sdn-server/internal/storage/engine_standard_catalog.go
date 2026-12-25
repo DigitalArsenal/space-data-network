@@ -3431,6 +3431,16 @@ const engineStandardCatalogGraph = `
     PROVIDER_SIGNATURE_ALGORITHM:string;
     REVISION_SEQ:uint64;
   }
+  table PVD {
+    VEHICLE_ID:string;
+    MODULE_ID:string;
+    MODULE_VERSION:string;
+    NAME:string;
+    KIND:ubyte;
+    SUMMARY:string;
+    MANUFACTURER:string;
+    REALITY:ubyte;
+  }
   table PVN {
     SOURCE_ID:string;
     SOURCE_KIND:byte;
@@ -3446,6 +3456,10 @@ const engineStandardCatalogGraph = `
     SOURCE_SHA256:string;
     SOURCE_BYTES:uint64;
     PRODUCER_SHA256:string;
+  }
+  table PVS {
+    SESSION_ID:string;
+    SEQUENCE:uint;
   }
   table QEM {
     MODEL_ID:string;
@@ -5378,7 +5392,9 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"PRW.fbs":  {Table: "PRW", FileID: "$PRW"},
 	"PSS.fbs":  {Table: "PSS", FileID: "$PSS"},
 	"PUR.fbs":  {Table: "PUR", FileID: "$PUR"},
+	"PVD.fbs":  {Table: "PVD", FileID: "$PVD"},
 	"PVN.fbs":  {Table: "PVN", FileID: "$PVN"},
+	"PVS.fbs":  {Table: "PVS", FileID: "$PVS"},
 	"QEM.fbs":  {Table: "QEM", FileID: "$QEM"},
 	"QRP.fbs":  {Table: "QRP", FileID: "$QRP"},
 	"RAF.fbs":  {Table: "RAF", FileID: "$RAF"},
