@@ -363,20 +363,9 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 		schema = decision.Schema
 	}
 
-	// Validate FlatBuffer
-	if h.validator != nil {
-		if err := h.validator.Validate(r.Context(), schema, data); err != nil {
-			writeError(w, http.StatusBadRequest, "validation failed: "+err.Error())
-			return
-		}
-	}
-	data, envelope := h.canonicalRecordBytes(schema, data)
-	readers, encrypt, err := h.requestedReaders(r)
-	if err == nil && encrypt {
-		schema, data, err = h.store.SealRecord(schema, data, readers)
-	}
+	schema, data, envelope, err := h.recordToStore(r, schema, data)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "encrypt the record: "+err.Error())
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -561,14 +550,14 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 		frames = append(frames, f)
 	}
 
-	readers, encrypt, err := h.requestedReaders(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "encrypt the records: "+err.Error())
-		return
-	}
+	readers, encrypt, readersErr := h.requestedReaders(r)
 	for i := range frames {
 		if f := &frames[i]; encrypt && f.errMsg == "" {
-			if f.schema, f.data, err = h.store.SealRecord(f.schema, f.data, readers); err != nil {
+			err := readersErr
+			if err == nil {
+				f.schema, f.data, err = h.store.SealRecord(f.schema, f.data, readers)
+			}
+			if err != nil {
 				f.errMsg = "encrypt the record: " + err.Error()
 			}
 		}
@@ -848,6 +837,25 @@ func (h *PublishHandler) isSchemaAllowed(schema string) bool {
 // SetReaderKeys gives the handler the lookup of a reader's public encryption
 // key by peer ID.
 func (h *PublishHandler) SetReaderKeys(fn func(peerID string) ([]byte, error)) { h.readerKey = fn }
+
+// recordToStore checks one published record and gives the schema and the bytes
+// it is stored as: the canonical ones, encrypted when the publisher asks.
+func (h *PublishHandler) recordToStore(r *http.Request, schema string, data []byte) (string, []byte, sds.EnvelopeForm, error) {
+	if h.validator != nil {
+		if err := h.validator.Validate(r.Context(), schema, data); err != nil {
+			return "", nil, "", fmt.Errorf("validation failed: %w", err)
+		}
+	}
+	data, envelope := h.canonicalRecordBytes(schema, data)
+	readers, encrypt, err := h.requestedReaders(r)
+	if err == nil && encrypt {
+		schema, data, err = h.store.SealRecord(schema, data, readers)
+	}
+	if err != nil {
+		return "", nil, envelope, fmt.Errorf("encrypt the record: %w", err)
+	}
+	return schema, data, envelope, nil
+}
 
 // requestedReaders reads ?readers=, the publisher's choice to encrypt what it
 // publishes: comma-separated peer IDs. This node can always read what it

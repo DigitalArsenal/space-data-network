@@ -319,7 +319,12 @@ func OpenMigrationSourceWithIdentity(basePath, identityDir string) (*MigrationSo
 		m.Close()
 		return nil, err
 	}
-	_, keys, err := parseFieldKeys(raw)
+	var identity fieldEncryptionIdentity
+	if err := json.Unmarshal(raw, &identity); err != nil {
+		m.Close()
+		return nil, fmt.Errorf("parse field-encryption identity: %w", err)
+	}
+	keys, err := identity.keys()
 	if err != nil {
 		m.Close()
 		return nil, fmt.Errorf("field-encryption identity: %w", err)
