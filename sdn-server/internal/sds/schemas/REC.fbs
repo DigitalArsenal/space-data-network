@@ -1,5 +1,5 @@
-// Hash: 8789e354a5c13c04467de67d2b709762e7bc307dec19b6893fb30e5ba7dfe4b7
-// Version: 1.44.117
+// Hash: 60fc8bab1c997c4bd4174e8f805bce818238be2abfbc22d6c4e47a5e495a87a8
+// Version: 1.44.122
 // -----------------------------------END_HEADER
 include "../ABA/main.fbs";
 include "../ACH/main.fbs";
@@ -103,6 +103,7 @@ include "../EXO/main.fbs";
 include "../FBL/main.fbs";
 include "../FCK/main.fbs";
 include "../FCS/main.fbs";
+include "../FET/main.fbs";
 include "../FIL/main.fbs";
 include "../FLW/main.fbs";
 include "../FMB/main.fbs";
@@ -145,6 +146,7 @@ include "../LAM/main.fbs";
 include "../LCC/main.fbs";
 include "../LCF/main.fbs";
 include "../LCH/main.fbs";
+include "../LCV/main.fbs";
 include "../LDM/main.fbs";
 include "../LFV/main.fbs";
 include "../LGR/main.fbs";
@@ -205,9 +207,11 @@ include "../OPP/main.fbs";
 include "../OPS/main.fbs";
 include "../ORD/main.fbs";
 include "../OSM/main.fbs";
+include "../OXC/main.fbs";
 include "../PAP/main.fbs";
 include "../PCE/main.fbs";
 include "../PCF/main.fbs";
+include "../PFT/main.fbs";
 include "../PGM/main.fbs";
 include "../PHB/main.fbs";
 include "../PHY/main.fbs";
@@ -230,7 +234,9 @@ include "../PRS/main.fbs";
 include "../PRW/main.fbs";
 include "../PSS/main.fbs";
 include "../PUR/main.fbs";
+include "../PVD/main.fbs";
 include "../PVN/main.fbs";
+include "../PVS/main.fbs";
 include "../QEM/main.fbs";
 include "../QRP/main.fbs";
 include "../RAF/main.fbs";
@@ -540,7 +546,13 @@ enum RecordTypeExtended : ushort {
   OPS = 348,
   ORD = 349,
   WRS = 350,
-  OGR = 351
+  OGR = 351,
+  OXC = 352,
+  PFT = 353,
+  PVD = 354,
+  PVS = 355,
+  FET = 356,
+  LCV = 357
 }  // Wide record types
 
 /// Individual record wrapper for any standard type.

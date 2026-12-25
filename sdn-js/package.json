@@ -1,6 +1,6 @@
 {
   "name": "@spacedatanetwork/sdn-js",
-  "version": "4.5.1",
+  "version": "4.6.0",
   "description": "Space Data Network JavaScript library for browser and Node.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
@@ -80,9 +80,12 @@
     "prepublishOnly": "npm run check:versions && npm run build:package",
     "test:browser-interop": "playwright test --config playwright.browser-interop.config.ts",
     "test:dashboard-engine": "node scripts/dashboard-engine.e2e.mjs",
+    "test:standard-enum-parity": "node scripts/standard-enum-parity.e2e.mjs",
     "test:catalog-cache-threads": "npm run build:core && node scripts/catalog-cache-threads.e2e.mjs",
     "test:cursor-walk-restart": "npm run build:core && node scripts/cursor-walk-snapshot-restart.e2e.mjs",
-    "test:publication-signature-verify": "npm run build:core && node scripts/publication-signature-verify.e2e.mjs"
+    "test:encrypted-records": "npm run build:core && node scripts/encrypted-records.e2e.mjs",
+    "test:publication-signature-verify": "npm run build:core && node scripts/publication-signature-verify.e2e.mjs",
+    "test:signed-window-plan": "npm run build:core && node scripts/signed-window-plan.e2e.mjs"
   },
   "keywords": [
     "space",
@@ -132,15 +135,15 @@
     "@noble/post-quantum": "0.7.1",
     "flatbuffers": "^25.9.23",
     "flatc-wasm": "26.2.1",
-    "flatsql": "3.12.27",
+    "flatsql": "3.12.29",
     "helia": "7.1.12",
     "idb": "^8.0.0",
     "libp2p": "^3.3.11",
     "monaco-editor": "^0.55.1",
     "multiformats": "^14.0.5",
     "qrcode": "^1.5.3",
-    "space-data-module-sdk": "0.23.2",
-    "spacedatastandards.org": "1.365.0",
+    "space-data-module-sdk": "0.24.0",
+    "spacedatastandards.org": "1.386.0",
     "uint8arraylist": "^3.0.2",
     "uint8arrays": "^6.1.1",
     "vcard-cryptoperson": "^1.1.10"
@@ -151,7 +154,7 @@
   "devDependencies": {
     "@ipshipyard/libp2p-auto-tls": "file:stubs/libp2p-auto-tls",
     "@playwright/test": "^1.59.1",
-    "@spacedatanetwork/sdn-ap": "https://codeload.github.com/DigitalArsenal/sdn-ap-pkg/tar.gz/88c358bd191aa53fcb13c0650ebcb31f2d804f2c",
+    "@spacedatanetwork/sdn-ap": "https://codeload.github.com/DigitalArsenal/sdn-ap-pkg/tar.gz/b2aad595ffad8aea018e03aff59c731ff296b3e7",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@types/node": "^20.10.0",
     "eslint": "^8.55.0",

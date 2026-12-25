@@ -790,8 +790,66 @@ func (rcv *SCNReference) MutateTargetNaifId(n int32) bool {
 	return rcv.MutateTARGET_NAIF_ID(n)
 }
 
+/// CIDv1 of the exact `$CDS` constellation design record governing this
+/// reference or constellation group (keeps `$SCN` strictly reference-based).
+func (rcv *SCNReference) CONSTELLATION_DESIGN_CID() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(82))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *SCNReference) ConstellationDesignCid() []byte {
+	return rcv.CONSTELLATION_DESIGN_CID()
+}
+
+/// CIDv1 of the exact `$CDS` constellation design record governing this
+/// reference or constellation group (keeps `$SCN` strictly reference-based).
+/// CIDv1 of the exact `$ACH` multi-body access chain / optical relay result
+/// record governing this reference or relay network (keeps `$SCN` replayable
+/// without duplicating relay evidence).
+func (rcv *SCNReference) ACCESS_CHAIN_CID() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(84))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *SCNReference) AccessChainCid() []byte {
+	return rcv.ACCESS_CHAIN_CID()
+}
+
+/// CIDv1 of the exact `$ACH` multi-body access chain / optical relay result
+/// record governing this reference or relay network (keeps `$SCN` replayable
+/// without duplicating relay evidence).
+/// CIDv1 of the exact $AEM bytes of the attitude over time of this
+/// reference's object. At an instant the record covers, it takes the place of
+/// any DISPLAY_STYLE ATTITUDE_* pointing law that would apply to the
+/// reference; at any other instant the law applies. A segment covers its
+/// USEABLE_START_TIME to USEABLE_STOP_TIME where it states them, else its
+/// START_TIME to STOP_TIME. Empty when the reference has no attitude record.
+func (rcv *SCNReference) ATTITUDE_CID() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(86))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *SCNReference) AttitudeCid() []byte {
+	return rcv.ATTITUDE_CID()
+}
+
+/// CIDv1 of the exact $AEM bytes of the attitude over time of this
+/// reference's object. At an instant the record covers, it takes the place of
+/// any DISPLAY_STYLE ATTITUDE_* pointing law that would apply to the
+/// reference; at any other instant the law applies. A segment covers its
+/// USEABLE_START_TIME to USEABLE_STOP_TIME where it states them, else its
+/// START_TIME to STOP_TIME. Empty when the reference has no attitude record.
 func SCNReferenceStart(builder *flatbuffers.Builder) {
-	builder.StartObject(39)
+	builder.StartObject(42)
 }
 func SCNReferenceAddREFERENCE_ID(builder *flatbuffers.Builder, REFERENCE_ID flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(REFERENCE_ID), 0)
@@ -1062,6 +1120,24 @@ func SCNReferenceAddTARGET_NAIF_ID(builder *flatbuffers.Builder, TARGET_NAIF_ID 
 }
 func SCNReferenceAddTargetNaifId(builder *flatbuffers.Builder, TARGET_NAIF_ID int32) {
 	SCNReferenceAddTARGET_NAIF_ID(builder, TARGET_NAIF_ID)
+}
+func SCNReferenceAddCONSTELLATION_DESIGN_CID(builder *flatbuffers.Builder, CONSTELLATION_DESIGN_CID flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(39, flatbuffers.UOffsetT(CONSTELLATION_DESIGN_CID), 0)
+}
+func SCNReferenceAddConstellationDesignCid(builder *flatbuffers.Builder, CONSTELLATION_DESIGN_CID flatbuffers.UOffsetT) {
+	SCNReferenceAddCONSTELLATION_DESIGN_CID(builder, CONSTELLATION_DESIGN_CID)
+}
+func SCNReferenceAddACCESS_CHAIN_CID(builder *flatbuffers.Builder, ACCESS_CHAIN_CID flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(40, flatbuffers.UOffsetT(ACCESS_CHAIN_CID), 0)
+}
+func SCNReferenceAddAccessChainCid(builder *flatbuffers.Builder, ACCESS_CHAIN_CID flatbuffers.UOffsetT) {
+	SCNReferenceAddACCESS_CHAIN_CID(builder, ACCESS_CHAIN_CID)
+}
+func SCNReferenceAddATTITUDE_CID(builder *flatbuffers.Builder, ATTITUDE_CID flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(41, flatbuffers.UOffsetT(ATTITUDE_CID), 0)
+}
+func SCNReferenceAddAttitudeCid(builder *flatbuffers.Builder, ATTITUDE_CID flatbuffers.UOffsetT) {
+	SCNReferenceAddATTITUDE_CID(builder, ATTITUDE_CID)
 }
 func SCNReferenceEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

@@ -1,5 +1,5 @@
-// Hash: a0ecae52940ada4fde44484c665599aa78cc8995481d2881402a2be094e0ebdd
-// Version: 1.136.18
+// Hash: a3e8fca3d1e508a2c2692e3ca5eda0ae18be375112905b5e29ca2c3c00e37e84
+// Version: 1.136.22
 // -----------------------------------END_HEADER
 include "../EOO/main.fbs";
 include "../RDO/main.fbs";
@@ -185,6 +185,12 @@ table SCNDisplayStyle {
   /// inherits the object's or group's default frame. Independent of
   /// SCNBodyDisplay.AXES_FRAME (the centered globe's axes).
   RIC_AXES_FRAME:scnEntityAxesFrame = UNSPECIFIED;
+  /// Opacity of the entity's dot in percent, 0 to 100. NaN when unset, which
+  /// draws at 100.
+  DOT_OPACITY:double = nan;
+  /// Opacity in percent, 0 to 100, of catalog dots detected inside this sensor
+  /// cone. NaN when unset, which draws at 100.
+  SENSOR_DETECTED_DOT_OPACITY:double = nan;
 }
 
 /// Coordinate convention for a relative-motion RIC box.
@@ -388,6 +394,20 @@ table SCNReference {
   /// NAIF integer code of the encounter target. Zero means no encounter
   /// target selected. This does not change the trajectory's central body.
   TARGET_NAIF_ID:int;
+  /// CIDv1 of the exact `$CDS` constellation design record governing this
+  /// reference or constellation group (keeps `$SCN` strictly reference-based).
+  CONSTELLATION_DESIGN_CID:string;
+  /// CIDv1 of the exact `$ACH` multi-body access chain / optical relay result
+  /// record governing this reference or relay network (keeps `$SCN` replayable
+  /// without duplicating relay evidence).
+  ACCESS_CHAIN_CID:string;
+  /// CIDv1 of the exact $AEM bytes of the attitude over time of this
+  /// reference's object. At an instant the record covers, it takes the place of
+  /// any DISPLAY_STYLE ATTITUDE_* pointing law that would apply to the
+  /// reference; at any other instant the law applies. A segment covers its
+  /// USEABLE_START_TIME to USEABLE_STOP_TIME where it states them, else its
+  /// START_TIME to STOP_TIME. Empty when the reference has no attitude record.
+  ATTITUDE_CID:string;
 }
 
 /// Imported scenario event payload composed from existing SDS records.
@@ -505,6 +525,10 @@ table SCNBodyDisplay {
   /// between 0.8 and 1.2 times that distance; 0 never hides it. Read before
   /// ORBIT_HIDE_KM when both are set.
   ORBIT_HIDE_RADII:double = nan;
+  /// The body's artificial satellites that the scenario does not hold, the
+  /// rest of the application's catalog, are drawn. This switch never hides the
+  /// scenario's own references.
+  SHOW_ARTIFICIAL_SATELLITES:scnToggle = UNSET;
 }
 
 /// A scenario's display of the solar system and the globe: what the scenario

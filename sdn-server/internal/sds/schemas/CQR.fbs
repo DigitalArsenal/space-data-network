@@ -1,5 +1,5 @@
-// Hash: 96539c8a59b644b6288ba9cdaaafdd2980491f1a9cb19dd90b66a547ce9cb062
-// Version: 1.219.5
+// Hash: 484d5efffa05f0d54f5597f857755cb1b2edc11f0a1d526524de3cee984bd1df
+// Version: 1.219.7
 // -----------------------------------END_HEADER
 include "../PRW/main.fbs";
 include "../OMM/main.fbs";
@@ -7,6 +7,7 @@ include "../OEM/main.fbs";
 include "../OCM/main.fbs";
 include "../CDM/main.fbs";
 include "../CSM/main.fbs";
+include "../PVN/main.fbs";
 
 /// Conjunction request/result semantics (normative): use exactly one payload
 /// arm consistent with PIV.METHOD_ID. Errors belong in PIV status/error fields;
@@ -137,6 +138,11 @@ table CQRObjectSource {
   /// Optional position sensitivity to a unit dimensionless log-density shift
   /// (dr/ds) in EVALUATION_FRAME, 3 doubles in km. Empty when absent.
   DENSITY_SENSITIVITY_KM:[double];
+  /// Provenance of the covariance supplied with this source, carrying
+  /// PVN.PRODUCER and PVN.PRODUCER_SHA256 for the verified-covariance-producer
+  /// gate (CONTROLS.VERIFIED_COVARIANCE_PRODUCERS). Absent when no covariance
+  /// producer is stated (operator files keep existing behavior).
+  COVARIANCE_PROVENANCE:PVN;
 }
 
 /// On-orbit screening geometry; dimensions are metres.
@@ -204,6 +210,13 @@ table CQRScreeningControls {
   APPLY_DENSITY_CROSS_CORRELATION:bool = false;
   /// Dimensionless 1-sigma common-mode log-density uncertainty (sigma_s); 0 disables.
   DENSITY_LOG_SIGMA:double = 0;
+  /// When true, screening events omit per-event CONJUNCTION_MESSAGE,
+  /// PRIMARY_STATE, SECONDARY_STATE, PRIMARY_SIGMA_RTN_M, and
+  /// SECONDARY_SIGMA_RTN_M payloads while preserving object IDs, names,
+  /// NORAD catalog numbers, TCA, miss distance, relative speed, probability
+  /// value and kind, dilution threshold, covariance basis, and RTN relative
+  /// position and velocity. Default false preserves full per-event details.
+  OMIT_EVENT_DETAILS:bool = false;
 }
 
 /// CONTROLS.COMBINED_RADIUS_M must equal PRIMARY_RADIUS_M + SECONDARY_RADIUS_M.

@@ -1,8 +1,8 @@
 {
   "suiteVersion": "1.1.16",
   "dependencies": {
-    "spacedatastandards": "1.365.0",
-    "flatsql": "3.12.27",
+    "spacedatastandards": "1.386.0",
+    "flatsql": "3.12.29",
     "hdWalletWasm": "2.6.1",
     "hdWalletUI": "2.6.1",
     "ipfsWebUI": "4.12.0"

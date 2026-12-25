@@ -1682,6 +1682,9 @@ const engineStandardCatalogGraph = `
     TARGET_ENTITY_ID:string;
     TIME_TO_INTERCEPT_S:double;
   }
+  table FET {
+    SPANS:ubyte;
+  }
   table FIL {
     PATH:string;
     NAME:string;
@@ -2264,6 +2267,12 @@ const engineStandardCatalogGraph = `
     ERROR_CODE:string;
     ERROR_MESSAGE:string;
     REQUESTER_EPM:[ubyte];
+  }
+  table LCV {
+    ID:string;
+    TARGET_KIND:ubyte;
+    TARGET_ID:string;
+    TARGET_CATALOG:string;
   }
   table LDM {
     SITE:ubyte;
@@ -3189,6 +3198,9 @@ const engineStandardCatalogGraph = `
     PASS_START:string;
     PASS_DURATION:int;
   }
+  table OXC {
+    COMPARISON_ID:string;
+  }
   table PAP {
     PAP_ID:string;
     NAME:string;
@@ -3205,6 +3217,16 @@ const engineStandardCatalogGraph = `
     CONFIGURATION_ID:string;
     PROFILE:string;
     THEORY:ubyte;
+  }
+  table PFT {
+    TRAIL_ID:string;
+    SOURCE_KIND:byte;
+    NAME:string;
+    VEHICLE_NAME:string;
+    CREATED_AT:string;
+    EPOCH:string;
+    PRODUCER:string;
+    PRODUCER_VERSION:string;
   }
   table PGM {
     GROUP_NAME:string;
@@ -3418,6 +3440,16 @@ const engineStandardCatalogGraph = `
     PROVIDER_SIGNATURE_ALGORITHM:string;
     REVISION_SEQ:uint64;
   }
+  table PVD {
+    VEHICLE_ID:string;
+    MODULE_ID:string;
+    MODULE_VERSION:string;
+    NAME:string;
+    KIND:ubyte;
+    SUMMARY:string;
+    MANUFACTURER:string;
+    REALITY:ubyte;
+  }
   table PVN {
     SOURCE_ID:string;
     SOURCE_KIND:byte;
@@ -3433,6 +3465,10 @@ const engineStandardCatalogGraph = `
     SOURCE_SHA256:string;
     SOURCE_BYTES:uint64;
     PRODUCER_SHA256:string;
+  }
+  table PVS {
+    SESSION_ID:string;
+    SEQUENCE:uint;
   }
   table QEM {
     MODEL_ID:string;
@@ -3639,6 +3675,13 @@ const engineStandardCatalogGraph = `
     INVERT:bool;
     IARU_COORDINATION:string;
     CITATION:string;
+    RX_POWER_MIN:double;
+    RX_POWER_MAX:double;
+    RX_REF_ANTENNA_GAIN:double;
+    RX_REF_POLARIZATION:byte;
+    RX_MIN_ELEVATION:double;
+    RX_REF_BANDWIDTH:double;
+    RX_REF_CONDITIONS:string;
   }
   table RFE {
     ID:string;
@@ -5228,6 +5271,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"FBL.fbs":  {Table: "FBL", FileID: "$FBL"},
 	"FCK.fbs":  {Table: "FCK", FileID: "$FCK"},
 	"FCS.fbs":  {Table: "FCS", FileID: "$FCS"},
+	"FET.fbs":  {Table: "FET", FileID: "$FET"},
 	"FIL.fbs":  {Table: "FIL", FileID: "$FIL"},
 	"FLW.fbs":  {Table: "FLW", FileID: "$FLW"},
 	"FMB.fbs":  {Table: "FMB", FileID: "$FMB"},
@@ -5269,6 +5313,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"LCC.fbs":  {Table: "LCC", FileID: "$LCC"},
 	"LCF.fbs":  {Table: "LCF", FileID: "$LCF"},
 	"LCH.fbs":  {Table: "LCH", FileID: "$LCH"},
+	"LCV.fbs":  {Table: "LCV", FileID: "$LCV"},
 	"LDM.fbs":  {Table: "LDM", FileID: "$LDM"},
 	"LFV.fbs":  {Table: "LFV", FileID: "$LFV"},
 	"LGR.fbs":  {Table: "LGR", FileID: "$LGR"},
@@ -5328,9 +5373,11 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"OPS.fbs":  {Table: "OPS", FileID: "$OPS"},
 	"ORD.fbs":  {Table: "ORD", FileID: "$ORD"},
 	"OSM.fbs":  {Table: "OSM", FileID: "$OSM"},
+	"OXC.fbs":  {Table: "OXC", FileID: "$OXC"},
 	"PAP.fbs":  {Table: "PAP", FileID: "$PAP"},
 	"PCE.fbs":  {Table: "PCE", FileID: "$PCE"},
 	"PCF.fbs":  {Table: "PCF", FileID: "$PCF"},
+	"PFT.fbs":  {Table: "PFT", FileID: "$PFT"},
 	"PGM.fbs":  {Table: "PGM", FileID: "$PGM"},
 	"PGR.fbs":  {Table: "PGR", FileID: "$PGR"},
 	"PHB.fbs":  {Table: "PHB", FileID: "$PHB"},
@@ -5356,7 +5403,9 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"PRW.fbs":  {Table: "PRW", FileID: "$PRW"},
 	"PSS.fbs":  {Table: "PSS", FileID: "$PSS"},
 	"PUR.fbs":  {Table: "PUR", FileID: "$PUR"},
+	"PVD.fbs":  {Table: "PVD", FileID: "$PVD"},
 	"PVN.fbs":  {Table: "PVN", FileID: "$PVN"},
+	"PVS.fbs":  {Table: "PVS", FileID: "$PVS"},
 	"QEM.fbs":  {Table: "QEM", FileID: "$QEM"},
 	"QRP.fbs":  {Table: "QRP", FileID: "$QRP"},
 	"RAF.fbs":  {Table: "RAF", FileID: "$RAF"},
@@ -5487,7 +5536,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 // stops having it. TestEveryEmbeddedStandardIsRoutedOrDeclaredUnroutable fails
 // if an entry goes stale.
 var engineUnroutableSchemas = map[string]string{
-	"KMF.fbs": "declares an (encrypted) field, whose plaintext must never reach the engine's public query surface",
+	"KMF.fbs": "holds keys the store seals at rest, whose plaintext must never reach the engine's public query surface",
 }
 
 // engineUnprojectableFirstFields names the standards whose root table already
@@ -5508,6 +5557,7 @@ var engineUnprojectableFirstFields = map[string]string{
 	"CSM.fbs": "OBJECT_1",
 	"ERM.fbs": "STRATA_SETTINGS",
 	"EVL.fbs": "LOCATION_REQUEST",
+	"FET.fbs": "SPANS",
 	"FPC.fbs": "GRAPH_DEFINITION",
 	"FRM.fbs": "FRAME_TRANSFORM_REQUEST",
 	"GJN.fbs": "FEATURES",

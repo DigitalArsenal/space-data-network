@@ -54,6 +54,36 @@ func (rcv *LDM) Table() flatbuffers.Table {
 	return rcv._tab
 }
 
+// Field-encryption format 3 walk program of LDM (see flatbuffers_encryption.go).
+var flatbuffersEncryptionProgramLDM = []int{
+	9, 10, 20, 84, 97, 116, 131, 138, 148, 161, 3, 5, 52, 1, 5, 14,
+	1, 5, 12, 1, 27, 1, 12, 4, 22, 2, 3, 24, 5, 62, 3, 1,
+	4, 5, 44, 4, 1, 26, 5, 52, 5, 1, 8, 4, 78, 6, 1, 10,
+	1, 14, 1, 16, 1, 18, 1, 6, 4, 60, 7, 1, 20, 1, 48, 2,
+	54, 1, 4, 76, 8, 0, 58, 1, 1, 56, 1, 46, 1, 74, 1, 34,
+	1, 28, 1, 50, 6, 1, 4, 1, 8, 1, 10, 1, 14, 1, 6, 1,
+	12, 8, 4, 16, 2, 1, 8, 0, 4, 1, 1, 6, 1, 14, 1, 18,
+	1, 10, 1, 12, 7, 1, 14, 3, 18, 1, 16, 1, 8, 1, 6, 1,
+	10, 1, 12, 3, 1, 6, 1, 4, 1, 8, 4, 1, 10, 1, 8, 1,
+	6, 0, 4, 2, 6, 1, 14, 1, 10, 1, 6, 1, 8, 1, 4, 1,
+	12, 7, 1, 12, 0, 6, 1, 0, 8, 8, 1, 16, 1, 14, 1, 10,
+	0, 4, 1,
+}
+
+// LDMEncryptBuffer encrypts, in place, the (encrypted) fields of a LDM
+// buffer with field-encryption format 3 (key: 32 bytes; recordIndex: unique
+// per buffer under the key). No byte changes when it returns an error.
+func LDMEncryptBuffer(buf, key []byte, recordIndex uint32) error {
+	return flatbuffersEncryptionCrypt(buf, key, recordIndex, flatbuffersEncryptionProgramLDM)
+}
+
+// LDMDecryptBuffer decrypts, in place, the (encrypted) fields of a LDM
+// buffer with field-encryption format 3 (key: 32 bytes; recordIndex: unique
+// per buffer under the key). No byte changes when it returns an error.
+func LDMDecryptBuffer(buf, key []byte, recordIndex uint32) error {
+	return flatbuffersEncryptionCrypt(buf, key, recordIndex, flatbuffersEncryptionProgramLDM)
+}
+
 /// Launch Site Information
 func (rcv *LDM) SITE(obj *SIT) *SIT {
 	o := flatbuffers.UOffsetT(rcv._tab.Offset(4))
@@ -639,8 +669,130 @@ func (rcv *LDM) Id() []byte {
 
 /// APPENDED. Stable identifier of this launch in the registry that
 /// published it; unchanged when the launch time or status changes.
+/// Launch customer, as the source names it, when that is not the
+/// launching agency (AGENCY_NAME). Empty when the source names none.
+func (rcv *LDM) CUSTOMER() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(60))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) Customer() []byte {
+	return rcv.CUSTOMER()
+}
+
+/// Launch customer, as the source names it, when that is not the
+/// launching agency (AGENCY_NAME). Empty when the source names none.
+/// Pad designator (SLC-4E, LC-39A). SITE is the place; this is the pad.
+func (rcv *LDM) PAD() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(62))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) Pad() []byte {
+	return rcv.PAD()
+}
+
+/// Pad designator (SLC-4E, LC-39A). SITE is the place; this is the pad.
+/// Why LAUNCH_STATUS changed, in the source's words. Empty when unstated.
+func (rcv *LDM) STATUS_REASON() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(64))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) StatusReason() []byte {
+	return rcv.STATUS_REASON()
+}
+
+/// Why LAUNCH_STATUS changed, in the source's words. Empty when unstated.
+/// Where this status was read. REFERENCES remains the registry record.
+func (rcv *LDM) SOURCE_URL() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(66))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) SourceUrl() []byte {
+	return rcv.SOURCE_URL()
+}
+
+/// Where this status was read. REFERENCES remains the registry record.
+/// When the source stated it, RFC 3339 UTC. Empty when the source has no
+/// statement time; the ingest provenance still carries when we retrieved it.
+func (rcv *LDM) SOURCE_TIMESTAMP() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(68))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) SourceTimestamp() []byte {
+	return rcv.SOURCE_TIMESTAMP()
+}
+
+/// When the source stated it, RFC 3339 UTC. Empty when the source has no
+/// statement time; the ingest provenance still carries when we retrieved it.
+/// NET before this statement. Empty when the source does not name one.
+func (rcv *LDM) PREVIOUS_NET() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(70))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) PreviousNet() []byte {
+	return rcv.PREVIOUS_NET()
+}
+
+/// NET before this statement. Empty when the source does not name one.
+/// LAUNCH_STATUS before this statement. Empty when unstated.
+func (rcv *LDM) PREVIOUS_STATUS() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(72))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) PreviousStatus() []byte {
+	return rcv.PREVIOUS_STATUS()
+}
+
+/// LAUNCH_STATUS before this statement. Empty when unstated.
+/// Identity shared by every source of this launch: slug(provider) /
+/// slug(vehicle) / slug(mission) / slug(pad). Empty when any part is
+/// unknown. ID stays the publishing registry's own id; this is what joins
+/// a later statement to that record.
+func (rcv *LDM) CANONICAL_ID() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(74))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *LDM) CanonicalId() []byte {
+	return rcv.CANONICAL_ID()
+}
+
+/// Identity shared by every source of this launch: slug(provider) /
+/// slug(vehicle) / slug(mission) / slug(pad). Empty when any part is
+/// unknown. ID stays the publishing registry's own id; this is what joins
+/// a later statement to that record.
 func LDMStart(builder *flatbuffers.Builder) {
-	builder.StartObject(28)
+	builder.StartObject(36)
 }
 func LDMAddSITE(builder *flatbuffers.Builder, SITE flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(SITE), 0)
@@ -875,6 +1027,54 @@ func LDMAddID(builder *flatbuffers.Builder, ID flatbuffers.UOffsetT) {
 }
 func LDMAddId(builder *flatbuffers.Builder, ID flatbuffers.UOffsetT) {
 	LDMAddID(builder, ID)
+}
+func LDMAddCUSTOMER(builder *flatbuffers.Builder, CUSTOMER flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(28, flatbuffers.UOffsetT(CUSTOMER), 0)
+}
+func LDMAddCustomer(builder *flatbuffers.Builder, CUSTOMER flatbuffers.UOffsetT) {
+	LDMAddCUSTOMER(builder, CUSTOMER)
+}
+func LDMAddPAD(builder *flatbuffers.Builder, PAD flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(29, flatbuffers.UOffsetT(PAD), 0)
+}
+func LDMAddPad(builder *flatbuffers.Builder, PAD flatbuffers.UOffsetT) {
+	LDMAddPAD(builder, PAD)
+}
+func LDMAddSTATUS_REASON(builder *flatbuffers.Builder, STATUS_REASON flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(30, flatbuffers.UOffsetT(STATUS_REASON), 0)
+}
+func LDMAddStatusReason(builder *flatbuffers.Builder, STATUS_REASON flatbuffers.UOffsetT) {
+	LDMAddSTATUS_REASON(builder, STATUS_REASON)
+}
+func LDMAddSOURCE_URL(builder *flatbuffers.Builder, SOURCE_URL flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(31, flatbuffers.UOffsetT(SOURCE_URL), 0)
+}
+func LDMAddSourceUrl(builder *flatbuffers.Builder, SOURCE_URL flatbuffers.UOffsetT) {
+	LDMAddSOURCE_URL(builder, SOURCE_URL)
+}
+func LDMAddSOURCE_TIMESTAMP(builder *flatbuffers.Builder, SOURCE_TIMESTAMP flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(32, flatbuffers.UOffsetT(SOURCE_TIMESTAMP), 0)
+}
+func LDMAddSourceTimestamp(builder *flatbuffers.Builder, SOURCE_TIMESTAMP flatbuffers.UOffsetT) {
+	LDMAddSOURCE_TIMESTAMP(builder, SOURCE_TIMESTAMP)
+}
+func LDMAddPREVIOUS_NET(builder *flatbuffers.Builder, PREVIOUS_NET flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(33, flatbuffers.UOffsetT(PREVIOUS_NET), 0)
+}
+func LDMAddPreviousNet(builder *flatbuffers.Builder, PREVIOUS_NET flatbuffers.UOffsetT) {
+	LDMAddPREVIOUS_NET(builder, PREVIOUS_NET)
+}
+func LDMAddPREVIOUS_STATUS(builder *flatbuffers.Builder, PREVIOUS_STATUS flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(34, flatbuffers.UOffsetT(PREVIOUS_STATUS), 0)
+}
+func LDMAddPreviousStatus(builder *flatbuffers.Builder, PREVIOUS_STATUS flatbuffers.UOffsetT) {
+	LDMAddPREVIOUS_STATUS(builder, PREVIOUS_STATUS)
+}
+func LDMAddCANONICAL_ID(builder *flatbuffers.Builder, CANONICAL_ID flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(35, flatbuffers.UOffsetT(CANONICAL_ID), 0)
+}
+func LDMAddCanonicalId(builder *flatbuffers.Builder, CANONICAL_ID flatbuffers.UOffsetT) {
+	LDMAddCANONICAL_ID(builder, CANONICAL_ID)
 }
 func LDMEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()
