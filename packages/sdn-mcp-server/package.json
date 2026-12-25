@@ -23,7 +23,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "flatbuffers": "^25.9.23",
-    "spacedatastandards.org": "1.382.0",
+    "spacedatastandards.org": "1.385.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

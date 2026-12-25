@@ -125,6 +125,7 @@ const { lamReferenceOrigin } = await lib("LAM/lamReferenceOrigin.js");
 const { SCN, SCNT } = await lib("SCN/SCN.js");
 const { SCNReferenceT } = await lib("SCN/SCNReference.js");
 const { PVD, PVDT } = await lib("PVD/PVD.js");
+const { PVDWheelT } = await lib("PVD/PVDWheel.js");
 const { pvdReality } = await lib("PVD/pvdReality.js");
 const { PVS, PVST } = await lib("PVS/PVS.js");
 const { PVSOutputT } = await lib("PVS/PVSOutput.js");
@@ -182,7 +183,7 @@ function buildScnBytes() {
 }
 
 function buildPvdBytes() {
-  const rec = Object.assign(new PVDT(), { VEHICLE_ID: "e2e-ship", NAME: "E2E ship", REALITY: pvdReality.FICTIONAL, EMPTY_MASS_KG: 9000 });
+  const rec = Object.assign(new PVDT(), { VEHICLE_ID: "e2e-ship", NAME: "E2E ship", REALITY: pvdReality.FICTIONAL, EMPTY_MASS_KG: 9000, START_SPEED_M_S: 55, WHEELS: [Object.assign(new PVDWheelT(), { RADIUS_M: 0.25 })] });
   const b = new fb.Builder(1024);
   PVD.finishPVDBuffer(b, rec.pack(b));
   return b.asUint8Array();
@@ -363,6 +364,7 @@ try {
 
   const pvd = PVD.getRootAsPVD(new fb.ByteBuffer(await roundTripLane(lane("PVD.fbs"), buildPvdBytes()))).unpack();
   assert.deepEqual([pvd.VEHICLE_ID, pvd.REALITY, pvd.EMPTY_MASS_KG], ["e2e-ship", pvdReality.FICTIONAL, 9000]);
+  assert.deepEqual([pvd.START_SPEED_M_S, pvd.WHEELS[0].RADIUS_M, pvd.WHEELS[0].WIDTH_M], [55, 0.25, NaN]);
   assert.ok(Number.isNaN(pvd.LENGTH_M), "a length that was not given is NaN, never zero");
 
   const { OUTPUT: step } = PVS.getRootAsPVS(new fb.ByteBuffer(await roundTripLane(lane("PVS.fbs"), buildPvsBytes()))).unpack();
