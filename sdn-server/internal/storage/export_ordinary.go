@@ -34,6 +34,10 @@ func exportOrdinaryDatasetRecords(outputDir string, filter IndexedRecordQuery, r
 		if recordCID == "" {
 			recordCID = computeCID(record.Data)
 		}
+		frameCID, err := datasetShardFrameCID(record.Data)
+		if err != nil {
+			return nil, fmt.Errorf("compute frame CID of record %s: %w", recordCID, err)
+		}
 		offset := int64(shard.Len())
 		if err := binary.Write(&shard, binary.LittleEndian, uint32(len(record.Data))); err != nil {
 			return nil, fmt.Errorf("write shard length: %w", err)
@@ -48,6 +52,7 @@ func exportOrdinaryDatasetRecords(outputDir string, filter IndexedRecordQuery, r
 		}
 		indexRecords = append(indexRecords, DatasetExportIndexRecord{
 			CID:           recordCID,
+			FrameCID:      frameCID,
 			Offset:        offset,
 			Length:        int64(len(record.Data)),
 			NoradCatID:    fields.noradCatID,

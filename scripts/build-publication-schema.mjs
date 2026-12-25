@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Generate node-internal publication bindings with the pinned wasm compiler.
+// Generate node-internal publication bindings, and the sdn-js readers of them, with the pinned wasm compiler.
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,4 +24,15 @@ for (const [schema, pkg] of [["PublicationState.fbs", "pst"], ["PublicationMark.
     await fs.writeFile(path.join(base, pkg, file), source.replace(/[ \t]+$/gm, "").replace(/\n+$/u, "\n"));
   }
 }
-console.log("Generated publication state Go bindings.");
+// The TypeScript readers of PublicationState.fbs: sdn-js reads a published shard's index (ExportIndex) with them.
+const client = path.join(root, "sdn-js/src/publication-state/generated");
+flatc.Module.FS.mkdirTree("/ts");
+const ts = flatc.runCommand(["--preserve-case", "--ts", "-o", "/ts", "/schema/PublicationState.fbs"]);
+if (ts.code !== 0 || (ts.stderr || "").includes("error:")) throw new Error(ts.stderr || ts.stdout);
+await fs.mkdir(path.join(client, "pst"), { recursive: true });
+for (const file of flatc.Module.FS.readdir("/ts/pst").filter((name) => name.endsWith(".ts"))) {
+  const source = flatc.Module.FS.readFile(`/ts/pst/${file}`, { encoding: "utf8" });
+  // The generated union readers import more than they use, which sdn-js's compiler settings refuse.
+  await fs.writeFile(path.join(client, "pst", file), `// @ts-nocheck\n${source.replace(/[ \t]+$/gm, "").replace(/\n+$/u, "\n")}`);
+}
+console.log("Generated publication state Go bindings and their sdn-js readers.");

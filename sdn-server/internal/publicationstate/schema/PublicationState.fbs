@@ -32,6 +32,9 @@ table IndexRecord {
   cid:string; offset:long; length:long;
   norad_cat_id:uint = null; entity_id:string; object_type:string;
   ops_status_code:string; epoch_unix:long = null; epoch_day:string; tags:SourceTags;
+  // CIDv1 (raw, sha2-256) of the shard frame [4-byte LE length][record]: the
+  // CID SDS $CAT RECORD_CID names. cid is the store's ID of the record alone.
+  frame_cid:string;
 }
 table IndexGroup { key:string; rows:[int]; }
 table MaterializedIndexes {

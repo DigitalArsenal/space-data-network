@@ -293,6 +293,8 @@ export type {
   VerifyDatasetWindowPlanOptions,
   VerifiedDatasetWindowPlan,
 } from './dataset-manifest-verifier';
+export { readPublishedIndex } from './publication-state/published-index';
+export type { PublishedIndex, PublishedIndexRecord } from './publication-state/published-index';
 export {
   createModuleRuntimeManager,
   MemoryModuleBytesStore,

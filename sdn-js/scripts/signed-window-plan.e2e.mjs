@@ -19,7 +19,8 @@
 //      and verifySignedDatasetWindowPlan(..., { shards }) verify every window's
 //      Ed25519 signature, exact 21-key non-JSON CANONICAL_QUERY reconstruction,
 //      QUERY_SHA256, RESULT_SHA256, DPMRecordWindow bounds, PNM binding, and
-//      shard byte/SHA-256/CID integrity.
+//      shard byte/SHA-256/CID integrity, and each window's index names every
+//      record by its own CID and by its shard frame's (stack #3715).
 //   4. Fail-closed rejection in sdn-js of every substitution and tamper case:
 //      mutated RECORD_OFFSET, REQUESTED_LIMIT, TOTAL_RECORD_COUNT, ORDER_BY_CID,
 //      JSON CANONICAL_QUERY ({...}), swapped shard bytes, reordered windows,
@@ -54,6 +55,7 @@ import {
   encodeFlatSqlRecordsByCidRequest,
   formatCanonicalDPMQuery,
   pnmSignaturePayload,
+  readPublishedIndex,
   verifySignedDatasetManifest,
   verifySignedDatasetWindowPlan,
   verifySignedPnm,
@@ -465,6 +467,14 @@ async function main() {
       check(pnmAnnounced.cid === row.manifestCid && pnmAnnounced.fileId === ev.fileId, `${label} offset=${row.offset}: relayed $PNM verifies and binds manifest`);
 
       const shard = await kuboCat(publisher, ev.shard.cid);
+      const index = readPublishedIndex(await kuboCat(publisher, ev.index.cid));
+      const cidOf = async (bytes) => CID.createV1(raw.code, await sha256Hasher.digest(bytes)).toString();
+      const named = await Promise.all(index.records.map(async (r) => {
+        const frame = shard.subarray(r.offset, r.offset + 4 + r.length);
+        return r.frameCid === await cidOf(frame) && r.cid === await cidOf(frame.subarray(4));
+      }));
+      check(index.shardSha256 === sha256Hex(shard) && named.length === row.recordCount && named.every(Boolean),
+        `${label} offset=${row.offset}: the index names each record by its own CID and by its shard frame's, the one $CAT RECORD_CID names`);
       evidences.push(ev);
       manifests.push(manifest);
       shards.push(shard);
