@@ -4,7 +4,8 @@
 // each as a dataset publication, and answers each byte-for-byte over the $QRP query API. What a record leaves out reads
 // as not given, and a zero stays a zero. A $LAM keeps whose motion its ascent shows (REFERENCE_ASCENT, stack #3737),
 // and a $SCN keeps an object's rotations next to its orbit (ATTITUDE_CID, stack #3776). A piloted vehicle's
-// description ($PVD) and one step of it ($PVS) go the same way (stack #4032, wide ordinals 354, 355).
+// description ($PVD) and one step of it ($PVS) go the same way (stack #4032, wide ordinals 354, 355), and so does a
+// light curve ($LCV, stack #4047, wide ordinal 357).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -93,7 +94,7 @@ check(
 );
 
 const recSchema = readFileSync(path.join(root, "sdn-server/internal/sds/schemas/REC.fbs"), "utf8");
-for (const [code, ordinal] of [["OXC", 352], ["PFT", 353], ["PVD", 354], ["PVS", 355]]) {
+for (const [code, ordinal] of [["OXC", 352], ["PFT", 353], ["PVD", 354], ["PVS", 355], ["LCV", 357]]) {
   check(new RegExp(`\\b${code}\\s*=\\s*${ordinal}\\b`).test(recSchema), `REC.fbs registers $${code} wide ordinal ${ordinal}`);
   const idl = readFileSync(path.join(root, `sdn-server/internal/sds/schemas/${code}.fbs`));
   check(
@@ -131,6 +132,9 @@ const { PVS, PVST } = await lib("PVS/PVS.js");
 const { PVSOutputT } = await lib("PVS/PVSOutput.js");
 const { PVSVectorT } = await lib("PVS/PVSVector.js");
 const { PVSWheelT } = await lib("PVS/PVSWheel.js");
+const { LCV, LCVT } = await lib("LCV/LCV.js");
+const { LCVSeriesT } = await lib("LCV/LCVSeries.js");
+const { lcvTargetKind } = await lib("LCV/lcvTargetKind.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -199,6 +203,18 @@ function buildPvsBytes() {
   });
   const b = new fb.Builder(1024);
   PVS.finishPVSBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildLcvBytes() {
+  const rec = Object.assign(new LCVT(), {
+    ID: "e2e-star", TARGET_KIND: lcvTargetKind.STAR, TARGET_ID: "1",
+    SERIES: [Object.assign(new LCVSeriesT(), {
+      BAND_ID: "e2e-v", TIME_JD: [2461400.25, 2461401.25], MAG: [12.5, NaN], LIMIT_MAG: [17, 0], DETECTED: [true, false],
+    })],
+  });
+  const b = new fb.Builder(1024);
+  LCV.finishLCVBuffer(b, rec.pack(b));
   return b.asUint8Array();
 }
 
@@ -372,8 +388,14 @@ try {
   assert.deepEqual([step.WHEELS[0].CONTACT, step.WHEELS[0].SINKAGE_M], [true, 0]);
   assert.ok(Number.isNaN(step.WHEELS[0].LOAD_N), "a load that was not given is NaN, never zero");
 
+  const lcv = LCV.getRootAsLCV(new fb.ByteBuffer(await roundTripLane(lane("LCV.fbs"), buildLcvBytes()))).unpack();
+  const [curve] = lcv.SERIES;
+  assert.deepEqual([lcv.ID, lcv.TARGET_KIND, curve.TIME_JD, curve.DETECTED], ["e2e-star", lcvTargetKind.STAR, [2461400.25, 2461401.25], [true, false]]);
+  assert.deepEqual([curve.MAG, curve.LIMIT_MAG], [[12.5, NaN], [17, 0]], "a magnitude that was not given is NaN, a zero stays a zero");
+  assert.ok(Number.isNaN(lcv.RA) && curve.FLUX_DENSITY_JY.length === 0, "what the source does not give reads as not given");
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD and $PVS stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS and $LCV stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);

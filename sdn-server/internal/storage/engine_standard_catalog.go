@@ -2268,6 +2268,12 @@ const engineStandardCatalogGraph = `
     ERROR_MESSAGE:string;
     REQUESTER_EPM:[ubyte];
   }
+  table LCV {
+    ID:string;
+    TARGET_KIND:ubyte;
+    TARGET_ID:string;
+    TARGET_CATALOG:string;
+  }
   table LDM {
     SITE:ubyte;
   }
@@ -5307,6 +5313,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"LCC.fbs":  {Table: "LCC", FileID: "$LCC"},
 	"LCF.fbs":  {Table: "LCF", FileID: "$LCF"},
 	"LCH.fbs":  {Table: "LCH", FileID: "$LCH"},
+	"LCV.fbs":  {Table: "LCV", FileID: "$LCV"},
 	"LDM.fbs":  {Table: "LDM", FileID: "$LDM"},
 	"LFV.fbs":  {Table: "LFV", FileID: "$LFV"},
 	"LGR.fbs":  {Table: "LGR", FileID: "$LGR"},
