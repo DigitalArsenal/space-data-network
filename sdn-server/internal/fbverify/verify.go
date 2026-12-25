@@ -134,6 +134,8 @@ type walker struct {
 	maxTables  int
 	slots      int64
 	maxSlots   int64
+	bytes      int64
+	maxBytes   int64 // 0: no limit
 	pathPieces []string
 }
 
@@ -196,7 +198,7 @@ func (w *walker) i32(pos int64) int64 { return int64(int32(binary.LittleEndian.U
 // form GetRootAs<T>(buf, 0) reads, with its alignment origin at buf[0]:
 // flatbuffers::Verify.
 func (s *Schema) VerifyBuffer(buf []byte) error {
-	return s.verifyAt(buf, 0, 0)
+	return s.verifyAt(buf, 0, 0, 0)
 }
 
 // VerifyBufferAt verifies a plain finished buffer whose alignment origin sits
@@ -207,7 +209,7 @@ func (s *Schema) VerifyBufferAt(buf []byte, origin int64) error {
 	if origin != 0 && origin != sizeUOffset {
 		return &VerifyError{Schema: s.name, Reason: fmt.Sprintf("alignment origin %d is not 0 or 4", origin)}
 	}
-	return s.verifyAt(buf, 0, origin)
+	return s.verifyAt(buf, 0, origin, 0)
 }
 
 // VerifySizePrefixedBuffer verifies a size-prefixed buffer, the form
@@ -216,20 +218,32 @@ func (s *Schema) VerifyBufferAt(buf []byte, origin int64) error {
 // the walk runs on the whole buffer, so alignment is measured from the
 // prefix, as flatbuffers::VerifySizePrefixed measures it.
 func (s *Schema) VerifySizePrefixedBuffer(buf []byte) error {
+	return s.verifySizePrefixed(buf, 0)
+}
+
+// VerifySizePrefixedBufferWithin also refuses (ClassStrictWork) a buffer whose
+// strings and vectors, counted once for each offset that names them, hold more
+// than maxBytes: what a reader that copies them all would allocate. Many
+// offsets may name one string, so the buffer's own size does not bound it.
+func (s *Schema) VerifySizePrefixedBufferWithin(buf []byte, maxBytes int64) error {
+	return s.verifySizePrefixed(buf, maxBytes)
+}
+
+func (s *Schema) verifySizePrefixed(buf []byte, maxBytes int64) error {
 	if len(buf) < 2*sizeUOffset {
 		return &VerifyError{Schema: s.name, Reason: "too short for a size prefix and a root offset"}
 	}
 	if int64(binary.LittleEndian.Uint32(buf)) != int64(len(buf))-sizeUOffset {
 		return &VerifyError{Schema: s.name, Reason: fmt.Sprintf("size prefix %d does not match %d remaining bytes", binary.LittleEndian.Uint32(buf), len(buf)-sizeUOffset)}
 	}
-	return s.verifyAt(buf, sizeUOffset, 0)
+	return s.verifyAt(buf, sizeUOffset, 0, maxBytes)
 }
 
-func (s *Schema) verifyAt(buf []byte, rootSlot, origin int64) error {
+func (s *Schema) verifyAt(buf []byte, rootSlot, origin, maxBytes int64) error {
 	if int64(len(buf)) >= MaxBufferSize {
 		return &VerifyError{Schema: s.name, Reason: "buffer reaches the 2 GiB limit"}
 	}
-	w := &walker{schema: s.name, buf: buf, n: int64(len(buf)), origin: origin}
+	w := &walker{schema: s.name, buf: buf, n: int64(len(buf)), origin: origin, maxBytes: maxBytes}
 	w.maxTables = MaxTables
 	if lim := len(buf)/sizeUOffset + 1; lim < w.maxTables {
 		w.maxTables = lim
@@ -501,6 +515,9 @@ func (w *walker) vectorBody(target, elemSize int64) (int64, int64, error) {
 	}
 	if err := w.rangeErr(target, sizeUOffset+count*elemSize, "vector of %d x %d bytes at %d outside buffer", count, elemSize, target); err != nil {
 		return 0, 0, err
+	}
+	if w.bytes += count * elemSize; w.maxBytes > 0 && w.bytes > w.maxBytes {
+		return 0, 0, w.failClass(ClassStrictWork, "strings and vectors expand to more than %d bytes", w.maxBytes)
 	}
 	return count, target + sizeUOffset, nil
 }

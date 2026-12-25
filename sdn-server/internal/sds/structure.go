@@ -82,6 +82,20 @@ func VerifySizePrefixedStructure(schemaName string, data []byte) error {
 	return s.VerifySizePrefixedBuffer(data)
 }
 
+// VerifySizePrefixedStructureWithin is VerifySizePrefixedStructure with a
+// limit on what the record's strings and vectors expand to when a reader
+// copies them (fbverify.VerifySizePrefixedBufferWithin).
+func VerifySizePrefixedStructureWithin(schemaName string, data []byte, maxBytes int64) error {
+	s, err := structureRegistry().Schema(NormalizeSchemaFileName(schemaName))
+	if err != nil {
+		return err
+	}
+	if err := checkIdentifierAt(s, data, sizePrefixLength); err != nil {
+		return err
+	}
+	return s.VerifySizePrefixedBufferWithin(data, maxBytes)
+}
+
 // VerifyBareStructure checks data as the plain finished buffer that
 // GetRootAs<T>(data, 0) reads.
 func VerifyBareStructure(schemaName string, data []byte) error {
