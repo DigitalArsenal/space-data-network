@@ -1194,6 +1194,9 @@ func (n *Node) init() error {
 
 	n.epmService = epm.NewService(n.identity, n.peerRegistry, n.host.ID(), xpubStr, basePath)
 	n.epmService.SetTransportKey(privKey)
+	if n.store != nil {
+		n.store.SetRecordSigner(n.epmService.RecordSigner)
+	}
 	if ttlStore, ttlErr := epm.OpenTTLStore(basePath, epm.DefaultPeerEPMTTL); ttlErr != nil {
 		log.Warnf("Peer EPM 30-day TTL CID store unavailable (non-fatal): %v", ttlErr)
 	} else {

@@ -2,6 +2,7 @@ package syncwire
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"io"
 	"strings"
