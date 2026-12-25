@@ -93,6 +93,9 @@ export interface FetchCIDBytesFromHeliaOptions {
   onProgress?: (event: unknown) => void;
   /** Maximum object size. Whole-object reads default to 128 MiB; streaming has no default total-size limit. */
   maxBytes?: number;
+  /** The first byte wanted (default 0) and how many (default: to the end). Only the blocks that hold them are read. */
+  offset?: number;
+  length?: number;
 }
 
 type HeliaLibp2pCreateOptions = NonNullable<Parameters<typeof createLibp2p>[0]>;
@@ -382,7 +385,7 @@ export async function* streamCIDFromHelia(
   const { providerAddrs = [], maxBytes: _maxBytes, ...catOptions } = options;
   const workerProviders = contentWorkerProviders(helia, options);
   if (workerProviders.length > 0) {
-    yield* streamFromContentWorker(cid, { signal: options.signal, providerAddrs: workerProviders, maxProviders: options.maxProviders, maxBytes });
+    yield* streamFromContentWorker(cid, { signal: options.signal, providerAddrs: workerProviders, maxProviders: options.maxProviders, maxBytes, offset: options.offset, length: options.length });
     return;
   }
   if (providerAddrs.length > 0) {
