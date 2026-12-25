@@ -5,22 +5,23 @@
       "producer": "npm --prefix sdn-js run build:dashboard",
       "inputsSha256": "eb4c5ad2e10bdc2009e6ce0708562068ccdc2de0c769746159c51566b35a0cfb",
       "inputCount": 6,
+      "spaceawareUiCommit": "676593c725da5a21cb48a096a9f80ba8185e14d1",
       "files": {
         "sdn-server/cmd/spacedatanetwork/embedded/dashboard.html": {
-          "bytes": 29501170,
-          "sha256": "14eec18f2c7d295bf08695d1d2fbbdf2ef6afb1436d06b492dff78543bb698c6"
+          "bytes": 29550222,
+          "sha256": "2f7a9a842d0145923781daf2efb69ce8bfaa09428672b266c134c57a38913d39"
         },
         "sdn-server/cmd/spacedatanetwork/embedded/dashboard.csp": {
           "bytes": 475,
-          "sha256": "fb8cca075c5fc0041585c383ebfe0913eb30eb80648eaa6c191d712f2221c79a"
+          "sha256": "4c9c0747e2f8593c41b9020f3595da7c4caf03461fbea9122bf4655e8855fb9b"
         },
         "sdn-server/cmd/spacedatanetwork/embedded/homepage.html": {
-          "bytes": 985621,
-          "sha256": "6cf167d2b3d07edd5ef441ae648345dbcc56ad4c143052f9b5b63f482845c379"
+          "bytes": 985660,
+          "sha256": "45e6d5894095c65e64a6b23559df3c7383ce045e5175d3587947da679b330d72"
         },
         "sdn-server/cmd/spacedatanetwork/embedded/homepage.csp": {
           "bytes": 302,
-          "sha256": "849d2d3c7e02fafc013dfa7f53eeb3f7ee2e897e6e69323504cc77a890413b1d"
+          "sha256": "d789fcda97fc7bcaab15010b1ae3387129400a21c497557a88be311052e2c2cf"
         }
       }
     },
