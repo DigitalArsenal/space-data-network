@@ -549,7 +549,9 @@ type Service struct {
 
 	profileStore ProfileStore
 	epmBytes     []byte // current node EPM (size-prefixed FlatBuffer)
-	profile      *Profile
+	// storedEPM is the signed record in the profile store.
+	storedEPM []byte
+	profile   *Profile
 	// runtimeAddresses are non-profile addresses injected at runtime
 	// (for example deterministic onion URLs).
 	runtimeAddresses  []string
@@ -703,10 +705,12 @@ func (s *Service) SetProfileStore(store ProfileStore) {
 	s.profileStore = store
 }
 
-// Init loads or creates the node's EPM profile and builds the initial EPM.
+// Init loads or creates the node's EPM profile. A restart serves the signed
+// record the node already has: it signs a new one only when what the record
+// says has changed (owner 2026-12-25, stack #4029).
 func (s *Service) Init() error {
 	// Load existing profile or create default
-	profile, err := s.loadProfile()
+	profile, stored, err := s.loadProfile()
 	if err != nil {
 		log.Infof("No existing EPM profile, creating default")
 		profile = s.defaultProfile()
@@ -716,7 +720,10 @@ func (s *Service) Init() error {
 			}
 		}
 	}
+	s.mu.Lock()
 	s.profile = profile
+	s.mu.Unlock()
+	s.ContinueFrom(stored)
 
 	// Build EPM from profile + identity
 	if err := s.rebuildEPM(); err != nil {
@@ -735,19 +742,46 @@ func (s *Service) Init() error {
 	return nil
 }
 
-func (s *Service) loadProfile() (*Profile, error) {
+// ContinueFrom takes up the node's stored record: the next one signed follows
+// its revision, and until SetRuntimeAddresses says otherwise the node keeps
+// the record's other addresses (its onion address is known only once Tor runs).
+func (s *Service) ContinueFrom(record []byte) {
+	if !isSignedEPM(record) {
+		return
+	}
+	stored := EPM.GetSizePrefixedRootAsEPM(record, 0)
+	var addresses []string
+	for i := 0; i < stored.MULTIFORMAT_ADDRESSLength(); i++ {
+		if address := string(stored.MULTIFORMAT_ADDRESS(i)); !strings.Contains(address, s.peerID.String()) {
+			addresses = append(addresses, address)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.storedEPM = record
+	s.revisionSeq = stored.REVISION_SEQ()
+	s.runtimeAddresses = normalizeRuntimeAddresses(addresses)
+}
+
+// loadProfile returns the stored profile and, when the node kept one, the
+// signed record it comes from.
+func (s *Service) loadProfile() (*Profile, []byte, error) {
 	if s.profileStore != nil {
 		raw, err := s.profileStore.LoadLocalEPM(s.peerID.String())
 		if err == nil {
 			profile, err := profileFromEPMBytes(raw)
 			if err != nil {
-				return nil, fmt.Errorf("decode encrypted EPM FlatBuffer profile: %w", err)
+				return nil, nil, fmt.Errorf("decode encrypted EPM FlatBuffer profile: %w", err)
 			}
-			return profile, nil
+			if VerifyEPMSignature(raw) != nil {
+				raw = nil
+			}
+			return profile, raw, nil
 		}
 		log.Debugf("No encrypted FlatSQL EPM profile loaded for %s: %v", s.peerID, err)
 	}
-	return LoadProfile(s.dataDir)
+	profile, err := LoadProfile(s.dataDir)
+	return profile, nil, err
 }
 
 func profileFromEPMBytes(epmBytes []byte) (profile *Profile, err error) {
@@ -863,11 +897,23 @@ func (s *Service) saveProfile(profile *Profile, epmBytes []byte) error {
 }
 
 func (s *Service) persistCurrentProfile() error {
-	profile := s.GetNodeProfile()
-	if profile == nil {
+	profile, record := s.GetNodeProfile(), s.GetNodeEPM()
+	s.mu.RLock()
+	// A record no key has signed yet never takes a signed one's place: the
+	// key may come after Init (SetRuntimeSigningKey).
+	kept := len(s.storedEPM) > 0 && (bytes.Equal(record, s.storedEPM) || !isSignedEPM(record))
+	s.mu.RUnlock()
+	if profile == nil || kept {
 		return nil
 	}
-	return s.saveProfile(profile, s.GetNodeEPM())
+	return s.saveProfile(profile, record)
+}
+
+// RevisionSeq is the revision of the node's current EPM.
+func (s *Service) RevisionSeq() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.revisionSeq
 }
 
 // GetNodeEPM returns the current EPM as a size-prefixed FlatBuffer.
@@ -1070,21 +1116,22 @@ func (s *Service) GetNodeProfile() *Profile {
 	return &cp
 }
 
-// SetRuntimeAddresses updates non-profile runtime addresses and rebuilds EPM.
+// SetRuntimeAddresses updates non-profile runtime addresses, and the EPM when
+// they differ from the ones it holds.
 func (s *Service) SetRuntimeAddresses(addresses []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	cleaned := normalizeRuntimeAddresses(addresses)
+	s.mu.Lock()
 	if stringSlicesEqual(cleaned, s.runtimeAddresses) {
+		s.mu.Unlock()
 		return nil
 	}
-
 	s.runtimeAddresses = cleaned
-	if err := s.rebuildEPMLocked(); err != nil {
+	err := s.rebuildEPMLocked()
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Errorf("failed to rebuild EPM with runtime addresses: %w", err)
 	}
-	return nil
+	return s.persistCurrentProfile()
 }
 
 // SetPQIdentity installs the node's post-quantum identity (#1629). From then
@@ -1130,17 +1177,17 @@ func (s *Service) SetRuntimeSigningKey(privateKey ed25519.PrivateKey, keyAddress
 		return fmt.Errorf("runtime signing key length = %d, want %d", len(privateKey), ed25519.PrivateKeySize)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	s.runtimeSigningKey = append(ed25519.PrivateKey(nil), privateKey...)
 	s.runtimeSigningPath = strings.TrimSpace(keyAddress)
 	if s.runtimeSigningPath == "" {
 		s.runtimeSigningPath = "sdn/runtime-signing"
 	}
-	if err := s.rebuildEPMLocked(); err != nil {
+	err := s.rebuildEPMLocked()
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Errorf("failed to rebuild EPM with runtime signing key: %w", err)
 	}
-	return nil
+	return s.persistCurrentProfile()
 }
 
 // GetNodeEPMJSON returns the EPM as a JSON-friendly structure.
@@ -1825,9 +1872,18 @@ func (s *Service) outerSignerInfoLocked() (alg string, pubHex string) {
 }
 
 func (s *Service) rebuildEPMLocked() error {
+	held := s.epmBytes
+	if !isSignedEPM(held) {
+		held = s.storedEPM
+	}
+	if s.saysTheSameLocked(held) {
+		s.epmBytes = held
+		return nil
+	}
+
 	// Build the identity attestation (chain proofs) once, up front, so both
 	// build passes emit identical CHAIN_PROOFS.
-	if err := s.rebuildIdentityAttestationLocked(); err != nil {
+	if err := s.rebuildIdentityAttestationLocked(time.Now().Unix()); err != nil {
 		log.Warnf("Failed to build identity attestation: %v", err)
 	}
 
@@ -1898,6 +1954,47 @@ func (s *Service) rebuildEPMLocked() error {
 	}
 	s.epmBytes = signed
 	return nil
+}
+
+func isSignedEPM(epmBytes []byte) bool {
+	return len(epmBytes) > 0 && len(EPM.GetSizePrefixedRootAsEPM(epmBytes, 0).SIGNATURE()) > 0
+}
+
+// saysTheSameLocked reports whether held is still this node's record: built
+// again with held's own revision, times and signatures, the record comes out
+// byte for byte the same. The service then stands at held's revision. A record
+// that differs in anything, or whose signature does not verify, is not kept.
+func (s *Service) saysTheSameLocked(held []byte) bool {
+	if len(held) == 0 || VerifyEPMSignature(held) != nil {
+		return false
+	}
+	record := EPM.GetSizePrefixedRootAsEPM(held, 0)
+	revision, attestation := s.revisionSeq, s.identityAttestation
+	s.revisionSeq = record.REVISION_SEQ()
+	if err := s.rebuildIdentityAttestationLocked(attestedAt(record)); err != nil {
+		log.Debugf("EPM identity attestation: %v", err)
+	}
+	algorithm, _ := s.outerSignerInfoLocked()
+	again, err := s.buildEPMBytesLocked(string(record.SIGNATURE()), algorithm, record.SIGNATURE_TIMESTAMP(), record.TRANSPORT_BINDING_SIGNATUREBytes())
+	if err == nil && bytes.Equal(again, held) {
+		return true
+	}
+	s.revisionSeq, s.identityAttestation = revision, attestation
+	return false
+}
+
+// attestedAt is when the record's chain proofs were made, 0 without any.
+func attestedAt(record *EPM.EPM) int64 {
+	proof := new(EPM.ChainProof)
+	if record.CHAIN_PROOFSLength() == 0 || !record.CHAIN_PROOFS(proof, 0) {
+		return 0
+	}
+	var payload identityAttestationPayload
+	raw, err := hex.DecodeString(string(proof.SIGNED_PAYLOAD()))
+	if err != nil || json.Unmarshal(raw, &payload) != nil {
+		return 0
+	}
+	return payload.IssuedAt
 }
 
 // buildEPMBytesLocked serializes the node EPM wire bytes with the given
@@ -2346,7 +2443,7 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 	return result, nil
 }
 
-func (s *Service) rebuildIdentityAttestationLocked() error {
+func (s *Service) rebuildIdentityAttestationLocked(issuedAt int64) error {
 	if s.identity == nil || strings.TrimSpace(s.xpub) == "" {
 		s.identityAttestation = nil
 		return nil
@@ -2385,7 +2482,7 @@ func (s *Service) rebuildIdentityAttestationLocked() error {
 		EthereumKeyPath:   s.identity.EthereumKeyPath,
 		SolanaAddress:     s.identity.Addresses.Solana.Address,
 		SolanaKeyPath:     s.identity.SolanaKeyPath,
-		IssuedAt:          time.Now().Unix(),
+		IssuedAt:          issuedAt,
 	}
 
 	payloadBytes, err := json.Marshal(payload)

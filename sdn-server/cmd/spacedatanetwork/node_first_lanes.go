@@ -183,6 +183,7 @@ func contactCardReader(n *node.Node) peers.CardReader {
 					return peers.ContactCard{ID: id, VCard: text, Profile: profile}, nil
 				}
 			}
+			return peers.ContactCard{}, errors.New("That card is a person's, not a node's. Add it to the address book.")
 		}
 		if vcard.RecordCIDFromVCard(text) != "" {
 			return peers.ContactCard{}, errors.New("That card's signed profile was not found on the network.")
@@ -200,7 +201,7 @@ func linkedProfile(n *node.Node) func(cid string) []byte {
 	return func(cid string) []byte {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		record, err := node.FetchBlock(ctx, n.Config().Admin.IPFSAPIURL, cid, epm.MaxEPMSize)
+		record, err := n.FetchEPM(ctx, cid)
 		if err != nil {
 			log.Debugf("The profile %s a card links was not found: %v", cid, err)
 			return nil
