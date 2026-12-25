@@ -83,6 +83,7 @@
     "test:standard-enum-parity": "node scripts/standard-enum-parity.e2e.mjs",
     "test:catalog-cache-threads": "npm run build:core && node scripts/catalog-cache-threads.e2e.mjs",
     "test:cursor-walk-restart": "npm run build:core && node scripts/cursor-walk-snapshot-restart.e2e.mjs",
+    "test:encrypted-records": "npm run build:core && node scripts/encrypted-records.e2e.mjs",
     "test:publication-signature-verify": "npm run build:core && node scripts/publication-signature-verify.e2e.mjs",
     "test:signed-window-plan": "npm run build:core && node scripts/signed-window-plan.e2e.mjs"
   },

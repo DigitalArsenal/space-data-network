@@ -821,6 +821,7 @@ function hasFlatBufferFileIdentifier(bytes: Uint8Array, offset: number): boolean
     const value = bytes[index];
     if (
       value !== 36 &&
+      !(value === 35 && index === offset) && // '#': an encrypted record
       value !== 95 &&
       !(value >= 48 && value <= 57) &&
       !(value >= 65 && value <= 90) &&
