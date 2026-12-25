@@ -96,6 +96,11 @@ func ParseSealedRecord(data []byte) (*SealedRecord, error) {
 		return refuse("trailer sizes")
 	}
 	at := n - int(size)
+	for _, b := range data[at+int(fetLen)+sealedTagSize+sealedSignatureSize : n-sealedFooterSize] {
+		if b != 0 {
+			return refuse("padding")
+		}
+	}
 	fetBytes := data[at : at+int(fetLen)]
 	// A copy, so that the FlatBuffer sits at its own alignment.
 	if err := VerifyBareStructure("FET.fbs", bytes.Clone(fetBytes)); err != nil {

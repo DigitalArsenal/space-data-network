@@ -1,7 +1,8 @@
 import { isValidSchema, type SchemaName } from './schemas';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const STANDARD_CODE_RE = /^[A-Z]{3}$/;
+// A standard's encrypted records are a type of their own: EPM_SEALED.
+const STANDARD_CODE_RE = /^([A-Z]{3})(?:_SEALED)?$/;
 const INTERNAL_SCHEMA_SUFFIX = String.fromCharCode(46, 102, 98, 115);
 
 export const CHANNEL_TOPIC_PREFIX = '/spacedatanetwork/channels/';
@@ -21,10 +22,11 @@ export interface ChannelIdInput {
 
 export function assertStandardCode(value: string): string {
   const code = value.trim();
-  if (!STANDARD_CODE_RE.test(code)) {
+  const standard = STANDARD_CODE_RE.exec(code)?.[1];
+  if (!standard) {
     throw new Error(`invalid standardCode ${JSON.stringify(value)}`);
   }
-  if (!isValidSchema(`${code}${INTERNAL_SCHEMA_SUFFIX}` as SchemaName)) {
+  if (!isValidSchema(`${standard}${INTERNAL_SCHEMA_SUFFIX}`)) {
     throw new Error(`unknown standardCode ${JSON.stringify(value)}`);
   }
   return code;

@@ -99,9 +99,14 @@ func TestEncryptedRecordsRealDaemons(t *testing.T) {
 		t.Fatal("the record as served shows its contents")
 	}
 	stored = sds.BareRecord(stored)
-	stored[len(stored)-20] ^= 1
-	if status, raw := a.answer(t, "POST", "/api/v1/data/publish/OMM_SEALED.fbs", publicationStreamType, stored); status != http.StatusBadRequest {
-		t.Fatalf("a changed encrypted record was answered HTTP %d %.512s", status, raw)
+	for part, at := range map[string]int{"the contents": 60, "the signature": len(stored) - 200, "the end": len(stored) - 17} {
+		changed := bytes.Clone(stored)
+		changed[at] ^= 1
+		for _, d := range []*publicationDaemon{a, b} {
+			if status, raw := d.answer(t, "POST", "/api/v1/data/publish/OMM_SEALED.fbs", publicationStreamType, changed); status != http.StatusBadRequest {
+				t.Fatalf("a record changed in %s was answered HTTP %d %.512s", part, status, raw)
+			}
+		}
 	}
 
 	b.stop(t)

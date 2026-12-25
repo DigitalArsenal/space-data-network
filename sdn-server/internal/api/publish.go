@@ -395,7 +395,11 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 	cid, err := h.storeWithOptionalTags(schema, data, peerID, r)
 	var incomplete *storage.CatalogGenerationError
 	if err != nil && (!errors.As(err, &incomplete) || cid == "") {
-		writeError(w, http.StatusInternalServerError, "failed to store record: "+err.Error())
+		status := http.StatusInternalServerError
+		if errors.Is(err, sds.ErrSealedRecord) {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, "failed to store record: "+err.Error())
 		return
 	}
 

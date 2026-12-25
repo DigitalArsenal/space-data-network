@@ -294,6 +294,8 @@ type FlatSQLStore struct {
 	recognizedCache atomic.Pointer[map[string]string]
 	// recordIdentity supplies the node's own keys (sealed_records.go).
 	recordIdentity atomic.Pointer[func() (*pqcrypto.Identity, error)]
+	// recordSigner looks up a writer's public signing key (sealed_records.go).
+	recordSigner atomic.Pointer[func(id [sha256.Size]byte) []byte]
 	// fieldEncMu guards the lazily-provisioned field-encryption identity
 	// (field_encryption.go). Deliberately separate from mu: the seal and open
 	// paths are reached while mu is already held (Lock or RLock, or not at

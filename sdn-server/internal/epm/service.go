@@ -568,6 +568,7 @@ type Service struct {
 	onPeerEPMStored     func(peer.ID, []byte)
 	cidFetcher          func(context.Context, string) ([]byte, error)
 	pnmBudget           *readbudget.Budget
+	signers             recordSigners
 
 	mu sync.RWMutex
 }

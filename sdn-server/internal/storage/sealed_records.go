@@ -40,6 +40,29 @@ func (s *FlatSQLStore) identity() (*pqcrypto.Identity, error) {
 	return id, nil
 }
 
+// SetRecordSigner gives the store the lookup of a writer's public ML-DSA-65
+// key by its SHA-256, nil for a key this node does not know.
+func (s *FlatSQLStore) SetRecordSigner(fn func(id [sha256.Size]byte) []byte) {
+	s.recordSigner.Store(&fn)
+}
+
+// verifySealedRecord refuses an encrypted record that does not verify against
+// the key it names. One by a writer whose EPM this node does not hold is kept
+// like a record in the clear, which names no signer at all; its readers still
+// see any change to what is encrypted.
+func (s *FlatSQLStore) verifySealedRecord(record []byte) error {
+	r, err := sds.ParseSealedRecord(record)
+	if err != nil {
+		return err
+	}
+	if fn := s.recordSigner.Load(); fn != nil {
+		if key := (*fn)(r.SignerKeyID); key != nil {
+			return r.Verify(key)
+		}
+	}
+	return nil
+}
+
 func (s *FlatSQLStore) sealedType(schemaName string) (format4Backend, string, error) {
 	b, ok := s.rb.(format4Backend)
 	if !ok {

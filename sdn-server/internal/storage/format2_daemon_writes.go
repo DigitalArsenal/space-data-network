@@ -76,6 +76,15 @@ func (e *RefusedRecordsError) Error() string {
 	return fmt.Sprintf("store %s batch: the engine refused %d of %d record(s) (first %s: %v)", e.Schema, len(e.Order), e.Records, first, e.Refused[first])
 }
 
+// Unwrap gives each refused record's reason to errors.Is and errors.As.
+func (e *RefusedRecordsError) Unwrap() []error {
+	reasons := make([]error, len(e.Order))
+	for i, cid := range e.Order {
+		reasons[i] = e.Refused[cid]
+	}
+	return reasons
+}
+
 func (e *RefusedRecordsError) refuse(cid string, err error) {
 	if e.Refused == nil {
 		e.Refused = map[string]error{}
