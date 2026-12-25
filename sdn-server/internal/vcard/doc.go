@@ -47,11 +47,13 @@
 //
 // Generate a QR code PNG from an EPM:
 //
-//	pngData, err := vcard.EPMToQR(epmBytes, 1024) // dense EPM payloads need large QR images
+//	pngData, err := vcard.EPMToQR(epmBytes, 512)
 //
-// Scan a QR code PNG and recover the EPM:
+// The code holds the contact fields and a link to the signed record, not the
+// record or its keys. Scan it and read the link, then fetch the record:
 //
-//	epmBytes, err := vcard.QRToEPM(pngData)
+//	vcardStr, err := vcard.QRToVCard(pngData)
+//	cid := vcard.RecordCIDFromVCard(vcardStr)
 //
 // You can also work directly with vCard strings:
 //
@@ -60,10 +62,9 @@
 //
 // # QR Code Size
 //
-// The default QR code size is 256x256 pixels for plain vCards. EPM QR output
-// is rendered at a minimum of 1024x1024 pixels because the embedded signed EPM
-// payload is dense. Product QR flows should prefer compact vCards that carry an
-// EPM CID and visible identity aliases instead of a full binary EPM payload.
+// The default QR code size is 256x256 pixels. A QR code holds at most 2,953
+// bytes, less than one post-quantum signature, so a full vCard or EPM does not
+// fit; use CompactQRVCard.
 //
 // # Thread Safety
 //

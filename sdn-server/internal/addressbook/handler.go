@@ -38,11 +38,13 @@ const (
 )
 
 // Handler serves a Book. ResolvePeer returns the card this node holds for a
-// peer ID, or nil; HeldProfiles lists every card it holds for other nodes.
+// peer ID, or nil; HeldProfiles lists every card it holds for other nodes;
+// FetchProfile gets a record from the network by its CID, or nil.
 type Handler struct {
 	Book         *Book
 	ResolvePeer  func(peerID string) []byte
 	HeldProfiles func() [][]byte
+	FetchProfile func(cid string) []byte
 }
 
 type attestationJSON struct {
@@ -193,13 +195,13 @@ func (h *Handler) profile(req addRequest) ([]byte, int, string) {
 		}
 		return held, 0, ""
 	}
-	return ReadCard(req.VCard, req.QR, h.HeldProfiles)
+	return ReadCard(req.VCard, req.QR, h.HeldProfiles, h.FetchProfile)
 }
 
 // ReadCard reads a contact card into the profile it carries, size-prefixed:
 // a vCard's text, or else a picture of a QR code. On refusal the status and
 // message say why.
-func ReadCard(text, qr string, held func() [][]byte) ([]byte, int, string) {
+func ReadCard(text, qr string, held func() [][]byte, fetch func(cid string) []byte) ([]byte, int, string) {
 	card, status, refusal := CardText(text, qr)
 	if status != 0 {
 		return nil, status, refusal
@@ -208,7 +210,7 @@ func ReadCard(text, qr string, held func() [][]byte) ([]byte, int, string) {
 	if strings.TrimSpace(text) == "" {
 		refusal = "That QR code does not hold a contact card."
 	}
-	return CardProfile(card, held, refusal)
+	return CardProfile(card, held, fetch, refusal)
 }
 
 // CardText is the vCard a request carries: its text, or else the card held
@@ -245,16 +247,11 @@ func CardText(text, qr string) (string, int, string) {
 	return card, 0, ""
 }
 
-// CardProfile is the EPM for a vCard, size-prefixed. A compact card whose
-// sign key signed a profile `held` returns, as a node's QR code is, enters
-// as that record.
-func CardProfile(text string, held func() [][]byte, refusal string) ([]byte, int, string) {
-	if key := vcard.SignKeyFromVCard(text); len(key) > 0 && held != nil {
-		for _, profile := range held() {
-			if record, err := sizePrefixedEPM(profile); err == nil && epm.VerifyEPMSignatureBindingKey(record, key) == nil {
-				return record, 0, ""
-			}
-		}
+// CardProfile is the EPM for a vCard, size-prefixed. A card that stands for a
+// signed record, as the one in a node's QR code does, enters as that record.
+func CardProfile(text string, held func() [][]byte, fetch func(cid string) []byte, refusal string) ([]byte, int, string) {
+	if record := signedRecord(text, held, fetch); record != nil {
+		return record, 0, ""
 	}
 	profile, err := vcard.VCardToEPM(text)
 	if err != nil || len(profile) == 0 {
@@ -264,6 +261,61 @@ func CardProfile(text string, held func() [][]byte, refusal string) ([]byte, int
 		return nil, http.StatusUnprocessableEntity, refusal
 	}
 	return profile, 0, ""
+}
+
+// signedRecord is the signed record a card stands for, or nil: the one held
+// that the card's sign key signed, or else the one its link addresses, held or
+// fetched from the network.
+func signedRecord(text string, held func() [][]byte, fetch func(cid string) []byte) []byte {
+	var records [][]byte
+	if held != nil {
+		for _, profile := range held() {
+			if record, err := sizePrefixedEPM(profile); err == nil {
+				records = append(records, record)
+			}
+		}
+	}
+	if key := vcard.SignKeyFromVCard(text); len(key) > 0 {
+		for _, record := range records {
+			if epm.VerifyEPMSignatureBindingKey(record, key) == nil {
+				return record
+			}
+		}
+	}
+	link := vcard.RecordCIDFromVCard(text)
+	if link == "" {
+		return nil
+	}
+	for _, record := range records {
+		if at, err := epm.ComputeEPMCID(record); err == nil && at == link && epm.VerifyEPMSignature(record) == nil {
+			return record
+		}
+	}
+	if fetch == nil {
+		return nil
+	}
+	record := fetch(link)
+	if at, err := epm.ComputeEPMCID(record); err != nil || at != link || epm.VerifyEPMSignature(record) != nil {
+		return nil
+	}
+	// Anyone can publish a record that names someone else's node, so a
+	// fetched one that names a node must prove the node's own key.
+	named, _ := epm.PeerIDFromEPM(record)
+	if named == "" {
+		return record
+	}
+	fetched, err := epm.VerifyPeerEPM(record, "", time.Now())
+	if err != nil {
+		return nil
+	}
+	// A printed code outlives an edit: the newer record held for the same
+	// node counts.
+	for _, newer := range records {
+		if current, err := epm.VerifyPeerEPM(newer, fetched.PeerID, time.Now()); err == nil && current.RevisionSeq > fetched.RevisionSeq {
+			return newer
+		}
+	}
+	return record
 }
 
 func (h *Handler) remove(w http.ResponseWriter, _ *http.Request, id string) {

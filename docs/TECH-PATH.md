@@ -72,9 +72,10 @@ rebuilds).
 - The public identity a human sees is a **contact card**: name, title,
   organization, photo, human email — never key material.
 - The machine identity rides in the vCard/EPM/QR artifacts, and only there:
-  official vCard properties only, the xpub and HD signing/encryption paths
+  official vCard properties only, the signing and encryption public keys
   expressed as EMAIL aliases, the EPM signature chain verifiable end to end.
-  QR payloads stay small enough to scan.
+  A QR code carries the contact fields and a link to the signed record (its
+  CID), so it stays small enough to scan.
 - Peer IDs, multiaddrs, and protocol lists are derivable or operational
   detail — they appear on no card and no QR.
 

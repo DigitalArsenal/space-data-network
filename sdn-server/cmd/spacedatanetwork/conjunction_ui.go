@@ -555,8 +555,8 @@ func makeIdentityHandler(src identitySource) http.Handler {
 			} else if src.PeerQRVCard != nil {
 				card, _ = src.PeerQRVCard(id)
 			}
-			// OWNER LAW 2026-07-31: every scannable card carries the full
-			// crypto identity (xpub + sign/encrypt paths + epmsig chain) or
+			// OWNER LAW 2026-07-31: every scannable card leads to the full
+			// crypto identity (the link to the signed record, stack #4021) or
 			// is not served at all — for SELF exactly as for peers.
 			if strings.TrimSpace(card) == "" || !vcard.CardCarriesCryptoIdentity(card) {
 				http.NotFound(w, r)

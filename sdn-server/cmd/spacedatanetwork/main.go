@@ -2006,6 +2006,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				}),
 				ResolvePeer:  func(id string) []byte { return heldNodeEPM(n, id) },
 				HeldProfiles: func() [][]byte { return heldProfileFrames(n) },
+				FetchProfile: linkedProfile(n),
 			}
 			adminMux.HandleFunc(addressbook.PublicPath, addressBook.ServePublic)
 			adminMux.HandleFunc(addressbook.OperatorPath, func(w http.ResponseWriter, r *http.Request) {
@@ -2881,10 +2882,10 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					return nil
 				},
 				SelfQRVCard: func() (string, error) {
-					if svc := n.EPMService(); svc != nil {
+					if svc := n.EPMService(); svc != nil && sdnvcard.RecordCarriesCryptoIdentity(svc.GetNodeEPM()) {
 						return svc.GetNodeQRVCard()
 					}
-					return "", fmt.Errorf("EPM service not available")
+					return "", fmt.Errorf("no signed EPM with the full crypto identity")
 				},
 				PeerVCard: func(peerID string) (string, bool) {
 					tp := peerLookup(peerID)
@@ -2911,17 +2912,17 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					return frame, len(frame) > 0
 				},
 				PeerQRVCard: func(peerID string) (string, bool) {
-					// OWNER LAW 2026-07-31: a scannable card MUST carry the
-					// full crypto identity — xpub, sign/encrypt HD paths and
-					// the EPM signature chain. A peer we hold no signed EPM
-					// for gets NO QR card at all (fail closed), never a
+					// OWNER LAW 2026-07-31: a scannable card MUST lead to the
+					// full crypto identity, by the link to the signed record
+					// (stack #4021). A peer we hold no signed EPM for gets NO
+					// QR card at all (fail closed), never a
 					// name-and-peer-id-only card.
 					frame := peerHeldEPM(peerID)
 					if len(frame) == 0 {
 						return "", false
 					}
 					card, err := sdnvcard.CompactQRVCard(frame)
-					if err != nil || !sdnvcard.CardCarriesCryptoIdentity(card) {
+					if err != nil || !sdnvcard.RecordCarriesCryptoIdentity(frame) {
 						return "", false
 					}
 					return card, true
