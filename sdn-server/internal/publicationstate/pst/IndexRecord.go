@@ -17,6 +17,7 @@ type IndexRecordT struct {
 	EpochUnix     *int64       `json:"epoch_unix"`
 	EpochDay      string       `json:"epoch_day"`
 	Tags          *SourceTagsT `json:"tags"`
+	FrameCid      string       `json:"frame_cid"`
 }
 
 func (t *IndexRecordT) Pack(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
@@ -44,6 +45,10 @@ func (t *IndexRecordT) Pack(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 		epoch_dayOffset = builder.CreateString(t.EpochDay)
 	}
 	tagsOffset := t.Tags.Pack(builder)
+	frame_cidOffset := flatbuffers.UOffsetT(0)
+	if t.FrameCid != "" {
+		frame_cidOffset = builder.CreateString(t.FrameCid)
+	}
 	IndexRecordStart(builder)
 	IndexRecordAddcid(builder, cidOffset)
 	IndexRecordAddoffset(builder, t.Offset)
@@ -59,6 +64,7 @@ func (t *IndexRecordT) Pack(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	}
 	IndexRecordAddepoch_day(builder, epoch_dayOffset)
 	IndexRecordAddtags(builder, tagsOffset)
+	IndexRecordAddframe_cid(builder, frame_cidOffset)
 	return IndexRecordEnd(builder)
 }
 
@@ -73,6 +79,7 @@ func (rcv *IndexRecord) UnPackTo(t *IndexRecordT) {
 	t.EpochUnix = rcv.EpochUnix()
 	t.EpochDay = string(rcv.EpochDay())
 	t.Tags = rcv.Tags(nil).UnPack()
+	t.FrameCid = string(rcv.FrameCid())
 }
 
 func (rcv *IndexRecord) UnPack() *IndexRecordT {
@@ -278,8 +285,20 @@ func (rcv *IndexRecord) Tags(obj *SourceTags) *SourceTags {
 	return rcv.tags(obj)
 }
 
+func (rcv *IndexRecord) frame_cid() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(24))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *IndexRecord) FrameCid() []byte {
+	return rcv.frame_cid()
+}
+
 func IndexRecordStart(builder *flatbuffers.Builder) {
-	builder.StartObject(10)
+	builder.StartObject(11)
 }
 func IndexRecordAddcid(builder *flatbuffers.Builder, cid flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(cid), 0)
@@ -342,6 +361,12 @@ func IndexRecordAddtags(builder *flatbuffers.Builder, tags flatbuffers.UOffsetT)
 }
 func IndexRecordAddTags(builder *flatbuffers.Builder, tags flatbuffers.UOffsetT) {
 	IndexRecordAddtags(builder, tags)
+}
+func IndexRecordAddframe_cid(builder *flatbuffers.Builder, frame_cid flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(10, flatbuffers.UOffsetT(frame_cid), 0)
+}
+func IndexRecordAddFrameCid(builder *flatbuffers.Builder, frame_cid flatbuffers.UOffsetT) {
+	IndexRecordAddframe_cid(builder, frame_cid)
 }
 func IndexRecordEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()
