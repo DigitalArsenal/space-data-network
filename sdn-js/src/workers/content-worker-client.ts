@@ -13,10 +13,13 @@ export interface ContentReadOptions {
   providerAddrs: string[];
   maxProviders?: number;
   maxBytes?: number;
+  /** Part of the content: its first byte and how many. */
+  offset?: number;
+  length?: number;
 }
 
 export type ContentWorkerRequest =
-  | { type: 'read'; id: number; cid: string; providerAddrs: string[]; maxProviders?: number; maxBytes?: number }
+  | ({ type: 'read'; id: number; cid: string } & Omit<ContentReadOptions, 'signal'>)
   | { type: 'taken'; id: number }
   | { type: 'cancel'; id: number };
 
@@ -81,7 +84,7 @@ export const contentWorkerReady = (): boolean => ready !== null;
 /** One object's bytes, read by the worker. Early return and abort end the read there too. */
 export async function* streamFromContentWorker(
   cid: string,
-  { signal, providerAddrs, maxProviders, maxBytes }: ContentReadOptions,
+  { signal, ...wanted }: ContentReadOptions,
 ): AsyncGenerator<Uint8Array, void, undefined> {
   const worker = ready;
   if (!worker) throw new Error('The content worker is not ready.');
@@ -102,7 +105,7 @@ export async function* streamFromContentWorker(
   let ended = false;
   const send = (request: ContentWorkerRequest) => worker.postMessage(request);
   try {
-    send({ type: 'read', id, cid, providerAddrs, maxProviders, maxBytes });
+    send({ type: 'read', id, cid, ...wanted });
     for (;;) {
       while (!arrived.length) await new Promise<void>((resolve) => { wake = resolve; });
       const next = arrived.shift()!;

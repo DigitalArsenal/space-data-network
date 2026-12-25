@@ -32,13 +32,12 @@ export async function attachContentWorker(port: ContentPort, config: { walletRun
     };
 
     const serve = async (request: Extract<ContentWorkerRequest, { type: 'read' }>) => {
-      const { id, cid, providerAddrs, maxProviders, maxBytes } = request;
+      const { type: _type, id, cid, ...wanted } = request;
       const read: Read = { abort: new AbortController(), room: CONTENT_WINDOW, resume: () => undefined };
       const { signal } = read.abort;
       reads.set(id, read);
       try {
-        const options = { providerAddrs, signal, ...(maxProviders === undefined ? {} : { maxProviders }), ...(maxBytes === undefined ? {} : { maxBytes }) };
-        for await (const chunk of streamCIDFromHelia(helia, cid, options)) {
+        for await (const chunk of streamCIDFromHelia(helia, cid, { ...wanted, signal })) {
           while (read.room <= 0 && !signal.aborted) await new Promise<void>((resolve) => { read.resume = resolve; });
           signal.throwIfAborted();
           read.room -= 1;
