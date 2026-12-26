@@ -22,7 +22,11 @@ func VerifyEPMBuffer(epmData []byte) error {
 	if len(epmData) == 0 {
 		return fmt.Errorf("empty EPM")
 	}
-	if err := sds.VerifySizePrefixedStructureWithin("EPM.fbs", epmData, MaxEPMExpansion*int64(len(epmData))); err != nil {
+	view := sds.EPMView(epmData)
+	if view == nil {
+		return fmt.Errorf("malformed EPM: neither an $EPM nor an encrypted one")
+	}
+	if err := sds.VerifySizePrefixedStructureWithin("EPM.fbs", view, MaxEPMExpansion*int64(len(view))); err != nil {
 		return fmt.Errorf("malformed EPM: %w", err)
 	}
 	return nil

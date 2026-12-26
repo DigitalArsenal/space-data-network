@@ -137,14 +137,20 @@ func (r *SealedRecord) Blanked() []byte {
 	return out
 }
 
+// Signature is the writer's ML-DSA-65 signature and the bytes it is over.
+func (r *SealedRecord) Signature() (message, signature []byte) {
+	digest := sha256.Sum256(r.signed)
+	return append([]byte("sdn-sealed-record/1"), digest[:]...), r.signature
+}
+
 // Verify checks the record's signature against the writer's ML-DSA-65 public
 // key, which must be the one the record names.
 func (r *SealedRecord) Verify(publicKey []byte) error {
 	if sha256.Sum256(publicKey) != r.SignerKeyID {
 		return fmt.Errorf("%w: it names another signing key", ErrSealedRecord)
 	}
-	digest := sha256.Sum256(r.signed)
-	if err := pqcrypto.MLDSA65Verify(publicKey, append([]byte("sdn-sealed-record/1"), digest[:]...), r.signature); err != nil {
+	message, signature := r.Signature()
+	if err := pqcrypto.MLDSA65Verify(publicKey, message, signature); err != nil {
 		return fmt.Errorf("%w: signature: %v", ErrSealedRecord, err)
 	}
 	return nil

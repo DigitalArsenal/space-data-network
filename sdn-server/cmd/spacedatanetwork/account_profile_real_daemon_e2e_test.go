@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,11 +25,17 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	flatbuffers "github.com/google/flatbuffers/go"
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/mr-tron/base58"
 	"github.com/spacedatanetwork/sdn-server/internal/auth"
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/peers"
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/sealed"
+	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/storage/format4"
 )
 
 // fromAway makes a request look like one that a proxy in front of the node
@@ -145,6 +152,78 @@ func (a *profileAccount) record(t *testing.T, statement, signature string, sessi
 		t.Fatal(err)
 	}
 	return build(hex.EncodeToString(bySession))
+}
+
+// profilePage is the page of an account with a lasting key: a small node of its
+// own, which signs its EPM and encrypts the details.
+type profilePage struct {
+	*epm.Service
+	store *storage.FlatSQLStore
+	id    *pqcrypto.Identity
+}
+
+func newProfilePage(t *testing.T) *profilePage {
+	t.Helper()
+	seed := make([]byte, 64)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	id, err := pqcrypto.DeriveIdentity(seed, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, _, err := crypto.GenerateSecp256k1Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerID, err := peer.IDFromPrivateKey(transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator, err := sds.NewValidator(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(format4.FormatEnv, "5") // encrypted records need it
+	store, err := storage.NewFlatSQLStore(filepath.Join(t.TempDir(), "page"), validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	store.SetRecordIdentity(func() (*pqcrypto.Identity, error) { return id.Clone(), nil })
+	service := epm.NewService(nil, peers.NewRegistry(false, nil), peerID, "")
+	service.SetStore(store)
+	service.SetTransportKey(transport)
+	if err := service.SetPQIdentity(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Init(); err != nil {
+		t.Fatal(err)
+	}
+	return &profilePage{service, store, id}
+}
+
+// sign makes the page's EPM say profile and gives the page's record, its list
+// of who reads it, and both as the page sends them.
+func (p *profilePage) sign(t *testing.T, profile *epm.Profile, sharing epm.Sharing) (record, readers, sent []byte) {
+	t.Helper()
+	if err := p.ShareProfile(profile, &sharing); err != nil {
+		t.Fatal(err)
+	}
+	record = p.GetNodeEPM()
+	sent = sds.SizePrefixed(sds.BareRecord(record))
+	lists, err := p.store.QueryRawRecords(storage.RawRecordQuery{SchemaName: "OGR_SEALED.fbs", Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sharing.Clear {
+		if len(lists) != 1 {
+			t.Fatal("the page has no list of who reads its profile")
+		}
+		readers = lists[0].Data
+		sent = append(sent, sds.SizePrefixed(readers)...)
+	}
+	return record, readers, sent
 }
 
 func (a *profileAccount) key() string {
@@ -492,6 +571,83 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	}
 	saved(blake, profileRecord("Blake Reyes"))
 
+	// What the node signed for Avery is kept encrypted: Avery and the node read
+	// it, and its address says nothing.
+	served := func(cid string) []byte {
+		t.Helper()
+		status, record := awayRequest(t, away, http.MethodGet, d.base+"/ipfs/"+cid, "", nil)
+		want("the record at its address", status, http.StatusOK, nil)
+		return record
+	}
+	cidOf := func(a *profileAccount) string {
+		t.Helper()
+		got, body := call(a, http.MethodGet, "/api/auth/epm", nil)
+		var kept struct{ CID string }
+		if err := json.Unmarshal(body, &kept); err != nil || got != http.StatusOK || kept.CID == "" {
+			t.Fatalf("%s's record: HTTP %d %.300q", a.name, got, body)
+		}
+		return kept.CID
+	}
+	if record := served(cidOf(avery)); !epm.IsSealedEPM(record) || bytes.Contains(record, []byte("Avery Quinn")) {
+		t.Fatal("the record this node signed for Avery is in the clear")
+	}
+	// The address of the first record, from before the photo, has ended.
+	if status, _ := d.answer(t, http.MethodGet, "/api/v1/data/records/EPM_SEALED.fbs/"+kept.CID, "", nil); status != http.StatusNotFound {
+		t.Fatalf("Avery's replaced record: HTTP %d, want 404", status)
+	}
+
+	// Emery's page has a lasting key: it signs and encrypts the profile itself.
+	emery, page := newProfileAccount(t, "Emery"), newProfilePage(t)
+	emery.session = page.id.AuthSeed
+	enroll(emery, "standard")
+	admit(emery)
+	const tide = "SYNTHETIC-TIDE"
+	record, _, sent := page.sign(t, &epm.Profile{DN: tide}, epm.Sharing{})
+	// owns: the node answers Emery what the page sent, and holds the one record
+	// at its address, where reads says what the node itself reads in it.
+	owns := func(what string, record, sent []byte, relation, reads string) {
+		t.Helper()
+		got, body := call(emery, http.MethodPut, "/api/auth/epm", sent)
+		want(what, got, http.StatusOK, nil)
+		read, err := sealed.Call(context.Background(), away, d.base, node, emery.session, http.MethodGet, "/api/auth/epm", nil, epm.EPMContentType)
+		if err != nil || !bytes.HasPrefix(read.Body, sent) || !bytes.HasPrefix(body, sent) {
+			t.Fatalf("%s: read back otherwise than sent (%v)", what, err)
+		}
+		cid, err := epm.ComputeEPMCID(record)
+		if err != nil || cidOf(emery) != cid || !bytes.Equal(sds.BareRecord(served(cid)), sds.BareRecord(record)) {
+			t.Fatalf("%s: the node keeps another record than %s (%v)", what, cid, err)
+		}
+		if names := d.names(t, `SELECT _cid, DN, EMAIL FROM "`+relation+`"`); names[cid] != reads {
+			t.Fatalf("%s: the node reads %q, want %q", what, names[cid], reads)
+		}
+		if got, body := call(emery, http.MethodGet, "/api/auth/epm", nil); got != http.StatusOK || reads == "NULL NULL" && bytes.Contains(body, []byte(tide)) {
+			t.Fatalf("%s: HTTP %d %.300q", what, got, body)
+		}
+	}
+	owns("Emery saves a profile only Emery reads", record, sent, "EPM_SEALED@peers", "NULL NULL")
+
+	// Only from the page that signed it, whole, and never an older one.
+	got, body = call(avery, http.MethodPut, "/api/auth/epm", sent)
+	want("Avery sends Emery's profile", got, http.StatusForbidden, body)
+	altered := bytes.Clone(sent)
+	altered[200] ^= 1
+	got, body = call(emery, http.MethodPut, "/api/auth/epm", altered)
+	want("Emery's profile changed on its way", got, http.StatusBadRequest, body)
+	_, others, _ := newProfilePage(t).sign(t, &epm.Profile{DN: "Other"}, epm.Sharing{})
+	got, body = call(emery, http.MethodPut, "/api/auth/epm", append(sds.SizePrefixed(sds.BareRecord(record)), sds.SizePrefixed(others)...))
+	want("Emery's profile with another page's list", got, http.StatusForbidden, body)
+	shared, _, second := page.sign(t, &epm.Profile{DN: tide + "-2"}, epm.Sharing{Readers: []epm.Reader{{ID: d.id, Key: node.EncryptionKey}}})
+	owns("Emery lets the node read it", shared, second, "EPM_SEALED@peers", tide+"-2 NULL")
+	got, body = call(emery, http.MethodPut, "/api/auth/epm", sent)
+	want("Emery's older profile", got, http.StatusConflict, body)
+	got, body = call(emery, http.MethodPut, "/api/auth/epm", profileRecord("Emery"))
+	want("a proposal over Emery's own profile", got, http.StatusConflict, body)
+	if lists := d.names(t, `SELECT _cid, RECORD_ID, GROUP_ID FROM "OGR_SEALED@peers"`); len(lists) != 1 {
+		t.Fatalf("the node keeps %v of Emery's page, want its newest list, unread", lists)
+	}
+	open, _, third := page.sign(t, &epm.Profile{DN: tide + "-3"}, epm.Sharing{Clear: true})
+	owns("Emery sends it unencrypted", open, third, "EPM@peers", tide+"-3 NULL")
+
 	// The account of the config file stores its profile too.
 	admit(casey)
 	saved(casey, profileRecord("Casey Lind"))
@@ -513,10 +669,11 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	digest := sha256.Sum256([]byte(its))
 	byProof("Drew's proof in Robin's name", drew.record(t, strings.Replace(its, drew.xpub, robin.xpub, 1), hex.EncodeToString(ecdsa.Sign(drew.account, digest[:]).Serialize()), drew.session), http.StatusForbidden, refused)
 	byProof("a proof another session key signed", drew.proof(t, its, robin.session), http.StatusForbidden, refused)
-	altered := pageProof(drew, site, day)
+	altered = pageProof(drew, site, day)
 	altered[bytes.LastIndex(altered, []byte(hex.EncodeToString([]byte("expires:"))))+16] ^= 1
 	byProof("a proof changed on its way", altered, http.StatusForbidden, refused)
 	byProof("no record at all", []byte("not a record"), http.StatusForbidden, refused)
+	byProof("a proof without its length", pageProof(drew, site, day)[4:], http.StatusForbidden, refused)
 
 	// Blake, and Robin the admin, claim the session key of Drew's page. It never
 	// acts as either of them.
@@ -586,6 +743,18 @@ func TestAccountProfileFromAnotherSite(t *testing.T) {
 	want("Admin signs in", signIn(admin), http.StatusOK, nil)
 	got, body = call(admin, http.MethodGet, "/api/auth/users", nil)
 	want("Admin lists the accounts", got, http.StatusOK, body)
+	// The profile this node signs for it: encrypted, or in the clear by choice,
+	// and the next change keeps the choice.
+	for _, c := range []struct {
+		query, name string
+		clear       bool
+	}{{"", "Admin One", false}, {"?unencrypted=true", "Admin Two", true}, {"", "Admin Three", true}, {"?readers=", "Admin Four", false}, {"", "Admin Five", false}} {
+		got, body = call(admin, http.MethodPut, "/api/auth/epm"+c.query, profileRecord(c.name))
+		want(fmt.Sprintf("Admin saves %q with %q", c.name, c.query), got, http.StatusOK, nil)
+		if record := served(cidOf(admin)); !bytes.Contains(body, []byte(c.name)) || epm.IsSealedEPM(record) == c.clear || bytes.Contains(record, []byte(c.name)) != c.clear {
+			t.Fatalf("Admin's record with %q: encrypted=%v", c.query, epm.IsSealedEPM(record))
+		}
+	}
 
 	// Nothing else, however it is spelled.
 	for _, c := range []struct{ method, route string }{

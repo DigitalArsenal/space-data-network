@@ -6,18 +6,19 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/ACL"
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/DSS"
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
+	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/PRR"
 	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/gorilla/websocket"
 	kubocfg "github.com/ipfs/kubo/config"
@@ -38,6 +39,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/routing"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
+	"github.com/spacedatanetwork/sdn-server/internal/storage/format4"
 	"github.com/spacedatanetwork/sdn-server/internal/syncwire"
 )
 
@@ -49,7 +51,7 @@ import (
 //     key cross-binding; self-signed $EPM claiming victim PeerID rejected 100%).
 //   - T-04: Kubo Provide.Strategy="pinned" + 10,000-peer 30-day TTL local CID
 //     store (<200ms sweep, 0 DHT.Provide for unpinned, 10 pinned survive) +
-//     AccountEPMReconciler Kubo presence check + PRR.fbs inline EPMData omission.
+//     AccountEPMReconciler Kubo presence check.
 //   - T-11: Stalled /ws client dropped without blocking healthy siblings +
 //     authenticated org peers survive 1,500-peer churn flood + tiered relay ACL +
 //     /p2p/ proxy real-IP rate limiting.
@@ -60,8 +62,8 @@ func TestPhaseB1BackboneAndRoutingE2E(t *testing.T) {
 	t.Run("T03_DualBoundEPMAuthority", func(t *testing.T) {
 		testPhaseB1T03DualBoundEPM(t)
 	})
-	t.Run("T04_PinnedKuboAnd30DayTTLStore", func(t *testing.T) {
-		testPhaseB1T04TTLStoreAndKubo(t, ctx)
+	t.Run("T04_PinnedKuboAnd30DayPeerEPMs", func(t *testing.T) {
+		testPhaseB1T04PeerEPMsAndKubo(t, ctx)
 	})
 	t.Run("T02_LeaseAuthenticatedQRPRoutingAndInviteLink", func(t *testing.T) {
 		testPhaseB1T02RoutingAndInvite(t, ctx)
@@ -244,7 +246,7 @@ func testPhaseB1T03DualBoundEPM(t *testing.T) {
 	}
 	defer victimPQ.Zero()
 
-	svc := epm.NewService(nil, peers.NewRegistry(false, nil), victimPeer, "", t.TempDir())
+	svc := epm.NewService(nil, peers.NewRegistry(false, nil), victimPeer, "")
 	svc.SetTransportKey(victimSecpPriv)
 	if err := svc.SetPQIdentity(victimPQ); err != nil {
 		t.Fatalf("SetPQIdentity: %v", err)
@@ -298,28 +300,27 @@ func testPhaseB1T03DualBoundEPM(t *testing.T) {
 	}
 }
 
-type mockAccountEPMBlockstore struct {
-	held       atomic.Bool
-	putCount   atomic.Int32
-	lastCID    string
-}
+type mockAccountEPMBlockstore struct{ held map[string]bool }
 
 func (m *mockAccountEPMBlockstore) PutBlock(_ context.Context, data []byte) (string, error) {
 	c, err := epm.ComputeEPMCID(data)
 	if err != nil {
 		return "", err
 	}
-	m.putCount.Add(1)
-	m.lastCID = c
-	m.held.Store(true)
+	m.held[c] = true
 	return c, nil
 }
 
-func (m *mockAccountEPMBlockstore) Held(_ context.Context, _ string) (bool, error) {
-	return m.held.Load(), nil
+func (m *mockAccountEPMBlockstore) Held(_ context.Context, cid string) (bool, error) {
+	return m.held[cid], nil
 }
 
-func testPhaseB1T04TTLStoreAndKubo(t *testing.T, ctx context.Context) {
+func (m *mockAccountEPMBlockstore) Unpin(_ context.Context, cid string) error {
+	delete(m.held, cid)
+	return nil
+}
+
+func testPhaseB1T04PeerEPMsAndKubo(t *testing.T, ctx context.Context) {
 	// 1. Verify Kubo pinned-only Provide.Strategy prevents DHT flooding.
 	kcfg := &kubocfg.Config{}
 	kubo.ApplyNodeSettings(kubo.Config{DHT: kubo.DHTClient}, kcfg)
@@ -327,123 +328,139 @@ func testPhaseB1T04TTLStoreAndKubo(t *testing.T, ctx context.Context) {
 		t.Fatalf("T-04 FAIL: Kubo Provide.Strategy = %v, want \"pinned\"", kcfg.Provide.Strategy)
 	}
 
-	// 2. Insert 10,000 peer $EPMs (10 promoted/pinned, 9,990 unpinned), advance +31 days,
-	// verify 0 DHT.Provide calls for unpinned, 9,990 swept in < 200ms, 10 pinned survive.
-	ttlStore, err := epm.OpenTTLStore(t.TempDir(), epm.DefaultPeerEPMTTL)
-	if err != nil {
-		t.Fatalf("OpenTTLStore: %v", err)
-	}
-	defer ttlStore.Close()
-
-	baseTime := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-	var kuboPinCalls atomic.Int32
-	pinnedCIDs := make(map[string]struct{}, 10)
-	for i := 0; i < 10000; i++ {
-		payload := []byte(fmt.Sprintf("epm-peer-block-%05d", i))
-		cidStr, err := epm.ComputeEPMCID(payload)
-		if err != nil {
-			t.Fatalf("ComputeEPMCID: %v", err)
-		}
-		if err := ttlStore.PutPeerEPM(fmt.Sprintf("peer-%05d", i), cidStr, payload, "deadbeef", 1, baseTime); err != nil {
-			t.Fatalf("PutPeerEPM(%d): %v", i, err)
-		}
-		if i < 10 {
-			if err := ttlStore.PromotePin(ctx, cidStr, "PINNED_CONTACT", func(_ context.Context, b []byte) (string, error) {
-				kuboPinCalls.Add(1)
-				return epm.ComputeEPMCID(b)
-			}); err != nil {
-				t.Fatalf("PromotePin(%d): %v", i, err)
-			}
-			pinnedCIDs[cidStr] = struct{}{}
-		}
-	}
-	if kuboPinCalls.Load() != 10 {
-		t.Fatalf("T-04 FAIL: expected exactly 10 Kubo pin promotions (0 for 9,990 unpinned), got %d", kuboPinCalls.Load())
-	}
-
-	// Verify revision rollback protection.
-	firstCID, _ := epm.ComputeEPMCID([]byte("epm-peer-block-00000-rev2"))
-	if err := ttlStore.PutPeerEPM("peer-00000", firstCID, []byte("epm-peer-block-00000-rev2"), "deadbeef", 2, baseTime); err != nil {
-		t.Fatalf("PutPeerEPM rev2: %v", err)
-	}
-	rollbackCID, _ := epm.ComputeEPMCID([]byte("epm-peer-block-00000-rev1-old"))
-	if err := ttlStore.PutPeerEPM("peer-00000", rollbackCID, []byte("epm-peer-block-00000-rev1-old"), "deadbeef", 1, baseTime); err == nil {
-		t.Fatalf("T-04 FAIL: revision rollback was not rejected")
-	}
-
-	sweepStart := time.Now()
-	removed, err := ttlStore.SweepExpired(baseTime.Add(31 * 24 * time.Hour))
-	sweepElapsed := time.Since(sweepStart)
-	if err != nil {
-		t.Fatalf("SweepExpired: %v", err)
-	}
-	if removed != 9991 { // 9,990 initial unpinned + 1 unpinned rev2 for peer-00000
-		t.Fatalf("T-04 FAIL: swept %d expired rows, want 9991", removed)
-	}
-	if sweepElapsed >= 200*time.Millisecond {
-		t.Fatalf("T-04 FAIL: sweep took %s (>= 200ms budget)", sweepElapsed)
-	}
-	total, pinned, err := ttlStore.Counts()
-	if err != nil {
-		t.Fatalf("Counts: %v", err)
-	}
-	if total != 10 || pinned != 10 {
-		t.Fatalf("T-04 FAIL: post-sweep counts total=%d pinned=%d, want 10/10", total, pinned)
-	}
-	keptPins, err := ttlStore.PinnedCIDs()
-	if err != nil || len(keptPins) != 10 {
-		t.Fatalf("T-04 FAIL: PinnedCIDs=%d err=%v, want 10", len(keptPins), err)
-	}
-	for _, c := range keptPins {
-		if _, ok := pinnedCIDs[c]; !ok {
-			t.Fatalf("T-04 FAIL: unexpected kept pinned CID %s", c)
-		}
-	}
-
-	// 3. Verify PRR.fbs omits inline EPM_DATA when epm_cid is set and unpinned.
 	val, err := sds.NewValidator(nil)
 	if err != nil {
 		t.Fatalf("sds.NewValidator: %v", err)
 	}
+	t.Setenv(format4.FormatEnv, "5") // encrypted records need it
 	flatStore, err := storage.NewFlatSQLStore(filepath.Join(t.TempDir(), "flatsql"), val)
 	if err != nil {
 		t.Fatalf("NewFlatSQLStore: %v", err)
 	}
 	defer flatStore.Close()
 
-	fp, err := peers.NewFlatSQLPersistence(flatStore)
+	// 2. The $EPMs of other peers are records of the node's store. One older
+	// than the one held is refused. 31 days on, only the newest one of a peer
+	// met since then, or one the node trusts, pins or was set up with, is left.
+	nodePriv, _, _ := crypto.GenerateEd25519Key(rand.Reader)
+	nodeID, _ := peer.IDFromPrivateKey(nodePriv)
+	nodeSeed := make([]byte, 64)
+	_, _ = rand.Read(nodeSeed)
+	nodePQ, err := pqcrypto.DeriveIdentity(nodeSeed, 0)
 	if err != nil {
-		t.Fatalf("NewFlatSQLPersistence: %v", err)
+		t.Fatal(err)
 	}
-	unpinnedPriv, _, _ := crypto.GenerateEd25519Key(rand.Reader)
-	unpinnedPeerID, _ := peer.IDFromPrivateKey(unpinnedPriv)
-	if err := fp.Save(map[peer.ID]*peers.TrustedPeer{
-		unpinnedPeerID: {
-			ID:         unpinnedPeerID,
-			TrustLevel: peers.Standard,
-			Name:       "unpinned-live-peer",
-			EPMData:    bytes.Repeat([]byte{0x42}, 4096),
-			Metadata:   map[string]string{"epm_cid": keptPins[0]},
-		},
-	}, nil); err != nil {
-		t.Fatalf("FlatSQLPersistence.Save: %v", err)
+	registry := peers.NewRegistry(false, nil)
+	service := epm.NewService(nil, registry, nodeID, "")
+	service.SetStore(flatStore)
+	flatStore.SetRecordIdentity(func() (*pqcrypto.Identity, error) { return nodePQ.Clone(), nil })
+	service.SetTransportKey(nodePriv)
+	if err := service.SetPQIdentity(nodePQ); err != nil {
+		t.Fatal(err)
 	}
-	loadedPeers, _, err := fp.Load()
-	if err != nil {
-		t.Fatalf("FlatSQLPersistence.Load: %v", err)
+	// What a node before 1.2.36 kept of its peers in the peer list.
+	oldPriv, _, _ := crypto.GenerateEd25519Key(rand.Reader)
+	oldID, _ := peer.IDFromPrivateKey(oldPriv)
+	_, oldSigning, _ := ed25519.GenerateKey(rand.Reader)
+	oldEPM := buildSignedTestEPM(t, "kept", oldID, oldPriv, oldSigning, nil, 7, false, 0, false, false)
+	listed := flatbuffers.NewBuilder(1024)
+	oldName, oldBytes := listed.CreateString(oldID.String()), listed.CreateByteVector(oldEPM)
+	PRR.PRRStart(listed)
+	PRR.PRRAddPEER_ID(listed, oldName)
+	PRR.PRRAddEPM_DATA(listed, oldBytes)
+	PRR.PRRAddUPDATED_AT(listed, uint64(time.Now().UnixMilli()))
+	PRR.FinishPRRBuffer(listed, PRR.PRREnd(listed))
+	if _, err := flatStore.Store("PRR.fbs", listed.FinishedBytes(), nodeID.String(), nil); err != nil {
+		t.Fatal(err)
 	}
-	if got := loadedPeers[unpinnedPeerID]; got == nil || len(got.EPMData) != 0 {
-		t.Fatalf("T-04 FAIL: unpinned peer EPMData was duplicated into PRR.fbs (%d bytes)", len(got.EPMData))
+	if err := service.TakeOverPeerEPMs(peers.OldEPMs); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sds.BareRecord(service.PeerEPMBytes(oldID)), sds.BareRecord(oldEPM)) {
+		t.Fatal("T-04 FAIL: the EPM the earlier version kept of a peer is lost")
+	}
+	in31Days := time.Now().Add(31 * 24 * time.Hour)
+	held := map[string]peer.ID{}
+	newest := map[string][]byte{}
+	kinds := []string{"gone", "met", "trusted", "pinned", "enrolled"}
+	for _, name := range kinds {
+		transport, _, _ := crypto.GenerateEd25519Key(rand.Reader)
+		id, _ := peer.IDFromPrivateKey(transport)
+		_, signing, _ := ed25519.GenerateKey(rand.Reader)
+		first := buildSignedTestEPM(t, name, id, transport, signing, nil, 1, false, 0, false, false)
+		second := buildSignedTestEPM(t, name, id, transport, signing, nil, 2, false, 0, false, false)
+		for _, record := range [][]byte{first, second} {
+			if err := service.VerifyAndStorePeerEPM(id, record); err != nil {
+				t.Fatalf("store the EPM of %s: %v", name, err)
+			}
+		}
+		if err := service.VerifyAndStorePeerEPM(id, first); !errors.Is(err, epm.ErrEPMRevisionRollback) {
+			t.Fatalf("T-04 FAIL: an older EPM of %s gave %v", name, err)
+		}
+		known, err := registry.GetPeer(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch name {
+		case "pinned":
+			if _, err := registry.Pins().Pin(peers.Pin{PeerID: id.String()}); err != nil {
+				t.Fatal(err)
+			}
+		case "enrolled":
+			if err := service.EnrolPeerEPM(second); err != nil {
+				t.Fatal(err)
+			}
+		case "met":
+			known.LastSeen = in31Days.Add(-time.Hour)
+		case "trusted":
+			known.TrustLevel = peers.Trusted
+		}
+		if err := registry.UpdatePeer(known); err != nil {
+			t.Fatal(err)
+		}
+		held[name], newest[name] = id, second
+	}
+	if removed, err := service.ExpirePeerEPMs(time.Now()); err != nil || removed != 0 {
+		t.Fatalf("T-04 FAIL: %d fresh EPMs were deleted (%v)", removed, err)
+	}
+	// Both of the one that is gone, the one the earlier version kept, and the
+	// first of each other peer.
+	if removed, err := service.ExpirePeerEPMs(in31Days); err != nil || removed != 7 {
+		t.Fatalf("T-04 FAIL: %d EPMs were deleted after 31 days, want 7 (%v)", removed, err)
+	}
+	if got := service.PeerEPMBytes(held["gone"]); got != nil {
+		t.Fatal("T-04 FAIL: the EPM of a peer not met for 31 days is still there")
+	}
+	for _, name := range kinds[1:] {
+		if !bytes.Equal(service.PeerEPMBytes(held[name]), newest[name]) {
+			t.Fatalf("T-04 FAIL: the newest EPM of the %s peer is gone", name)
+		}
+	}
+	// A peer rebuilt with its key but without its records counts from revision
+	// 1 again: what it signs from now on is newer.
+	rebuiltPriv, _, _ := crypto.GenerateEd25519Key(rand.Reader)
+	rebuiltID, _ := peer.IDFromPrivateKey(rebuiltPriv)
+	_, rebuiltSigning, _ := ed25519.GenerateKey(rand.Reader)
+	before := buildSignedTestEPM(t, "before", rebuiltID, rebuiltPriv, rebuiltSigning, nil, 9, false, 0, false, false)
+	time.Sleep(1100 * time.Millisecond) // signatures are stamped in whole seconds
+	after := buildSignedTestEPM(t, "after", rebuiltID, rebuiltPriv, rebuiltSigning, nil, 1, false, 0, false, false)
+	for _, record := range [][]byte{before, after} {
+		if err := service.VerifyAndStorePeerEPM(rebuiltID, record); err != nil {
+			t.Fatalf("T-04 FAIL: the EPM of a rebuilt peer: %v", err)
+		}
+	}
+	if err := service.VerifyAndStorePeerEPM(rebuiltID, before); !errors.Is(err, epm.ErrEPMRevisionRollback) || !bytes.Equal(service.PeerEPMBytes(rebuiltID), after) {
+		t.Fatalf("T-04 FAIL: the EPM a peer signed before it was rebuilt is back (%v)", err)
 	}
 
-	// 4. Verify AccountEPMReconciler detects Kubo pin disappearance via Held() and heals it.
+	// 3. Verify AccountEPMReconciler detects Kubo pin disappearance via Held() and heals it.
 	userStore, err := auth.NewUserStore(filepath.Join(t.TempDir(), "users.db"), nil)
 	if err != nil {
 		t.Fatalf("NewUserStore: %v", err)
 	}
 	defer userStore.Close()
-	mockKubo := &mockAccountEPMBlockstore{}
-	acctStore := api.NewAccountEPMStore(flatStore, unpinnedPeerID.String(), mockKubo)
+	mockKubo := &mockAccountEPMBlockstore{held: map[string]bool{}}
+	acctStore := api.NewAccountEPMStore(flatStore, nodeID.String(), mockKubo)
 
 	_, acctEdPriv, _ := ed25519.GenerateKey(rand.Reader)
 	acctEdPubHex := hex.EncodeToString(acctEdPriv.Public().(ed25519.PublicKey))
@@ -455,25 +472,25 @@ func testPhaseB1T04TTLStoreAndKubo(t *testing.T, ctx context.Context) {
 	if err := userStore.AddUser(acctXPub, "account-user", peers.Standard, acctEdPubHex); err != nil {
 		t.Fatalf("AddUser: %v", err)
 	}
-	storedCID, err := acctStore.StoreAccountEPM(ctx, auth.AccountEPMSourceName(acctEdPubHex), acctEPM)
+	storedCID, err := acctStore.StoreAccountEPM(ctx, acctEdPubHex, acctEPM)
 	if err != nil {
 		t.Fatalf("StoreAccountEPM: %v", err)
 	}
-	if err := userStore.SaveAccountEPM(acctXPub, acctEPM, storedCID, ""); err != nil {
+	if err := userStore.SaveAccountEPM(acctXPub, acctEPM, storedCID); err != nil {
 		t.Fatalf("SaveAccountEPM: %v", err)
 	}
-	if ok, err := acctStore.AccountEPMPinned(ctx, storedCID); err != nil || !ok {
+	if ok, err := acctStore.AccountEPMPinned(ctx, storedCID, acctEPM); err != nil || !ok {
 		t.Fatalf("AccountEPMPinned initially = %v, %v; want true", ok, err)
 	}
 
 	// Simulate Kubo losing the block while FlatSQL + pin-ledger still have the row.
-	mockKubo.held.Store(false)
-	if ok, err := acctStore.AccountEPMPinned(ctx, storedCID); err != nil || ok {
+	delete(mockKubo.held, storedCID)
+	if ok, err := acctStore.AccountEPMPinned(ctx, storedCID, acctEPM); err != nil || ok {
 		t.Fatalf("T-04 FAIL: AccountEPMPinned ignored missing Kubo block (got %v, %v)", ok, err)
 	}
-	reconciler := auth.NewAccountEPMReconciler(userStore, acctStore)
+	reconciler := auth.NewAccountEPMReconciler(userStore, service, acctStore)
 	res := reconciler.Run(ctx)
-	if res.Checked != 1 || res.Repinned != 1 || len(res.Unsatisfied) != 0 || !mockKubo.held.Load() {
+	if res.Checked != 1 || res.Repinned != 1 || len(res.Unsatisfied) != 0 || !mockKubo.held[storedCID] {
 		t.Fatalf("T-04 FAIL: AccountEPMReconciler did not heal missing Kubo block: %+v", res)
 	}
 	// Verify ActivePinLedgerCIDs includes the account EPM CID for GCKeep union.
@@ -489,6 +506,66 @@ func testPhaseB1T04TTLStoreAndKubo(t *testing.T, ctx context.Context) {
 	}
 	if !foundLedgerCID {
 		t.Fatalf("T-04 FAIL: ActivePinLedgerCIDs missing account EPM CID %s", storedCID)
+	}
+	// An account's EPM stays, however old.
+	if _, err := service.ExpirePeerEPMs(in31Days); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := acctStore.AccountEPMPinned(ctx, storedCID, acctEPM); err != nil || !ok {
+		t.Fatalf("T-04 FAIL: the EPM of an account expired (%v)", err)
+	}
+
+	// 4. The EPM this node signed for an account in the clear, before details
+	// were encrypted, is signed again once with them encrypted, and is gone.
+	_, earlierPriv, _ := ed25519.GenerateKey(rand.Reader)
+	earlier := epm.AccountSubject{SigningPubKeyHex: hex.EncodeToString(earlierPriv.Public().(ed25519.PublicKey))}
+	const earlierXPub = "xpub-of-an-earlier-account"
+	if err := userStore.AddUser(earlierXPub, "earlier", peers.Standard, earlier.SigningPubKeyHex); err != nil {
+		t.Fatal(err)
+	}
+	inTheClear, err := service.BuildAccountEPM(&epm.Profile{DN: "SYNTHETIC-EARLIER"}, earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearCID, err := acctStore.StoreAccountEPM(ctx, earlier.SigningPubKeyHex, inTheClear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := userStore.SaveAccountEPM(earlierXPub, inTheClear, clearCID); err != nil {
+		t.Fatal(err)
+	}
+	if res = reconciler.Run(ctx); res.Checked != 2 || len(res.Unsatisfied) != 0 {
+		t.Fatalf("T-04 FAIL: %+v", res)
+	}
+	now, _, err := userStore.AccountEPM(earlierXPub)
+	if err != nil || !epm.IsSealedEPM(now.EPMData) || !mockKubo.held[now.CID] || mockKubo.held[clearCID] {
+		t.Fatalf("T-04 FAIL: the earlier account's EPM is %s, encrypted=%v (%v)", now.CID, epm.IsSealedEPM(now.EPMData), err)
+	}
+	if left, err := epm.EPMByCID(ctx, flatStore, clearCID); err != nil || left != nil {
+		t.Fatalf("T-04 FAIL: the EPM in the clear is still stored (%v)", err)
+	}
+	open, sharing, _, err := service.OpenAccountEPM(now.EPMData, earlier)
+	if profile, perr := epm.ProfileFromEPMBytes(open); err != nil || perr != nil || profile.DN != "SYNTHETIC-EARLIER" || sharing.Clear || len(sharing.Readers) != 0 {
+		t.Fatalf("T-04 FAIL: the encrypted EPM opens as %+v for %+v (%v, %v)", profile, sharing, err, perr)
+	}
+	reconciler.Run(ctx)
+	if again, _, err := userStore.AccountEPM(earlierXPub); err != nil || again.CID != now.CID {
+		t.Fatalf("T-04 FAIL: the earlier account's EPM was signed again: %s, was %s (%v)", again.CID, now.CID, err)
+	}
+
+	// 5. A profile that cannot be stored changes nothing.
+	if err := service.Init(); err != nil {
+		t.Fatal(err)
+	}
+	kept := service.GetNodeEPM()
+	if err := flatStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ShareProfile(&epm.Profile{DN: "SYNTHETIC-UNSAVED"}, &epm.Sharing{Clear: true}); err == nil {
+		t.Fatal("T-04 FAIL: a profile was saved in a closed store")
+	}
+	if !bytes.Equal(service.GetNodeEPM(), kept) || !service.GetNodeProfile().IsEmpty() {
+		t.Fatal("T-04 FAIL: a profile that was not stored is published")
 	}
 }
 

@@ -1757,9 +1757,8 @@ func (c *cov) x13() []Shape {
 
 // X14: the publication log (logservice: PLOG entries by untagged StoreBatch,
 // the log index, QueryLogEntries with its since, limit default and cap) and
-// the node's local EPM merged into EPM reads (SaveLocalEPM; QueryRawRecords,
-// QueryRawRecordRefs with the local lane, QueryRawRecordRefsByRefs'
-// fallback, counts).
+// the node's own EPM in its lane beside others' (QueryRawRecords,
+// QueryRawRecordRefs, counts).
 func (c *cov) x14() []Shape {
 	const class = "X14"
 	hits := c.hits["OMM.fbs"]
@@ -1784,6 +1783,7 @@ func (c *cov) x14() []Shape {
 	epm := buildEPM(1)
 	stored := buildEPM(2)
 	ts := covTags("coverage-epm", "epm-1")
+	root := covTags("root", "epm-root")
 	calls := []Call{
 		c.storeBatch("StoreBatch PLOG (logservice)", "PLOG.fbs", entries, covPeer, nil, nil),
 		c.errOnly("UpsertLogIndexBatch", func(s *storage.FlatSQLStore) error { return s.UpsertLogIndexBatch(covPeer, "OMM", rows) }),
@@ -1797,24 +1797,24 @@ func (c *cov) x14() []Shape {
 		logq(covPeer, "MPE", 0, 10),
 		logq("16Uiu2HAmNoSuchPeer", "OMM", 0, 10),
 		c.gets("GetRecord PLOG", "PLOG.fbs", cidsOf(entries)),
-		c.errOnly("SaveLocalEPM", func(s *storage.FlatSQLStore) error { return s.SaveLocalEPM(covPeer, epm) }),
+		c.storeBatch("StoreBatchWithSourceTags EPM root", "EPM.fbs", [][]byte{epm}, covPeer, nil, &root),
 		c.storeBatch("StoreBatchWithSourceTags EPM", "EPM.fbs", [][]byte{stored}, covPeer2, nil, &ts),
 		c.rawQuery("QueryRawRecords EPM newest", storage.RawRecordQuery{SchemaName: "EPM.fbs", Limit: 10}, true),
 		c.rawQuery("QueryRawRecordRefs EPM cursor", storage.RawRecordQuery{SchemaName: "EPM.fbs", UseRowIDCursor: true, Limit: 10}, false),
-		c.rawQuery("QueryRawRecordRefs EPM local lane", storage.RawRecordQuery{SchemaName: "EPM.fbs", ProviderID: "local-node", SourceName: "local-epm", BatchID: "local", Limit: 10}, false),
-		c.rawQuery("QueryRawRecordRefs EPM local peer", storage.RawRecordQuery{SchemaName: "EPM.fbs", PeerID: covPeer, Limit: 10}, false),
+		c.rawQuery("QueryRawRecordRefs EPM root lane", storage.RawRecordQuery{SchemaName: "EPM.fbs", SourceName: "root", Limit: 10}, false),
+		c.rawQuery("QueryRawRecordRefs EPM of a peer", storage.RawRecordQuery{SchemaName: "EPM.fbs", PeerID: covPeer, Limit: 10}, false),
 		c.rawQuery("QueryRawRecordRefs EPM stored lane", storage.RawRecordQuery{SchemaName: "EPM.fbs", SourceName: "coverage-epm", Limit: 10}, false),
 		c.rawQuery("QueryRawRecordRefs EPM filtered", storage.RawRecordQuery{SchemaName: "EPM.fbs", SyncFilter: "ENTITY_ID != ''", Limit: 10}, false),
-		c.refsOf("refs EPM local", "EPM.fbs", []string{covPeer}, nil),
+		c.refsOf("refs EPM root", "EPM.fbs", cidsOf([][]byte{epm}), nil),
 		c.refsOf("refs EPM stored", "EPM.fbs", cidsOf([][]byte{stored}), nil),
 	}
 	calls = append(calls, c.typeReads("EPM.fbs")...)
-	calls = append(calls, c.valueCall("CountRawRecords EPM local lane", "EPM.fbs", func(s *storage.FlatSQLStore) (Row, error) {
-		n, err := s.CountRawRecords(storage.RawRecordQuery{SchemaName: "EPM.fbs", ProviderID: "local-node"})
+	calls = append(calls, c.valueCall("CountRawRecords EPM root lane", "EPM.fbs", func(s *storage.FlatSQLStore) (Row, error) {
+		n, err := s.CountRawRecords(storage.RawRecordQuery{SchemaName: "EPM.fbs", SourceName: "root"})
 		return ValueRow("n", i64(n)), err
 	}))
 	calls = append(calls, c.summaries(covPeer, covPeer2)...)
-	return []Shape{covShape(class, "publication log and local EPM", "PLOG.fbs", calls...)}
+	return []Shape{covShape(class, "publication log and root EPM", "PLOG.fbs", calls...)}
 }
 
 // X15: feeds whose provider or source needs escaping in a file name

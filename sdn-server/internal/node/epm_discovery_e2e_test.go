@@ -92,24 +92,22 @@ func TestPeerDiscoveryEagerEPMAndPeerDirectoryE2E(t *testing.T) {
 	readerHost := newHost("", nil)
 
 	// Set up remoteHost with a real signed EPM carrying DN + LegalName.
-	remoteDir := t.TempDir()
 	remoteReg := peers.NewRegistry(false, nil)
-	remoteEPM := epm.NewService(remoteIdent, remoteReg, remoteHost.ID(), "", remoteDir)
+	remoteEPM := epm.NewService(remoteIdent, remoteReg, remoteHost.ID(), "")
 	if err := remoteEPM.Init(); err != nil {
 		t.Fatalf("remote EPM Init: %v", err)
 	}
-	if err := remoteEPM.UpdateProfile(&epm.Profile{
+	if err := remoteEPM.ShareProfile(&epm.Profile{
 		DN:        "tokyo-edge-01",
 		LegalName: "Space Data Network",
-	}); err != nil {
+	}, &epm.Sharing{Clear: true}); err != nil {
 		t.Fatalf("remote UpdateProfile: %v", err)
 	}
 	remoteEPM.RegisterProtocol(remoteHost)
 
 	// Set up local node with eager identify EPM subscriber + PeerDirectory.
-	localDir := t.TempDir()
 	localReg := peers.NewRegistry(false, nil)
-	localEPM := epm.NewService(localIdent, localReg, localHost.ID(), "", localDir)
+	localEPM := epm.NewService(localIdent, localReg, localHost.ID(), "")
 	if err := localEPM.Init(); err != nil {
 		t.Fatalf("local EPM Init: %v", err)
 	}
@@ -123,6 +121,7 @@ func TestPeerDiscoveryEagerEPMAndPeerDirectoryE2E(t *testing.T) {
 		epmExchangeLastRequest: make(map[peer.ID]time.Time),
 	}
 	notified := make(chan struct{}, 4)
+	n.followPeerEPMs()
 	n.SetPeerEPMUpdatedHook(func() {
 		select {
 		case notified <- struct{}{}:
@@ -156,7 +155,7 @@ func TestPeerDiscoveryEagerEPMAndPeerDirectoryE2E(t *testing.T) {
 	}
 
 	tp, err := localReg.GetPeer(remoteHost.ID())
-	if err != nil || tp == nil || len(tp.EPMData) == 0 {
+	if err != nil || tp == nil || len(localReg.EPM(remoteHost.ID())) == 0 {
 		t.Fatalf("expected remote EPM cached in registry, got err=%v tp=%+v", err, tp)
 	}
 	if tp.Name != "tokyo-edge-01" || tp.Organization != "Space Data Network" {

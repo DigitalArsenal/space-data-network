@@ -178,11 +178,15 @@ spacedatanetwork search data --schema CAT --provider-id space-data-network-02 --
 Search output defaults to aligned table rows. Use `--format json` for scripts or
 `--format csv` for spreadsheets.
 
-Create or update your public EPM/vCard contact record:
+Create or update your node's EPM, its profile record. Its public keys are always
+in the clear; what you fill in is encrypted for your node and the readers you
+name, unless you choose otherwise:
 
 ```bash
 spacedatanetwork identity wizard
 spacedatanetwork identity wizard --set dn="CelesTrak Provider" --set legal_name="CelesTrak" --format json --yes
+spacedatanetwork identity wizard --set email="ops@example.org" --readers 16Uiu2HA...,16Uiu2HB...
+spacedatanetwork identity wizard --unencrypted
 spacedatanetwork identity export --format flatbuffer --output epm.fbs
 spacedatanetwork identity export --format qrcode
 ```

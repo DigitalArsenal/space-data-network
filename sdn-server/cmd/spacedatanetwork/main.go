@@ -268,7 +268,7 @@ var identityCmd = &cobra.Command{
 
 var identityExportCmd = &cobra.Command{
 	Use:   "export",
-	Short: "Print the node's public EPM contact record",
+	Short: "Print the node's EPM as everyone gets it, or with --open what it says",
 	RunE:  runIdentityExport,
 }
 
@@ -299,6 +299,7 @@ func init() {
 	showIdentityCmd.Flags().StringVar(&wasmPath, "wasm", "", "path to hd-wallet-wasi.wasm")
 	identityExportCmd.Flags().StringVar(&identityExportFormat, "format", "text", "output format: text, json, csv, flatbuffer, qrcode")
 	identityExportCmd.Flags().StringVarP(&identityExportOutput, "output", "o", "", "write FlatBuffer output to path")
+	identityExportCmd.Flags().Bool("open", false, "with its encrypted details, from the running node (Admin); as JSON it is what 'identity set' reads")
 	identityCmd.AddCommand(identityExportCmd)
 
 	rootCmd.AddCommand(daemonCmd)
@@ -441,11 +442,33 @@ func writeStatusDetail(out io.Writer, key string, value any) {
 }
 
 func runIdentityExport(cmd *cobra.Command, args []string) error {
+	if open, _ := cmd.Flags().GetBool("open"); open {
+		return exportOpenIdentity(cmd)
+	}
 	cfg, _, err := config.LoadResolved(configPath)
 	if err != nil {
 		return err
 	}
 	return exportIdentityWithLocalFallback(cmd.Context(), cmd.OutOrStdout(), cfg, identityExportFormat, identityExportOutput)
+}
+
+func exportOpenIdentity(cmd *cobra.Command) error {
+	client, err := newAdminClient(cmd)
+	if err != nil {
+		return err
+	}
+	record, err := client.getRaw(cmd.Context(), "/api/node/epm?open=true")
+	if err != nil {
+		return err
+	}
+	if normalizeIdentityExportFormat(identityExportFormat) != "json" {
+		return writeLocalIdentityExport(cmd.Context(), cmd.OutOrStdout(), record, "", identityExportFormat, identityExportOutput)
+	}
+	profile, err := epm.ProfileFromEPMBytes(record)
+	if err != nil {
+		return err
+	}
+	return printJSON(cmd, profile)
 }
 
 func exportIdentity(ctx context.Context, out io.Writer, baseURL string, format string) error {
@@ -460,10 +483,10 @@ func exportIdentityWithLocalFallback(ctx context.Context, out io.Writer, cfg *co
 	if !errors.Is(daemonErr, errLocalSDNDaemonUnavailable) {
 		return daemonErr
 	}
-	if localErr := exportLocalIdentity(ctx, out, cfg, format, outputPath); localErr == nil {
-		return nil
+	if localErr := exportLocalIdentity(ctx, out, cfg, format, outputPath); localErr != nil {
+		return fmt.Errorf("%w; from this node's store: %w", daemonErr, localErr)
 	}
-	return daemonErr
+	return nil
 }
 
 func exportIdentityWithOutput(ctx context.Context, out io.Writer, baseURL string, format string, outputPath string) error {
@@ -525,20 +548,14 @@ func exportLocalIdentity(ctx context.Context, out io.Writer, cfg *config.Config,
 	}
 	defer store.Close()
 
-	records, err := store.QueryRawRecords(storage.RawRecordQuery{
-		SchemaName: "EPM.fbs",
-		ProviderID: "local-node",
-		SourceName: "local-epm",
-		BatchID:    "local",
-		Limit:      1,
-	})
+	record, peerID, err := epm.OnlyRootEPM(store)
 	if err != nil {
 		return fmt.Errorf("load local public EPM identity: %w", err)
 	}
-	if len(records) == 0 || len(records[0].Data) == 0 {
+	if record == nil {
 		return fmt.Errorf("no local public EPM identity found; run spacedatanetwork identity wizard or start the daemon once")
 	}
-	return writeLocalIdentityExport(ctx, out, records[0].Data, records[0].PeerID, format, outputPath)
+	return writeLocalIdentityExport(ctx, out, record, peerID.String(), format, outputPath)
 }
 
 func writeLocalIdentityExport(ctx context.Context, out io.Writer, epmBytes []byte, peerID string, format string, outputPath string) error {
@@ -1328,8 +1345,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			dataAPI.SetStoragePrivacy(cfg.Storage)
 			dataAPI.SetPublishingCapabilities(&cfg.Publishing, n.Validator(), recordBlockFetcher(cfg))
 			// The resolved-sources lane names publishers from the signed
-			// profiles this node holds: its own, and the registry copies the
-			// EPM exchange fetched from peers it met.
+			// profiles this node holds: its own, and those of peers it met.
 			dataAPI.SetPublisherIdentity(n.PeerID().String(), func(peerID string) []byte {
 				if peerID == n.PeerID().String() {
 					if svc := n.EPMService(); svc != nil {
@@ -1341,17 +1357,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				if err != nil {
 					return nil
 				}
-				if svc := n.EPMService(); svc != nil {
-					if raw := svc.PeerEPMBytes(pid); len(raw) > 0 {
-						return raw
-					}
-				}
-				if reg := n.PeerRegistry(); reg != nil {
-					if tp, err := reg.GetPeer(pid); err == nil && tp != nil {
-						return tp.EPMData
-					}
-				}
-				return nil
+				return n.EPMService().PeerEPMBytes(pid)
 			})
 			dataAPI.RegisterRoutes(adminMux)
 
@@ -1633,7 +1639,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					gwTarget.Path = ""
 					// Held content only (only-if-cached): the node is not a public
 					// fetch gateway for arbitrary CIDs. See newIPFSGatewayProxy.
-					ipfsGatewayProxy = newIPFSGatewayProxy(gwTarget)
+					ipfsGatewayProxy = newIPFSGatewayProxy(gwTarget, epmByCID(n.Store()))
 					adminMux.Handle("/ipfs/", ipfsGatewayProxy)
 					log.Infof("Proxying /ipfs/* to %s (held content only)", rawGWURL)
 				}
@@ -2042,7 +2048,13 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			// 2026-09-03: "everything should be flatbuffers"); JSON stays a
 			// derived read projection on /api/node/epm/json.
 			adminMux.HandleFunc("/api/node/epm", gateNodeEPMWrite(
-				api.NewNodeEPMHandler(nodeEPMWireService(n), commitNodeEPM(n)).ServeHTTP,
+				api.NewNodeEPMHandler(nodeEPMWireService(n), n.ReaderKey, commitNodeEPM(n)).ServeHTTP,
+				cfg.Admin.RequireAuth,
+				func() *auth.Handler { return authHandler },
+			))
+			// Who can read its details. An encrypted record does not say.
+			adminMux.HandleFunc(nodeEPMReadersPath, gateNodeEPMWrite(
+				api.NewNodeEPMReadersHandler(nodeEPMWireService(n)).ServeHTTP,
 				cfg.Admin.RequireAuth,
 				func() *auth.Handler { return authHandler },
 			))
@@ -2172,8 +2184,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				}
 
 				// ACCOUNT EPMs (owner directive 2026-08-28). Two connectors and
-				// no application logic: the node's EPM service is the builder
-				// (same builder as the node's own record, different subject),
+				// no application logic: the node's EPM service signs, checks
+				// and opens them as it does the node's own and its peers',
 				// and the record+pin lane is the FlatSQL store plus — when
 				// admin.ipfs_api_url is set — the local blockstore. A node
 				// without a store binds neither and /api/auth/epm refuses with
@@ -2184,7 +2196,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 						blockstore = accountPins
 					}
 					accountEPMStore := api.NewAccountEPMStore(store, n.PeerID().String(), blockstore)
-					authHandler.SetAccountEPMServices(n.EPMService(), accountEPMStore)
+					authHandler.SetAccountEPMServices(n.EPMService(), accountEPMStore, n.ReaderKey)
 
 					// THE FLEET LAW: "All SDN nodes need to be able to pin all
 					// the EPMs that are created by accounts tied to them"
@@ -2192,7 +2204,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					// reconciler's boot pass runs against a live lane; it then
 					// repeats every six hours and stops when ctx is cancelled
 					// on shutdown.
-					auth.NewAccountEPMReconciler(userStore, accountEPMStore).Start(ctx)
+					auth.NewAccountEPMReconciler(userStore, n.EPMService(), accountEPMStore).Start(ctx)
 				}
 				return nil
 			}(); authErr != nil {
@@ -2626,7 +2638,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				// peer's signed identity is held from provisioning, even
 				// while the peer is offline (owner directive 2026-07-31).
 				if dir := strings.TrimSpace(cfg.Peers.EPMDir); dir != "" {
-					if count := loadEnrolledPeerEPMs(dir, n.PeerRegistry()); count > 0 {
+					if count := loadEnrolledPeerEPMs(dir, n.EPMService()); count > 0 {
 						log.Infof("peer-epm-enrolment: %d signed peer EPM(s) loaded from config epm_dir", count)
 					}
 				}
@@ -2704,7 +2716,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 							// and without their EPM the identity surface can
 							// serve no QR card at all (owner law 2026-07-31).
 							connected := n.Host().Network().Connectedness(tp.ID) == network.Connected
-							if len(tp.EPMData) > 0 && !connected {
+							if !connected && len(epmSvc.PeerEPMBytes(tp.ID)) > 0 {
 								// A stored EPM is only refreshed opportunistically
 								// from live connections — never worth a dial.
 								continue
@@ -2868,11 +2880,13 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				}
 				return tp
 			}
-			// A peer's profile: the trusted registry's copy, else the held
+			// A peer's profile: the record this node holds of it, else the
 			// directory copy that passes the node lane's signature bar.
 			peerHeldEPM := func(peerID string) []byte {
-				if tp := peerLookup(peerID); tp != nil && len(tp.EPMData) > 0 {
-					return tp.EPMData
+				if tp := peerLookup(peerID); tp != nil {
+					if record := n.PeerRegistry().EPM(tp.ID); len(record) > 0 {
+						return record
+					}
 				}
 				return verifiedHeldEPM(n, peerID)
 			}
@@ -2908,11 +2922,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					}
 					if v := strings.TrimSpace(tp.VCardData); v != "" {
 						return v, true
-					}
-					if len(tp.EPMData) > 0 {
-						if v, err := sdnvcard.EPMToVCard(tp.EPMData); err == nil {
-							return v, true
-						}
 					}
 					return peers.TrustedPeerToVCard(tp), true
 				},
@@ -4863,11 +4872,15 @@ func isAdminOnlyAPIPath(path string) bool {
 		strings.HasPrefix(path, "/api/modules/capabilities")
 }
 
+// nodeEPMReadersPath answers who can read the details of the node's EPM.
+const nodeEPMReadersPath = "/api/node/epm/readers"
+
 // gateNodeEPMWrite splits /api/node/epm by method: reads pass through to inner
 // (GET is part of the anonymous read surface — isPublicReadAPIPath — so the
 // node's published identity stays fetchable without a session, exactly like
 // /api/node/epm/json|vcard|qr), while PUT — the write that rewrites who this
-// node says it is — requires an authenticated session at peers.Admin.
+// node says it is — and a read of the details others get encrypted (?open) or
+// of who can read them require an authenticated session at peers.Admin.
 //
 // This is the SECOND of two independent locks on that write. The first is the
 // top-level auth wall (serveAdminMuxRequest + isAdminOnlyAPIPath), which is
@@ -4875,15 +4888,18 @@ func isAdminOnlyAPIPath(path string) bool {
 // path on its own. Both are keyed off the same cfg.Admin.RequireAuth policy: a
 // node deliberately run with authentication disabled has no identity system to
 // gate against and keeps its pre-existing open-admin behavior, matching
-// gateHandlerWithTrust. When authentication IS required the gate fails closed —
-// a missing auth handler admits nobody (auth.Handler.RequireTrust on a nil
-// receiver writes 401).
+// gateHandlerWithTrust. ?open is the exception: it answers what is encrypted
+// for everyone else, so without sign-in only the node's own machine gets it.
+// When authentication IS required the gate fails closed — a missing auth
+// handler admits nobody (auth.Handler.RequireTrust on a nil receiver writes
+// 401).
 //
 // resolveAuth is a function rather than a value because the auth handler is
 // constructed after this route is mounted.
 func gateNodeEPMWrite(inner http.HandlerFunc, requireAuth bool, resolveAuth func() *auth.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut && requireAuth {
+		opens := (r.URL.Query().Has("open") || r.URL.Path == nodeEPMReadersPath) && (requireAuth || !auth.RootPeerIsLocal(r))
+		if opens || r.Method == http.MethodPut && requireAuth {
 			var handler *auth.Handler
 			if resolveAuth != nil {
 				handler = resolveAuth()
@@ -6079,7 +6095,6 @@ func handleNodeEPMQR(n *node.Node) http.HandlerFunc {
 	}
 }
 
-// handleNodeEPM handles GET (binary EPM) and PUT (update profile) for the node's EPM.
 // nodeEPMWireService adapts the node's EPM service to the wire handler
 // without leaking a typed nil into the interface.
 func nodeEPMWireService(n *node.Node) api.NodeEPMService {
@@ -6099,8 +6114,12 @@ func nodePhotoService(n *node.Node) api.NodePhotoService {
 }
 
 // commitNodeEPM indexes and publishes the node's re-signed record after a
-// profile edit: the record itself, or the photo beside it.
+// profile edit: the record itself, or the photo beside it. It is nil on a node
+// without a store, which could not keep the edit.
 func commitNodeEPM(n *node.Node) api.NodeEPMCommit {
+	if n.Store() == nil {
+		return nil
+	}
 	return func(ctx context.Context, _ []byte) error {
 		if err := n.IndexLocalNodeEPM(); err != nil {
 			return err
@@ -6111,64 +6130,6 @@ func commitNodeEPM(n *node.Node) api.NodeEPMCommit {
 			}
 		}
 		return nil
-	}
-}
-
-func handleNodeEPM(n *node.Node) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		epmSvc := n.EPMService()
-		if epmSvc == nil {
-			http.Error(w, "EPM service not available", http.StatusServiceUnavailable)
-			return
-		}
-
-		switch r.Method {
-		case http.MethodGet:
-			epmData := epmSvc.GetNodeEPM()
-			if epmData == nil {
-				http.Error(w, "no EPM available", http.StatusNotFound)
-				return
-			}
-			w.Header().Set("Content-Type", "application/x-flatbuffers")
-			w.Write(epmData)
-
-		case http.MethodPut:
-			var profile epm.Profile
-			if err := json.NewDecoder(r.Body).Decode(&profile); err != nil {
-				http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-			if err := epmSvc.UpdateProfile(&profile); err != nil {
-				// §18: a rejected derivation path is OPERATOR INPUT, not a
-				// server fault. It must come back 400 with the validation text
-				// verbatim — that text explains the hardening rule, which is
-				// not guessable from a form field — and nothing may have been
-				// applied (UpdateProfile validates before it mutates).
-				if epm.IsKeyPathValidationError(err) {
-					http.Error(w, err.Error(), http.StatusBadRequest)
-					return
-				}
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			if err := n.IndexLocalNodeEPM(); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			if err := epmSvc.PublishEPM(r.Context(), n); err != nil {
-				log.Warnf("Failed to publish updated EPM PNM: %v", err)
-			}
-			epmData := epmSvc.GetNodeEPM()
-			if epmData == nil {
-				http.Error(w, "no EPM available", http.StatusNotFound)
-				return
-			}
-			w.Header().Set("Content-Type", "application/x-flatbuffers")
-			w.Write(epmData)
-
-		default:
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		}
 	}
 }
 
@@ -6622,11 +6583,7 @@ func runShowIdentity(cmd *cobra.Command, args []string) error {
 	// hardened one here is what made a single node look like it had two
 	// encryption paths depending on where you looked. The X25519 key stays an
 	// internal decryption detail.
-	var profile *epm.Profile
-	if p, err := epm.LoadProfile(cfg.Storage.Path); err == nil {
-		profile = p
-	}
-	if encPub, encPath, ok := epm.AdvertisedEncryptionKey(xpubStr, 0, profile); ok {
+	if encPub, encPath, ok := epm.AdvertisedEncryptionKey(xpubStr, 0, nil); ok {
 		fmt.Fprintf(os.Stderr, "Encryption Key: %s  (path: %s)\n", encPub, encPath)
 	} else {
 		// Never invent a key: say plainly that it could not be derived.

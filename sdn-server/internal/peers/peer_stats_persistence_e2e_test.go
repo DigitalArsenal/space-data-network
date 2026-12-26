@@ -1,7 +1,7 @@
 package peers
 
 // stack issue #2034 (third item): the peer registry appended a whole PRR
-// record, EPM and vCard included, whenever a statistic (LAST_SEEN, the
+// record, vCard included, whenever a statistic (LAST_SEEN, the
 // counters) moved, and again for every peer after each restart.
 //
 // This runs the real registry over the real FlatSQL store and counts the PRR
@@ -9,13 +9,12 @@ package peers
 //   - the first sighting of an unseen peer is saved at once, once;
 //   - statistics churn after it writes nothing inside the persist interval;
 //   - a restart over an unchanged registry writes nothing;
-//   - a change to identity, trust, notes, EPM, vCard or a deletion is saved at
+//   - a change to identity, trust, notes, vCard or a deletion is saved at
 //     once and carries the current statistics, and a failed save is reported;
 //   - after the interval, a statistics-only change is saved once;
 //   - the values in memory stay exact throughout.
 
 import (
-	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -56,13 +55,12 @@ func TestPeerStatisticsDoNotAppendRegistryRecords(t *testing.T) {
 
 	const peerCount = 12
 	const interval = time.Hour
-	epm := bytes.Repeat([]byte{0xe7}, 34*1024)
 	ids := make([]peer.ID, peerCount)
 
 	store, registry := open(interval)
 	for i := range ids {
 		ids[i] = test.RandPeerIDFatal(t)
-		tp := &TrustedPeer{ID: ids[i], TrustLevel: Standard, Name: "node", EPMData: epm, VCardData: "BEGIN:VCARD\nFN:node\nEND:VCARD"}
+		tp := &TrustedPeer{ID: ids[i], TrustLevel: Standard, Name: "node", VCardData: "BEGIN:VCARD\nFN:node\nEND:VCARD"}
 		if i%2 == 0 { // half the peers carry metadata, half none
 			tp.Metadata = map[string]string{"region": "test"}
 		}

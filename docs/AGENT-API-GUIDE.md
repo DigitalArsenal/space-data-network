@@ -77,7 +77,11 @@ in three cases.
    - `GET /api/node/info` — full public identity: peer_id, versions,
      EPM-derived addresses, chain proofs, listen addresses, onion address.
    - `GET /api/node/epm`, `/api/node/epm/json`, `/api/node/epm/vcard`,
-     `/api/node/epm/qr`
+     `/api/node/epm/qr` — the EPM as published. Details its owner encrypted
+     are not in it. An administrator gets them from
+     `GET /api/node/epm?open=true`, the readers from
+     `GET /api/node/epm/readers`, and the details other nodes encrypted for
+     this one from `GET /api/v1/nodes?open=true`.
    - `GET /api/relay/status` — peer_id, connections, configured_nodes,
      max_connections, load, mode, versions, uptime_seconds.
    - `GET /api/v1/catalog`, `/api/v1/data/health`

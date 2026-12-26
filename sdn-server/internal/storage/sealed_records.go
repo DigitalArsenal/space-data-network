@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -125,7 +126,9 @@ func (s *FlatSQLStore) OpenRecord(schemaName string, record []byte) ([]byte, err
 		return nil, err
 	}
 	defer id.Zero()
-	plain, err := b.d.api().OpenSealed(typ, record, [][]byte{id.EncryptionSeed})
+	record = sds.BareRecord(record)
+	frame := append(binary.LittleEndian.AppendUint32(make([]byte, 0, 4+len(record)), uint32(len(record))), record...)
+	plain, err := b.d.api().OpenSealed(typ, frame, [][]byte{id.EncryptionSeed})
 	return sds.BareRecord(plain), err
 }
 

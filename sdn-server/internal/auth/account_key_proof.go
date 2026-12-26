@@ -70,7 +70,7 @@ type accountKeyProof struct {
 // session key the statement names.
 func verifyAccountKeyProof(record []byte, origin string, now time.Time) (accountKeyProof, bool) {
 	var none accountKeyProof
-	if epm.VerifyEPMBuffer(record) != nil {
+	if epm.VerifyEPMBuffer(record) != nil || !EPM.SizePrefixedEPMBufferHasIdentifier(record) {
 		return none, false
 	}
 	card, entry := EPM.GetSizePrefixedRootAsEPM(record, 0), new(EPM.ChainProof)

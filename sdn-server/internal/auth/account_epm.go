@@ -1,41 +1,41 @@
 package auth
 
-// ACCOUNT EPMs — the server half (owner directive 2026-08-28):
+// The EPMs of a node's accounts (owner 2026-08-28, 2026-12-25; stack #3982,
+// #4030), at /api/auth/epm. GET answers the account's own EPM and PUT stores
+// it: filed as a record of the node, pinned, and bound to the account's row.
 //
-//	"for the 'profile fields' it needs to be in the UI for the EPM for this
-//	 particular key, and we need to be able to store it on the server and pin
-//	 it. All SDN nodes need to be able to pin all the EPMs that are created by
-//	 accounts tied to them"
+// The body is one or two size-prefixed records:
 //
-// GET  /api/auth/epm -> size-prefixed $EPM, or a JSON display projection when
-//                      the caller does not request application/x-flatbuffers.
-// PUT  /api/auth/epm <- size-prefixed $EPM profile proposal.
+//   - A signed EPM is the account's own, as its page signed it, with its
+//     details encrypted unless their owner chose otherwise. A second record is
+//     the page's list of who reads them, encrypted for the page. The node
+//     accepts them only from the key that signed them and cannot read them.
+//   - An unsigned EPM is a proposal from a page that has no such key. The node
+//     signs it. ?readers=<peer ID>,<peer ID> encrypts its details for those
+//     peers and this node, ?unencrypted=true sends them in the clear, and
+//     without either whoever could read them still can. GET answers this one
+//     in the clear, with headers that say who else can read it.
 //
-// The node builds and signs the record — see internal/epm/account_epm.go for
-// why the account cannot sign one itself — then stores it in the EPM.fbs lane,
-// pins it, and persists the account→epm_cid binding in the operator row.
-//
-// # The connectors-only boundary
-//
-// This file knows nothing about FlatSQL, Kubo, pin ledgers or CIDs beyond
-// carrying a string. It declares two PORTS — AccountEPMBuilder (satisfied by
-// *epm.Service) and AccountEPMStore (bound in main.go to the node's record +
-// pin lanes) — and calls them. A node that has bound neither refuses honestly
-// with 501 instead of pretending to have stored an identity.
+// This file knows nothing about FlatSQL, Kubo or pins: epm.Service makes the
+// records and AccountEPMStore, bound in main.go, keeps them.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 const (
@@ -47,26 +47,31 @@ const (
 	maxAccountEPMSavesPerDay = 60
 )
 
-// AccountEPMBuilder builds a signed $EPM record for one account subject.
-// *epm.Service satisfies it: the node lane's builder, different subject.
-type AccountEPMBuilder interface {
-	BuildAccountEPM(profile *epm.Profile, subject epm.AccountSubject) ([]byte, error)
+// AccountEPMs signs, checks and opens the EPMs of accounts. *epm.Service
+// satisfies it.
+type AccountEPMs interface {
+	IssueAccountEPM(profile *epm.Profile, subject epm.AccountSubject, sharing epm.Sharing) ([]byte, error)
+	SaveAccountSharing(subject epm.AccountSubject, sharing epm.Sharing) error
+	OpenAccountEPM(record []byte, subject epm.AccountSubject) (open []byte, sharing epm.Sharing, listed bool, err error)
+	FileAccountEPM(record, readers, signer []byte) error
+	AccountReaders(record []byte) ([]byte, error)
 }
 
 // AccountEPMStore is the record + pin lane. Store returns the CID the record
 // was filed under; Pinned answers whether the record is still both retained by
 // the store AND covered by a pin entry, which is the question the fleet-law
-// reconciler asks on every pass.
+// reconciler asks on every pass; Drop lets go of a record this node signed.
 type AccountEPMStore interface {
-	StoreAccountEPM(ctx context.Context, sourceName string, epmBytes []byte) (string, error)
-	AccountEPMPinned(ctx context.Context, cid string) (bool, error)
+	StoreAccountEPM(ctx context.Context, subjectKeyHex string, epmBytes []byte) (string, error)
+	AccountEPMPinned(ctx context.Context, cid string, epmBytes []byte) (bool, error)
+	DropAccountEPM(ctx context.Context, cid string, epmBytes []byte) error
 }
 
-// SetAccountEPMServices binds the account-EPM ports. Leaving them unbound is a
-// valid deployment: the endpoint then refuses honestly.
-func (h *Handler) SetAccountEPMServices(builder AccountEPMBuilder, store AccountEPMStore) {
-	h.accountEPMBuilder = builder
-	h.accountEPMStore = store
+// SetAccountEPMServices binds the account-EPM ports; readerKey finds the
+// encryption key of a peer. Leaving them unbound is a valid deployment: the
+// endpoint then refuses honestly.
+func (h *Handler) SetAccountEPMServices(epms AccountEPMs, store AccountEPMStore, readerKey func(string) ([]byte, error)) {
+	h.accountEPMs, h.accountEPMStore, h.readerKey = epms, store, readerKey
 }
 
 // AccountEPMBinding is one durable account→epm_cid binding, as persisted in the
@@ -76,18 +81,31 @@ type AccountEPMBinding struct {
 	SigningPubKeyHex string
 	CID              string
 	EPMData          []byte
-	PhotoDataURL     string
-	UpdatedAt        time.Time
+	// PhotoDataURL is the photo kept beside a record from before EPM had
+	// PHOTO, until the reconciler signs that record again.
+	PhotoDataURL string
+	UpdatedAt    time.Time
 }
 
-// SaveAccountEPM persists the binding: the signed record bytes, the CID the
-// node pinned them under, and the photo data URL kept beside a record stored
-// before EPM had PHOTO.
+func (b AccountEPMBinding) subject() epm.AccountSubject {
+	return epm.AccountSubject{SigningPubKeyHex: b.SigningPubKeyHex}
+}
+
+// lockAccountEPM lets one change of an account's EPM happen at a time: what is
+// stored, who reads it and what the account is bound to belong together.
+func (s *UserStore) lockAccountEPM(xpub string) (unlock func()) {
+	lock, _ := s.epmChanges.LoadOrStore(strings.TrimSpace(xpub), new(sync.Mutex))
+	lock.(*sync.Mutex).Lock()
+	return lock.(*sync.Mutex).Unlock
+}
+
+// SaveAccountEPM persists the binding: the record as it was published and the
+// CID the node pinned it under.
 //
 // This is the durability half of the owner directive. It survives restarts
 // because it is a column write in the same operator row the account signs in
 // against, not a cache.
-func (s *UserStore) SaveAccountEPM(xpub string, epmBytes []byte, cid, photoDataURL string) error {
+func (s *UserStore) SaveAccountEPM(xpub string, epmBytes []byte, cid string) error {
 	trimmed := strings.TrimSpace(xpub)
 	if trimmed == "" {
 		return fmt.Errorf("account EPM binding requires an xpub")
@@ -104,8 +122,8 @@ func (s *UserStore) SaveAccountEPM(xpub string, epmBytes []byte, cid, photoDataU
 
 	save := func() (bool, error) {
 		result, err := s.db.Exec(
-			`UPDATE users SET epm_data = ?, epm_cid = ?, epm_updated_at = ?, epm_photo_data_url = ? WHERE xpub = ?`,
-			epmBytes, strings.TrimSpace(cid), time.Now().Unix(), strings.TrimSpace(photoDataURL), trimmed,
+			`UPDATE users SET epm_data = ?, epm_cid = ?, epm_updated_at = ?, epm_photo_data_url = '' WHERE xpub = ?`,
+			epmBytes, strings.TrimSpace(cid), time.Now().Unix(), trimmed,
 		)
 		if err != nil {
 			return false, fmt.Errorf("failed to persist account EPM binding: %w", err)
@@ -214,6 +232,7 @@ func (h *Handler) handleAccountEPM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session = h.maybeRefreshSessionCookie(w, r, session)
+	defer h.userStore.lockAccountEPM(session.XPub)()
 
 	switch r.Method {
 	case http.MethodGet:
@@ -229,59 +248,33 @@ func (h *Handler) handleAccountEPM(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) serveAccountEPM(w http.ResponseWriter, r *http.Request, session *Session) {
 	binding, ok, err := h.userStore.AccountEPM(session.XPub)
 	if err != nil {
-		log.Warnf("account EPM read failed for %s: %v", XPubFingerprint(session.XPub), err)
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the stored identity could not be read"})
+		h.accountEPMFailed(w, session, "read", "the stored profile could not be read", err)
 		return
 	}
 	if !ok {
-		writeJSON(w, http.StatusNotFound, errorResponse{Code: "not_found", Message: "this account has not published an identity yet"})
+		writeJSON(w, http.StatusNotFound, errorResponse{Code: "not_found", Message: "this account has not published a profile yet"})
 		return
 	}
-	if strings.Contains(r.Header.Get("Accept"), epm.EPMContentType) {
-		w.Header().Set("Content-Type", epm.EPMContentType)
-		w.Header().Set("X-SDN-EPM-CID", binding.CID)
-		w.Header().Set("Last-Modified", binding.UpdatedAt.UTC().Format(http.TimeFormat))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(binding.EPMData)
-		return
-	}
-	projection := epm.AccountEPMJSON(binding.EPMData, binding.PhotoDataURL)
-	if projection == nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the stored identity is not a readable EPM record"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"cid":        binding.CID,
-		"epm":        projection,
-		"updated_at": binding.UpdatedAt.UTC().Format(time.RFC3339),
-	})
+	h.writeAccountEPM(w, r, session, binding)
 }
 
 func (h *Handler) storeAccountEPM(w http.ResponseWriter, r *http.Request, session *Session) {
-	builder, store := h.accountEPMBuilder, h.accountEPMStore
-	if builder == nil || store == nil {
+	if h.accountEPMs == nil || h.accountEPMStore == nil {
 		writeJSON(w, http.StatusNotImplemented, errorResponse{
 			Code:    "account_epm_unavailable",
-			Message: "this node has no identity record lane bound, so it cannot store an account identity",
+			Message: "this node keeps no records, so it cannot store an account's profile",
 		})
 		return
 	}
 
 	// A missing row is not an auth failure — the session already proved itself
-	// — but an account EPM is written INTO the row and is ABOUT the key bound
-	// to it. Without a row there is neither a subject nor a place to keep it.
+	// — but an account's EPM is bound to its row. Without a row there is
+	// neither a subject nor a place to keep it.
 	user, err := h.userStore.GetUser(session.XPub)
 	if err != nil || user == nil {
 		writeJSON(w, http.StatusNotFound, errorResponse{
 			Code:    "no_account",
 			Message: "this session has no account row on this node",
-		})
-		return
-	}
-	if strings.TrimSpace(user.SigningPubKeyHex) == "" {
-		writeJSON(w, http.StatusForbidden, errorResponse{
-			Code:    "no_signing_key",
-			Message: "this account has no bound signing key, so it has no identity to publish",
 		})
 		return
 	}
@@ -293,87 +286,248 @@ func (h *Handler) storeAccountEPM(w http.ResponseWriter, r *http.Request, sessio
 		})
 		return
 	}
-
-	limit := maxAccountEPMProfileBytes
-	if session.TrustLevel < peers.Admin {
-		limit = epm.MaxEPMSize
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxAccountEPMProfileBytes+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: "could not read the request body"})
 		return
 	}
-	if len(body) > limit {
+	record, readers := splitAccountEPM(body)
+	limit := maxAccountEPMProfileBytes
+	if session.TrustLevel < peers.Admin {
+		limit = epm.MaxEPMSize
+	}
+	if len(record) > limit || len(readers) > epm.MaxEPMSize {
 		writeProfileTooLarge(w, limit)
 		return
 	}
-	profile, err := epm.DecodeProfileEPM(body)
+	if err := epm.VerifyEPMBuffer(record); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_epm", Message: err.Error()})
+		return
+	}
+	current, stored, err := h.userStore.AccountEPM(session.XPub)
+	if err != nil {
+		h.accountEPMFailed(w, session, "read", "the stored profile could not be read", err)
+		return
+	}
+	if epm.IsOwnEPM(record) {
+		h.fileOwnAccountEPM(w, r, session, current, record, readers)
+		return
+	}
+	if stored && epm.IsOwnEPM(current.EPMData) {
+		writeJSON(w, http.StatusConflict, errorResponse{
+			Code:    "signed_by_owner",
+			Message: "this profile is signed with its owner's own key; change it where they signed it",
+		})
+		return
+	}
+	h.issueAccountEPM(w, r, session, user, current, record)
+}
+
+// splitAccountEPM is the EPM of a request and the record that follows it.
+func splitAccountEPM(body []byte) (record, readers []byte) {
+	if len(body) >= 4 {
+		if n := 4 + uint64(binary.LittleEndian.Uint32(body)); n < uint64(len(body)) {
+			return body[:n], body[n:]
+		}
+	}
+	return body, nil
+}
+
+// fileOwnAccountEPM keeps the EPM an account's page signed.
+func (h *Handler) fileOwnAccountEPM(w http.ResponseWriter, r *http.Request, session *Session, current AccountEPMBinding, record, readers []byte) {
+	if epm.IsSealedEPM(record) {
+		record = sds.BareRecord(record)
+	}
+	if !bytes.Equal(record, current.EPMData) && !h.mayChangeAccountEPM(w, session) {
+		return
+	}
+	if err := h.accountEPMs.FileAccountEPM(record, readers, session.SigningKey); err != nil {
+		status, code := http.StatusBadRequest, "invalid_epm"
+		if errors.Is(err, epm.ErrNotTheAccounts) {
+			status, code = http.StatusForbidden, "not_the_accounts"
+		} else if errors.Is(err, epm.ErrEPMRevisionRollback) {
+			status, code = http.StatusConflict, "newer_stored"
+		}
+		writeJSON(w, status, errorResponse{Code: code, Message: err.Error()})
+		return
+	}
+	h.keepAccountEPM(w, r, session, current, record)
+}
+
+// issueAccountEPM signs the profile an account proposes.
+func (h *Handler) issueAccountEPM(w http.ResponseWriter, r *http.Request, session *Session, user *User, current AccountEPMBinding, proposal []byte) {
+	if strings.TrimSpace(user.SigningPubKeyHex) == "" {
+		writeJSON(w, http.StatusForbidden, errorResponse{
+			Code:    "no_signing_key",
+			Message: "this account has no bound signing key, so it has no identity to publish",
+		})
+		return
+	}
+	profile, err := epm.DecodeProfileEPM(proposal)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_epm", Message: err.Error()})
 		return
 	}
-
-	epmBytes, err := builder.BuildAccountEPM(profile, epm.AccountSubject{SigningPubKeyHex: user.SigningPubKeyHex})
+	asked, err := epm.SharingFromQuery(r.URL.Query(), h.readerKey)
 	if err != nil {
-		if epm.IsKeyPathValidationError(err) || errors.Is(err, epm.ErrNoAccountSigningKey) {
-			writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: err.Error()})
-			return
-		}
-		log.Warnf("account EPM build failed for %s: %v", XPubFingerprint(session.XPub), err)
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the identity record could not be built"})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_readers", Message: err.Error()})
 		return
 	}
-	if len(epmBytes) > epm.MaxEPMSize {
+	subject := epm.AccountSubject{SigningPubKeyHex: user.SigningPubKeyHex}
+	var open []byte
+	var sharing epm.Sharing
+	var listed bool
+	if len(current.EPMData) > 0 {
+		if open, sharing, listed, err = h.accountEPMs.OpenAccountEPM(current.EPMData, subject); err != nil {
+			h.accountEPMFailed(w, session, "open", "the stored profile could not be read", err)
+			return
+		}
+		if !listed {
+			open, sharing = nil, epm.Sharing{}
+		}
+	}
+	before := sharing
+	if asked != nil {
+		if !asked.Equal(sharing) {
+			open = nil
+		}
+		sharing = *asked
+	}
+	record, err := h.accountEPMs.IssueAccountEPM(profile, subject, sharing)
+	if err != nil {
+		switch {
+		case epm.IsKeyPathValidationError(err) || errors.Is(err, epm.ErrNoAccountSigningKey):
+			writeJSON(w, http.StatusBadRequest, errorResponse{Code: "invalid_request", Message: err.Error()})
+		case errors.Is(err, epm.ErrCannotEncryptProfile):
+			writeJSON(w, http.StatusConflict, errorResponse{Code: "cannot_encrypt", Message: err.Error()})
+		default:
+			h.accountEPMFailed(w, session, "build", "the profile could not be signed", err)
+		}
+		return
+	}
+	if len(record) > epm.MaxEPMSize {
 		writeProfileTooLarge(w, epm.MaxEPMSize)
 		return
 	}
 	// The node signed it; verify its own output before anything is stored. A
 	// record that cannot be verified is never filed under an account's name.
-	if err := epm.VerifyEPMSignature(epmBytes); err != nil {
-		log.Warnf("account EPM self-verification failed for %s: %v", XPubFingerprint(session.XPub), err)
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the identity record did not verify"})
-		return
-	}
-
-	current, stored, err := h.userStore.AccountEPM(session.XPub)
-	if err != nil {
-		log.Warnf("account EPM read failed for %s: %v", XPubFingerprint(session.XPub), err)
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: "the stored identity could not be read"})
+	if err := epm.VerifyEPMSignature(record); err != nil {
+		h.accountEPMFailed(w, session, "check", "the profile did not verify", err)
 		return
 	}
 	// Saving what is already stored makes no second record of it.
-	if stored && epm.SameAccountEPM(current.EPMData, epmBytes) {
-		writeAccountEPM(w, current.CID, current.EPMData)
+	if open != nil {
+		if now, _, _, err := h.accountEPMs.OpenAccountEPM(record, subject); err == nil && epm.SameAccountEPM(open, now) {
+			h.writeAccountEPM(w, r, session, current)
+			return
+		}
+	}
+	if !h.mayChangeAccountEPM(w, session) {
 		return
 	}
-	if session.TrustLevel < peers.Admin &&
-		!h.allowRateLimitedIn("account-epm:"+session.XPub, maxAccountEPMSavesPerDay, 24*time.Hour, time.Now()) {
-		writeJSON(w, http.StatusTooManyRequests, errorResponse{
-			Code:    "too_many_saves",
-			Message: fmt.Sprintf("a profile can change %d times a day", maxAccountEPMSavesPerDay),
-		})
+	if err := h.accountEPMs.SaveAccountSharing(subject, sharing); err != nil {
+		h.accountEPMFailed(w, session, "store", "the node could not store the profile", err)
 		return
 	}
-
-	cid, err := store.StoreAccountEPM(r.Context(), AccountEPMSourceName(user.SigningPubKeyHex), epmBytes)
-	if err != nil {
-		log.Warnf("account EPM store failed for %s: %v", XPubFingerprint(session.XPub), err)
-		writeJSON(w, http.StatusBadGateway, errorResponse{Code: "store_failed", Message: "the node could not store the identity record"})
+	if h.keepAccountEPM(w, r, session, current, record) || !listed {
 		return
 	}
-	// A photo kept beside the record from before EPM had PHOTO stays there.
-	if err := h.userStore.SaveAccountEPM(session.XPub, epmBytes, cid, current.PhotoDataURL); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: err.Error()})
-		return
+	// The profile stayed as it was, and so does who reads it.
+	if err := h.accountEPMs.SaveAccountSharing(subject, before); err != nil {
+		log.Warnf("Who reads the profile of %s could not be put back: %v", XPubFingerprint(session.XPub), err)
 	}
-	writeAccountEPM(w, cid, epmBytes)
 }
 
-func writeAccountEPM(w http.ResponseWriter, cid string, epmBytes []byte) {
-	w.Header().Set("Content-Type", epm.EPMContentType)
-	w.Header().Set("X-SDN-EPM-CID", cid)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(epmBytes)
+// keepAccountEPM pins an account's EPM, binds it to the account and answers.
+// The one it replaces is let go when this node signed it. False when the
+// account has the one it had.
+func (h *Handler) keepAccountEPM(w http.ResponseWriter, r *http.Request, session *Session, current AccountEPMBinding, record []byte) bool {
+	user, err := h.userStore.GetUser(session.XPub)
+	if err != nil || user == nil {
+		h.accountEPMFailed(w, session, "store", "the account could not be read", err)
+		return false
+	}
+	cid, err := h.accountEPMStore.StoreAccountEPM(r.Context(), user.SigningPubKeyHex, record)
+	if err != nil {
+		h.accountEPMFailed(w, session, "store", "the node could not store the profile", err)
+		return false
+	}
+	if err := h.userStore.SaveAccountEPM(session.XPub, record, cid); err != nil {
+		h.accountEPMFailed(w, session, "store", "the node could not store the profile", err)
+		return false
+	}
+	dropIssuedEPM(r.Context(), h.accountEPMStore, current, cid)
+	h.serveAccountEPM(w, r, session)
+	return true
+}
+
+// dropIssuedEPM lets go of an EPM this node signed for an account, once the
+// account has another.
+func dropIssuedEPM(ctx context.Context, store AccountEPMStore, old AccountEPMBinding, now string) {
+	if old.CID == "" || old.CID == now || epm.IsOwnEPM(old.EPMData) {
+		return
+	}
+	if err := store.DropAccountEPM(ctx, old.CID, old.EPMData); err != nil {
+		log.Warnf("The replaced account EPM %s is still kept: %v", old.CID, err)
+	}
+}
+
+func (h *Handler) mayChangeAccountEPM(w http.ResponseWriter, session *Session) bool {
+	if session.TrustLevel >= peers.Admin || h.allowRateLimitedIn("account-epm:"+session.XPub, maxAccountEPMSavesPerDay, 24*time.Hour, time.Now()) {
+		return true
+	}
+	writeJSON(w, http.StatusTooManyRequests, errorResponse{
+		Code:    "too_many_saves",
+		Message: fmt.Sprintf("a profile can change %d times a day", maxAccountEPMSavesPerDay),
+	})
+	return false
+}
+
+func (h *Handler) accountEPMFailed(w http.ResponseWriter, session *Session, what, message string, err error) {
+	log.Warnf("account EPM %s failed for %s: %v", what, XPubFingerprint(session.XPub), err)
+	writeJSON(w, http.StatusInternalServerError, errorResponse{Code: "server_error", Message: message})
+}
+
+// writeAccountEPM answers an account its own EPM: as its page signed it,
+// followed by the page's list of readers, or, when this node signed it, in the
+// clear.
+func (h *Handler) writeAccountEPM(w http.ResponseWriter, r *http.Request, session *Session, binding AccountEPMBinding) {
+	record, readers := binding.EPMData, []byte(nil)
+	var err error
+	if epm.IsOwnEPM(record) {
+		if h.accountEPMs != nil {
+			readers, err = h.accountEPMs.AccountReaders(record)
+		}
+	} else if h.accountEPMs != nil {
+		record, _, _, err = h.accountEPMs.OpenAccountEPM(record, binding.subject())
+	}
+	if err != nil {
+		h.accountEPMFailed(w, session, "read", "the stored profile could not be read", err)
+		return
+	}
+	if strings.Contains(r.Header.Get("Accept"), epm.EPMContentType) || r.Method == http.MethodPut {
+		w.Header().Set("Content-Type", epm.EPMContentType)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-SDN-EPM-CID", binding.CID)
+		w.Header().Set("Last-Modified", binding.UpdatedAt.UTC().Format(http.TimeFormat))
+		w.WriteHeader(http.StatusOK)
+		for _, frame := range [][]byte{record, readers} {
+			if len(frame) > 0 {
+				_, _ = w.Write(sds.SizePrefixed(sds.BareRecord(frame)))
+			}
+		}
+		return
+	}
+	projection := epm.AccountEPMJSON(record)
+	if projection == nil {
+		h.accountEPMFailed(w, session, "read", "the stored profile is not a readable EPM record", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"cid":        binding.CID,
+		"epm":        projection,
+		"updated_at": binding.UpdatedAt.UTC().Format(time.RFC3339),
+	})
 }
 
 func writeProfileTooLarge(w http.ResponseWriter, limit int) {
@@ -381,18 +535,4 @@ func writeProfileTooLarge(w http.ResponseWriter, limit int) {
 		Code:    "profile_too_large",
 		Message: fmt.Sprintf("a profile must be %d bytes or smaller", limit),
 	})
-}
-
-// AccountEPMSourceName is the SourceName every account EPM is tagged with: a
-// fingerprint of the account's signing key, so the lane is queryable per
-// account without putting the raw key in a source tag.
-func AccountEPMSourceName(signingPubKeyHex string) string {
-	trimmed := strings.ToLower(strings.TrimSpace(signingPubKeyHex))
-	if trimmed == "" {
-		return ""
-	}
-	if len(trimmed) <= 16 {
-		return trimmed
-	}
-	return trimmed[:16]
 }

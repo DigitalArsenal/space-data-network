@@ -34,7 +34,7 @@ type TopicPublisher interface {
 // and publishes a PNM with FILE_ID="EPM".
 func (s *Service) PublishEPM(ctx context.Context, publisher TopicPublisher) error {
 	s.mu.RLock()
-	epmData := s.epmBytes
+	epmData := s.published
 	identity := s.identity
 	peerID := s.peerID
 	s.mu.RUnlock()
@@ -101,10 +101,14 @@ func (s *Service) PublishEPM(ctx context.Context, publisher TopicPublisher) erro
 }
 
 // ComputeEPMCID returns the deterministic raw CIDv1 used to identify an EPM
-// payload in directory records and EPM PubSub announcements.
+// payload in directory records and EPM PubSub announcements. An encrypted one
+// is hashed as it is stored, without a size prefix.
 func ComputeEPMCID(epmData []byte) (string, error) {
 	if len(epmData) == 0 {
 		return "", fmt.Errorf("no EPM data to publish")
+	}
+	if IsSealedEPM(epmData) {
+		epmData = sds.BareRecord(epmData)
 	}
 	hash := sha256.Sum256(epmData)
 	multihash, err := mh.Encode(hash[:], mh.SHA2_256)
@@ -195,7 +199,7 @@ func (s *Service) HandlePNMEPM(pnmData []byte, fromPeer string) {
 		log.Warnf("EPM PNM from %s rejected: malformed EPM buffer: %v", fromPeer, err)
 		return
 	}
-	if err := VerifyDetachedSignature(epmData, []byte(epmCIDStr), pnmSigBytes); err != nil {
+	if err := verifyAnnouncementSignature(epmData, string(pnm.SIGNATURE_TYPE()), []byte(epmCIDStr), pnmSigBytes); err != nil {
 		// Also accept a signature made by the sender's libp2p identity key if
 		// it embeds a recoverable public key matching target.
 		verifiedByPeerKey := false

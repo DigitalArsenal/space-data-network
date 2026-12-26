@@ -5,26 +5,20 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/libp2p/go-libp2p/core/peer"
-
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
-	"github.com/spacedatanetwork/sdn-server/internal/peers"
-	"github.com/spacedatanetwork/sdn-server/internal/vcard"
 )
 
-// loadEnrolledPeerEPMs loads operator-managed signed EPM records (*.epm)
-// from dir into the peer registry, so an enrolled fleet peer's full crypto
-// identity is held from provisioning — even while the peer is offline, and
-// immune to the registry-projection/hydration race (owner directive
-// 2026-07-31: "on instantiation, once the keys are generated, you have all
-// the info you need to get this").
+// loadEnrolledPeerEPMs files operator-managed signed EPM records (*.epm) from
+// dir with the node's records, so an enrolled fleet peer's full crypto
+// identity is held from provisioning — even while the peer is offline (owner
+// directive 2026-07-31: "on instantiation, once the keys are generated, you
+// have all the info you need to get this").
 //
-// Every file must be a size-prefixed EPM FlatBuffer whose self-signature
-// verifies and whose advertised peer id decodes — anything else is skipped
-// loudly. Returns how many records were loaded.
-func loadEnrolledPeerEPMs(dir string, registry *peers.Registry) int {
+// Every file must be a signed EPM that proves the peer it names; anything else
+// is skipped loudly. Returns how many records were loaded.
+func loadEnrolledPeerEPMs(dir string, service *epm.Service) int {
 	dir = strings.TrimSpace(dir)
-	if dir == "" || registry == nil {
+	if dir == "" || service == nil {
 		return 0
 	}
 	entries, err := os.ReadDir(dir)
@@ -38,46 +32,17 @@ func loadEnrolledPeerEPMs(dir string, registry *peers.Registry) int {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		epmBytes, err := os.ReadFile(path)
+		record, err := os.ReadFile(path)
 		if err != nil {
 			log.Warnf("peer-epm-enrollment: read %s: %v", path, err)
 			continue
 		}
-		if err := epm.VerifyEPMSignature(epmBytes); err != nil {
-			log.Warnf("peer-epm-enrollment: %s failed signature verification, skipped: %v", path, err)
+		if err := service.EnrolPeerEPM(record); err != nil {
+			log.Warnf("peer-epm-enrollment: %s skipped: %v", path, err)
 			continue
-		}
-		peerIDStr, err := epm.PeerIDFromEPM(epmBytes)
-		if err != nil || peerIDStr == "" {
-			log.Warnf("peer-epm-enrollment: %s advertises no peer id, skipped: %v", path, err)
-			continue
-		}
-		pid, err := peer.Decode(peerIDStr)
-		if err != nil {
-			log.Warnf("peer-epm-enrollment: %s advertises invalid peer id %q, skipped: %v", path, peerIDStr, err)
-			continue
-		}
-		tp, err := registry.GetPeer(pid)
-		if err != nil {
-			tp = &peers.TrustedPeer{ID: pid, TrustLevel: peers.Standard}
-			if addErr := registry.AddPeer(tp); addErr != nil {
-				log.Warnf("peer-epm-enrollment: add peer %s: %v", peerIDStr, addErr)
-				continue
-			}
-			tp, err = registry.GetPeer(pid)
-			if err != nil {
-				continue
-			}
-		}
-		tp.EPMData = append([]byte(nil), epmBytes...)
-		if vcardStr, err := vcard.EPMToVCard(epmBytes); err == nil {
-			tp.VCardData = vcardStr
-		}
-		if err := registry.UpdatePeer(tp); err != nil {
-			log.Warnf("peer-epm-enrollment: persist %s: %v", peerIDStr, err)
 		}
 		loaded++
-		log.Infof("peer-epm-enrollment: loaded signed EPM for %s from %s (%d bytes)", peerIDStr, entry.Name(), len(epmBytes))
+		log.Infof("peer-epm-enrollment: loaded %s (%d bytes)", entry.Name(), len(record))
 	}
 	return loaded
 }

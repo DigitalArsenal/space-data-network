@@ -1,7 +1,6 @@
 package epm
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -27,10 +26,11 @@ const (
 	streamReadDeadline = 15 * time.Second
 	// streamWriteDeadline is the max time to send a response.
 	streamWriteDeadline = 10 * time.Second
-	// MaxEPMSize is the max EPM binary size (64 KB).
-	MaxEPMSize = 64 * 1024
-	// maxEPMSize is the max EPM binary size (64 KB).
-	maxEPMSize = MaxEPMSize
+	// MaxEPMSize bounds an EPM on the wire: maxOpenEPMSize and, when it is
+	// encrypted, the key wraps of 64 readers.
+	MaxEPMSize = 192 * 1024
+	// maxOpenEPMSize bounds an EPM in the clear.
+	maxOpenEPMSize = 64 * 1024
 
 	// Status codes
 	statusOK       uint32 = 0
@@ -178,9 +178,9 @@ func (s *Service) RequestPeerEPM(ctx context.Context, h host.Host, target peer.I
 	status := binary.LittleEndian.Uint32(respHeader[0:4])
 	dataLen := binary.LittleEndian.Uint32(respHeader[4:8])
 
-	if dataLen > maxEPMSize {
+	if dataLen > MaxEPMSize {
 		_ = stream.Reset()
-		log.Warnf("epm-exchange reply from %s refused: EPM length %d exceeds %d", target, dataLen, maxEPMSize)
+		log.Warnf("epm-exchange reply from %s refused: EPM length %d exceeds %d", target, dataLen, MaxEPMSize)
 		return nil
 	}
 	if status != statusOK || dataLen == 0 {
@@ -210,9 +210,8 @@ var errMalformedEPMBuffer = errors.New("malformed EPM FlatBuffer")
 
 // VerifyAndStorePeerEPM validates buffer safety, embedded signature, dual
 // transport PeerID binding (T-03), and revision monotonicity for epmData, then
-// stores the verified CIDv1 block in the dedicated 30-day TTL store (when
-// bound), updates the peer registry metadata without duplicating unpinned
-// blobs into PRR.fbs, and notifies onPeerEPMStored.
+// files it as a record of the node's store, updates the peer registry
+// metadata, and notifies onPeerEPMStored.
 func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 	if len(epmData) == 0 || len(epmData) > MaxEPMSize {
 		return fmt.Errorf("%w: size %d out of bounds", errMalformedEPMBuffer, len(epmData))
@@ -226,18 +225,9 @@ func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 	}
 	target = verified.PeerID
 	s.signers.add(epmData)
-
-	if ttlStore := s.TTLStore(); ttlStore != nil {
-		if err := ttlStore.PutPeerEPM(
-			target.String(),
-			verified.CID,
-			epmData,
-			verified.SigningPublicKeyHex,
-			verified.RevisionSeq,
-			time.Now().UTC(),
-		); err != nil {
-			return fmt.Errorf("store peer EPM in TTL cache: %w", err)
-		}
+	saidBefore, orgBefore := ExtractPeerNameOrg(s.PeerEPMBytes(target))
+	if err := s.savePeerEPM(verified, epmData); err != nil {
+		return fmt.Errorf("store peer EPM: %w", err)
 	}
 
 	if s.registry == nil {
@@ -261,24 +251,21 @@ func (s *Service) VerifyAndStorePeerEPM(target peer.ID, epmData []byte) error {
 
 	if tp != nil {
 		identityChanged := ApplyEPMIdentityToPeer(tp, epmData)
+		// A name the peer no longer states in the clear is not kept for it.
+		name, org := ExtractPeerNameOrg(epmData)
+		if name == "" && saidBefore != "" && tp.Name == saidBefore {
+			tp.Name, identityChanged = "", true
+		}
+		if org == "" && orgBefore != "" && tp.Organization == orgBefore {
+			tp.Organization, identityChanged = "", true
+		}
 		if tp.Metadata == nil {
 			tp.Metadata = make(map[string]string)
 		}
 		prevCID := tp.Metadata["epm_cid"]
 		tp.Metadata["epm_cid"] = verified.CID
-		hasTTL := s.TTLStore() != nil
-		if !hasTTL && bytes.Equal(tp.EPMData, epmData) && tp.VCardData != "" && !identityChanged && prevCID == verified.CID {
+		if prevCID == verified.CID && !identityChanged && tp.VCardData != "" {
 			return nil
-		}
-		if hasTTL && prevCID == verified.CID && !identityChanged {
-			return nil
-		}
-		if !hasTTL {
-			tp.EPMData = append([]byte(nil), epmData...)
-		} else {
-			// Full bytes live in the dedicated 30-day TTL CID store rather than
-			// duplicating inline EPMData into PRR.fbs (#3357).
-			tp.EPMData = nil
 		}
 		if vcardStr, err := vcard.EPMToVCard(epmData); err == nil {
 			tp.VCardData = vcardStr

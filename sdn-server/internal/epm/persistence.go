@@ -1,12 +1,6 @@
 package epm
 
-import (
-	"encoding/json"
-	"os"
-	"path/filepath"
-)
-
-const profileFileName = "epm-profile.json"
+import "strings"
 
 // Profile holds the user-editable fields of an EPM.
 // Cryptographic keys and multiformat addresses are auto-populated from
@@ -60,32 +54,12 @@ func (a *Address) IsEmpty() bool {
 		a.PostalCode == "" && a.Street == "" && a.POBox == ""
 }
 
-// SaveProfile persists an EPM profile to the keys directory.
-func SaveProfile(dataDir string, profile *Profile) error {
-	keysDir := filepath.Join(dataDir, "keys")
-	if err := os.MkdirAll(keysDir, 0700); err != nil {
-		return err
-	}
-
-	data, err := json.MarshalIndent(profile, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(filepath.Join(keysDir, profileFileName), data, 0600)
-}
-
-// LoadProfile loads an EPM profile from the keys directory.
-func LoadProfile(dataDir string) (*Profile, error) {
-	path := filepath.Join(dataDir, "keys", profileFileName)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	var profile Profile
-	if err := json.Unmarshal(data, &profile); err != nil {
-		return nil, err
-	}
-	return &profile, nil
+// IsEmpty reports that the profile says nothing: the EPM then holds only the
+// node's public keys and addresses.
+func (p *Profile) IsEmpty() bool {
+	return p == nil || p.DN == "" && p.LegalName == "" && p.FamilyName == "" && p.GivenName == "" &&
+		p.AdditionalName == "" && p.HonorificPrefix == "" && p.HonorificSuffix == "" &&
+		p.JobTitle == "" && p.Occupation == "" && p.Email == "" && p.Telephone == "" &&
+		strings.TrimSpace(p.PhotoDataURL) == "" && len(p.AlternateNames) == 0 &&
+		(p.Address == nil || p.Address.IsEmpty())
 }

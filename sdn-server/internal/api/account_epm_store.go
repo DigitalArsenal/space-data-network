@@ -27,31 +27,32 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
-const (
-	// accountEPMProviderID tags the lane so account EPMs are queryable as one.
-	accountEPMProviderID = "account"
-	// accountEPMPinRole distinguishes these ledger rows from dataset pins.
-	accountEPMPinRole = "account-epm"
-	// accountEPMSchema is the SDS standard an account identity is stored as.
-	accountEPMSchema = "EPM.fbs"
-)
+// accountEPMSchema is the type an account's EPM is stored as: EPM, or
+// EPM_SEALED with its details encrypted.
+func accountEPMSchema(record []byte) string {
+	if epm.IsSealedEPM(record) {
+		return sds.SealedSchemaName("EPM.fbs")
+	}
+	return "EPM.fbs"
+}
 
 // AccountEPMBlockstore is the optional Kubo half of the pin: bytes in, the CID
 // Kubo reports back out, pinned (ACCOUNT_EPM, always pinned by the node pin
 // policy). main.go binds it; an unbound blockstore is a valid node.
 type AccountEPMBlockstore interface {
 	PutBlock(ctx context.Context, data []byte) (string, error)
-}
-
-type accountEPMBlockstorePresence interface {
 	Held(ctx context.Context, cid string) (bool, error)
+	Unpin(ctx context.Context, cid string) error
 }
 
 // AccountEPMStore stores and pins the $EPM records of accounts tied to this node.
@@ -77,24 +78,18 @@ func NewAccountEPMStore(store *storage.FlatSQLStore, nodePeerID string, blocksto
 
 // StoreAccountEPM stores the signed record, ledgers its pin, and (when a
 // blockstore is attached) pins the block in Kubo. Returns the record CID.
-func (s *AccountEPMStore) StoreAccountEPM(ctx context.Context, sourceName string, epmBytes []byte) (string, error) {
+func (s *AccountEPMStore) StoreAccountEPM(ctx context.Context, subjectKeyHex string, epmBytes []byte) (string, error) {
 	if s == nil || s.store == nil {
 		return "", fmt.Errorf("account EPM store is not bound")
 	}
 	if len(epmBytes) == 0 {
 		return "", fmt.Errorf("account EPM record bytes are required")
 	}
-	sourceName = strings.TrimSpace(sourceName)
-	if sourceName == "" {
-		return "", fmt.Errorf("account EPM source name is required")
+	schema, tags := accountEPMSchema(epmBytes), epm.AccountEPMTags(s.nodePeerID, subjectKeyHex, epmBytes)
+	if tags.SourceName == "" {
+		return "", fmt.Errorf("an account without a signing key has no EPM")
 	}
-
-	tags := storage.SourceTags{
-		ProviderID:     accountEPMProviderID,
-		SourceName:     sourceName,
-		ProducerPeerID: s.nodePeerID,
-	}
-	cid, err := s.store.StoreWithSourceTags(accountEPMSchema, epmBytes, s.nodePeerID, nil, tags)
+	cid, err := s.store.StoreWithSourceTags(schema, epmBytes, tags.ProducerPeerID, nil, tags)
 	if err != nil {
 		return "", fmt.Errorf("store account EPM record: %w", err)
 	}
@@ -104,11 +99,11 @@ func (s *AccountEPMStore) StoreAccountEPM(ctx context.Context, sourceName string
 	// prevent.
 	if err := s.store.UpsertPinLedgerEntry(storage.PinLedgerEntry{
 		CID:               cid,
-		SchemaName:        accountEPMSchema,
+		SchemaName:        schema,
 		ProviderPeerID:    s.nodePeerID,
-		ProviderID:        accountEPMProviderID,
-		SourceName:        sourceName,
-		Role:              accountEPMPinRole,
+		ProviderID:        tags.ProviderID,
+		SourceName:        tags.SourceName,
+		Role:              epm.AccountPinRole,
 		RowCount:          1,
 		ByteCount:         int64(len(epmBytes)),
 		VerificationState: "verified",
@@ -132,7 +127,7 @@ func (s *AccountEPMStore) StoreAccountEPM(ctx context.Context, sourceName string
 // AccountEPMPinned reports whether the record is BOTH still in the store and
 // still covered by a pin-ledger entry. Either half missing is "not pinned": the
 // reconciler's job is to restore both.
-func (s *AccountEPMStore) AccountEPMPinned(ctx context.Context, cid string) (bool, error) {
+func (s *AccountEPMStore) AccountEPMPinned(ctx context.Context, cid string, epmBytes []byte) (bool, error) {
 	if s == nil || s.store == nil {
 		return false, fmt.Errorf("account EPM store is not bound")
 	}
@@ -142,7 +137,7 @@ func (s *AccountEPMStore) AccountEPMPinned(ctx context.Context, cid string) (boo
 	}
 
 	records, err := s.store.QueryRawRecordMetadata(ctx, storage.RawRecordQuery{
-		SchemaName: accountEPMSchema,
+		SchemaName: accountEPMSchema(epmBytes),
 		CID:        cid,
 		Limit:      1,
 	})
@@ -154,17 +149,42 @@ func (s *AccountEPMStore) AccountEPMPinned(ctx context.Context, cid string) (boo
 	}
 
 	ledg, err := s.store.HasPinLedgerEntry(storage.PinLedgerQuery{
-		CID:        cid,
-		SchemaName: accountEPMSchema,
-		Role:       accountEPMPinRole,
+		CID:               cid,
+		Role:              epm.AccountPinRole,
+		VerificationState: "verified",
 	})
 	if err != nil || !ledg {
 		return ledg, err
 	}
 	// Reconcile against actual Kubo pin presence when a blockstore is bound
 	// (#3357): a ledger row alone is stale if Kubo lost or unpinned the block.
-	if checker, ok := s.blockstore.(accountEPMBlockstorePresence); ok && s.blockstore != nil {
-		return checker.Held(ctx, cid)
+	if s.blockstore != nil {
+		return s.blockstore.Held(ctx, cid)
 	}
 	return true, nil
+}
+
+// DropAccountEPM deletes an EPM this node signed for an account and ends its
+// pin.
+func (s *AccountEPMStore) DropAccountEPM(ctx context.Context, cid string, epmBytes []byte) error {
+	if s == nil || s.store == nil {
+		return fmt.Errorf("account EPM store is not bound")
+	}
+	pins, err := s.store.ListPinLedgerEntries(storage.PinLedgerQuery{CID: cid, Role: epm.AccountPinRole})
+	if err != nil {
+		return err
+	}
+	for _, pin := range pins {
+		pin.VerificationState, pin.UpdatedAt = storage.PinLedgerStateRetired, time.Now().UTC()
+		if err := s.store.UpsertPinLedgerEntry(pin); err != nil {
+			return err
+		}
+	}
+	if err := s.store.Delete(accountEPMSchema(epmBytes), cid); err != nil && !errors.Is(err, storage.ErrRecordNotFound) {
+		return err
+	}
+	if s.blockstore != nil {
+		return s.blockstore.Unpin(ctx, cid)
+	}
+	return nil
 }

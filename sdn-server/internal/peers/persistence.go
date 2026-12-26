@@ -2,6 +2,7 @@
 package peers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -273,7 +274,6 @@ type peerRegistryRecord struct {
 	MessagesSent      int64
 	BytesReceived     int64
 	BytesSent         int64
-	EPMData           []byte
 	VCardData         string
 	Metadata          map[string]string
 	UpdatedAtMs       int64
@@ -293,6 +293,44 @@ type peerGroupRecord struct {
 	Deleted           bool
 	ProviderPeerID    string
 	ProviderSignature []byte
+}
+
+// OldEPMs are the $EPMs the registry kept with its peers until 1.2.35, the
+// newest of each. The service that keeps them now takes them over once (stack
+// #4030); remove this with the release after.
+func OldEPMs(store *storage.FlatSQLStore) ([][]byte, error) {
+	type held struct {
+		updated uint64
+		epm     []byte
+	}
+	newest := map[string]held{}
+	for after := int64(0); ; {
+		records, err := store.QueryRawRecords(storage.RawRecordQuery{
+			SchemaName: peerRegistrySchema, Limit: peerProjectionLoadPageSize, UseRowIDCursor: true, AfterRowID: after,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range records {
+			after = max(after, r.RowID)
+			if !sdsprr.PRRBufferHasIdentifier(r.Data) {
+				continue
+			}
+			record := sdsprr.GetRootAsPRR(r.Data, 0)
+			id := string(record.PEER_ID())
+			if record.EPM_DATALength() > 0 && record.UPDATED_AT() >= newest[id].updated {
+				newest[id] = held{record.UPDATED_AT(), bytes.Clone(record.EPM_DATABytes())}
+			}
+		}
+		if len(records) < peerProjectionLoadPageSize {
+			break
+		}
+	}
+	epms := make([][]byte, 0, len(newest))
+	for _, h := range newest {
+		epms = append(epms, h.epm)
+	}
+	return epms, nil
 }
 
 func (fp *FlatSQLPersistence) loadProjection() (map[string]peerRegistryRecord, map[string]peerGroupRecord, error) {
@@ -430,7 +468,6 @@ func peerRegistryRecordFromTrustedPeer(tp *TrustedPeer, updatedAtMs int64) peerR
 		MessagesSent:     tp.MessagesSent,
 		BytesReceived:    tp.BytesReceived,
 		BytesSent:        tp.BytesSent,
-		EPMData:          append([]byte(nil), tp.EPMData...),
 		VCardData:        tp.VCardData,
 		Metadata:         copyStringMap(tp.Metadata),
 		UpdatedAtMs:      updatedAtMs,
@@ -470,7 +507,6 @@ func (record peerRegistryRecord) toTrustedPeer(peerID peer.ID) *TrustedPeer {
 		MessagesSent:     record.MessagesSent,
 		BytesReceived:    record.BytesReceived,
 		BytesSent:        record.BytesSent,
-		EPMData:          append([]byte(nil), record.EPMData...),
 		VCardData:        record.VCardData,
 		Metadata:         copyStringMap(record.Metadata),
 	}
@@ -501,13 +537,6 @@ func encodePeerRegistryRecord(record peerRegistryRecord) ([]byte, error) {
 	organization := peerStringOffset(builder, record.Organization)
 	groups := peerStringVector(builder, record.Groups, sdsprr.PRRStartGROUPSVector)
 	notes := peerStringOffset(builder, record.Notes)
-	epmPayload := record.EPMData
-	// Avoid duplicating unpinned live peer EPM blobs into PRR.fbs when the
-	// record is already addressed in the dedicated 30-day TTL CID store (#3357).
-	if record.Metadata != nil && strings.TrimSpace(record.Metadata["epm_cid"]) != "" && record.Metadata["epm_pinned"] != "true" {
-		epmPayload = nil
-	}
-	epmData := peerByteVector(builder, epmPayload, sdsprr.PRRStartEPM_DATAVector)
 	vcardData := peerStringOffset(builder, record.VCardData)
 	metadata := peerRegistryMetadataVector(builder, record.Metadata)
 	providerPeerID := peerStringOffset(builder, record.ProviderPeerID)
@@ -529,7 +558,6 @@ func encodePeerRegistryRecord(record peerRegistryRecord) ([]byte, error) {
 	sdsprr.PRRAddMESSAGES_SENT(builder, int64ToUint64(record.MessagesSent))
 	sdsprr.PRRAddBYTES_RECEIVED(builder, int64ToUint64(record.BytesReceived))
 	sdsprr.PRRAddBYTES_SENT(builder, int64ToUint64(record.BytesSent))
-	sdsprr.PRRAddEPM_DATA(builder, epmData)
 	sdsprr.PRRAddVCARD_DATA(builder, vcardData)
 	sdsprr.PRRAddMETADATA(builder, metadata)
 	sdsprr.PRRAddUPDATED_AT(builder, int64ToUint64(record.UpdatedAtMs))
@@ -584,7 +612,6 @@ func decodePeerRegistryRecord(data []byte) (peerRegistryRecord, error) {
 		MessagesSent:      uint64ToInt64(record.MESSAGES_SENT()),
 		BytesReceived:     uint64ToInt64(record.BYTES_RECEIVED()),
 		BytesSent:         uint64ToInt64(record.BYTES_SENT()),
-		EPMData:           append([]byte(nil), record.EPM_DATABytes()...),
 		VCardData:         string(record.VCARD_DATA()),
 		Metadata:          metadata,
 		UpdatedAtMs:       uint64ToInt64(record.UPDATED_AT()),

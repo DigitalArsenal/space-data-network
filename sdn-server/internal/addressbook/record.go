@@ -17,11 +17,11 @@ import (
 	"unicode/utf8"
 
 	standardsABA "github.com/DigitalArsenal/spacedatastandards.org/lib/go/ABA"
-	standardsEPM "github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	cryptopb "github.com/libp2p/go-libp2p/core/crypto/pb"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 // Visibility says who may read an entry. The values are $ABA's.
@@ -160,7 +160,7 @@ func digest(b []byte) []byte {
 }
 
 func isEPM(b []byte) bool {
-	return len(b) >= 8 && (standardsEPM.SizePrefixedEPMBufferHasIdentifier(b) || standardsEPM.EPMBufferHasIdentifier(b))
+	return sds.EPMView(b) != nil
 }
 
 // signingBytes is the canonical form the signature covers (docs/ABA.md): the

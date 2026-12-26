@@ -1,7 +1,6 @@
 package node
 
 import (
-	"strings"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/event"
@@ -60,61 +59,34 @@ func (n *Node) requestEPMFromConnectedPeers(source string) {
 }
 
 func (n *Node) requestConnectedPeerEPM(pid peer.ID, source string) {
-	source = n.directoryEPMSourceForPeer(pid, source)
-	if source == "" {
+	if source == "peer-connect" && !n.expectsPeerEPM(pid) {
 		return
 	}
 	if !n.reserveConnectedPeerEPMRequest(pid) {
 		return
 	}
-	go n.fetchAndIndexPeerEPM(pid, source)
+	go n.requestPeerEPM(pid)
 }
 
-// fetchAndIndexPeerEPM is the connect-time EPM request (security re-audit
-// NET-01b, 2026-10-15). The bytes are whatever the peer answers, and the
-// indexer reads them through ~30 generated accessors (VerifyEPMSignature):
-// on origin/main one EPM with a field offset past its end panicked this bare
-// goroutine and ended the process. So the answer is proved memory-safe
-// before anything reads it, and the goroutine contains any panic past that
-// as a dropped EPM.
-func (n *Node) fetchAndIndexPeerEPM(pid peer.ID, source string) {
-	defer recoverPeerIngress("epm-connect", pid, false, nil)
-	if n == nil || pid == "" || n.peerRegistry == nil || n.host == nil {
+// requestPeerEPM asks a peer for its EPM, which is filed with the node's
+// records when it proves the peer.
+func (n *Node) requestPeerEPM(pid peer.ID) {
+	if n == nil || pid == "" || n.epmService == nil || n.host == nil {
 		return
 	}
-	epmBytes, err := n.fetchDiscoveredNodeEPM(pid)
-	if err != nil {
+	if err := n.epmService.RequestPeerEPM(n.ctx, n.host, pid); err != nil {
 		log.Debugf("Failed to fetch EPM for peer %s: %v", pid, err)
 		return
 	}
-	if len(epmBytes) == 0 {
-		return
-	}
-	if err := epm.VerifyEPMBuffer(epmBytes); err != nil {
-		log.Warnf("Rejecting EPM from %s (%s): %v", pid.ShortString(), source, err)
-		return
-	}
-	n.indexFetchedDiscoveredNodeEPM(pid, source, epmBytes)
+	n.publishPeerEPMToBlockstore(pid)
 }
 
-func (n *Node) directoryEPMSourceForPeer(pid peer.ID, source string) string {
-	source = strings.TrimSpace(source)
-	if source != "peer-connect" {
-		return source
-	}
-	if n.hasSDNAdvertisementPeer(pid) {
-		return "sdn-advertisement-discovery"
-	}
-	// A peer this node TRUSTS is a publisher whose records it accepts, and its
-	// signed profile is what names those records in the dashboard — so it is
-	// asked on every connect whether or not it advertises.
-	if n.peerRegistry != nil && n.peerRegistry.IsTrusted(pid) {
-		return "trusted-peer"
-	}
-	if n.speaksEPMExchange(pid) {
-		return "peer-identify"
-	}
-	return ""
+// expectsPeerEPM says whether a peer that has just connected is asked for its
+// EPM. A peer this node TRUSTS is a publisher whose records it accepts, and its
+// signed profile is what names those records in the dashboard — so it is asked
+// on every connect whether or not it advertises.
+func (n *Node) expectsPeerEPM(pid peer.ID) bool {
+	return n.hasSDNAdvertisementPeer(pid) || n.peerRegistry != nil && n.peerRegistry.IsTrusted(pid) || n.speaksEPMExchange(pid)
 }
 
 func (n *Node) speaksEPMExchange(pid peer.ID) bool {
@@ -149,6 +121,20 @@ func (n *Node) notifyPeerEPMUpdated() {
 	}
 }
 
+// followPeerEPMs lists a peer in the directory and tells the status hook when
+// an EPM of it is filed, however it came.
+func (n *Node) followPeerEPMs() {
+	n.epmService.SetOnPeerEPMStored(func(pid peer.ID, record []byte) {
+		if n.directorySvc != nil && len(record) > 0 {
+			if info, err := discoveredNodeEPMJSON(record, pid); err == nil {
+				cid, _ := epm.ComputeEPMCID(record)
+				_ = n.directorySvc.UpsertNodeEPMJSON(info, cid, "epm-exchange")
+			}
+		}
+		n.notifyPeerEPMUpdated()
+	})
+}
+
 // startIdentifyEPMSubscriber starts the on-identify EPM exchange listener
 // inside Node.Start() before bootstrap dials and inbound connections complete,
 // so no peer discovered at startup misses its EPM download (#1865).
@@ -176,11 +162,6 @@ func (n *Node) startIdentifyEPMSubscriber() {
 					continue
 				}
 				pid := evt.Peer
-				if n.peerRegistry != nil {
-					if tp, err := n.peerRegistry.GetPeer(pid); err == nil && tp != nil && len(tp.EPMData) > 0 && !epm.IsPlaceholderNodeName(tp.Name) {
-						continue
-					}
-				}
 				if !n.speaksEPMExchange(pid) {
 					continue
 				}

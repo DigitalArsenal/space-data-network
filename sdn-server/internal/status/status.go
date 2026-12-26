@@ -19,21 +19,14 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/geoip"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
 	"github.com/spacedatanetwork/sdn-server/internal/status/nst"
-	"github.com/spacedatanetwork/sdn-server/internal/vcard"
 )
 
 // peerVCard picks the richest vCard available for an observed peer: the card
-// the peer itself published (EPM exchange), then one derived from its stored
-// EPM record, then the sparse registry-fields fallback — the same preference
-// order as the peers API's /epm/vcard endpoint.
+// of the EPM the peer itself published, then the sparse registry-fields
+// fallback.
 func peerVCard(tp *peers.TrustedPeer) string {
 	if v := strings.TrimSpace(tp.VCardData); v != "" {
 		return v
-	}
-	if len(tp.EPMData) > 0 {
-		if v, err := vcard.EPMToVCard(tp.EPMData); err == nil {
-			return v
-		}
 	}
 	return peers.TrustedPeerToVCard(tp)
 }
@@ -157,15 +150,6 @@ func BuildNodeStatusSet(in Input) []byte {
 		}
 		dn := tp.Name
 		org := tp.Organization
-		if (epm.IsPlaceholderNodeName(dn) || org == "") && len(tp.EPMData) > 0 {
-			epmName, epmOrg := epm.ExtractPeerNameOrg(tp.EPMData)
-			if epm.IsPlaceholderNodeName(dn) && epmName != "" {
-				dn = epmName
-			}
-			if org == "" && epmOrg != "" {
-				org = epmOrg
-			}
-		}
 		row := peerRow{
 			PeerID:       pid,
 			DN:           dn,

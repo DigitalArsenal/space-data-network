@@ -134,7 +134,6 @@ func BuildObservedSDNPeers(snapshot *PeerGraphSnapshot, registryPeers []*peers.T
 		// directory card was fully named (owner 2026-08-04: "I have no idea
 		// who these are, we only have four active nodes").
 		if registryPeer != nil {
-			entry.EPMData = registryPeer.EPMData
 			entry.VCardData = registryPeer.VCardData
 			// THE CONTACT RECORD IS THE POINT OF AN OFFLINE ROW. This
 			// projection built a fresh TrustedPeer and never copied the
