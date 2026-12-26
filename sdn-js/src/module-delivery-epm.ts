@@ -167,6 +167,7 @@ export async function buildModuleDeliveryRequesterEpm(options: {
   signingKey: { privateKey: Uint8Array; publicKey: Uint8Array };
   proof: ModuleDeliveryKeyProof;
   timestampSeconds?: number;
+  sizePrefixed?: boolean;
 }): Promise<Uint8Array> {
   const { signingKey, proof } = options;
   if (proof.algorithm !== 'secp256k1' || proof.encoding !== 'der') {
@@ -244,6 +245,10 @@ export async function buildModuleDeliveryRequesterEpm(options: {
     ),
   ];
   const builder = new flatbuffers.Builder(8192);
-  builder.finish(epm.pack(builder), '$EPM');
+  if (options.sizePrefixed) {
+    builder.finishSizePrefixed(epm.pack(builder), '$EPM');
+  } else {
+    builder.finish(epm.pack(builder), '$EPM');
+  }
   return builder.asUint8Array().slice();
 }
