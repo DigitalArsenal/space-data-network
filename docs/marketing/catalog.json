@@ -3514,6 +3514,35 @@
       "learnMore": "https://skydex.org/ngc-253-hsc-73317313-fade",
       "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/mast-hst-hsc 0.1.0, data-proxy/irsa-spitzer-irac 0.1.0, data-proxy/mast-jwst-imaging 0.1.0, analysis/vanishing-star-search 0.1.0; flows/mast-hst-hsc-{proxy,probe}, flows/irsa-spitzer-irac-{proxy,probe}, flows/mast-jwst-imaging-{proxy,probe}, flows/vanishing-star-vetting; stack #4104/#4105/#4109; space-data-network-modules PR #678 and #681) passing Chromium and WasmEdge 1/4-thread byte-for-byte parity",
       "plan": "free"
+    },
+    {
+      "id": "tess-exoplanet-discovery",
+      "name": "NASA TESS archival light-curve & exoplanet transit discovery suite",
+      "category": "earth-sky",
+      "tagline": "Pass-through MAST TESS SPOC/QLP photometry and TIC v8.2 stars plus automated BLS/TLS transit search and vetting",
+      "summary": "An isomorphic WASM data proxy and transit-search analysis module that stream STScI MAST TESS SPOC 2-minute and QLP FFI FITS light curves ($LCV in BJD TDB) and TIC v8.2 host-star records ($STR) by pass-through (storing only $DSR source metadata on the node), then perform Tukey biweight stellar-variability detrending, Box Least Squares (BLS) and limb-darkened Transit Least Squares (TLS) periodogram search, odd/even, secondary-eclipse, V-vs-U grazing, stellar-density, and contamination false-positive vetting, and Seager & Mallen-Ornelas transit inversion emitting $EXO candidates and policy-compliant $ADF findings verified by analysis/skydex-vetter.",
+      "capabilities": [
+        "Serves STScI MAST TIC v8.2 stellar catalog entries ($STR), TESS SPOC 2-minute FITS light curves ($LCV, CC0 1.0), HLSP QLP FFI FITS light curves ($LCV, CC BY 4.0), and TESS/T passband metadata ($PHB) by pass-through with exact BJD(TDB) timestamps",
+        "Detrends multi-sector TESS light curves using quality filtering, transit-preserving upper sigma-clipping, and sliding-window Tukey biweight flattening",
+        "Runs Kov\u00e1cs-Zucker-Mazeh Box Least Squares (BLS) and Mandel-Agol quadratic limb-darkened Transit Least Squares (TLS) periodogram search across single- and multi-sector light curves",
+        "Executes odd/even depth consistency, phase-0.5 secondary eclipse, V-vs-U grazing morphology, Seager & Mallen-Ornelas stellar-density inversion, and contamination ranking vetting, emitting $EXO records and $ADF findings verified by analysis/skydex-vetter"
+      ],
+      "standards": [
+        "SDS LCV",
+        "SDS STR",
+        "SDS PHB",
+        "SDS DSR",
+        "SDS QRP",
+        "SDS EXO",
+        "SDS ADF",
+        "SDS RPT"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://archive.stsci.edu/missions-and-data/tess",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/mast-tess-lightcurves 0.1.0, analysis/exoplanet-transit-search 0.1.0; flows/mast-tess-lightcurves-{proxy,probe}, flows/tess-transit-vetting; stack #3909/#3910/#3917; space-data-network-modules PR #684 and #686) passing Chromium and WasmEdge 1/4-thread byte-for-byte parity",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -4992,6 +5021,47 @@
       "licenseClass": "Reproducible",
       "licenseId": "CC0-1.0",
       "termsUrl": "https://archive.stsci.edu/publishing/data-use"
+    },
+    {
+      "id": "mast-tess-spoc",
+      "name": "STScI MAST TESS SPOC Light Curves & TIC v8.2 Catalog",
+      "provider": "Space Telescope Science Institute (STScI) / NASA / MIT",
+      "url": "https://archive.stsci.edu/missions-and-data/tess",
+      "data": "NASA TESS Science Processing Operations Center (SPOC) 2-minute cadence FITS light curves (PDCSAP/SAP flux in BJD TDB) and TESS Input Catalog (TIC v8.2) host-star parameters.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/mast-tess-lightcurves/records ($LCV, $STR, $PHB); $DSR at /api/v1/source/mast-tess-lightcurves",
+      "via": [
+        "data-proxy/mast-tess-lightcurves",
+        "flows/mast-tess-lightcurves-proxy",
+        "flows/mast-tess-lightcurves-probe"
+      ],
+      "modules": [
+        "tess-exoplanet-discovery"
+      ],
+      "terms": "Public domain (CC0 1.0) with standard STScI/MAST TESS acknowledgement carried in $DSR.ATTRIBUTION and record CITATION",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://archive.stsci.edu/publishing/data-use"
+    },
+    {
+      "id": "mast-tess-qlp",
+      "name": "MIT Quick-Look Pipeline (QLP) TESS FFI Light Curves (MAST HLSP)",
+      "provider": "MIT Kavli Institute / STScI MAST High-Level Science Products",
+      "url": "https://archive.stsci.edu/hlsp/qlp",
+      "data": "Multi-sector TESS Full-Frame Image (FFI) Quick-Look Pipeline (QLP) KSPSAP photometric light curves.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/mast-tess-lightcurves/records ($LCV); per-record CC-BY-4.0 provenance",
+      "via": [
+        "data-proxy/mast-tess-lightcurves",
+        "flows/mast-tess-lightcurves-proxy"
+      ],
+      "modules": [
+        "tess-exoplanet-discovery"
+      ],
+      "terms": "Creative Commons Attribution 4.0 International (CC BY 4.0) with MIT QLP and STScI/MAST attribution carried on every record",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC-BY-4.0",
+      "termsUrl": "https://archive.stsci.edu/hlsp/qlp"
     }
   ],
   "bundles": [
@@ -5229,7 +5299,8 @@
         "emitter-geolocation",
         "aeronautical-catalog",
         "world-clouds",
-        "vanishing-star-discovery"
+        "vanishing-star-discovery",
+        "tess-exoplanet-discovery"
       ],
       "pricing": "request",
       "price": null
@@ -5411,7 +5482,8 @@
         "mobile-companion-apps",
         "mission-planning",
         "world-clouds",
-        "vanishing-star-discovery"
+        "vanishing-star-discovery",
+        "tess-exoplanet-discovery"
       ],
       "pricing": "request",
       "price": null
