@@ -436,9 +436,6 @@ type TrustedPeer struct {
 	// BytesSent is the total bytes sent to this peer
 	BytesSent int64 `json:"bytes_sent"`
 
-	// EPMData is the optional EPM (Entity Profile Message) for this peer
-	EPMData []byte `json:"epm_data,omitempty"`
-
 	// VCardData is the optional vCard representation
 	VCardData string `json:"vcard_data,omitempty"`
 
@@ -589,6 +586,9 @@ type ConnectionStats struct {
 
 // Registry manages the trusted peer registry.
 type Registry struct {
+	// epms answers for the signed $EPMs of peers (SetEPMs).
+	epms atomic.Pointer[EPMRecords]
+
 	mu sync.RWMutex
 	// Serialize durable snapshots separately; peer admission must never wait on storage.
 	persistMu sync.Mutex
@@ -745,7 +745,7 @@ func NewRegistry(strictMode bool, persistence PersistenceProvider) *Registry {
 // ReloadFromPersistence re-reads the persisted projection and merges it into
 // the live registry (sdn-peer-registry-load-races-hydration). The boot-time
 // Load in NewRegistry runs against a store whose PRR stream has not been
-// hydrated yet, so it silently comes up empty of learned rows — EPMData,
+// hydrated yet, so it silently comes up empty of learned rows —
 // vCards AND owner-set trust vanish every restart. Once record-catalog
 // hydration completes, the node calls this to adopt what the boot load missed.
 //
@@ -757,7 +757,7 @@ func NewRegistry(strictMode bool, persistence PersistenceProvider) *Registry {
 // clobber live state:
 //   - a peer absent from memory is adopted wholesale;
 //   - a peer present in memory (config re-add, boot-window exchange) keeps its
-//     live stats/timestamps and only FILLS fields it lacks (EPMData, vCard,
+//     live stats/timestamps and only FILLS fields it lacks (vCard,
 //     name, organization, notes, groups, addresses);
 //   - trust: a persisted non-default level is adopted only over an in-memory
 //     DEFAULT (Standard) — an owner change made after boot is never undone;
@@ -812,10 +812,6 @@ func (r *Registry) ReloadFromPersistence() (adoptedPeers int, err error) {
 			continue
 		}
 		filled := false
-		if len(current.EPMData) == 0 && len(loaded.EPMData) > 0 {
-			current.EPMData = loaded.EPMData
-			filled = true
-		}
 		if current.VCardData == "" && loaded.VCardData != "" {
 			current.VCardData = loaded.VCardData
 			filled = true
@@ -981,6 +977,39 @@ func (r *Registry) GetPeer(id peer.ID) (*TrustedPeer, error) {
 	}
 
 	return tp, nil
+}
+
+// EPMRecords holds the signed $EPMs of peers: records of the node's store,
+// like any other. The registry keeps none itself.
+type EPMRecords interface {
+	PeerEPMBytes(id peer.ID) []byte
+	VerifyAndStorePeerEPM(id peer.ID, record []byte) error
+}
+
+// SetEPMs tells the registry where the $EPMs of its peers are.
+func (r *Registry) SetEPMs(records EPMRecords) { r.epms.Store(&records) }
+
+// EPM is the newest signed $EPM the node holds of a peer, or nil.
+func (r *Registry) EPM(id peer.ID) []byte {
+	if r == nil {
+		return nil
+	}
+	if records := r.epms.Load(); records != nil {
+		return (*records).PeerEPMBytes(id)
+	}
+	return nil
+}
+
+// keepEPM files the $EPM that came with a contact card. One that does not
+// prove its peer is not kept; the card itself is.
+func (r *Registry) keepEPM(id peer.ID, record []byte) {
+	records := r.epms.Load()
+	if records == nil || len(record) == 0 {
+		return
+	}
+	if err := (*records).VerifyAndStorePeerEPM(id, record); err != nil {
+		log.Debugf("The EPM on the card of %s is not kept: %v", id.ShortString(), err)
+	}
 }
 
 // ListPeers returns all peers in the registry.

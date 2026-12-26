@@ -43,6 +43,10 @@ func NewNodePhotoHandler(service NodePhotoService, commit NodeEPMCommit) http.Ha
 			nodeEPMError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use PUT.")
 			return
 		}
+		if commit == nil {
+			nodeEPMError(w, http.StatusNotImplemented, "epm_store_unavailable", "This node cannot store and publish its identity.")
+			return
+		}
 		if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 			nodeEPMError(w, http.StatusUnsupportedMediaType, "json_required", `Send {"photo_data_url": "data:image/jpeg;base64,…"} as application/json.`)
 			return
@@ -67,14 +71,16 @@ func NewNodePhotoHandler(service NodePhotoService, commit NodeEPMCommit) http.Ha
 				nodeEPMError(w, http.StatusBadRequest, "invalid_photo", err.Error())
 				return
 			}
+			if errors.Is(err, epm.ErrCannotEncryptProfile) || errors.Is(err, epm.ErrCannotSignProfile) {
+				nodeEPMError(w, http.StatusConflict, "cannot_encrypt", err.Error())
+				return
+			}
 			nodeEPMError(w, http.StatusInternalServerError, "server_error", err.Error())
 			return
 		}
-		if commit != nil {
-			if err := commit(r.Context(), service.GetNodeEPM()); err != nil {
-				nodeEPMError(w, http.StatusBadGateway, "store_failed", "The node could not store and publish its identity.")
-				return
-			}
+		if err := commit(r.Context(), service.GetNodeEPM()); err != nil {
+			nodeEPMError(w, http.StatusBadGateway, "store_failed", "The node could not store and publish its identity.")
+			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]bool{"photo": request.PhotoDataURL != ""})

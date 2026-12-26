@@ -283,8 +283,8 @@ func (h *APIHandler) peerView(tp *TrustedPeer) PeerView {
 // VCard is the optional contact card for the peer. When present it is stored
 // verbatim as TrustedPeer.VCardData, and the EPM record derivable from it
 // (vcard.VCardToEPM — which honors an EPM already embedded in the card) is
-// stored as TrustedPeer.EPMData. A card that yields no EPM is still stored as
-// VCardData; the request is not failed for it.
+// filed with the node's records when it proves the peer. A card that yields no
+// such EPM is still stored as VCardData; the request is not failed for it.
 type AddPeerRequest struct {
 	ID           string            `json:"id"`
 	PeerID       string            `json:"peer_id,omitempty"`
@@ -351,7 +351,6 @@ func (h *APIHandler) addPeer(w http.ResponseWriter, r *http.Request) {
 		AddedAt:      time.Now(),
 		Metadata:     req.Metadata,
 		VCardData:    strings.TrimSpace(req.VCard),
-		EPMData:      epmFromVCard(req.VCard),
 	}
 
 	if err := h.registry.AddPeer(tp); err != nil {
@@ -362,6 +361,8 @@ func (h *APIHandler) addPeer(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+
+	h.registry.keepEPM(peerID, epmFromVCard(req.VCard))
 
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, tp)
@@ -420,9 +421,6 @@ func (h *APIHandler) updatePeer(w http.ResponseWriter, r *http.Request, peerID p
 	}
 	if card := strings.TrimSpace(req.VCard); card != "" {
 		existing.VCardData = card
-		if epmBytes := epmFromVCard(card); len(epmBytes) > 0 {
-			existing.EPMData = epmBytes
-		}
 	}
 	if len(req.Addrs) > 0 {
 		addrs := make([]multiaddr.Multiaddr, 0, len(req.Addrs))
@@ -438,6 +436,7 @@ func (h *APIHandler) updatePeer(w http.ResponseWriter, r *http.Request, peerID p
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	h.registry.keepEPM(peerID, epmFromVCard(req.VCard))
 
 	writeJSON(w, existing)
 }
@@ -547,13 +546,14 @@ func (h *APIHandler) handlePeerEPM(w http.ResponseWriter, r *http.Request, peerI
 		return
 	}
 
+	record := h.registry.EPM(peerID)
 	switch format {
 	case "vcard":
 		vcardData := tp.VCardData
 		if vcardData == "" {
 			// Try to generate from EPM data
-			if len(tp.EPMData) > 0 {
-				if vc, err := vcard.EPMToVCard(tp.EPMData); err == nil {
+			if len(record) > 0 {
+				if vc, err := vcard.EPMToVCard(record); err == nil {
 					vcardData = vc
 				}
 			}
@@ -570,11 +570,11 @@ func (h *APIHandler) handlePeerEPM(w http.ResponseWriter, r *http.Request, peerI
 		// OWNER LAW 2026-07-31: a QR card that does not lead to the full
 		// crypto identity (the signed record it links) must not exist —
 		// no signed EPM from the peer means NO QR, never a name-only card.
-		if len(tp.EPMData) == 0 {
+		if len(record) == 0 {
 			http.Error(w, "no signed EPM for this peer — QR requires the full crypto identity", http.StatusNotFound)
 			return
 		}
-		qrData, err := vcard.EPMToQR(tp.EPMData, 256)
+		qrData, err := vcard.EPMToQR(record, 256)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -584,12 +584,12 @@ func (h *APIHandler) handlePeerEPM(w http.ResponseWriter, r *http.Request, peerI
 
 	default:
 		// Return raw EPM FlatBuffer
-		if len(tp.EPMData) == 0 {
+		if len(record) == 0 {
 			http.Error(w, "no EPM data for this peer", http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-flatbuffers")
-		w.Write(tp.EPMData)
+		w.Write(record)
 	}
 }
 
@@ -918,12 +918,12 @@ func (h *APIHandler) handleVCardImport(w http.ResponseWriter, r *http.Request) {
 			Organization: info.Organization,
 			Notes:        info.Notes,
 			VCardData:    cardData,
-			EPMData:      cardEPM,
 		}
 
 		if addErr := h.registry.AddPeer(tp); addErr != nil {
 			errors = append(errors, info.PeerID.ShortString()+": "+addErr.Error())
 		} else {
+			h.registry.keepEPM(info.PeerID, cardEPM)
 			imported = append(imported, tp)
 		}
 	}

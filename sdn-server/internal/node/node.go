@@ -159,7 +159,6 @@ type Node struct {
 	onSchemaBroadcast   func(schema string, data []byte)
 
 	epmService     *epm.Service
-	epmTTLStore    *epm.TTLStore
 	accountRouter  *routing.BackboneRouter
 	directorySvc   *directory.Service
 	logService     *logservice.Service
@@ -757,11 +756,6 @@ func (n *Node) init() error {
 				if n.epmService != nil {
 					trusterEPM = n.epmService.PeerEPMBytes(trusterID)
 				}
-				if len(trusterEPM) == 0 && n.peerRegistry != nil {
-					if tp, pErr := n.peerRegistry.GetPeer(trusterID); pErr == nil && tp != nil {
-						trusterEPM = tp.EPMData
-					}
-				}
 				if len(trusterEPM) > 0 {
 					if epm.VerifyEPMSignature(trusterEPM) == nil && epm.VerifyDetachedSignature(trusterEPM, payload, rec.ProviderSignature) == nil {
 						return true
@@ -1192,20 +1186,15 @@ func (n *Node) init() error {
 		return err
 	}
 
-	n.epmService = epm.NewService(n.identity, n.peerRegistry, n.host.ID(), xpubStr, basePath)
+	n.epmService = epm.NewService(n.identity, n.peerRegistry, n.host.ID(), xpubStr)
 	n.epmService.SetTransportKey(privKey)
+	n.epmService.SetOldProfileFile(filepath.Join(basePath, "keys", "epm-profile.json"))
 	if n.store != nil {
 		n.store.SetRecordSigner(n.epmService.RecordSigner)
 	}
-	if ttlStore, ttlErr := epm.OpenTTLStore(basePath, epm.DefaultPeerEPMTTL); ttlErr != nil {
-		log.Warnf("Peer EPM 30-day TTL CID store unavailable (non-fatal): %v", ttlErr)
-	} else {
-		n.epmTTLStore = ttlStore
-		n.epmService.SetTTLStore(ttlStore)
-		ttlStore.StartHourlySweep(n.ctx)
-	}
 	if n.store != nil {
-		n.epmService.SetProfileStore(n.store)
+		n.epmService.SetStore(n.store)
+		n.epmService.StartRecordUpkeep(n.ctx)
 	}
 	// #1629: the EPM carries the ML-DSA-65 and X25519+ML-KEM-768 keys and is
 	// signed with ML-DSA-65.
@@ -1220,22 +1209,22 @@ func (n *Node) init() error {
 	if err := n.epmService.Init(); err != nil {
 		log.Warnf("EPM service initialization failed (non-fatal): %v", err)
 	} else {
-		// Pin the node's own $EPM as NODE_EPM in the TTL store + Kubo pinset (#3357).
-		if nodeEPM := n.epmService.GetNodeEPM(); len(nodeEPM) > 0 {
-			if nodeCID, cidErr := epm.ComputeEPMCID(nodeEPM); cidErr == nil {
-				if n.epmTTLStore != nil {
-					_ = n.epmTTLStore.PutPeerEPM(n.host.ID().String(), nodeCID, nodeEPM, "", n.epmService.RevisionSeq(), time.Now().UTC())
-					var kuboPinner func(context.Context, []byte) (string, error)
-					if nodeScope := n.pins.Scope(pinpolicy.NodeEPM, ""); nodeScope.Configured() {
-						kuboPinner = nodeScope.PutBlock
-					}
-					if pinErr := n.epmTTLStore.PromotePin(n.ctx, nodeCID, "NODE_EPM", kuboPinner); pinErr != nil {
-						log.Warnf("Could not promote NODE_EPM %s pin: %v", nodeCID, pinErr)
-					}
-				} else if nodeScope := n.pins.Scope(pinpolicy.NodeEPM, ""); nodeScope.Configured() {
-					if _, pinErr := nodeScope.PutBlock(n.ctx, nodeEPM); pinErr != nil {
-						log.Warnf("Could not pin NODE_EPM %s in Kubo: %v", nodeCID, pinErr)
-					}
+		// Until 1.2.35 the EPMs of peers were kept with the peer list and in a
+		// file of their own. The store has them now (stack #4030); remove this
+		// with the release after.
+		if err := n.epmService.TakeOverPeerEPMs(func(store *storage.FlatSQLStore) ([][]byte, error) {
+			listed, err := peers.OldEPMs(store)
+			if err != nil {
+				return nil, err
+			}
+			cached, err := epm.OldPeerEPMs(filepath.Join(basePath, "peer-epm-cid-cache.db"))
+			return append(listed, cached...), err
+		}); err != nil {
+			log.Warnf("The EPMs of peers kept until now could not be read: %v", err)
+		} else if n.store != nil {
+			for _, old := range []string{"peer-epm-cid-cache.db", "peer-epm-cid-cache.db-wal", "peer-epm-cid-cache.db-shm"} {
+				if err := os.Remove(filepath.Join(basePath, old)); err != nil && !os.IsNotExist(err) {
+					log.Warnf("The old profile file %s is still there: %v", old, err)
 				}
 			}
 		}
@@ -1245,15 +1234,7 @@ func (n *Node) init() error {
 			})
 		}
 		n.epmService.RegisterProtocol(n.host)
-		n.epmService.SetOnPeerEPMStored(func(pid peer.ID, epmBytes []byte) {
-			if n.directorySvc != nil && len(epmBytes) > 0 {
-				if info, err := discoveredNodeEPMJSON(epmBytes, pid); err == nil {
-					epmCID, _ := epm.ComputeEPMCID(epmBytes)
-					_ = n.directorySvc.UpsertNodeEPMJSON(info, epmCID, "epm-exchange")
-				}
-			}
-			n.notifyPeerEPMUpdated()
-		})
+		n.followPeerEPMs()
 	}
 	n.initAccountRouter()
 	if n.store != nil {
@@ -1932,23 +1913,12 @@ func (n *Node) buildP2PCapOptions() caps.P2PCapOptions {
 	if n.epmService != nil {
 		opts.SelfEPM = n.epmService.GetNodeEPM
 	}
-	if n.peerRegistry != nil {
-		opts.PeerEPM = func(peerID string) []byte {
-			pid, err := peer.Decode(peerID)
-			if err != nil {
-				return nil
-			}
-			if n.epmService != nil {
-				if raw := n.epmService.PeerEPMBytes(pid); len(raw) > 0 {
-					return raw
-				}
-			}
-			tp, err := n.peerRegistry.GetPeer(pid)
-			if err != nil || tp == nil {
-				return nil
-			}
-			return tp.EPMData
+	opts.PeerEPM = func(peerID string) []byte {
+		pid, err := peer.Decode(peerID)
+		if err != nil {
+			return nil
 		}
+		return n.epmService.PeerEPMBytes(pid)
 	}
 	if n.store != nil {
 		opts.RecentPNMs = func(limit int) []caps.P2PPNMRecord {
@@ -4975,17 +4945,11 @@ func (n *Node) datasetPublicationKeyCandidates(ctx context.Context, id peer.ID, 
 		keys = append(keys, key)
 	}
 	dirKeys, err := n.datasetPublicationPublicKeysFromDirectory(id)
-	if (err != nil || len(dirKeys) == 0) && allowFetch && n != nil && n.host != nil {
-		epmBytes, fetchErr := n.fetchDiscoveredNodeEPM(id)
-		if fetchErr == nil && len(epmBytes) > 0 {
-			if err := epm.VerifyEPMBuffer(epmBytes); err != nil {
-				log.Warnf("dataset-publication-key: EPM from %s rejected: %v", id, err)
-				return dedupPublicKeys(keys)
-			}
-			n.indexFetchedDiscoveredNodeEPM(id, "dataset-publication", epmBytes)
-			dirKeys, _ = n.datasetPublicationPublicKeysFromDirectory(id)
-		} else if fetchErr != nil && ctx != nil && ctx.Err() == nil {
-			log.Debugf("Could not fetch provider EPM for dataset publication key from %s: %v", id.ShortString(), fetchErr)
+	if err != nil || len(dirKeys) == 0 {
+		dirKeys = n.publicationKeysFromEPM(id)
+		if len(dirKeys) == 0 && allowFetch {
+			n.requestPeerEPM(id)
+			dirKeys = n.publicationKeysFromEPM(id)
 		}
 	}
 	return dedupPublicKeys(append(keys, dirKeys...))
@@ -5054,6 +5018,20 @@ func dedupPublicKeys(keys []crypto.PubKey) []crypto.PubKey {
 	return out
 }
 
+// publicationKeysFromEPM is the signing keys in the EPM record this node holds
+// of a provider.
+func (n *Node) publicationKeysFromEPM(id peer.ID) []crypto.PubKey {
+	if n == nil || n.epmService == nil {
+		return nil
+	}
+	info, err := discoveredNodeEPMJSON(n.epmService.PeerEPMBytes(id), id)
+	if err != nil {
+		return nil
+	}
+	keys, _ := publicKeysFromDirectoryPayload(info)
+	return keys
+}
+
 // datasetPublicationPublicKeysFromDirectory returns every signing key the
 // provider's EPM directory record advertises.
 func (n *Node) datasetPublicationPublicKeysFromDirectory(id peer.ID) ([]crypto.PubKey, error) {
@@ -5084,26 +5062,34 @@ func publicKeysFromDirectoryJSON(epmJSON string) ([]crypto.PubKey, error) {
 	if err := json.Unmarshal([]byte(epmJSON), &payload); err != nil {
 		return nil, fmt.Errorf("parse EPM directory JSON: %w", err)
 	}
+	return publicKeysFromDirectoryPayload(payload)
+}
+
+func publicKeysFromDirectoryPayload(payload map[string]any) ([]crypto.PubKey, error) {
 	var keys []crypto.PubKey
 	if key, err := decodeSigningPublicKeyHex(firstDirectoryString(payload, "signing_pubkey_hex", "SIGNING_PUBKEY_HEX")); err == nil {
 		keys = append(keys, key)
 	}
-	if entries, ok := firstDirectoryAny(payload, "keys", "KEYS").([]any); ok {
-		for _, entry := range entries {
-			key, ok := entry.(map[string]any)
-			if !ok {
-				continue
-			}
-			keyType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "key_type", "KEY_TYPE")))
-			addressType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "address_type", "ADDRESS_TYPE")))
-			if keyType != "signing" || (addressType != "" && addressType != "ed25519" && addressType != "secp256k1") {
-				continue
-			}
-			pub, err := decodeSigningPublicKeyHex(firstDirectoryString(key, "public_key", "PUBLIC_KEY"))
-			if err != nil {
-				continue
-			}
+	collectKey := func(key map[string]any) {
+		keyType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "key_type", "KEY_TYPE")))
+		addressType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "address_type", "ADDRESS_TYPE")))
+		if keyType != "signing" || (addressType != "" && addressType != "ed25519" && addressType != "secp256k1") {
+			return
+		}
+		if pub, err := decodeSigningPublicKeyHex(firstDirectoryString(key, "public_key", "PUBLIC_KEY")); err == nil {
 			keys = append(keys, pub)
+		}
+	}
+	switch entries := firstDirectoryAny(payload, "keys", "KEYS").(type) {
+	case []any:
+		for _, entry := range entries {
+			if key, ok := entry.(map[string]any); ok {
+				collectKey(key)
+			}
+		}
+	case []map[string]any:
+		for _, key := range entries {
+			collectKey(key)
 		}
 	}
 	keys = dedupPublicKeys(keys)
@@ -5611,11 +5597,6 @@ func (n *Node) StopContext(ctx context.Context) error {
 			log.Warnf("Error closing tip queue: %v", err)
 		}
 	}
-	if n.epmTTLStore != nil {
-		if err := n.epmTTLStore.Close(); err != nil {
-			log.Warnf("Error closing peer EPM TTL store: %v", err)
-		}
-	}
 
 	if n.store != nil {
 		if err := n.store.Close(); err != nil {
@@ -5972,14 +5953,6 @@ func (n *Node) UnprotectAuthenticatedPeer(id peer.ID) {
 	n.peerAdmission.UnprotectAuthenticatedPeer(id)
 }
 
-// EPMTTLStore returns the dedicated 30-day TTL peer $EPM CID store.
-func (n *Node) EPMTTLStore() *epm.TTLStore {
-	if n == nil {
-		return nil
-	}
-	return n.epmTTLStore
-}
-
 // AccountRouter returns the lease-authenticated $QRP account routing backbone.
 func (n *Node) AccountRouter() *routing.BackboneRouter {
 	if n == nil {
@@ -5989,8 +5962,8 @@ func (n *Node) AccountRouter() *routing.BackboneRouter {
 }
 
 // kuboGCKeepCIDs computes the union of every CID root Kubo GC must keep inside
-// the GC lock: active publications, sdn_kubo_pins, sdn_pin_ledger, and pinned
-// peer/node $EPMs (#3357, T-04).
+// the GC lock: active publications, sdn_kubo_pins (the node's own $EPM among
+// them) and sdn_pin_ledger (#3357, T-04).
 func (n *Node) kuboGCKeepCIDs() ([]string, error) {
 	seen := make(map[string]struct{})
 	var out []string
@@ -6017,11 +5990,6 @@ func (n *Node) kuboGCKeepCIDs() ([]string, error) {
 			add(ledgerPins)
 		}
 	}
-	if n.epmTTLStore != nil {
-		if epmPins, err := n.epmTTLStore.PinnedCIDs(); err == nil {
-			add(epmPins)
-		}
-	}
 	return out, nil
 }
 
@@ -6039,16 +6007,9 @@ func (n *Node) initAccountRouter() {
 		}
 	}
 	resolver := func(ctx context.Context, epmCID string) ([]byte, error) {
-		if n.epmTTLStore != nil {
-			if row, ok, err := n.epmTTLStore.GetByCID(epmCID); err == nil && ok && len(row.EPMBytes) > 0 {
-				return row.EPMBytes, nil
-			}
-		}
 		if n.store != nil {
-			if recs, err := n.store.QueryRawRecordMetadata(ctx, storage.RawRecordQuery{SchemaName: "EPM.fbs", CID: epmCID, Limit: 1}); err == nil && len(recs) > 0 {
-				if data, gErr := n.store.Get("EPM.fbs", epmCID); gErr == nil && len(data) > 0 {
-					return data, nil
-				}
+			if record, err := epm.EPMByCID(ctx, n.store, epmCID); err == nil && record != nil {
+				return record, nil
 			}
 		}
 		if apiURL := strings.TrimSpace(n.config.Admin.IPFSAPIURL); apiURL != "" {

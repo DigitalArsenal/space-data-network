@@ -7,24 +7,44 @@ Because those records are portable, the record itself must be tamper-evident. SD
 - The embedded EPM signature signs the portable identity content.
 - The PNM signature signs the network announcement for the EPM CID.
 
+## Who Reads an EPM
+
+Every node has an EPM, a browser page included, and keeps it as an ordinary record in FlatSQL: its own under the source `root`, those of other nodes under `peers`. A new one holds only the public keys the network runs on. No other field is required.
+
+What the owner fills in is encrypted inside the record, as in any other record type, for the owner and the readers the owner names. The type is then `EPM_SEALED` (file identifier `#EPM`), and the public keys stay in the clear. The owner can also choose to send the details in the clear (`EPM`, `$EPM`). The list of readers is a `$OGR` record encrypted for the owner alone.
+
+```text
+GET /api/node/epm                      the record as published
+GET /api/node/epm?open=true            as its owner reads it (administrators)
+GET /api/node/epm/readers              whether it is encrypted, and for whom (administrators)
+PUT /api/node/epm                      new details, for the same readers as before
+PUT /api/node/epm?readers=<id>,<id>    encrypted for these nodes, whose EPMs this node holds
+PUT /api/node/epm?unencrypted=true     in the clear
+```
+
+`GET /api/v1/nodes?open=true` lists the nodes with the details this node may read (administrators).
+
+A node asks a peer that connects for its EPM, a browser page included, and then serves it at `/ipfs/<CID>` too. The page need not be reachable itself.
+
+An active account keeps its own EPM on the node with `GET` and `PUT /api/auth/epm`, over the sealed transport. The browser signs and encrypts it, so the node files a record it cannot open, and with it the encrypted list of readers for the owner's other devices.
+
+A new version is signed only when what the record says or who can read it changes. A restart changes nothing.
+
 ## Embedded EPM Signature
 
-An EPM contains `SIGNATURE` and `SIGNATURE_TIMESTAMP`.
+An EPM in the clear contains `SIGNATURE` and `SIGNATURE_TIMESTAMP`.
 
 The signature payload is deterministic canonical JSON built from the EPM fields, excluding only `SIGNATURE`. `SIGNATURE_TIMESTAMP` is included in the payload so it cannot be altered without invalidating the signature.
 
-The signature is produced by the node or user Ed25519 signing key at:
-
-```text
-m/44'/0'/account'/0'/0'
-```
-
-Verification requires:
+The signature is made with the node's ML-DSA-65 signing key. Verification requires:
 
 1. Decode the size-prefixed EPM FlatBuffer.
 2. Rebuild the canonical signing payload from the EPM fields.
-3. Find the Ed25519 signing key in `KEYS`.
+3. Find the `ml-dsa-65` signing key in `KEYS`.
 4. Verify `SIGNATURE` against the canonical payload.
+5. Verify `TRANSPORT_BINDING_SIGNATURE`: the key the peer ID is made of signs the peer ID, that signing key and the revision.
+
+An encrypted EPM is signed whole, ciphertext included, in its trailer. Anyone can check it without being able to read it.
 
 ## vCard Export
 

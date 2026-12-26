@@ -159,7 +159,7 @@ func TestCloudflareSubdomainArtifactCachingE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ipfsProxy := newIPFSGatewayProxy(kuboURL)
+	ipfsProxy := newIPFSGatewayProxy(kuboURL, nil)
 
 	openSrc := fakeOpenGrantSource{peerID: peerID, grantSeed: grantSeed, reg: reg}
 	descSrc := fakeProviderDescriptorSource{host: h, peer: peerID, grantVerifierHex: grantPubHex}
@@ -500,7 +500,7 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ipfsProxy := newIPFSGatewayProxy(kuboURL)
+	ipfsProxy := newIPFSGatewayProxy(kuboURL, nil)
 	openSrc := fakeOpenGrantSource{peerID: peerID, grantSeed: grantSeed, reg: reg}
 
 	policy, err := accessgate.New(accessgate.DefaultPublic, nil, nil)

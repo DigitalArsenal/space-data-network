@@ -84,11 +84,10 @@ Keep those surfaces separate. Do not reintroduce a combined admin/WebUI mount.
 - Admin grant/revoke flows use `/api/auth/users` and `/api/auth/users/{xpub}`.
   Config-managed admins are authoritative config entries and must not appear
   revocable through the UI or API unless the config itself changes.
-- Local node EPM profile edits must persist as encrypted size-prefixed
-  `EPM.fbs` bytes in the FlatSQL-backed EPM store. Do not persist editable
-  profile JSON, EPM JSON projections, plaintext `keys/epm-profile.json`, or ad
-  hoc JSON files as the active source of truth; JSON views must be derived from
-  the FlatBuffer only at compatibility/API edges.
+- An EPM is a record like any other, the node's own included: size-prefixed
+  `EPM.fbs` or `EPM_SEALED.fbs` bytes in FlatSQL, under the same encryption
+  rules, with no side store and no JSON file. JSON views are derived from the
+  FlatBuffer only at API edges.
 - Backend-to-frontend EPM transport must use raw FlatBuffer bytes from
   `/api/node/epm` with `application/x-flatbuffers`. The UI may decode those
   bytes locally for forms, but it must not prefer `/api/node/epm/json`,

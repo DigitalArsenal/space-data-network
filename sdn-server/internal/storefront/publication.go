@@ -19,6 +19,9 @@ import (
 	sdsstf "github.com/DigitalArsenal/spacedatastandards.org/lib/go/STF"
 	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/google/uuid"
+	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
@@ -467,14 +470,18 @@ func (s *Service) resolveProviderEPMCID() (string, error) {
 	if cid != "" {
 		return cid, nil
 	}
-	epmBytes, err := s.store.flatStore.LoadLocalEPM(s.peerID)
+	node, err := peer.Decode(s.peerID)
 	if err != nil {
 		return "", fmt.Errorf("resolve node EPM: %w", err)
 	}
-	if len(epmBytes) == 0 {
-		return "", errors.New("resolve node EPM: empty EPM record")
+	record, err := epm.RootEPM(s.store.flatStore, node)
+	if err != nil {
+		return "", fmt.Errorf("resolve node EPM: %w", err)
 	}
-	return storage.ComputeCID(epmBytes), nil
+	if record == nil {
+		return "", errors.New("resolve node EPM: this node has none")
+	}
+	return epm.ComputeEPMCID(record)
 }
 
 // PublishListingDraft preserves the SDS-only operator API while the dashboard

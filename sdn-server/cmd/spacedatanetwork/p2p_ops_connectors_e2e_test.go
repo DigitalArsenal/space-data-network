@@ -258,7 +258,7 @@ func TestP2POpsConnectorsE2E(t *testing.T) {
 		SigningPubKey:  edPub,
 		EncryptionPub:  pqPub[:32],
 	}
-	remoteEPM := epm.NewService(remoteIdentity, remoteReg, edPeer, "", filepath.Join(tmpDir, "remote-epm"))
+	remoteEPM := epm.NewService(remoteIdentity, remoteReg, edPeer, "")
 	if err := remoteEPM.SetPQIdentity(remotePQ); err != nil {
 		t.Fatalf("remoteEPM.SetPQIdentity: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestP2POpsConnectorsE2E(t *testing.T) {
 	}
 
 	localReg := peers.NewRegistry(false, nil)
-	localEPM := epm.NewService(nil, localReg, secpPeer, "", filepath.Join(tmpDir, "local-epm"))
+	localEPM := epm.NewService(nil, localReg, secpPeer, "")
 	storedCh := make(chan peer.ID, 1)
 	localEPM.SetOnPeerEPMStored(func(pid peer.ID, _ []byte) {
 		storedCh <- pid
@@ -1532,7 +1532,7 @@ func TestPhase0SecurityGateE2E(t *testing.T) {
 	epmPQ, _ := pqcrypto.DeriveIdentity(epmMaster, 0)
 	_, epmEdPub, _ := libp2pcrypto.GenerateEd25519Key(rand.Reader)
 	epmPeer, _ := peer.IDFromPublicKey(epmEdPub)
-	epmSvc := epm.NewService(nil, peers.NewRegistry(false, nil), epmPeer, "", filepath.Join(tmpDir, "epm-hygiene"))
+	epmSvc := epm.NewService(nil, peers.NewRegistry(false, nil), epmPeer, "")
 	if err := epmSvc.SetPQIdentity(epmPQ); err != nil {
 		t.Fatalf("SetPQIdentity: %v", err)
 	}

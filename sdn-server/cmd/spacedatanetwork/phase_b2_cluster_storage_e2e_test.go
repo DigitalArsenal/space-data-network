@@ -554,7 +554,7 @@ func testPhaseB2PluggableBackendsAndStreaming(t *testing.T, ctx context.Context)
 	if err != nil {
 		t.Fatalf("parse cdnSrv.URL: %v", err)
 	}
-	ipfsProxySrv := httptest.NewServer(newIPFSGatewayProxy(gwURL))
+	ipfsProxySrv := httptest.NewServer(newIPFSGatewayProxy(gwURL, nil))
 	defer ipfsProxySrv.Close()
 	rangeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, ipfsProxySrv.URL+"/ipfs/"+expectedCID, nil)
 	if err != nil {

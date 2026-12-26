@@ -239,9 +239,11 @@ var identitySetCmd = &cobra.Command{
 not "leave unchanged". Read the current profile first, edit it, and send it back
 whole:
 
-  spacedatanetwork identity export --format json > profile.json
+  spacedatanetwork identity export --open --format json > profile.json
   # edit, keeping every field you want to keep
   spacedatanetwork identity set --file profile.json
+
+Without --readers or --unencrypted, whoever can read the details now still can.
 
 photo_data_url bites hardest — it lives only in the stored profile, so omitting
 it silently drops the node's photo.`,
@@ -265,7 +267,7 @@ it silently drops the node's photo.`,
 		if err != nil {
 			return fmt.Errorf("encode EPM: %w", err)
 		}
-		if err := client.putRaw(cmd.Context(), "/api/node/epm", epm.EPMContentType, wire); err != nil {
+		if err := client.putRaw(cmd.Context(), "/api/node/epm?"+sharingFlags(cmd).Encode(), epm.EPMContentType, wire); err != nil {
 			return err
 		}
 		fmt.Fprintln(cmd.ErrOrStderr(), "profile replaced; EPM re-signed and republished")
@@ -495,6 +497,7 @@ func init() {
 
 	accountsRemoveCmd.Flags().StringVar(&accountsRemoveXPub, "xpub", "", "account xpub, name, or signing public key")
 
+	addSharingFlags(identitySetCmd)
 	identitySetCmd.Flags().StringVar(&identitySetFile, "file", "", "JSON epm.Profile to write (WHOLE-PROFILE REPLACE)")
 	identityGenKeyCmd.Flags().StringVar(&identityGenKeySlot, "slot", "", "key slot: signing|encryption")
 

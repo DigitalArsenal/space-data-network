@@ -195,7 +195,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Delegations.RevokeDelegation(env.Signer)
 		status, contentType, out = http.StatusOK, "application/json", []byte(`{"status":"revoked"}`)
 	} else {
-		status, contentType, out = h.dispatch(r, body, account, trust)
+		status, contentType, out = h.dispatch(r, body, account, trust, env.Signer)
 	}
 	reply, err := Seal(Body{
 		Status:        uint16(status),
@@ -221,7 +221,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // dispatch runs the inner request through Next with the signer's session on
 // its context, the same way the auth wall hands a session to a gated route.
-func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust peers.TrustLevel) (int, string, []byte) {
+func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust peers.TrustLevel, signer []byte) (int, string, []byte) {
 	method := strings.ToUpper(strings.TrimSpace(body.Method))
 	if method == "" {
 		method = http.MethodGet
@@ -230,7 +230,7 @@ func (h *Handler) dispatch(outer *http.Request, body Body, account string, trust
 	if !strings.HasPrefix(route, "/") || strings.HasPrefix(route, Route) {
 		return http.StatusBadRequest, "text/plain; charset=utf-8", []byte("sealed command has an invalid route")
 	}
-	session := &auth.Session{XPub: account, TrustLevel: trust, CreatedAt: h.now(), ExpiresAt: h.now()}
+	session := &auth.Session{XPub: account, TrustLevel: trust, CreatedAt: h.now(), ExpiresAt: h.now(), SigningKey: signer}
 	ctx := context.WithoutCancel(outer.Context())
 	if trust >= peers.Admin {
 		ctx = AdmittedContext(ctx, session)

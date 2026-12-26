@@ -181,7 +181,8 @@ func (n *Node) removedImportLanes() ([]ConvertedLane, error) {
 	for _, k := range order {
 		l := lanes[k]
 		producers := map[string]bool{}
-		producedHere := false
+		// What this node files as its own provider, its profile among it.
+		producedHere := strings.EqualFold(l.ProviderID, self)
 		// Who sent the lane's records: the producer tag of its lane rows,
 		// and the origin of its newest records (an import stores the
 		// serving peer as a record's origin, while the producer tag keeps
@@ -201,9 +202,6 @@ func (n *Node) removedImportLanes() ([]ConvertedLane, error) {
 			log.Debugf("Origins of %s %s/%s unread: %v", l.Schema, l.ProviderID, l.SourceName, err)
 		}
 		untrusted := false
-		if strings.EqualFold(l.ProviderID, "local-node") {
-			producedHere = true // this node's own profile lane
-		}
 		for _, id := range senders {
 			id = strings.TrimSpace(id)
 			if id == "" {
@@ -211,7 +209,7 @@ func (n *Node) removedImportLanes() ([]ConvertedLane, error) {
 			}
 			pid, err := peer.Decode(id)
 			switch {
-			case id == self || id == "local-node":
+			case id == self:
 				producedHere = true
 			case err != nil:
 				// A key token, not a peer: says nothing of who sent it.

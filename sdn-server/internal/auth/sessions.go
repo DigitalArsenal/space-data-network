@@ -40,6 +40,10 @@ type Session struct {
 	// exactly the mode where that is safe, without having to re-derive the
 	// safety argument from the absence of a cookie. HERMES ruling 2026-08-09.
 	SignedRequest bool `json:"-"`
+
+	// SigningKey is the ML-DSA-65 key that signed the sealed command this
+	// session was made for (internal/sealed), nil for any other session.
+	SigningKey []byte `json:"-"`
 }
 
 // SessionStore manages authentication sessions in SQLite.

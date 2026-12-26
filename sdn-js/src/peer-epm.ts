@@ -2,12 +2,14 @@ import type { Libp2p, Stream } from '@libp2p/interface';
 import { peerIdFromString } from '@libp2p/peer-id';
 
 export const PEER_EPM_PROTOCOL_ID = '/spacedatanetwork/epm-exchange/1.0.0';
+/** What an EPM encrypted for 64 readers can take (sdn-server epm.MaxEPMSize). */
+const MAX_EPM_BYTES = 192 * 1024;
 export interface PeerEpmQuery {
   targetPeerId: string;
   /** Omit to request the answering node's own profile. */
   subjectPeerId?: string;
   signal?: AbortSignal;
-  /** A stricter caller cap, never greater than the protocol's 64 KiB. */
+  /** A stricter caller cap, never greater than the protocol's 192 KiB. */
   maxBytes?: number;
 }
 export class PeerEpmError extends Error {
@@ -56,8 +58,8 @@ async function readEpm(stream: Stream, maxBytes: number): Promise<Uint8Array> {
 
 /** Returns the existing exchange's raw EPM bytes. Signature verification is a separate operation. */
 export async function requestPeerEpm(libp2p: Pick<Libp2p, 'dialProtocol'>, query: PeerEpmQuery): Promise<Uint8Array> {
-  const maxBytes = query.maxBytes ?? 65536;
-  if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > 65536) throw new Error('Peer profile byte limit must be between 1 and 65536');
+  const maxBytes = query.maxBytes ?? MAX_EPM_BYTES;
+  if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_EPM_BYTES) throw new Error(`Peer profile byte limit must be between 1 and ${MAX_EPM_BYTES}`);
   const target = peerIdFromString(query.targetPeerId);
   if (query.subjectPeerId) peerIdFromString(query.subjectPeerId);
   const subject = new TextEncoder().encode(query.subjectPeerId ?? '');

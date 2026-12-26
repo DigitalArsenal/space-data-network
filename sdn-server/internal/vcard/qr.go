@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/png"
 
-	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
 	qrgen "github.com/skip2/go-qrcode"
@@ -76,9 +75,6 @@ func QRToVCard(pngData []byte) (string, error) {
 func EPMToQR(epmBytes []byte, size int) ([]byte, error) {
 	if len(epmBytes) == 0 {
 		return nil, ErrEmptyEPM
-	}
-	if !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
-		return nil, ErrInvalidEPM
 	}
 	card, err := CompactQRVCard(epmBytes)
 	if err != nil {

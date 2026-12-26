@@ -5,11 +5,9 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -19,7 +17,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +24,6 @@ import (
 	"time"
 
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/CAT"
-	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/EPM"
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/MPE"
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/OEM"
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/OMM"
@@ -35,13 +31,10 @@ import (
 	"github.com/DigitalArsenal/spacedatastandards.org/lib/go/RFB"
 	"github.com/google/flatbuffers/go"
 	logging "github.com/ipfs/go-log/v2"
-	"golang.org/x/crypto/scrypt"
 
-	"github.com/spacedatanetwork/sdn-server/internal/config"
 	"github.com/spacedatanetwork/sdn-server/internal/encfield"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqldrv"
 	"github.com/spacedatanetwork/sdn-server/internal/flatsqlrt"
-	"github.com/spacedatanetwork/sdn-server/internal/keys"
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/remotepages"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
@@ -102,7 +95,6 @@ var ErrEngineRebuilding = errors.New("engine is rebuilding; retry shortly")
 var ErrRecordNotFound = errors.New("not found")
 
 const (
-	localEPMStoreSalt     = "space-data-network-local-epm-store-v1"
 	engineAOTCacheDirName = "flatsql-aot"
 )
 
@@ -226,12 +218,6 @@ type FlatSQLStore struct {
 	privateTables      map[string]bool
 	dbPath             string
 	basePath           string
-	// localEPMKeyCache memoizes the derived candidate keys for the local-EPM
-	// row envelope (localEPMKeys) — scrypt is ~100ms per candidate and the
-	// env/password-file inputs cannot change within a process lifetime.
-	localEPMKeyOnce  sync.Once
-	localEPMKeyCache [][]byte
-	localEPMKeyErr   error
 	// lock is the exclusive single-writer liveness lock on
 	// <basePath>/store.lock (storelock.go) — held for the store's whole
 	// lifetime, released by Close.
@@ -1552,72 +1538,6 @@ func (s *FlatSQLStore) ensureColumn(tableName, columnName, columnType string) er
 		return fmt.Errorf("failed to add %s.%s: %w", tableName, columnName, err)
 	}
 	return nil
-}
-
-func (s *FlatSQLStore) initLocalEPMTable() error {
-	const createSQL = `
-		CREATE TABLE IF NOT EXISTS sdn_local_epms (
-			peer_id TEXT PRIMARY KEY,
-			schema_name TEXT NOT NULL DEFAULT 'EPM.fbs',
-			encrypted_epm_bytes TEXT NOT NULL,
-			updated_at INTEGER NOT NULL
-		)
-	`
-
-	exists, err := s.tableExists("sdn_local_epms")
-	if err != nil {
-		return err
-	}
-	if !exists {
-		_, err := s.db.Exec(createSQL)
-		return err
-	}
-
-	columns, err := s.tableColumnSet("sdn_local_epms")
-	if err != nil {
-		return err
-	}
-	if !columns["encrypted_profile_json"] && !columns["encrypted_epm_json"] {
-		return nil
-	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.Exec(`
-		CREATE TABLE sdn_local_epms_next (
-			peer_id TEXT PRIMARY KEY,
-			schema_name TEXT NOT NULL DEFAULT 'EPM.fbs',
-			encrypted_epm_bytes TEXT NOT NULL,
-			updated_at INTEGER NOT NULL
-		)
-	`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`
-		INSERT OR REPLACE INTO sdn_local_epms_next (
-			peer_id, schema_name, encrypted_epm_bytes, updated_at
-		)
-		SELECT
-			peer_id,
-			COALESCE(NULLIF(schema_name, ''), 'EPM.fbs'),
-			encrypted_epm_bytes,
-			updated_at
-		FROM sdn_local_epms
-		WHERE encrypted_epm_bytes IS NOT NULL AND encrypted_epm_bytes <> ''
-	`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DROP TABLE sdn_local_epms`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`ALTER TABLE sdn_local_epms_next RENAME TO sdn_local_epms`); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (s *FlatSQLStore) tableColumnSet(tableName string) (map[string]bool, error) {
@@ -4083,14 +4003,6 @@ type DirectoryRecord struct {
 	UpdatedAt      int64
 }
 
-// LocalEPMRecord is the decrypted local EPM source-of-truth record. The
-// corresponding on-disk SQLite row stores only EPM.fbs bytes encrypted.
-type LocalEPMRecord struct {
-	PeerID    string
-	EPMBytes  []byte
-	UpdatedAt int64
-}
-
 // DirectoryQuery filters directory records.
 type DirectoryQuery struct {
 	Kind           string
@@ -4305,351 +4217,35 @@ func (s *FlatSQLStore) QueryDirectory(query DirectoryQuery) ([]DirectoryRecord, 
 	return results, nil
 }
 
-// SaveLocalEPM stores a local node EPM FlatBuffer encrypted in the FlatSQL
-// database. JSON profile and JSON EPM projections are intentionally not stored.
-func (s *FlatSQLStore) SaveLocalEPM(peerID string, epmBytes []byte) error {
-	if err := s.requireWritable("save local EPM"); err != nil {
-		return err
-	}
-	defer s.lockWrite("SaveLocalEPM")()
-
-	peerID = strings.TrimSpace(peerID)
-	if peerID == "" {
-		return errors.New("local EPM peer_id is required")
-	}
-	if len(epmBytes) == 0 {
-		return errors.New("local EPM bytes are required")
-	}
-
-	encryptedBytes, err := s.encryptLocalEPMPayload(epmBytes)
-	if err != nil {
-		return fmt.Errorf("encrypt local EPM bytes: %w", err)
-	}
-	record := auxiliaryLocalEPMRecord{
-		PeerID:            peerID,
-		EncryptedEPMBytes: encryptedBytes,
-		UpdatedAt:         time.Now().Unix(),
-	}
-
-	if err := s.applyLocalEPMEncryptedUpsert(record); err != nil {
-		return err
-	}
-	if err := s.appendAuxiliaryMetadata(auxiliaryMetadataEvent{
-		Kind:     auxiliaryEventLocalEPMUpsert,
-		LocalEPM: &record,
-	}); err != nil {
-		return fmt.Errorf("append local EPM metadata: %w", err)
-	}
-
-	return nil
-}
-
-func (s *FlatSQLStore) applyLocalEPMEncryptedUpsert(record auxiliaryLocalEPMRecord) error {
-	peerID := strings.TrimSpace(record.PeerID)
-	if peerID == "" {
-		return errors.New("local EPM peer_id is required")
-	}
-	if strings.TrimSpace(record.EncryptedEPMBytes) == "" {
-		return errors.New("local EPM encrypted bytes are required")
-	}
-	updatedAt := record.UpdatedAt
-	if updatedAt == 0 {
-		updatedAt = time.Now().Unix()
-	}
-
-	_, err := s.auxWrite().Exec(`
-		INSERT INTO sdn_local_epms (
-			peer_id, schema_name, encrypted_epm_bytes, updated_at
-		)
-		VALUES (?, 'EPM.fbs', ?, ?)
-		ON CONFLICT(peer_id) DO UPDATE SET
-			schema_name = 'EPM.fbs',
-			encrypted_epm_bytes = excluded.encrypted_epm_bytes,
-			updated_at = excluded.updated_at
-	`, peerID, record.EncryptedEPMBytes, updatedAt)
-	if err != nil {
-		return fmt.Errorf("save local EPM record: %w", err)
-	}
-	return nil
-}
-
-// LoadLocalEPM decrypts the local node EPM FlatBuffer bytes.
-func (s *FlatSQLStore) LoadLocalEPM(peerID string) ([]byte, error) {
-	record, err := s.GetLocalEPMRecord(peerID)
-	if err != nil {
-		return nil, err
-	}
-	return append([]byte(nil), record.EPMBytes...), nil
-}
-
-// GetLocalEPMRecord decrypts the local EPM record for a peer ID.
-func (s *FlatSQLStore) GetLocalEPMRecord(peerID string) (*LocalEPMRecord, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	peerID = strings.TrimSpace(peerID)
-	if peerID == "" {
-		return nil, errors.New("local EPM peer_id is required")
-	}
-
-	var encryptedBytes string
-	var updatedAt int64
-	err := s.db.QueryRow(`
-		SELECT encrypted_epm_bytes, updated_at
-		FROM sdn_local_epms
-		WHERE peer_id = ?
-	`, peerID).Scan(&encryptedBytes, &updatedAt)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("local EPM profile not found for %s", peerID)
-		}
-		return nil, fmt.Errorf("read local EPM profile: %w", err)
-	}
-
-	epmBytes, err := s.openLocalEPM(encryptedBytes)
-	if err != nil {
-		if errors.Is(err, errCorruptLocalEPM) {
-			s.dropCorruptLocalEPM(peerID, encryptedBytes, err)
-		}
-		return nil, fmt.Errorf("decrypt local EPM bytes: %w", err)
-	}
-
-	return &LocalEPMRecord{
-		PeerID:    peerID,
-		EPMBytes:  epmBytes,
-		UpdatedAt: updatedAt,
-	}, nil
-}
-
-// errCorruptLocalEPM marks a local EPM row that can never be read: an empty or
-// unparseable envelope, or plaintext that is not an $EPM FlatBuffer. Such a
-// row is deleted (journaled, so replay does not restore it). A row that is
-// well formed but fails authentication is NOT corrupt — the machine key
-// source may have changed — so it is skipped and kept.
-var errCorruptLocalEPM = errors.New("corrupt local EPM row")
-
-// openLocalEPM decrypts a stored row and checks the plaintext is an $EPM
-// FlatBuffer (plain or size-prefixed). FlatBuffers either read or they do not.
-func (s *FlatSQLStore) openLocalEPM(encrypted string) ([]byte, error) {
-	plaintext, err := s.decryptLocalEPMPayload(encrypted)
-	if err != nil {
-		return nil, err
-	}
-	if !EPM.EPMBufferHasIdentifier(plaintext) && !EPM.SizePrefixedEPMBufferHasIdentifier(plaintext) {
-		return nil, fmt.Errorf("%w: plaintext is not an $EPM FlatBuffer", errCorruptLocalEPM)
-	}
-	return plaintext, nil
-}
-
-// readLocalEPMRow is the guard rail every multi-row reader uses: one bad row
-// is skipped (and deleted when corrupt), never failing the lane it sits in.
-// On 2026-09-25 a single corrupt row failed every /api/v1/sync request, so
-// the Store could list no datasets at all.
-func (s *FlatSQLStore) readLocalEPMRow(peerID, encrypted string) ([]byte, bool) {
-	plaintext, err := s.openLocalEPM(encrypted)
-	if err == nil {
-		return plaintext, true
-	}
-	if errors.Is(err, errCorruptLocalEPM) {
-		s.dropCorruptLocalEPM(peerID, encrypted, err)
-	} else {
-		log.Warnf("Local EPM for %s could not be decrypted (%v); skipping it. It is kept: a key-source change is not corruption.", peerID, err)
-	}
-	return nil, false
-}
-
-// dropCorruptLocalEPM deletes a corrupt row in the background (readers hold
-// the store's read lock) and journals the delete. The delete is conditioned
-// on the exact bytes, so a good row written meanwhile is never removed.
-func (s *FlatSQLStore) dropCorruptLocalEPM(peerID, encrypted string, cause error) {
-	peerID = strings.TrimSpace(peerID)
-	if peerID == "" {
-		return
-	}
-	log.Warnf("Deleting corrupt local EPM for %s: %v", peerID, cause)
-	go func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		record := auxiliaryLocalEPMRecord{PeerID: peerID, EncryptedEPMBytes: encrypted}
-		if err := s.applyLocalEPMDelete(record); err != nil {
-			log.Warnf("Could not delete corrupt local EPM for %s: %v", peerID, err)
-			return
-		}
-		if err := s.appendAuxiliaryMetadata(auxiliaryMetadataEvent{Kind: auxiliaryEventLocalEPMDelete, LocalEPM: &record}); err != nil {
-			log.Warnf("Could not journal the corrupt local EPM delete for %s: %v", peerID, err)
-		}
-	}()
-}
-
-func (s *FlatSQLStore) applyLocalEPMDelete(record auxiliaryLocalEPMRecord) error {
-	if s.closedErr() != nil {
-		return nil
-	}
-	if _, err := s.auxWrite().Exec(`DELETE FROM sdn_local_epms WHERE peer_id = ? AND encrypted_epm_bytes = ?`,
-		strings.TrimSpace(record.PeerID), record.EncryptedEPMBytes); err != nil {
-		return fmt.Errorf("delete local EPM record: %w", err)
-	}
-	return nil
-}
-
-type localEPMEnvelope struct {
-	Version    int    `json:"version"`
-	Algorithm  string `json:"algorithm"`
-	KDF        string `json:"kdf"`
-	IV         string `json:"iv"`
-	Ciphertext string `json:"ciphertext"`
-}
-
-func (s *FlatSQLStore) encryptLocalEPMPayload(plaintext []byte) (string, error) {
-	gcm, err := s.localEPMGCM()
-	if err != nil {
-		return "", err
-	}
-	iv := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(iv); err != nil {
-		return "", err
-	}
-	ciphertext := gcm.Seal(nil, iv, plaintext, []byte("EPM.fbs"))
-	envelope := localEPMEnvelope{
-		Version:    1,
-		Algorithm:  "aes-256-gcm",
-		KDF:        "scrypt-system-derived",
-		IV:         base64.StdEncoding.EncodeToString(iv),
-		Ciphertext: base64.StdEncoding.EncodeToString(ciphertext),
-	}
-	raw, err := json.Marshal(envelope)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
-}
-
-// decryptLocalEPMPayload tries every key the node could plausibly have sealed
-// the row under (see localEPMKeyPasswords). Rows written before a password
-// source was added — or under a different one, since the daemon and CLI can
-// resolve different sources for the same box — stay readable; new writes
-// always seal under the first available source.
+// decryptLocalEPMPayload opens the encrypted JSON envelope written to
+// sdn_local_epms by SDN versions before 1.2.36 so OldLocalEPM can take over
+// the node's profile once. Remove with local_epm_takeover.go in the next release.
 func (s *FlatSQLStore) decryptLocalEPMPayload(rawEnvelope string) ([]byte, error) {
-	var envelope localEPMEnvelope
+	var envelope struct{ IV, Ciphertext []byte }
 	if err := json.Unmarshal([]byte(rawEnvelope), &envelope); err != nil {
-		return nil, fmt.Errorf("%w: envelope: %v", errCorruptLocalEPM, err)
+		return nil, fmt.Errorf("read the profile kept by an older version: %w", err)
 	}
-	iv, err := base64.StdEncoding.DecodeString(envelope.IV)
-	if err != nil || len(iv) == 0 {
-		return nil, fmt.Errorf("%w: iv: %v", errCorruptLocalEPM, err)
-	}
-	ciphertext, err := base64.StdEncoding.DecodeString(envelope.Ciphertext)
-	if err != nil || len(ciphertext) == 0 {
-		return nil, fmt.Errorf("%w: ciphertext: %v", errCorruptLocalEPM, err)
-	}
-	keys, err := s.localEPMKeys()
+	candidates, err := s.localEPMKeys()
 	if err != nil {
 		return nil, err
 	}
-	var lastErr error
-	for _, key := range keys {
-		gcm, err := localEPMGCMForKey(key)
+	for _, key := range candidates {
+		block, err := aes.NewCipher(key)
 		if err != nil {
 			return nil, err
 		}
-		plaintext, err := gcm.Open(nil, iv, ciphertext, []byte("EPM.fbs"))
-		if err == nil {
+		gcm, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		if len(envelope.IV) != gcm.NonceSize() {
+			break
+		}
+		if plaintext, err := gcm.Open(nil, envelope.IV, envelope.Ciphertext, []byte("EPM.fbs")); err == nil {
 			return plaintext, nil
 		}
-		lastErr = err
 	}
-	return nil, lastErr
-}
-
-func (s *FlatSQLStore) localEPMGCM() (cipher.AEAD, error) {
-	keys, err := s.localEPMKeys()
-	if err != nil {
-		return nil, err
-	}
-	return localEPMGCMForKey(keys[0])
-}
-
-func localEPMGCMForKey(key []byte) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-
-// localEPMKeyPasswords returns the canonical write password first, followed
-// by read-only recovery candidates used by historical local-EPM envelopes.
-// New writes MUST use config.KeyPassword: it gives SDN_KEY_PASSWORD_FILE the
-// same precedence and fail-closed behavior as every mnemonic/key lane.
-func (s *FlatSQLStore) localEPMKeyPasswords() ([]string, error) {
-	password, err := config.KeyPassword(nil)
-	if err != nil {
-		return nil, fmt.Errorf("resolve local EPM key password: %w", err)
-	}
-	if password == "" {
-		password, err = keys.DeriveDefaultPassword()
-		if err != nil {
-			return nil, fmt.Errorf("derive machine-default local EPM key password: %w", err)
-		}
-	}
-	passwords := make([]string, 0, 4)
-
-	// This explicit EPM-only override predates the shared at-rest resolver and
-	// remains an intentional migration/testing escape hatch. In normal node
-	// operation it is unset, so the canonical password above selects writes.
-	if p := strings.TrimSpace(os.Getenv("SDN_EPM_STORE_PASSWORD")); p != "" {
-		passwords = append(passwords, p)
-	}
-	if len(passwords) == 0 || passwords[len(passwords)-1] != password {
-		passwords = append(passwords, password)
-	}
-
-	// A password file can be introduced while rows remain sealed under the
-	// prior machine-derived key. Keep that key as a read candidate, never as
-	// the write key when an explicit password resolved above.
-	derivedPassword, deriveErr := keys.DeriveDefaultPassword()
-	if deriveErr == nil && derivedPassword != password {
-		passwords = append(passwords, derivedPassword)
-	}
-	hostname, _ := os.Hostname()
-	homeDir, _ := os.UserHomeDir()
-	legacyPassword := strings.Join([]string{
-		"sdn-local-epm",
-		hostname,
-		runtime.GOOS,
-		runtime.GOARCH,
-		homeDir,
-		filepath.Dir(s.dbPath),
-	}, "|")
-	if legacyPassword != password {
-		passwords = append(passwords, legacyPassword)
-	}
-	return passwords, nil
-}
-
-// localEPMKeys derives (and memoizes — scrypt is ~100ms per candidate) the
-// AES keys for every candidate password, in localEPMKeyPasswords order.
-func (s *FlatSQLStore) localEPMKeys() ([][]byte, error) {
-	s.localEPMKeyOnce.Do(func() {
-		salt := sha256.Sum256([]byte(localEPMStoreSalt + "|" + s.dbPath))
-		passwords, err := s.localEPMKeyPasswords()
-		if err != nil {
-			s.localEPMKeyErr = err
-			return
-		}
-		for _, password := range passwords {
-			key, err := scrypt.Key([]byte(password), salt[:], 32768, 8, 1, 32)
-			if err != nil {
-				s.localEPMKeyErr = err
-				return
-			}
-			s.localEPMKeyCache = append(s.localEPMKeyCache, key)
-		}
-	})
-	if s.localEPMKeyErr != nil {
-		return nil, s.localEPMKeyErr
-	}
-	return s.localEPMKeyCache, nil
+	return nil, errors.New("the profile kept by an older version does not open with this node's keys")
 }
 
 // RebuildIndex scans all schema tables and repopulates sdn_record_index.
@@ -4975,30 +4571,6 @@ func (s *FlatSQLStore) DataSummary() (*DataSummary, error) {
 			summary.TotalRecords += count
 			summary.TotalBytes += bytesTotal
 		}
-	}
-
-	localCount, localBytes, err := s.localEPMSummaryLocked()
-	if err != nil {
-		return nil, err
-	}
-	if localCount > 0 {
-		summary.Schemas = appendOrAddSchemaSummary(summary.Schemas, DataSchemaSummary{
-			SchemaName: "EPM.fbs",
-			Count:      localCount,
-			TotalBytes: localBytes,
-		})
-		summary.Sources = append(summary.Sources, DataSourceSummary{
-			SchemaName:        "EPM.fbs",
-			ProviderID:        "local-node",
-			SourceName:        "local-epm",
-			BatchID:           "local",
-			ProducerPeerID:    "local-node",
-			ProducerPublicKey: "local-node",
-			Count:             localCount,
-			TotalBytes:        localBytes,
-		})
-		summary.TotalRecords += localCount
-		summary.TotalBytes += localBytes
 	}
 
 	return summary, nil
@@ -5448,13 +5020,6 @@ func (s *FlatSQLStore) countRawRecordsLocked(filter RawRecordQuery) (int64, erro
 		if err != nil {
 			return 0, err
 		}
-		if filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) {
-			localCount, err := s.countLocalEPMRecordsLocked(filter)
-			if err != nil {
-				return 0, err
-			}
-			total += localCount
-		}
 		return total, nil
 	}
 
@@ -5464,13 +5029,6 @@ func (s *FlatSQLStore) countRawRecordsLocked(filter RawRecordQuery) (int64, erro
 			return 0, err
 		}
 		if ok {
-			if filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) {
-				localCount, err := s.countLocalEPMRecordsLocked(filter)
-				if err != nil {
-					return 0, err
-				}
-				total += localCount
-			}
 			return total, nil
 		}
 	}
@@ -5559,14 +5117,6 @@ func (s *FlatSQLStore) countRawRecordsLocked(filter RawRecordQuery) (int64, erro
 			return 0, fmt.Errorf("raw untagged record count failed: %w", err)
 		}
 		total += untagged
-	}
-
-	if !indexFiltered && filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) {
-		localCount, err := s.countLocalEPMRecordsLocked(filter)
-		if err != nil {
-			return 0, err
-		}
-		total += localCount
 	}
 
 	return total, nil
@@ -5703,18 +5253,6 @@ func (s *FlatSQLStore) rawRecordHeadLocked(filter RawRecordQuery) (RawRecordHead
 			}
 		}
 		if ok && (!filter.UseRowIDCursor || head.MaxRowID > 0) {
-			if filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) {
-				localCount, localBytes, err := s.localEPMSummaryLocked()
-				if err != nil {
-					return RawRecordHead{}, err
-				}
-				head.TotalBytes += localBytes
-				if localCount > 0 {
-					now := time.Now().Unix()
-					head.MaxRecordTimestampUnix = max(head.MaxRecordTimestampUnix, now)
-					head.MaxCreatedAtUnix = max(head.MaxCreatedAtUnix, now)
-				}
-			}
 			return head, nil
 		}
 	}
@@ -5726,19 +5264,6 @@ func (s *FlatSQLStore) rawRecordHeadLocked(filter RawRecordQuery) (RawRecordHead
 	}
 	if err != nil {
 		return RawRecordHead{}, err
-	}
-
-	if !indexFiltered && filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) {
-		localCount, localBytes, err := s.localEPMSummaryLocked()
-		if err != nil {
-			return RawRecordHead{}, err
-		}
-		head.TotalBytes += localBytes
-		if localCount > 0 {
-			now := time.Now().Unix()
-			head.MaxRecordTimestampUnix = max(head.MaxRecordTimestampUnix, now)
-			head.MaxCreatedAtUnix = max(head.MaxCreatedAtUnix, now)
-		}
 	}
 
 	return head, nil
@@ -6039,9 +5564,6 @@ func (s *FlatSQLStore) QueryRawRecordMetadata(ctx context.Context, filter RawRec
 	filter.metadataOnly = true
 	records, err := s.QueryRawRecordsContext(ctx, filter, false)
 	for _, r := range records {
-		if r.RecordLength == 0 { // a local EPM states none
-			r.RecordLength = int64(len(r.Data))
-		}
 		r.Data = nil
 	}
 	return records, err
@@ -6303,15 +5825,6 @@ func (s *FlatSQLStore) queryRawRecords(filter RawRecordQuery, hydrate bool) ([]*
 		records = append(records, untagged...)
 	}
 
-	if !indexFiltered && filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter) && len(records) < filter.Limit {
-		localLimit := filter.Limit - len(records)
-		localRecords, err := s.queryLocalEPMRecordsLocked(filter, localLimit)
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, localRecords...)
-	}
-
 	return records, nil
 }
 
@@ -6364,22 +5877,6 @@ func (s *FlatSQLStore) QueryRawRecordRefsByRefs(schemaName string, refs []RawRec
 			if rawRecordMatchesRef(candidate, ref) {
 				matched = candidate
 				break
-			}
-		}
-		if matched == nil && schemaName == "EPM.fbs" {
-			local, err := s.queryLocalEPMRecordsLocked(RawRecordQuery{
-				SchemaName:        schemaName,
-				CID:               ref.CID,
-				ProviderID:        ref.ProviderID,
-				SourceName:        ref.SourceName,
-				BatchID:           ref.BatchID,
-				ProducerPeerID:    ref.ProducerPeerID,
-				ProducerPublicKey: ref.ProducerPublicKey,
-				PeerID:            ref.PeerID,
-				Limit:             1,
-			}, 1)
-			if err == nil && len(local) == 1 {
-				matched = local[0]
 			}
 		}
 		if matched == nil {
@@ -6549,22 +6046,6 @@ func (s *FlatSQLStore) GetRawRecord(schemaName, cid string) (*Record, error) {
 	if err == nil {
 		return record, nil
 	}
-	if schemaName == "EPM.fbs" {
-		local, localErr := s.GetLocalEPMRecord(cid)
-		if localErr == nil {
-			return &Record{
-				CID:       local.PeerID,
-				PeerID:    local.PeerID,
-				Timestamp: time.Unix(local.UpdatedAt, 0).UTC(),
-				Data:      append([]byte(nil), local.EPMBytes...),
-				SourceTags: SourceTags{
-					ProviderID: "local-node",
-					SourceName: "local-epm",
-					BatchID:    "local",
-				},
-			}, nil
-		}
-	}
 	return nil, err
 }
 
@@ -6674,135 +6155,6 @@ func appendOrAddSchemaSummary(schemas []DataSchemaSummary, add DataSchemaSummary
 		}
 	}
 	return append(schemas, add)
-}
-
-func localEPMFilterMatches(filter RawRecordQuery) bool {
-	if providerID := strings.TrimSpace(filter.ProviderID); providerID != "" && providerID != "local-node" {
-		return false
-	}
-	if sourceName := strings.TrimSpace(filter.SourceName); sourceName != "" && sourceName != "local-epm" {
-		return false
-	}
-	if batchID := strings.TrimSpace(filter.BatchID); batchID != "" && batchID != "local" {
-		return false
-	}
-	if producerPeerID := strings.TrimSpace(filter.ProducerPeerID); producerPeerID != "" && producerPeerID != "local-node" {
-		return false
-	}
-	if producerPublicKey := strings.TrimSpace(filter.ProducerPublicKey); producerPublicKey != "" && producerPublicKey != "local-node" {
-		return false
-	}
-	return true
-}
-
-func (s *FlatSQLStore) localEPMSummaryLocked() (int64, int64, error) {
-	rows, err := s.db.Query(`
-		SELECT peer_id, encrypted_epm_bytes
-		FROM sdn_local_epms
-		WHERE schema_name = 'EPM.fbs'
-	`)
-	if err != nil {
-		return 0, 0, fmt.Errorf("summarize local EPMs: %w", err)
-	}
-	defer rows.Close()
-
-	var count int64
-	var totalBytes int64
-	for rows.Next() {
-		var peerID, encrypted string
-		if err := rows.Scan(&peerID, &encrypted); err != nil {
-			return 0, 0, fmt.Errorf("scan local EPM summary: %w", err)
-		}
-		raw, ok := s.readLocalEPMRow(peerID, encrypted)
-		if !ok {
-			continue
-		}
-		count++
-		totalBytes += int64(len(raw))
-	}
-	if err := rows.Err(); err != nil {
-		return 0, 0, fmt.Errorf("local EPM summary rows failed: %w", err)
-	}
-	return count, totalBytes, nil
-}
-
-func (s *FlatSQLStore) queryLocalEPMRecordsLocked(filter RawRecordQuery, limit int) ([]*Record, error) {
-	if limit <= 0 {
-		return nil, nil
-	}
-	query := `
-		SELECT peer_id, encrypted_epm_bytes, updated_at
-		FROM sdn_local_epms
-		WHERE schema_name = 'EPM.fbs'
-	`
-	args := make([]interface{}, 0, 3)
-	if peerID := strings.TrimSpace(filter.PeerID); peerID != "" {
-		query += ` AND peer_id = ?`
-		args = append(args, peerID)
-	}
-	if cid := strings.TrimSpace(filter.CID); cid != "" {
-		query += ` AND peer_id = ?`
-		args = append(args, cid)
-	}
-	query += ` ORDER BY updated_at DESC, peer_id ASC LIMIT ?`
-	args = append(args, limit)
-
-	rows, err := s.db.Query(query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query local EPM records: %w", err)
-	}
-	defer rows.Close()
-
-	records := make([]*Record, 0, limit)
-	for rows.Next() {
-		var peerID string
-		var encrypted string
-		var updatedAt int64
-		if err := rows.Scan(&peerID, &encrypted, &updatedAt); err != nil {
-			return nil, fmt.Errorf("scan local EPM record: %w", err)
-		}
-		epmBytes, ok := s.readLocalEPMRow(peerID, encrypted)
-		if !ok {
-			continue
-		}
-		records = append(records, &Record{
-			CID:       peerID,
-			PeerID:    peerID,
-			Timestamp: time.Unix(updatedAt, 0).UTC(),
-			Data:      epmBytes,
-			SourceTags: SourceTags{
-				ProviderID: "local-node",
-				SourceName: "local-epm",
-				BatchID:    "local",
-			},
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("local EPM rows failed: %w", err)
-	}
-	return records, nil
-}
-
-func (s *FlatSQLStore) countLocalEPMRecordsLocked(filter RawRecordQuery) (int64, error) {
-	query := `
-		SELECT COUNT(*)
-		FROM sdn_local_epms
-		WHERE schema_name = 'EPM.fbs'
-	`
-	args := make([]interface{}, 0, 1)
-	if peerID := strings.TrimSpace(filter.PeerID); peerID != "" {
-		query += ` AND peer_id = ?`
-		args = append(args, peerID)
-	}
-	if cid := strings.TrimSpace(filter.CID); cid != "" {
-		query += ` AND peer_id = ?`
-		args = append(args, cid)
-	}
-	var count int64
-	if err := s.db.QueryRow(query, args...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count local EPM records: %w", err)
-	}
-	return count, nil
 }
 
 // QueryIndexedRecords returns records using materialized catalog/source indexes.

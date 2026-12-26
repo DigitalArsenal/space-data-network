@@ -269,8 +269,8 @@ func (d *PeerDirectory) project(owner peer.ID, now time.Time) *directorySnapshot
 			continue
 		}
 		profile := ""
-		if len(p.EPMData) > 0 {
-			profile, _ = ComputeEPMCID(p.EPMData)
+		if record := d.registry.EPM(p.ID); len(record) > 0 {
+			profile, _ = ComputeEPMCID(record)
 		}
 		last := p.LastSeen
 		if p.LastConnected.After(last) {

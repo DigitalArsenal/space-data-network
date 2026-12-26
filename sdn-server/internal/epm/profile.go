@@ -50,7 +50,8 @@ func DecodeProfileEPM(data []byte) (profile *Profile, err error) {
 // SetNodePhoto); one without keeps the stored photo, so an editor whose
 // bindings predate the field cannot erase it — removal is PUT
 // /api/node/epm/photo with an empty value.
-func (s *Service) UpdateProfileFromEPM(data []byte) error {
+// Unless sharing is nil it also says who can read the details.
+func (s *Service) UpdateProfileFromEPM(data []byte, sharing *Sharing) error {
 	profile, err := DecodeProfileEPM(data)
 	if err != nil {
 		return err
@@ -69,7 +70,7 @@ func (s *Service) UpdateProfileFromEPM(data []byte) error {
 		profile.SigningKeyPath = current.SigningKeyPath
 		profile.EncryptionKeyPath = current.EncryptionKeyPath
 	}
-	return s.UpdateProfile(profile)
+	return s.ShareProfile(profile, sharing)
 }
 
 // EncodeProfileEPM serializes a profile as an unsigned, size-prefixed $EPM

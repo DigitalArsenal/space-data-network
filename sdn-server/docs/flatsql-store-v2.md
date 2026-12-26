@@ -18,7 +18,7 @@ database whose schema string concatenates:
 - the **control tables** (plain SQLite tables created through
   `flatsql_query` DDL — proven in `TestControlTableDDLThroughEngine`):
   `sdn_record_index`, `sdn_record_source_tags`, `sdn_record_source_summary`,
-  `sdn_metadata`, `sdn_directory`, `sdn_local_epms`, `sdn_log_index`, and
+  `sdn_metadata`, `sdn_directory`, `sdn_log_index`, and
   the publication-bookkeeping tables.
 
 One SQLite context for everything means cursor queries can join control

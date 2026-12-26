@@ -13,44 +13,52 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
+	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/vcard"
 )
 
-// recordStore keeps only the signed record, as a node's record store does:
-// the profile is rebuilt from it at startup.
-type recordStore map[string][]byte
-
-func (s recordStore) LoadLocalEPM(peerID string) ([]byte, error) {
-	if raw, ok := s[peerID]; ok {
-		return raw, nil
-	}
-	return nil, errors.New("no record")
-}
-
-func (s recordStore) SaveLocalEPM(peerID string, epmBytes []byte) error {
-	s[peerID] = append([]byte(nil), epmBytes...)
-	return nil
-}
-
-func photoTestService(t *testing.T, store recordStore, key ed25519.PrivateKey) *epm.Service {
+// photoTestStore is a node's record store; the profile is read back from it at
+// startup.
+func photoTestStore(t *testing.T) *storage.FlatSQLStore {
 	t.Helper()
-	peerID, err := peer.Decode("16Uiu2HAmV963F8WEK6V1jTMNWrjFBkrKodB53RqsDA3qTsFcz3y4")
+	validator, err := sds.NewValidator(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := epm.NewService(nil, nil, peerID, "", t.TempDir())
-	service.SetProfileStore(store)
+	store, err := storage.NewFlatSQLStore(filepath.Join(t.TempDir(), "flatsql"), validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func photoTestService(t *testing.T, store *storage.FlatSQLStore, key ed25519.PrivateKey) *epm.Service {
+	t.Helper()
+	transport, err := crypto.UnmarshalEd25519PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerID, err := peer.IDFromPrivateKey(transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := epm.NewService(nil, nil, peerID, "")
+	service.SetStore(store)
 	if err := service.SetRuntimeSigningKey(key, "sdn/runtime-signing"); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +111,7 @@ func cardOf(t *testing.T, service *epm.Service) string {
 func unfold(card string) string { return strings.ReplaceAll(card, "\r\n ", "") }
 
 func TestNodePhotoSticksOnTheCard(t *testing.T) {
-	store := recordStore{}
+	store := photoTestStore(t)
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +120,14 @@ func TestNodePhotoSticksOnTheCard(t *testing.T) {
 	commits := 0
 	handler := NewNodePhotoHandler(service, func(context.Context, []byte) error { commits++; return nil })
 	dataURL, payload := photoDataURL(t)
+	// Details are encrypted unless their owner says otherwise, and this node
+	// has no keys to encrypt with.
+	if response := putPhoto(t, handler, dataURL); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "cannot_encrypt") {
+		t.Fatalf("PUT photo on a node that cannot encrypt = %d %s", response.Code, response.Body.String())
+	}
+	if err := service.ShareProfile(&epm.Profile{}, &epm.Sharing{Clear: true}); err != nil {
+		t.Fatal(err)
+	}
 	photoLine := "PHOTO;ENCODING=b;TYPE=JPEG:" + payload
 
 	if response := putPhoto(t, handler, dataURL); response.Code != http.StatusOK {
@@ -175,14 +191,14 @@ func TestNodePhotoSticksOnTheCard(t *testing.T) {
 	}
 
 	// Editing the record without a photo field set keeps the photo.
-	proposal := photoTestService(t, recordStore{}, key)
-	if err := proposal.UpdateProfile(&epm.Profile{DN: "Flight Operations", LegalName: "Digital Arsenal"}); err != nil {
+	proposal := photoTestService(t, photoTestStore(t), key)
+	if err := proposal.ShareProfile(&epm.Profile{DN: "Flight Operations", LegalName: "Digital Arsenal"}, &epm.Sharing{Clear: true}); err != nil {
 		t.Fatal(err)
 	}
 	edit := httptest.NewRequest(http.MethodPut, "/api/node/epm", bytes.NewReader(proposal.GetNodeEPM()))
 	edit.Header.Set("Content-Type", epm.EPMContentType)
 	editResponse := httptest.NewRecorder()
-	NewNodeEPMHandler(service, func(context.Context, []byte) error { return nil }).ServeHTTP(editResponse, edit)
+	NewNodeEPMHandler(service, nil, func(context.Context, []byte) error { return nil }).ServeHTTP(editResponse, edit)
 	if editResponse.Code != http.StatusOK {
 		t.Fatalf("PUT record = %d %s", editResponse.Code, editResponse.Body.String())
 	}

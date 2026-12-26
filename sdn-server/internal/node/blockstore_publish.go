@@ -12,7 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/pinpolicy"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
 )
 
 // The node's own $EPM in the local blockstore.
@@ -125,6 +129,30 @@ func FetchBlock(ctx context.Context, apiURL, cidValue string, maxBytes int64) ([
 var lastPublishedEPMCID struct {
 	sync.Mutex
 	cid string
+}
+
+// publishPeerEPMToBlockstore makes the EPM of a peer that has just been asked
+// for it available at its IPFS address, for as long as the peer comes back: a
+// browser page is a node that cannot answer for its own. The block is not
+// pinned unless the operator turned PEER_EPM_CACHE on, and it is put again at
+// every exchange.
+func (n *Node) publishPeerEPMToBlockstore(pid peer.ID) {
+	pins := n.pins.Scope(pinpolicy.PeerEPMCache, "")
+	if !pins.Configured() {
+		return
+	}
+	record := n.epmService.PeerEPMBytes(pid)
+	if len(record) == 0 {
+		return
+	}
+	if epm.IsSealedEPM(record) {
+		record = sds.BareRecord(record)
+	}
+	ctx, cancel := context.WithTimeout(n.ctx, blockstorePublishTimeout)
+	defer cancel()
+	if _, err := pins.PutBlock(ctx, record); err != nil {
+		log.Warnf("Could not put the EPM of peer %s in the local blockstore: %v", pid.ShortString(), err)
+	}
 }
 
 // publishLocalNodeEPMToBlockstore stores this node's own $EPM record in the

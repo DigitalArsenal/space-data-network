@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/epm"
 	"github.com/spacedatanetwork/sdn-server/internal/keys"
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
+	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/sds"
 	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -35,18 +38,23 @@ type identityWizardOptions struct {
 	Yes          bool
 	PromptWriter io.Writer
 	SessionToken string
+	// Sharing is the query of PUT /api/node/epm that says who can read the
+	// details, empty to leave that as it is.
+	Sharing url.Values
 }
 
 type identityWizardNodeIdentity struct {
 	Identity *wasm.DerivedIdentity
+	PQ       *pqcrypto.Identity
 	PeerID   peer.ID
 	XPub     string
 }
 
+// identityWizardProfileSource is the node's profile, from the daemon or, when
+// none runs, from Service over the node's own store.
 type identityWizardProfileSource struct {
-	Profile      *epm.Profile
-	SourceEPM    []byte
-	DaemonSource bool
+	Profile *epm.Profile
+	Service *epm.Service
 }
 
 var identityWizardOpts identityWizardOptions
@@ -59,6 +67,7 @@ func init() {
 	identityWizardCmd.Flags().StringArrayVar(&identityWizardOpts.Sets, "set", nil, "set public identity field as key=value (repeatable)")
 	identityWizardCmd.Flags().BoolVarP(&identityWizardOpts.Yes, "yes", "y", false, "accept changes without confirmation")
 	identityWizardCmd.Flags().StringVar(&identityWizardOpts.SessionToken, "session-token", "", "SDN wallet session token for auth-enabled daemon updates (default: SDN_SESSION_TOKEN)")
+	addSharingFlags(identityWizardCmd)
 	identityCmd.AddCommand(identityWizardCmd)
 }
 
@@ -66,8 +75,27 @@ var identityWizardCmd = &cobra.Command{
 	Use:   "wizard",
 	Short: "Create or update the node's public EPM identity profile",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		identityWizardOpts.Sharing = sharingFlags(cmd)
 		return runIdentityWizard(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), identityWizardOpts)
 	},
+}
+
+func addSharingFlags(cmd *cobra.Command) {
+	cmd.Flags().String("readers", "", "peer IDs that can read the details, separated by commas; empty: only this node")
+	cmd.Flags().Bool("unencrypted", false, "send the details unencrypted")
+}
+
+// sharingFlags is the query of PUT /api/node/epm for those flags: empty keeps
+// whoever can read the details now.
+func sharingFlags(cmd *cobra.Command) url.Values {
+	sharing := url.Values{}
+	if readers, _ := cmd.Flags().GetString("readers"); cmd.Flags().Changed("readers") {
+		sharing.Set("readers", readers)
+	}
+	if open, _ := cmd.Flags().GetBool("unencrypted"); open {
+		sharing.Set("unencrypted", "true")
+	}
+	return sharing
 }
 
 // identityWizardStore hands out the node's FlatSQL store WITHOUT opening it
@@ -145,35 +173,9 @@ func runIdentityWizard(ctx context.Context, in io.Reader, out io.Writer, options
 			return loadIdentityWizardNodeIdentity(ctx, cfg)
 		},
 		OpenStore: func() (*storage.FlatSQLStore, error) {
-			return openIdentityWizardStore(cfg.Storage.Path, validator)
+			return openStoreForReading(cfg.Storage.Path, validator)
 		},
 	})
-}
-
-// openIdentityWizardStore opens the node store for the identity wizard and
-// HYDRATES NOTHING THE COMMAND DOES NOT READ.
-//
-// Every store surface the wizard touches — LoadLocalEPM / SaveLocalEPM
-// (sdn_local_epms) and the node-EPM directory upsert — is rebuilt from the
-// AUXILIARY metadata journal (auxiliary.flatsqlmeta, `local_epm_upsert` /
-// `directory_upsert`), which is replayed unconditionally at open. Not one of
-// them reads the compact record catalog or the derived source summaries.
-//
-// A DEFAULT open also replays record-catalog.flatsqlmeta in full. On
-// sdn.spaceaware.io that journal is 450 MB / 1,344,427 frames, so the wizard
-// paid ~431 s of catalog hydration to read a single row — and worse, that
-// replay TRAPS in the guest (`unreachable` in flatsql_query_params, filed as
-// mod-flatsql-query-params-unreachable-trap). The trap poisons the engine, so
-// the local-EPM read that follows is refused outright: the node could not be
-// given its owner-assigned name at all, and every attempt cost a multi-minute
-// production outage while the daemon was stopped.
-//
-// Deferring both rebuilds removes the cost AND the failure — the wizard never
-// enters the code path that traps. It is also correct in the strict sense: a
-// command must not rebuild state it never reads.
-func openIdentityWizardStore(storagePath string, validator *sds.Validator) (*storage.FlatSQLStore, error) {
-	return storage.NewFlatSQLStore(storagePath, validator,
-		storage.WithDeferredBootRebuilds())
 }
 
 // identityWizardDeps names the two expensive steps so their ORDER is testable:
@@ -204,11 +206,11 @@ func runIdentityWizardWithDeps(ctx context.Context, in io.Reader, out io.Writer,
 	if options.PromptWriter == nil {
 		options.PromptWriter = os.Stderr
 	}
-	profileSource, err := loadIdentityWizardProfileSource(ctx, cfg, store, nodeIdentity.PeerID, cfg.Storage.Path)
+	profileSource, err := loadIdentityWizardProfileSource(ctx, cfg, store, nodeIdentity, options)
 	if err != nil {
 		return err
 	}
-	return runIdentityWizardWithProfile(ctx, in, out, options, store, nodeIdentity, cfg.Storage.Path, adminURL(cfg), profileSource)
+	return runIdentityWizardWithProfile(ctx, in, out, options, store, nodeIdentity, adminURL(cfg), profileSource)
 }
 
 // identityWizardMnemonic opens the node's mnemonic using the SAME resolvers
@@ -299,29 +301,19 @@ func loadIdentityWizardNodeIdentity(ctx context.Context, cfg *config.Config) (id
 	if err != nil {
 		return identityWizardNodeIdentity{}, fmt.Errorf("failed to derive xpub: %w", err)
 	}
+	pq, err := hw.DerivePQIdentity(seed, 0)
+	if err != nil {
+		return identityWizardNodeIdentity{}, fmt.Errorf("failed to derive post-quantum keys: %w", err)
+	}
 	return identityWizardNodeIdentity{
 		Identity: identity,
+		PQ:       pq,
 		PeerID:   identity.PeerID,
 		XPub:     xpub,
 	}, nil
 }
 
-func runIdentityWizardWithIO(in io.Reader, out io.Writer, options identityWizardOptions, store *storage.FlatSQLStore, nodeIdentity identityWizardNodeIdentity, dataDir string) error {
-	if store == nil {
-		return errors.New("identity wizard store is required")
-	}
-	if nodeIdentity.PeerID == "" {
-		return errors.New("identity wizard peer ID is required")
-	}
-	handle := identityWizardStoreFromHandle(store)
-	profileSource, err := loadIdentityWizardStoredProfileSource(handle, nodeIdentity.PeerID, dataDir)
-	if err != nil {
-		return err
-	}
-	return runIdentityWizardWithProfile(context.Background(), in, out, options, handle, nodeIdentity, dataDir, "", profileSource)
-}
-
-func runIdentityWizardWithProfile(ctx context.Context, in io.Reader, out io.Writer, options identityWizardOptions, store *identityWizardStore, nodeIdentity identityWizardNodeIdentity, dataDir, daemonBaseURL string, profileSource identityWizardProfileSource) error {
+func runIdentityWizardWithProfile(ctx context.Context, in io.Reader, out io.Writer, options identityWizardOptions, store *identityWizardStore, nodeIdentity identityWizardNodeIdentity, daemonBaseURL string, profileSource identityWizardProfileSource) error {
 	if in == nil {
 		in = strings.NewReader("")
 	}
@@ -338,16 +330,6 @@ func runIdentityWizardWithProfile(ctx context.Context, in io.Reader, out io.Writ
 	if options.PromptWriter == nil {
 		options.PromptWriter = io.Discard
 	}
-	if nodeIdentity.Identity == nil || strings.TrimSpace(nodeIdentity.XPub) == "" {
-		hasIdentityMaterial, err := localEPMHasPublicIdentityMaterial(store, peerID)
-		if err != nil {
-			return err
-		}
-		if hasIdentityMaterial {
-			return fmt.Errorf("local EPM for %s contains public identity material; refusing to update without derived identity/xpub", peerID)
-		}
-	}
-
 	profile := cloneEPMProfile(profileSource.Profile)
 	if err := applyIdentityWizardSets(profile, options.Sets); err != nil {
 		return err
@@ -368,26 +350,25 @@ func runIdentityWizardWithProfile(ctx context.Context, in io.Reader, out io.Writ
 		}
 	}
 
-	if profileSource.DaemonSource {
+	service := profileSource.Service
+	if service == nil {
 		return runIdentityWizardWithDaemonProfile(ctx, out, options, strings.TrimSpace(daemonBaseURL), profile, peerID)
 	}
-	if err := ensureIdentityWizardCanRebuildSourceKeys(profileSource.SourceEPM, nodeIdentity); err != nil {
-		return err
-	}
-
-	// THE WRITE WINDOW STARTS HERE — the first and only place this path needs
-	// the single-writer lock. Everything slow (derive) and everything
-	// cancellable (prompt, confirm) is already behind us, so the daemon is
-	// locked out for the write alone, not for the operator's typing.
 	storeHandle, err := store.Store()
 	if err != nil {
 		return err
 	}
-
-	service := epm.NewService(nodeIdentity.Identity, peers.NewRegistry(false, nil), peerID, nodeIdentity.XPub, dataDir)
-	service.SetProfileStore(storeHandle)
-	service.ContinueFrom(profileSource.SourceEPM)
-	if err := service.UpdateProfile(profile); err != nil {
+	sharing, err := epm.SharingFromQuery(options.Sharing, func(id string) ([]byte, error) {
+		reader, err := peer.Decode(id)
+		if err != nil {
+			return nil, err
+		}
+		return epm.EncryptionKey(service.PeerEPMBytes(reader))
+	})
+	if err != nil {
+		return err
+	}
+	if err := service.ShareProfile(profile, sharing); err != nil {
 		return fmt.Errorf("update EPM profile: %w", err)
 	}
 	epmBytes := service.GetNodeEPM()
@@ -403,23 +384,27 @@ func runIdentityWizardWithProfile(ctx context.Context, in io.Reader, out io.Writ
 		return fmt.Errorf("index local EPM directory record: %w", err)
 	}
 
+	epmBytes, _ = service.OpenNodeEPM()
+	if epmJSON, err = epm.DirectoryRecordJSONFromEPM(epmBytes, peerID.String()); err != nil {
+		return fmt.Errorf("build EPM directory JSON: %w", err)
+	}
 	return writeIdentityWizardOutput(out, service, epmBytes, epmJSON, options)
 }
 
 // loadIdentityWizardProfileSource asks the DAEMON first, and only falls back to
 // the store. When the daemon answers, the store is never opened and its lock is
 // never taken — the edit is genuinely zero-downtime.
-func loadIdentityWizardProfileSource(ctx context.Context, cfg *config.Config, store *identityWizardStore, peerID peer.ID, dataDir string) (identityWizardProfileSource, error) {
-	if daemonSource, ok, err := loadIdentityWizardDaemonProfileSource(ctx, adminURL(cfg), peerID); err != nil {
+func loadIdentityWizardProfileSource(ctx context.Context, cfg *config.Config, store *identityWizardStore, nodeIdentity identityWizardNodeIdentity, options identityWizardOptions) (identityWizardProfileSource, error) {
+	if daemonSource, ok, err := loadIdentityWizardDaemonProfileSource(ctx, adminURL(cfg), nodeIdentity.PeerID, options); err != nil {
 		return identityWizardProfileSource{}, err
 	} else if ok {
 		return daemonSource, nil
 	}
-	return loadIdentityWizardStoredProfileSource(store, peerID, dataDir)
+	return loadIdentityWizardStoredProfileSource(store, nodeIdentity, cfg.Storage.Path)
 }
 
-func loadIdentityWizardDaemonProfileSource(ctx context.Context, baseURL string, peerID peer.ID) (identityWizardProfileSource, bool, error) {
-	raw, err := fetchIdentityWizardDaemonEndpoint(ctx, http.MethodGet, baseURL, "/api/node/epm", nil, "", "")
+func loadIdentityWizardDaemonProfileSource(ctx context.Context, baseURL string, peerID peer.ID, options identityWizardOptions) (identityWizardProfileSource, bool, error) {
+	raw, err := fetchIdentityWizardDaemonEndpoint(ctx, http.MethodGet, baseURL, "/api/node/epm?open=true", nil, "", identityWizardSessionToken(options))
 	if err != nil {
 		if errors.Is(err, errIdentityWizardDaemonUnavailable) {
 			return identityWizardProfileSource{}, false, nil
@@ -433,56 +418,25 @@ func loadIdentityWizardDaemonProfileSource(ctx context.Context, baseURL string, 
 	if peerIDFromEPM, err := epm.PeerIDFromEPM(raw); err == nil && peerIDFromEPM != "" && peerIDFromEPM != peerID.String() {
 		return identityWizardProfileSource{}, true, fmt.Errorf("daemon EPM peer ID %s does not match local identity %s", peerIDFromEPM, peerID)
 	}
-	return identityWizardProfileSource{
-		Profile:      profile,
-		SourceEPM:    raw,
-		DaemonSource: true,
-	}, true, nil
+	return identityWizardProfileSource{Profile: profile}, true, nil
 }
 
-func loadIdentityWizardStoredProfileSource(store *identityWizardStore, peerID peer.ID, dataDir string) (identityWizardProfileSource, error) {
-	if store == nil {
-		return identityWizardProfileSource{}, errors.New("identity wizard store is required")
-	}
-	if peerID == "" {
-		return identityWizardProfileSource{}, errors.New("identity wizard peer ID is required")
-	}
+func loadIdentityWizardStoredProfileSource(store *identityWizardStore, nodeIdentity identityWizardNodeIdentity, storePath string) (identityWizardProfileSource, error) {
 	storeHandle, err := store.Store()
 	if err != nil {
 		return identityWizardProfileSource{}, err
 	}
-	raw, err := storeHandle.LoadLocalEPM(peerID.String())
-	if err == nil {
-		profile, err := epm.ProfileFromEPMBytes(raw)
-		if err != nil {
-			return identityWizardProfileSource{}, fmt.Errorf("decode local EPM profile: %w", err)
-		}
-		return identityWizardProfileSource{
-			Profile:   profile,
-			SourceEPM: raw,
-		}, nil
+	storeHandle.SetRecordIdentity(func() (*pqcrypto.Identity, error) { return nodeIdentity.PQ.Clone(), nil })
+	service := epm.NewService(nodeIdentity.Identity, peers.NewRegistry(false, nil), nodeIdentity.PeerID, nodeIdentity.XPub)
+	service.SetStore(storeHandle)
+	service.SetOldProfileFile(filepath.Join(filepath.Dir(storePath), "keys", "epm-profile.json"))
+	if err := service.SetPQIdentity(nodeIdentity.PQ); err != nil {
+		return identityWizardProfileSource{}, err
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		if !strings.Contains(err.Error(), "decrypt local EPM bytes") {
-			return identityWizardProfileSource{}, fmt.Errorf("load local EPM profile: %w", err)
-		}
-		// The stored row exists but no candidate key opens it — the envelope
-		// was sealed under inputs this box no longer has (hostname, home dir,
-		// store path, or a since-removed password source). The row is
-		// cryptographically orphaned and no operator action can recover it,
-		// but the identity keys hold everything needed to rebuild the EPM
-		// (owner ruling 2026-07-31), so treat it like a missing profile: the
-		// wizard's save overwrites the orphaned row under the current key.
-		fmt.Fprintf(os.Stderr, "warning: stored local EPM profile is undecryptable (%v); rebuilding the profile from the node identity — field values not set this run are reset to defaults\n", err)
+	if err := service.Init(); err != nil {
+		return identityWizardProfileSource{}, err
 	}
-	if profile, err := epm.LoadProfile(dataDir); err == nil {
-		return identityWizardProfileSource{Profile: profile}, nil
-	}
-	return identityWizardProfileSource{Profile: defaultIdentityWizardProfile(peerID)}, nil
-}
-
-func defaultIdentityWizardProfile(peerID peer.ID) *epm.Profile {
-	return &epm.Profile{DN: "SDN Node " + peerID.ShortString()}
+	return identityWizardProfileSource{Profile: service.GetNodeProfile(), Service: service}, nil
 }
 
 func runIdentityWizardWithDaemonProfile(ctx context.Context, out io.Writer, options identityWizardOptions, baseURL string, profile *epm.Profile, peerID peer.ID) error {
@@ -505,7 +459,7 @@ func updateIdentityWizardDaemonProfile(ctx context.Context, baseURL string, prof
 	if err != nil {
 		return nil, fmt.Errorf("encode EPM profile update: %w", err)
 	}
-	epmBytes, err := fetchIdentityWizardDaemonEndpoint(ctx, http.MethodPut, baseURL, "/api/node/epm", bytes.NewReader(body), epm.EPMContentType, identityWizardSessionToken(options))
+	epmBytes, err := fetchIdentityWizardDaemonEndpoint(ctx, http.MethodPut, baseURL, "/api/node/epm?"+options.Sharing.Encode(), bytes.NewReader(body), epm.EPMContentType, identityWizardSessionToken(options))
 	if err != nil {
 		return nil, err
 	}
@@ -593,118 +547,6 @@ func identityWizardSessionToken(options identityWizardOptions) string {
 		return value
 	}
 	return strings.TrimSpace(os.Getenv("SDN_SESSION_TOKEN"))
-}
-
-func ensureIdentityWizardCanRebuildSourceKeys(epmBytes []byte, nodeIdentity identityWizardNodeIdentity) error {
-	if len(epmBytes) == 0 {
-		return nil
-	}
-	epmJSON, err := epm.DirectoryRecordJSONFromEPM(epmBytes, nodeIdentity.PeerID.String())
-	if err != nil {
-		return fmt.Errorf("decode local EPM for key preservation check: %w", err)
-	}
-	keys := identityWizardEPMJSONKeys(epmJSON)
-	if len(keys) == 0 {
-		return nil
-	}
-	for _, key := range keys {
-		if !identityWizardCanRebuildKey(key, nodeIdentity) {
-			return fmt.Errorf("local EPM for %s contains public key material that cannot be rebuilt offline; start the daemon and pass --session-token or stop the daemon before retrying", nodeIdentity.PeerID)
-		}
-	}
-	return nil
-}
-
-func identityWizardEPMJSONKeys(epmJSON map[string]any) []map[string]any {
-	switch typed := epmJSON["keys"].(type) {
-	case []map[string]any:
-		return typed
-	case []any:
-		keys := make([]map[string]any, 0, len(typed))
-		for _, raw := range typed {
-			if key, ok := raw.(map[string]any); ok {
-				keys = append(keys, key)
-			}
-		}
-		return keys
-	default:
-		return nil
-	}
-}
-
-func identityWizardCanRebuildKey(key map[string]any, nodeIdentity identityWizardNodeIdentity) bool {
-	if key == nil {
-		return true
-	}
-	keyXPub := strings.TrimSpace(identityWizardStringValue(key["xpub"]))
-	keyAddress := strings.TrimSpace(identityWizardStringValue(key["key_address"]))
-	if nodeIdentity.Identity == nil {
-		return false
-	}
-	info := nodeIdentity.Identity.Info()
-	publicKey := strings.TrimSpace(identityWizardStringValue(key["public_key"]))
-	if publicKey == "" {
-		return true
-	}
-	if keyXPub != "" && keyXPub == strings.TrimSpace(nodeIdentity.XPub) {
-		if derived, ok := epm.PublicIdentityKeysFromXPub(nodeIdentity.XPub, info.Account); ok {
-			switch {
-			case publicKey == derived.SigningPublicKey && keyAddress == derived.SigningKeyPath:
-				return true
-			case publicKey == derived.EncryptionPublicKey && keyAddress == derived.EncryptionKeyPath:
-				return true
-			}
-		}
-	}
-	switch {
-	case publicKey == strings.TrimSpace(info.IdentityPubKeyHex) && keyAddress == strings.TrimSpace(info.IdentityKeyPath):
-		return true
-	case publicKey == strings.TrimSpace(info.SigningPubKeyHex) && keyAddress == strings.TrimSpace(info.SigningKeyPath):
-		return true
-	case publicKey == strings.TrimSpace(info.EncryptionPubHex) && keyAddress == strings.TrimSpace(info.EncryptionKeyPath):
-		return true
-	default:
-		return false
-	}
-}
-
-func identityWizardStringValue(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return typed
-	default:
-		return ""
-	}
-}
-
-func localEPMHasPublicIdentityMaterial(store *identityWizardStore, peerID peer.ID) (bool, error) {
-	storeHandle, err := store.Store()
-	if err != nil {
-		return false, err
-	}
-	raw, err := storeHandle.LoadLocalEPM(peerID.String())
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return false, nil
-		}
-		return false, fmt.Errorf("load local EPM for identity preservation check: %w", err)
-	}
-	epmJSON, err := epm.DirectoryRecordJSONFromEPM(raw, peerID.String())
-	if err != nil {
-		return false, fmt.Errorf("decode local EPM for identity preservation check: %w", err)
-	}
-	return epmJSONHasPublicIdentityMaterial(epmJSON), nil
-}
-
-func epmJSONHasPublicIdentityMaterial(epmJSON map[string]any) bool {
-	switch keys := epmJSON["keys"].(type) {
-	case []map[string]any:
-		return len(keys) > 0
-	case []any:
-		return len(keys) > 0
-	default:
-		return false
-	}
 }
 
 func cloneEPMProfile(profile *epm.Profile) *epm.Profile {
@@ -899,7 +741,7 @@ func writeIdentityFlatBufferOutput(out io.Writer, epmBytes []byte, outputPath st
 	if len(epmBytes) == 0 {
 		return fmt.Errorf("empty EPM FlatBuffer payload")
 	}
-	if !EPM.SizePrefixedEPMBufferHasIdentifier(epmBytes) {
+	if epm.VerifyEPMBuffer(epmBytes) != nil {
 		return fmt.Errorf("identity endpoint returned invalid EPM FlatBuffer bytes")
 	}
 	if strings.TrimSpace(outputPath) != "" {

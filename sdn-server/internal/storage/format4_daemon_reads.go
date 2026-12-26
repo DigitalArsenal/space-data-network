@@ -289,14 +289,8 @@ func f4RawQuery(typ string, filter RawRecordQuery, cursor bool) (q format4.Query
 }
 
 // f4Indexed reports a raw filter format 1 ran over its record index (a sync
-// filter or a search): its pages leave local EPMs out.
+// filter or a search).
 func f4Indexed(q format4.Query) bool { return len(q.Preds) > 0 || q.Search != "" }
-
-// f4LocalEPMs reports a read local EPMs merge into (EPM.fbs, no index
-// filter, a tag filter local EPMs meet).
-func f4LocalEPMs(filter RawRecordQuery, q format4.Query) bool {
-	return !f4Indexed(q) && filter.SchemaName == "EPM.fbs" && localEPMFilterMatches(filter)
-}
 
 // ---- point reads -----------------------------------------------------------------------
 
@@ -533,16 +527,6 @@ func (b format4Backend) QueryRawRecordRefsByRefs(schemaName string, refs []RawRe
 				break
 			}
 		}
-		if matched == nil && schemaName == "EPM.fbs" {
-			b.s.mu.RLock()
-			local, err := b.s.queryLocalEPMRecordsLocked(RawRecordQuery{SchemaName: schemaName, CID: ref.CID, ProviderID: ref.ProviderID,
-				SourceName: ref.SourceName, BatchID: ref.BatchID, ProducerPeerID: ref.ProducerPeerID,
-				ProducerPublicKey: ref.ProducerPublicKey, PeerID: ref.PeerID, Limit: 1}, 1)
-			b.s.mu.RUnlock()
-			if err == nil && len(local) == 1 {
-				matched = local[0]
-			}
-		}
 		if matched == nil {
 			return nil, fmt.Errorf("raw record ref not found: %s", ref.CID)
 		}
@@ -674,15 +658,6 @@ func (b format4Backend) queryRawRecordsContext(ctx context.Context, filter RawRe
 			return nil, fmt.Errorf("failed reading raw record data: %w", err)
 		}
 	}
-	if f4LocalEPMs(filter, q) && len(records) < filter.Limit {
-		b.s.mu.RLock()
-		local, err := b.s.queryLocalEPMRecordsLocked(filter, filter.Limit-len(records))
-		b.s.mu.RUnlock()
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, local...)
-	}
 	return records, nil
 }
 
@@ -774,8 +749,7 @@ func (b format4Backend) RawRecordHead(filter RawRecordQuery) (RawRecordHead, err
 	return head, err
 }
 
-// f4Snapshot is a raw filter's count and head from the engine, before the
-// local EPMs.
+// f4Snapshot is a raw filter's count and head from the engine.
 type f4Snapshot struct {
 	n    int64
 	head RawRecordHead
@@ -811,24 +785,7 @@ func (b format4Backend) rawRecordSnapshot(ctx context.Context, filter RawRecordQ
 	if err != nil {
 		return 0, RawRecordHead{}, err
 	}
-	count, head, q := snap.n, snap.head, snap.q
-	filter.SchemaName = strings.TrimSpace(filter.SchemaName)
-	if f4LocalEPMs(filter, q) {
-		b.s.mu.RLock()
-		localCount, localBytes, err := b.s.localEPMSummaryLocked()
-		b.s.mu.RUnlock()
-		if err != nil {
-			return 0, RawRecordHead{}, err
-		}
-		count += localCount
-		head.TotalBytes += localBytes
-		if localCount > 0 {
-			now := time.Now().Unix()
-			head.MaxRecordTimestampUnix = max(head.MaxRecordTimestampUnix, now)
-			head.MaxCreatedAtUnix = max(head.MaxCreatedAtUnix, now)
-		}
-	}
-	return count, head, nil
+	return snap.n, snap.head, nil
 }
 
 // f4Snapshot is RawRecordSnapshot's engine part.
@@ -2228,7 +2185,7 @@ func (b format4Backend) f4LanesContext(ctx context.Context, typ string) ([]forma
 
 // DataSummary is format 1's: per schema from its lanes (the source summary)
 // when it has any, else from its records; per lane tuple (provider, source,
-// batch, producer peer and key); plus the local EPMs.
+// batch, producer peer and key).
 func (b format4Backend) DataSummary() (*DataSummary, error) {
 	if err := b.closed(); err != nil {
 		return nil, err
@@ -2239,23 +2196,10 @@ func (b format4Backend) DataSummary() (*DataSummary, error) {
 	}
 	summary := *kept
 	summary.Schemas, summary.Sources = slices.Clone(kept.Schemas), slices.Clone(kept.Sources)
-	b.s.mu.RLock()
-	localCount, localBytes, err := b.s.localEPMSummaryLocked()
-	b.s.mu.RUnlock()
-	if err != nil {
-		return nil, err
-	}
-	if localCount > 0 {
-		summary.Schemas = appendOrAddSchemaSummary(summary.Schemas, DataSchemaSummary{SchemaName: "EPM.fbs", Count: localCount, TotalBytes: localBytes})
-		summary.Sources = append(summary.Sources, DataSourceSummary{SchemaName: "EPM.fbs", ProviderID: "local-node", SourceName: "local-epm",
-			BatchID: "local", ProducerPeerID: "local-node", ProducerPublicKey: "local-node", Count: localCount, TotalBytes: localBytes})
-		summary.TotalRecords += localCount
-		summary.TotalBytes += localBytes
-	}
 	return &summary, nil
 }
 
-// f4DataSummary is DataSummary's engine part (no local EPMs).
+// f4DataSummary reads DataSummary from the engine.
 func (b format4Backend) f4DataSummary() (*DataSummary, error) {
 	summary := &DataSummary{Schemas: make([]DataSchemaSummary, 0), Sources: make([]DataSourceSummary, 0)}
 	lanes, err := b.f4Lanes("")

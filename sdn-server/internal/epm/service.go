@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,6 +37,8 @@ import (
 	"github.com/spacedatanetwork/sdn-server/internal/peers"
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
 	"github.com/spacedatanetwork/sdn-server/internal/readbudget"
+	"github.com/spacedatanetwork/sdn-server/internal/sds"
+	"github.com/spacedatanetwork/sdn-server/internal/storage"
 	"github.com/spacedatanetwork/sdn-server/internal/vcard"
 	"github.com/spacedatanetwork/sdn-server/internal/versioninfo"
 	"github.com/spacedatanetwork/sdn-server/internal/wasm"
@@ -545,13 +548,33 @@ type Service struct {
 	registry *peers.Registry
 	peerID   peer.ID
 	xpub     string
-	dataDir  string
 
-	profileStore ProfileStore
-	epmBytes     []byte // current node EPM (size-prefixed FlatBuffer)
-	// storedEPM is the signed record in the profile store.
-	storedEPM []byte
-	profile   *Profile
+	store *storage.FlatSQLStore
+	// epmBytes is the node's EPM in the clear, size-prefixed. published is
+	// what everyone gets: the same record, or its details encrypted for the
+	// readers in sharedAs.
+	epmBytes  []byte
+	published []byte
+	sharedAs  Sharing
+	// storedEPM is published as it is in the store, storedOpen the same
+	// record in the clear.
+	storedEPM  []byte
+	storedOpen []byte
+	storedAs   Sharing
+	// takesOver: storedEPM is not in the store yet, or no longer.
+	takesOver bool
+	// unread: the store has an EPM of this node that could not be read. Until
+	// it is, nothing is signed in its place.
+	unread bool
+	// What a version before 1.2.36 kept (loadOld).
+	oldFile    string
+	oldEPM     []byte
+	oldProfile *Profile
+	oldUnread  bool
+	saveMu     sync.Mutex
+	profile    *Profile
+	// sharing is who the owner lets read the details.
+	sharing Sharing
 	// runtimeAddresses are non-profile addresses injected at runtime
 	// (for example deterministic onion URLs).
 	runtimeAddresses  []string
@@ -562,13 +585,14 @@ type Service struct {
 	pq                  *pqcrypto.Identity
 	transportPrivKey    crypto.PrivKey
 	revisionSeq         uint64
-	ttlStore            *TTLStore
+	previousCID         string
 	runtimeSigningPath  string
 	identityAttestation *IdentityAttestation
 	onPeerEPMStored     func(peer.ID, []byte)
 	cidFetcher          func(context.Context, string) ([]byte, error)
 	pnmBudget           *readbudget.Budget
 	signers             recordSigners
+	peerEPMs            peerEPMs
 
 	mu sync.RWMutex
 }
@@ -588,29 +612,8 @@ func (s *Service) SetTransportKey(priv crypto.PrivKey) {
 	}
 }
 
-// SetTTLStore attaches the dedicated 30-day TTL local CID cache for live peer
-// $EPMs (#3357).
-func (s *Service) SetTTLStore(store *TTLStore) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.ttlStore = store
-	s.mu.Unlock()
-}
-
-// TTLStore returns the attached peer $EPM TTL store, if any.
-func (s *Service) TTLStore() *TTLStore {
-	if s == nil {
-		return nil
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.ttlStore
-}
-
-// PeerEPMBytes resolves a peer's verified $EPM bytes, checking this node's own
-// EPM, the dedicated TTL CID store, and finally the peer registry.
+// PeerEPMBytes is the verified EPM this node holds of a peer, its own
+// included, as others published it.
 func (s *Service) PeerEPMBytes(target peer.ID) []byte {
 	if s == nil || target == "" {
 		return nil
@@ -618,21 +621,7 @@ func (s *Service) PeerEPMBytes(target peer.ID) []byte {
 	if target == s.peerID {
 		return s.GetNodeEPM()
 	}
-	if store := s.TTLStore(); store != nil {
-		if entry, ok, err := store.GetByPeerID(target.String()); err == nil && ok && len(entry.EPMBytes) > 0 {
-			out := make([]byte, len(entry.EPMBytes))
-			copy(out, entry.EPMBytes)
-			return out
-		}
-	}
-	if s.registry != nil {
-		if tp, err := s.registry.GetPeer(target); err == nil && tp != nil && len(tp.EPMData) > 0 {
-			out := make([]byte, len(tp.EPMData))
-			copy(out, tp.EPMData)
-			return out
-		}
-	}
-	return nil
+	return bytes.Clone(s.peerEPMs.newest(s, target))
 }
 
 // SetCIDFetcher registers a content-addressed block fetcher (e.g. Kubo
@@ -678,111 +667,70 @@ func (s *Service) peerEPMStoredCallback() func(peer.ID, []byte) {
 	return fn
 }
 
-// ProfileStore persists the editable node EPM profile in an encrypted
-// FlatSQL-backed store while keeping public EPM bytes available as the EPM
-// source of truth.
-type ProfileStore interface {
-	LoadLocalEPM(peerID string) ([]byte, error)
-	SaveLocalEPM(peerID string, epmBytes []byte) error
-}
-
 // NewService creates a new EPM service.
 // identity may be nil if using random keys (EPM will lack HD wallet fields).
-func NewService(identity *wasm.DerivedIdentity, registry *peers.Registry, peerID peer.ID, xpub, dataDir string) *Service {
-	return &Service{
+func NewService(identity *wasm.DerivedIdentity, registry *peers.Registry, peerID peer.ID, xpub string) *Service {
+	s := &Service{
 		identity: identity,
 		registry: registry,
 		peerID:   peerID,
 		xpub:     xpub,
-		dataDir:  dataDir,
 	}
+	if registry != nil {
+		registry.SetEPMs(s)
+	}
+	return s
 }
 
-// SetProfileStore configures encrypted FlatSQL-backed persistence for editable
-// node EPM profile fields. When unset, the legacy profile JSON file is used.
-func (s *Service) SetProfileStore(store ProfileStore) {
+// SetStore gives the service the node's record store. Call it before Init;
+// without one the node keeps no EPM across a restart.
+func (s *Service) SetStore(store *storage.FlatSQLStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.profileStore = store
+	s.store = store
 }
 
-// Init loads or creates the node's EPM profile. A restart serves the signed
-// record the node already has: it signs a new one only when what the record
-// says has changed (owner 2026-12-25, stack #4029).
-func (s *Service) Init() error {
-	// Load existing profile or create default
-	profile, stored, err := s.loadProfile()
-	if err != nil {
-		log.Infof("No existing EPM profile, creating default")
-		profile = s.defaultProfile()
-		if s.profileStore == nil {
-			if saveErr := s.saveProfile(profile, nil); saveErr != nil {
-				log.Warnf("Failed to persist default EPM profile: %v", saveErr)
-			}
-		}
-	}
-	s.mu.Lock()
-	s.profile = profile
-	s.mu.Unlock()
-	s.ContinueFrom(stored)
+// SetOldProfileFile names the file a version before 1.2.36 kept the profile in.
+// Call it before Init.
+func (s *Service) SetOldProfileFile(path string) { s.oldFile = path }
 
-	// Build EPM from profile + identity
+// Init takes up the node's EPM, or makes the first one, which holds only its
+// public keys. A restart serves the signed record the node already has: it
+// signs a new one only when what the record says has changed (owner
+// 2026-12-25, stack #4029).
+func (s *Service) Init() error {
+	s.loadOld()
+	if s.store != nil {
+		err := s.loadRoot()
+		s.mu.Lock()
+		s.unread = err != nil
+		s.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("read the node's EPM: %w", err)
+		}
+		if err := s.loadSigners(); err != nil {
+			log.Warnf("Read the EPMs of peers: %v", err)
+		}
+	} else if s.oldProfile != nil {
+		s.mu.Lock()
+		s.profile, s.sharing = s.oldProfile, Sharing{Clear: true}
+		s.mu.Unlock()
+	}
 	if err := s.rebuildEPM(); err != nil {
 		return fmt.Errorf("failed to build node EPM: %w", err)
 	}
-	if signed := s.GetNodeEPM(); len(signed) > 0 && s.resolveTransportKey() != nil {
+	if signed := s.GetNodeEPM(); isSignedEPM(signed) && s.resolveTransportKey() != nil {
 		if _, err := VerifyPeerEPM(signed, s.peerID, time.Now().UTC()); err != nil {
 			return fmt.Errorf("node EPM startup key-consistency check failed: %w", err)
 		}
 	}
-	if err := s.persistCurrentProfile(); err != nil {
-		log.Warnf("Failed to persist initial EPM profile: %v", err)
+	// The hourly upkeep files it when this did not.
+	if err := s.saveRoot(); err != nil {
+		log.Warnf("%v", err)
 	}
-
+	s.dropOld()
 	log.Infof("EPM service initialized (PeerID=%s, hasIdentity=%v)", s.peerID, s.identity != nil)
 	return nil
-}
-
-// ContinueFrom takes up the node's stored record: the next one signed follows
-// its revision, and until SetRuntimeAddresses says otherwise the node keeps
-// the record's other addresses (its onion address is known only once Tor runs).
-func (s *Service) ContinueFrom(record []byte) {
-	if !isSignedEPM(record) {
-		return
-	}
-	stored := EPM.GetSizePrefixedRootAsEPM(record, 0)
-	var addresses []string
-	for i := 0; i < stored.MULTIFORMAT_ADDRESSLength(); i++ {
-		if address := string(stored.MULTIFORMAT_ADDRESS(i)); !strings.Contains(address, s.peerID.String()) {
-			addresses = append(addresses, address)
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.storedEPM = record
-	s.revisionSeq = stored.REVISION_SEQ()
-	s.runtimeAddresses = normalizeRuntimeAddresses(addresses)
-}
-
-// loadProfile returns the stored profile and, when the node kept one, the
-// signed record it comes from.
-func (s *Service) loadProfile() (*Profile, []byte, error) {
-	if s.profileStore != nil {
-		raw, err := s.profileStore.LoadLocalEPM(s.peerID.String())
-		if err == nil {
-			profile, err := profileFromEPMBytes(raw)
-			if err != nil {
-				return nil, nil, fmt.Errorf("decode encrypted EPM FlatBuffer profile: %w", err)
-			}
-			if VerifyEPMSignature(raw) != nil {
-				raw = nil
-			}
-			return profile, raw, nil
-		}
-		log.Debugf("No encrypted FlatSQL EPM profile loaded for %s: %v", s.peerID, err)
-	}
-	profile, err := LoadProfile(s.dataDir)
-	return profile, nil, err
 }
 
 func profileFromEPMBytes(epmBytes []byte) (profile *Profile, err error) {
@@ -887,29 +835,6 @@ func ProfileFromEPMBytes(epmBytes []byte) (*Profile, error) {
 	return profileFromEPMBytes(epmBytes)
 }
 
-func (s *Service) saveProfile(profile *Profile, epmBytes []byte) error {
-	if profile == nil {
-		profile = &Profile{}
-	}
-	if s.profileStore != nil {
-		return s.profileStore.SaveLocalEPM(s.peerID.String(), epmBytes)
-	}
-	return SaveProfile(s.dataDir, profile)
-}
-
-func (s *Service) persistCurrentProfile() error {
-	profile, record := s.GetNodeProfile(), s.GetNodeEPM()
-	s.mu.RLock()
-	// A record no key has signed yet never takes a signed one's place: the
-	// key may come after Init (SetRuntimeSigningKey).
-	kept := len(s.storedEPM) > 0 && (bytes.Equal(record, s.storedEPM) || !isSignedEPM(record))
-	s.mu.RUnlock()
-	if profile == nil || kept {
-		return nil
-	}
-	return s.saveProfile(profile, record)
-}
-
 // RevisionSeq is the revision of the node's current EPM.
 func (s *Service) RevisionSeq() uint64 {
 	s.mu.RLock()
@@ -917,16 +842,19 @@ func (s *Service) RevisionSeq() uint64 {
 	return s.revisionSeq
 }
 
-// GetNodeEPM returns the current EPM as a size-prefixed FlatBuffer.
+// GetNodeEPM is the node's EPM as everyone gets it.
 func (s *Service) GetNodeEPM() []byte {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.epmBytes == nil {
-		return nil
-	}
-	out := make([]byte, len(s.epmBytes))
-	copy(out, s.epmBytes)
-	return out
+	return bytes.Clone(s.published)
+}
+
+// OpenNodeEPM is the node's EPM in the clear and who else can read its
+// details. It is for the node's own admin.
+func (s *Service) OpenNodeEPM() ([]byte, Sharing) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return bytes.Clone(s.epmBytes), Sharing{Clear: s.sharing.Clear, Readers: slices.Clone(s.sharing.Readers)}
 }
 
 // GetNodeEPMCID returns the deterministic CID for the current node EPM.
@@ -938,10 +866,10 @@ func (s *Service) GetNodeEPMCID() (string, error) {
 func (s *Service) GetNodeVCard() (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.epmBytes == nil {
+	if s.published == nil {
 		return "", fmt.Errorf("no EPM available")
 	}
-	vcardStr, err := vcard.EPMToVCard(s.epmBytes)
+	vcardStr, err := vcard.EPMToVCard(s.published)
 	if err != nil {
 		return "", err
 	}
@@ -967,14 +895,14 @@ func (s *Service) GetNodeQR(size int) ([]byte, error) {
 func (s *Service) GetNodeQRVCard() (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.epmBytes == nil {
+	if s.published == nil {
 		return "", fmt.Errorf("no EPM available")
 	}
 
 	// The compact card (contact fields + the link to the signed record) is
 	// shared with the anonymous /identity/<peerId>.qr.vcf surface via
 	// internal/vcard.
-	card, err := vcard.CompactQRVCard(s.epmBytes)
+	card, err := vcard.CompactQRVCard(s.published)
 	if err != nil {
 		return "", err
 	}
@@ -1132,7 +1060,7 @@ func (s *Service) SetRuntimeAddresses(addresses []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to rebuild EPM with runtime addresses: %w", err)
 	}
-	return s.persistCurrentProfile()
+	return s.saveRoot()
 }
 
 // SetPQIdentity installs the node's post-quantum identity (#1629). From then
@@ -1150,6 +1078,7 @@ func (s *Service) SetPQIdentity(id *pqcrypto.Identity) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pq = id.Clone()
+	s.signers.set(s.pq.AuthPublicKey)
 	if s.epmBytes == nil {
 		return nil
 	}
@@ -1188,20 +1117,25 @@ func (s *Service) SetRuntimeSigningKey(privateKey ed25519.PrivateKey, keyAddress
 	if err != nil {
 		return fmt.Errorf("failed to rebuild EPM with runtime signing key: %w", err)
 	}
-	return s.persistCurrentProfile()
+	if err := s.saveRoot(); err != nil {
+		return err
+	}
+	s.dropOld()
+	return nil
 }
 
 // GetNodeEPMJSON returns the EPM as a JSON-friendly structure.
 func (s *Service) GetNodeEPMJSON() map[string]interface{} {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.epmBytes == nil {
+	record := sds.ReadEPM(s.published)
+	if record == nil {
 		return nil
 	}
 
-	result := EPMRecordJSON(EPM.GetSizePrefixedRootAsEPM(s.epmBytes, 0))
-	if s.profile != nil && strings.TrimSpace(s.profile.PhotoDataURL) != "" {
-		result["photo_data_url"] = s.profile.PhotoDataURL
+	result := EPMRecordJSON(record)
+	if photo := string(record.PHOTO()); strings.TrimSpace(photo) != "" {
+		result["photo_data_url"] = photo
 	}
 
 	s.overlayRuntimeIdentityFields(result)
@@ -1776,31 +1710,48 @@ func (s *Service) GetIdentityAttestation() *IdentityAttestation {
 	return &att
 }
 
-// UpdateProfile updates the node's EPM profile and rebuilds the EPM.
+// UpdateProfile changes what the node's EPM says. Who can read it stays.
 func (s *Service) UpdateProfile(profile *Profile) error {
-	// §18: validate the operator-editable derivation paths BEFORE anything is
-	// applied. A bad path must change nothing at all — not the profile, not the
-	// record, not the published aliases — so this runs before the lock is even
-	// taken and the error travels verbatim to the operator.
+	return s.ShareProfile(profile, nil)
+}
+
+// ShareProfile changes what the node's EPM says and, unless sharing is nil,
+// who can read its details. An error changes nothing.
+func (s *Service) ShareProfile(profile *Profile, sharing *Sharing) error {
 	if err := ValidateProfileKeyPaths(profile); err != nil {
 		return err
 	}
-
 	s.mu.Lock()
-
+	previous, previousSharing, open, published, sharedAs := s.profile, s.sharing, s.epmBytes, s.published, s.sharedAs
+	revision, previousCID, attestation := s.revisionSeq, s.previousCID, s.identityAttestation
+	undo := func() {
+		s.profile, s.sharing, s.epmBytes, s.published, s.sharedAs = previous, previousSharing, open, published, sharedAs
+		s.revisionSeq, s.previousCID, s.identityAttestation = revision, previousCID, attestation
+	}
 	s.profile = profile
+	if sharing != nil {
+		s.sharing = *sharing
+	}
 	if err := s.rebuildEPMLocked(); err != nil {
+		undo()
 		s.mu.Unlock()
 		return fmt.Errorf("failed to rebuild EPM: %w", err)
 	}
-	epmBytes := append([]byte(nil), s.epmBytes...)
-	s.mu.Unlock()
-
-	// Persist profile
-	if err := s.saveProfile(profile, epmBytes); err != nil {
-		log.Warnf("Failed to persist EPM profile: %v", err)
+	signed := s.published
+	if s.store != nil && !isSignedEPM(signed) {
+		undo()
+		s.mu.Unlock()
+		return ErrCannotSignProfile
 	}
-
+	s.mu.Unlock()
+	if err := s.saveRoot(); err != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if bytes.Equal(s.published, signed) {
+			undo()
+		}
+		return err
+	}
 	return nil
 }
 
@@ -1873,12 +1824,22 @@ func (s *Service) outerSignerInfoLocked() (alg string, pubHex string) {
 }
 
 func (s *Service) rebuildEPMLocked() error {
-	held := s.epmBytes
-	if !isSignedEPM(held) {
-		held = s.storedEPM
+	if s.unread {
+		return errors.New("this node has an EPM that could not be read; restart it to try again")
 	}
-	if s.saysTheSameLocked(held) {
-		s.epmBytes = held
+	held, published := s.epmBytes, s.published
+	if !isSignedEPM(held) {
+		held, published = s.storedOpen, s.storedEPM
+	}
+	sharing := s.sharing
+	if s.profile.IsEmpty() {
+		sharing = Sharing{Clear: true}
+	}
+	if !sharing.Clear && (s.store == nil || s.pq == nil) {
+		return ErrCannotEncryptProfile
+	}
+	if s.saysTheSameLocked(held) && len(published) > 0 && sharing.Equal(s.sharedAs) {
+		s.epmBytes, s.published = held, published
 		return nil
 	}
 
@@ -1889,9 +1850,21 @@ func (s *Service) rebuildEPMLocked() error {
 	}
 
 	s.revisionSeq++
+	s.previousCID = ""
+	if len(s.storedEPM) > 0 {
+		cid, err := ComputeEPMCID(s.storedEPM)
+		if err != nil {
+			return err
+		}
+		s.previousCID = cid
+	}
 
 	// Timestamp and algorithm for the EPM signature.
+	// Never before the one it follows: peers keep the one signed last.
 	signatureTimestamp := time.Now().Unix()
+	if last := sds.ReadEPM(s.storedEPM); last != nil {
+		signatureTimestamp = max(signatureTimestamp, last.SIGNATURE_TIMESTAMP())
+	}
 	signatureAlgorithm, outerPubHex := s.outerSignerInfoLocked()
 
 	// Dual-binding signature (#3357, T-03): whenever the classical libp2p
@@ -1939,26 +1912,36 @@ func (s *Service) rebuildEPMLocked() error {
 		}
 	}
 	if signatureHex == "" {
-		if len(unsigned) > MaxEPMSize {
-			return fmt.Errorf("EPM size %d exceeds MaxEPMSize %d", len(unsigned), MaxEPMSize)
-		}
-		s.epmBytes = unsigned
-		return nil
+		return s.publishLocked(unsigned, sharing)
 	}
 
 	signed, err := s.buildEPMBytesLocked(signatureHex, signatureAlgorithm, signatureTimestamp, transportBindingSig)
 	if err != nil {
 		return err
 	}
-	if len(signed) > MaxEPMSize {
-		return fmt.Errorf("EPM size %d exceeds MaxEPMSize %d", len(signed), MaxEPMSize)
+	return s.publishLocked(signed, sharing)
+}
+
+// publishLocked makes record, in the clear, the node's EPM and encrypts its
+// details for whoever may read them.
+func (s *Service) publishLocked(record []byte, sharing Sharing) error {
+	if len(record) > maxOpenEPMSize {
+		return fmt.Errorf("the profile takes %d bytes, more than %d", len(record), maxOpenEPMSize)
 	}
-	s.epmBytes = signed
+	published := record
+	if !sharing.Clear {
+		_, sealed, err := s.store.SealRecord(epmSchema, record, sharing.keys())
+		if err != nil {
+			return fmt.Errorf("encrypt the profile: %w", err)
+		}
+		published = sealed
+	}
+	s.epmBytes, s.published, s.sharedAs = record, published, sharing
 	return nil
 }
 
 func isSignedEPM(epmBytes []byte) bool {
-	return len(epmBytes) > 0 && len(EPM.GetSizePrefixedRootAsEPM(epmBytes, 0).SIGNATURE()) > 0
+	return IsSealedEPM(epmBytes) || len(epmBytes) > 0 && len(EPM.GetSizePrefixedRootAsEPM(epmBytes, 0).SIGNATURE()) > 0
 }
 
 // saysTheSameLocked reports whether held is still this node's record: built
@@ -1970,8 +1953,8 @@ func (s *Service) saysTheSameLocked(held []byte) bool {
 		return false
 	}
 	record := EPM.GetSizePrefixedRootAsEPM(held, 0)
-	revision, attestation := s.revisionSeq, s.identityAttestation
-	s.revisionSeq = record.REVISION_SEQ()
+	revision, previous, attestation := s.revisionSeq, s.previousCID, s.identityAttestation
+	s.revisionSeq, s.previousCID = record.REVISION_SEQ(), string(record.PREVIOUS_EPM_CID())
 	if err := s.rebuildIdentityAttestationLocked(attestedAt(record)); err != nil {
 		log.Debugf("EPM identity attestation: %v", err)
 	}
@@ -1980,7 +1963,7 @@ func (s *Service) saysTheSameLocked(held []byte) bool {
 	if err == nil && bytes.Equal(again, held) {
 		return true
 	}
-	s.revisionSeq, s.identityAttestation = revision, attestation
+	s.revisionSeq, s.previousCID, s.identityAttestation = revision, previous, attestation
 	return false
 }
 
@@ -2368,6 +2351,11 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 		transportBindingOff = builder.CreateByteVector(transportBindingSig)
 	}
 
+	var previousOff flatbuffers.UOffsetT
+	if s.previousCID != "" {
+		previousOff = builder.CreateString(s.previousCID)
+	}
+
 	// Build EPM table
 	EPM.EPMStart(builder)
 	EPM.EPMAddENTITY_TYPE(builder, EPM.EntityTypeNode)
@@ -2431,6 +2419,9 @@ func (s *Service) buildEPMBytesLocked(signatureHex string, signatureAlgorithm st
 	}
 	if s.revisionSeq > 0 {
 		EPM.EPMAddREVISION_SEQ(builder, s.revisionSeq)
+	}
+	if previousOff != 0 {
+		EPM.EPMAddPREVIOUS_EPM_CID(builder, previousOff)
 	}
 	if transportBindingOff != 0 {
 		EPM.EPMAddTRANSPORT_BINDING_SIGNATURE(builder, transportBindingOff)
@@ -2630,14 +2621,4 @@ func stringSlicesEqual(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-// defaultProfile is the profile a node signs before its operator names it.
-// The name is the plain word for that state: the dashboard shows the peer id
-// beside it and treats it as unnamed (api.isPlaceholderNodeName), and it never
-// embeds the peer id's debug form as the old default did.
-func (s *Service) defaultProfile() *Profile {
-	return &Profile{
-		DN: "Unnamed node",
-	}
 }

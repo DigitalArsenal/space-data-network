@@ -79,18 +79,11 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 
 	// An edit moves the code to the new record; the printed one still leads
 	// to the record it was made for.
-	_, editor, err := ed25519.GenerateKey(rand.Reader)
+	draft, err := epm.EncodeProfileEPM(&epm.Profile{DN: "Harbor Station", LegalName: "Example Space", Email: "ops@example.org", Telephone: "+1 555 0100"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft := epm.NewService(nil, nil, self, "", t.TempDir())
-	if err := draft.SetRuntimeSigningKey(editor, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := draft.UpdateProfile(&epm.Profile{DN: "Harbor Station", LegalName: "Example Space", Email: "ops@example.org", Telephone: "+1 555 0100"}); err != nil {
-		t.Fatal(err)
-	}
-	d.request(t, http.MethodPut, "/api/node/epm", epm.EPMContentType, draft.GetNodeEPM(), http.StatusOK)
+	d.request(t, http.MethodPut, "/api/node/epm?unencrypted=true", epm.EPMContentType, draft, http.StatusOK)
 	card, current := ownCode()
 	if current == printed {
 		t.Fatal("the code did not follow the edit")
@@ -125,7 +118,7 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer keys.Zero()
-	service := epm.NewService(nil, peers.NewRegistry(false, nil), other, "", t.TempDir())
+	service := epm.NewService(nil, peers.NewRegistry(false, nil), other, "")
 	service.SetTransportKey(transport)
 	if err := service.SetPQIdentity(keys); err != nil {
 		t.Fatal(err)
@@ -135,7 +128,7 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 	}
 	version := func(name string) (record []byte, code string) {
 		t.Helper()
-		if err := service.UpdateProfile(&epm.Profile{DN: name}); err != nil {
+		if err := service.ShareProfile(&epm.Profile{DN: name}, &epm.Sharing{Clear: true}); err != nil {
 			t.Fatal(err)
 		}
 		record = service.GetNodeEPM()
@@ -198,8 +191,12 @@ func TestNodeQRCodeLinksItsRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, forger, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	forged := "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;Imposter;;;\r\nFN:Imposter\r\nEMAIL;type=INTERNET;type=epmcid:" +
-		onNetwork(buildSignedTestEPM(t, "Imposter", victim, nil, editor, nil, 1, false, 0, false, true)) +
+		onNetwork(buildSignedTestEPM(t, "Imposter", victim, nil, forger, nil, 1, false, 0, false, true)) +
 		"@epmcid.spacedatanetwork.org\r\nEND:VCARD\r\n"
 	send(contacts, "vcard", forged, http.StatusUnprocessableEntity)
 	if entry := send(book, "vcard", forged, http.StatusCreated)["entry"].(map[string]any); entry["peer_id"] != nil {

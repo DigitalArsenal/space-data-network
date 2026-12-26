@@ -609,6 +609,7 @@ export { tleToOMM } from './format/tle';
 export type { OmmRecord, TleLines } from './format/tle';
 export * from './peer-directory';
 export * from './peer-epm';
+export * from './root-epm';
 export {
   DEFAULT_THP_LANE_SPECS,
   buildThreatProfileRecord,
