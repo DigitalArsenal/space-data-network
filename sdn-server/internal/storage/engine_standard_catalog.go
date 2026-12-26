@@ -125,6 +125,8 @@ const engineStandardCatalogGraph = `
     AUTOPILOT_MODE:ubyte;
     WEIGHT_ON_WHEELS:ubyte;
     RESERVED:ubyte;
+    UNMANNED:bool;
+    CARRIER_CAPABLE:bool;
   }
   table ACT {
     ACCOUNT_ID:string;

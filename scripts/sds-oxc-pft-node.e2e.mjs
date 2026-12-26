@@ -5,7 +5,9 @@
 // as not given, and a zero stays a zero. A $LAM keeps whose motion its ascent shows (REFERENCE_ASCENT, stack #3737),
 // and a $SCN keeps an object's rotations next to its orbit (ATTITUDE_CID, stack #3776). A piloted vehicle's
 // description ($PVD) and one step of it ($PVS) go the same way (stack #4032, wide ordinals 354, 355), and so does a
-// light curve ($LCV, stack #4047, wide ordinal 357).
+// light curve ($LCV, stack #4047, wide ordinal 357). The fields SDS 1.387.0 appends (stack #4106) are kept too: how a
+// picture's capture time was found ($GDI), what a flash was ($FBL), where a picture's pixels lie on the sky and how they
+// become physical values ($SKI), and a rotorcraft's rotor layout, air and hop cycle ($HEL).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -87,10 +89,14 @@ const embeddedSchemaSet = new Set(
 const publishedSchemas = readdirSync(path.join(SDS_PIN, "schema"), { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name);
-const missingPublished = publishedSchemas.filter((name) => !embeddedSchemaSet.has(name));
+const differing = publishedSchemas.filter(
+  (name) =>
+    !embeddedSchemaSet.has(name) ||
+    !readFileSync(path.join(root, `sdn-server/internal/sds/schemas/${name}.fbs`)).equals(readFileSync(path.join(SDS_PIN, `schema/${name}/main.fbs`))),
+);
 check(
-  sdsVersion === goPin && sdsVersion === embedded.sdsVersion && missingPublished.length === 0,
-  `one SDS release (${publishedSchemas.length} published schemas, none missing from the ${embeddedSchemaSet.size} embedded): bindings ${sdsVersion}, Go module ${goPin}, search manifest ${embedded.sdsVersion}`,
+  sdsVersion === goPin && sdsVersion === embedded.sdsVersion && differing.length === 0,
+  `one SDS release (${publishedSchemas.length} published schemas, ${differing.join(", ") || "none"} missing from or different in the ${embeddedSchemaSet.size} embedded): bindings ${sdsVersion}, Go module ${goPin}, search manifest ${embedded.sdsVersion}`,
 );
 
 const recSchema = readFileSync(path.join(root, "sdn-server/internal/sds/schemas/REC.fbs"), "utf8");
@@ -135,6 +141,21 @@ const { PVSWheelT } = await lib("PVS/PVSWheel.js");
 const { LCV, LCVT } = await lib("LCV/LCV.js");
 const { LCVSeriesT } = await lib("LCV/LCVSeries.js");
 const { lcvTargetKind } = await lib("LCV/lcvTargetKind.js");
+const { GDI, GDIT } = await lib("GDI/GDI.js");
+const { gdiEpochMethod } = await lib("GDI/gdiEpochMethod.js");
+const { FBL, FBLT } = await lib("FBL/FBL.js");
+const { PVNT: FblPvnT } = await lib("FBL/PVN.js");
+const { fblEventOriginClass } = await lib("FBL/fblEventOriginClass.js");
+const { fblSourceNetwork } = await lib("FBL/fblSourceNetwork.js");
+const { SKI, SKIT } = await lib("SKI/SKI.js");
+const { SKIWcsProjectionT } = await lib("SKI/SKIWcsProjection.js");
+const { SKIRadiometryT } = await lib("SKI/SKIRadiometry.js");
+const { PVNT: SkiPvnT } = await lib("SKI/PVN.js");
+const { HEL, HELT } = await lib("HEL/HEL.js");
+const { HELPlanetaryEnvironmentT } = await lib("HEL/HELPlanetaryEnvironment.js");
+const { HELHopDutyCycleT } = await lib("HEL/HELHopDutyCycle.js");
+const { RotorType } = await lib("HEL/RotorType.js");
+const { helPowerKind } = await lib("HEL/helPowerKind.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -215,6 +236,52 @@ function buildLcvBytes() {
   });
   const b = new fb.Builder(1024);
   LCV.finishLCVBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildGdiBytes() {
+  const rec = Object.assign(new GDIT(), {
+    ID: "e2e-picture", IMAGE_TIME: "1968-12-27T07:30:17Z", IMAGE_TIME_UNCERTAINTY_S: 90,
+    EPOCH_SOURCE: gdiEpochMethod.EPHEMERIS_LIMB_FIT, POSE_FIT_RMS_PX: 0, EPHEMERIS_REF: "e2e-ephemeris-cid",
+  });
+  const b = new fb.Builder(1024);
+  GDI.finishGDIBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildFblBytes() {
+  const rec = Object.assign(new FBLT(), {
+    EVENT_ID: "e2e-flash", NETWORK: fblSourceNetwork.HISTORICAL_FLASH_ARCHIVE, PEAK_TIME_UTC: "1968-12-27T07:30:00Z",
+    PROVENANCE: Object.assign(new FblPvnT(), { SOURCE_ID: "e2e-archive" }), EVENT_ORIGIN: fblEventOriginClass.ATMOSPHERIC_NUCLEAR_TEST,
+  });
+  const b = new fb.Builder(1024);
+  FBL.finishFBLBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildSkiBytes() {
+  const rec = Object.assign(new SKIT(), {
+    ID: "e2e-sky-image",
+    WCS: Object.assign(new SKIWcsProjectionT(), {
+      CTYPE1: "RA---TAN", CTYPE2: "DEC--TAN", CRVAL1_DEG: 0, CRVAL2_DEG: -5.25, CRPIX1: 512.5, CRPIX2: 512.5,
+      CD1_1: -1.5e-5, CD1_2: 0, CD2_1: 0, CD2_2: 1.5e-5, RADESYS: "ICRS",
+    }),
+    RADIOMETRY: Object.assign(new SKIRadiometryT(), { PIXEL_UNIT: "MJy/sr", ZERO_OFFSET: 0, PHOTMJSR: 0.25 }),
+    PROVENANCE: Object.assign(new SkiPvnT(), { SOURCE_ID: "e2e-archive" }),
+  });
+  const b = new fb.Builder(1024);
+  SKI.finishSKIBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildHelBytes() {
+  const rec = Object.assign(new HELT(), {
+    ROTOR_CONFIGURATION: RotorType.COAXIAL_OCTOCOPTER,
+    PLANETARY_ENVIRONMENT: Object.assign(new HELPlanetaryEnvironmentT(), { CENTRAL_BODY: "TITAN", SURFACE_GRAVITY_M_S2: 1.352 }),
+    HOP_DUTY_CYCLE: Object.assign(new HELHopDutyCycleT(), { POWER_SOURCE: helPowerKind.RTG_BATTERY, ROTOR_COUNT: 8 }),
+  });
+  const b = new fb.Builder(1024);
+  HEL.finishHELBuffer(b, rec.pack(b));
   return b.asUint8Array();
 }
 
@@ -394,8 +461,34 @@ try {
   assert.deepEqual([curve.MAG, curve.LIMIT_MAG], [[12.5, NaN], [17, 0]], "a magnitude that was not given is NaN, a zero stays a zero");
   assert.ok(Number.isNaN(lcv.RA) && curve.FLUX_DENSITY_JY.length === 0, "what the source does not give reads as not given");
 
+  const gdi = GDI.getRootAsGDI(new fb.ByteBuffer(await roundTripLane(lane("GDI.fbs"), buildGdiBytes()))).unpack();
+  assert.deepEqual([gdi.IMAGE_TIME, gdi.IMAGE_TIME_UNCERTAINTY_S, gdi.EPOCH_SOURCE, gdi.EPHEMERIS_REF],
+    ["1968-12-27T07:30:17Z", 90, gdiEpochMethod.EPHEMERIS_LIMB_FIT, "e2e-ephemeris-cid"]);
+  assert.equal(gdi.POSE_FIT_RMS_PX, 0, "a perfect pose fit stays a zero");
+  assert.ok(Number.isNaN(gdi.CLOUD_COVER_PCT), "a cloud cover that was not given is NaN, never zero");
+
+  const fbl = FBL.getRootAsFBL(new fb.ByteBuffer(await roundTripLane(lane("FBL.fbs"), buildFblBytes()))).unpack();
+  assert.deepEqual([fbl.EVENT_ORIGIN, fbl.NETWORK, fbl.PROVENANCE.SOURCE_ID],
+    [fblEventOriginClass.ATMOSPHERIC_NUCLEAR_TEST, fblSourceNetwork.HISTORICAL_FLASH_ARCHIVE, "e2e-archive"]);
+  assert.ok(Number.isNaN(fbl.PEAK_TIME_UNCERTAINTY_S), "an uncertainty that was not given is NaN, never zero");
+
+  const ski = SKI.getRootAsSKI(new fb.ByteBuffer(await roundTripLane(lane("SKI.fbs"), buildSkiBytes()))).unpack();
+  const { WCS: wcs, RADIOMETRY: radiometry } = ski;
+  assert.deepEqual([wcs.CTYPE1, wcs.CTYPE2, wcs.CRVAL1_DEG, wcs.CRVAL2_DEG, wcs.CRPIX1, wcs.CRPIX2, wcs.RADESYS],
+    ["RA---TAN", "DEC--TAN", 0, -5.25, 512.5, 512.5, "ICRS"]);
+  assert.deepEqual([wcs.CD1_1, wcs.CD1_2, wcs.CD2_1, wcs.CD2_2], [-1.5e-5, 0, 0, 1.5e-5]);
+  assert.deepEqual([radiometry.PIXEL_UNIT, radiometry.ZERO_OFFSET, radiometry.PHOTMJSR], ["MJy/sr", 0, 0.25]);
+  assert.ok(Number.isNaN(wcs.EQUINOX) && Number.isNaN(radiometry.PHOTFLAM), "a calibration that was not given is NaN, never zero");
+  assert.equal(ski.PROVENANCE.SOURCE_ID, "e2e-archive");
+
+  const hel = HEL.getRootAsHEL(new fb.ByteBuffer(await roundTripLane(lane("HEL.fbs"), buildHelBytes()))).unpack();
+  const { PLANETARY_ENVIRONMENT: air, HOP_DUTY_CYCLE: hop } = hel;
+  assert.deepEqual([hel.ROTOR_CONFIGURATION, air.CENTRAL_BODY, air.SURFACE_GRAVITY_M_S2], [RotorType.COAXIAL_OCTOCOPTER, "TITAN", 1.352]);
+  assert.deepEqual([hop.POWER_SOURCE, hop.ROTOR_COUNT, hop.COAXIAL_PAIRS], [helPowerKind.RTG_BATTERY, 8, -1], "a count that was not given is -1");
+  assert.ok(Number.isNaN(air.AMBIENT_TEMP_K) && Number.isNaN(hop.MAX_HOP_RANGE_KM), "what was not given is NaN, never zero");
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS and $LCV stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS, $LCV, $GDI, $FBL, $SKI and $HEL stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);
