@@ -19,6 +19,7 @@ import (
 
 	"github.com/spacedatanetwork/sdn-server/internal/license"
 	"github.com/spacedatanetwork/sdn-server/internal/pqcrypto"
+	"github.com/spacedatanetwork/sdn-server/internal/storage"
 )
 
 const (
@@ -147,6 +148,7 @@ type artifactsHandlerConfig struct {
 	rateLimitPerSecond float64
 	rateLimitBurst     int
 	now                func() time.Time
+	tiles              *storage.FlatSQLStore
 }
 
 type artifactsHandlerOption func(*artifactsHandlerConfig)
@@ -319,6 +321,8 @@ func parseHeaderIP(raw string) string {
 //   - GET/HEAD /artifacts/<cid>.bin (and /artifacts/<cid>/<subpath>)
 //     Held IPFS content proxied through Kubo (only-if-cached) with immutable
 //     Cloudflare caching and CORP headers.
+//   - GET/HEAD /artifacts/tiles/<schema>/<z>/<x>/<y>.bin (withTileArtifacts)
+//     The published records of one map tile, cached for seconds.
 func newArtifactsHandler(src openGrantSource, ipfsProxy http.Handler, opts ...artifactsHandlerOption) http.Handler {
 	cfg := artifactsHandlerConfig{
 		rateLimitPerSecond: defaultArtifactRatePerSecond,
@@ -351,12 +355,16 @@ func newArtifactsHandler(src openGrantSource, ipfsProxy http.Handler, opts ...ar
 			return
 		}
 		if r.URL.RawQuery != "" {
-			writeArtifactError(w, http.StatusBadRequest, "queries are not supported on immutable artifact routes")
+			writeArtifactError(w, http.StatusBadRequest, "queries are not supported on artifact routes")
 			return
 		}
 
 		if strings.HasPrefix(r.URL.Path, openGrantPrefix) {
 			serveOpenGrantArtifact(w, r, src)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, tileArtifactPrefix) {
+			serveTileArtifact(w, r, cfg.tiles)
 			return
 		}
 		serveCIDArtifact(w, r, ipfsProxy)

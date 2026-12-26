@@ -1645,8 +1645,9 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				}
 			}
 			// Cloudflare-default-cacheable .bin artifact lane (/artifacts/open-grant/<id>/<ver>.bin
-			// and /artifacts/<cid>.bin) served under <peer-label>.spacedatanetwork.org.
-			adminMux.Handle("/artifacts/", newArtifactsHandler(n, ipfsGatewayProxy))
+			// /artifacts/<cid>.bin and /artifacts/tiles/<schema>/<z>/<x>/<y>.bin) served under
+			// <peer-label>.spacedatanetwork.org.
+			adminMux.Handle("/artifacts/", newArtifactsHandler(n, ipfsGatewayProxy, withTileArtifacts(n.Store())))
 
 			// Public IPFS WebUI mount.
 			if webuiPath := strings.TrimSpace(cfg.Admin.WebuiPath); webuiPath != "" {

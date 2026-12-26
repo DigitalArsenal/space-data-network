@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-23",
+  "updated": "2026-12-26",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -5438,6 +5438,10 @@
     {
       "key": "module:catalog-release",
       "reason": "Catalog release prepares an index of attributed orbit products for a publisher. It runs privately and has no console interface."
+    },
+    {
+      "key": "module:traffic-source",
+      "reason": "Live road traffic and public transport positions from open feeds, for the 3D globe. No console view reads them yet, so there is nothing to offer."
     },
     {
       "key": "sdk:sdn-ap",
