@@ -4,7 +4,7 @@
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
-    "approvedPriceList": "plans.json — owner direction, 2026-11-04",
+    "approvedPriceList": "plans.json \u2014 owner direction, 2026-11-04",
     "cta": {
       "label": "See plans",
       "href": "marketing.html"
@@ -877,7 +877,7 @@
         "COM:UPLINK"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/com/surface.ts:232-279,430-438; modes/rf/surface.ts:175-228; store/moduleHost.ts:10; live modules.pmm com.orbpro.rf-* (link-budget 0.6.0, longley-rice 0.3.0, rain 0.3.0, cloud-fog 0.2.0, atmospheric-gaseous 0.3.0, diffraction 0.4.0, antenna-pattern 0.3.0, emi-cosite 0.1.0, aggregate-interference 0.1.0) ENTITLED; source upgraded in space-data-network-closed-modules PR #54 (commit 294ebed8c, stack #708, #711 / CAP-134, CAP-136): packages/rf-link-budget 0.8.2 (112-byte budget struct with G/T and C/N0, shared T_sys cascade), packages/rf-atmospheric-gaseous 0.5.0 (ITU-R P.835-6 Annex 1 global mean annual reference atmosphere, P.676-13, P.618-14 §2.4 scintillation, central-body atmosphere dispatch for Earth, airless bodies, Mars/Venus CO2 CIA and Titan N2-CH4 CIA) and packages/rf-itu-propagation 0.3.0 (ITU-R P.530-18 LOS multipath/diffraction, P.531-14/16 ionospheric TEC/Faraday/S4, central-body dispatch) — all ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN, ML-DSA-65 signed with Chromium===WasmEdge parity, not yet published to live modules.pmm; source upgraded to analysis/rf-phased-array 0.2.0 (com.orbpro.rf-phased-array; modules 6463cf30c / f99f43753, PR #271, stack #708: full-cut interpolated -3 dB HPBW, failed-element-safe LCMV nulling, Balanis aperture taper efficiency, synthesize_reference for Balanis Airy and ITU-R S.1528/S.465-6/S.580-6/F.1245-3; ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN; not yet published to live modules.pmm); modes/rf/engine.ts:428-457 (co-channel C/I, I/N); modes/rf/surface.ts:193 (EMITTER LOG armable)",
+      "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/com/surface.ts:232-279,430-438; modes/rf/surface.ts:175-228; store/moduleHost.ts:10; live modules.pmm com.orbpro.rf-* (link-budget 0.6.0, longley-rice 0.3.0, rain 0.3.0, cloud-fog 0.2.0, atmospheric-gaseous 0.3.0, diffraction 0.4.0, antenna-pattern 0.3.0, emi-cosite 0.1.0, aggregate-interference 0.1.0) ENTITLED; source upgraded in space-data-network-closed-modules PR #54 (commit 294ebed8c, stack #708, #711 / CAP-134, CAP-136): packages/rf-link-budget 0.8.2 (112-byte budget struct with G/T and C/N0, shared T_sys cascade), packages/rf-atmospheric-gaseous 0.5.0 (ITU-R P.835-6 Annex 1 global mean annual reference atmosphere, P.676-13, P.618-14 \u00a72.4 scintillation, central-body atmosphere dispatch for Earth, airless bodies, Mars/Venus CO2 CIA and Titan N2-CH4 CIA) and packages/rf-itu-propagation 0.3.0 (ITU-R P.530-18 LOS multipath/diffraction, P.531-14/16 ionospheric TEC/Faraday/S4, central-body dispatch) \u2014 all ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN, ML-DSA-65 signed with Chromium===WasmEdge parity, not yet published to live modules.pmm; source upgraded to analysis/rf-phased-array 0.2.0 (com.orbpro.rf-phased-array; modules 6463cf30c / f99f43753, PR #271, stack #708: full-cut interpolated -3 dB HPBW, failed-element-safe LCMV nulling, Balanis aperture taper efficiency, synthesize_reference for Balanis Airy and ITU-R S.1528/S.465-6/S.580-6/F.1245-3; ENTITLED under deployment/license/grant-policy.json com.orbpro.rf-* allowlist, never open on SDN; not yet published to live modules.pmm); modes/rf/engine.ts:428-457 (co-channel C/I, I/N); modes/rf/surface.ts:193 (EMITTER LOG armable)",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
     },
@@ -2099,9 +2099,9 @@
       "name": "Space debris & micrometeoroid flux and shielding risk ($SEO/$PCE)",
       "category": "space-safety",
       "tagline": "Micrometeoroid, orbital debris flux and ballistic shielding reliability",
-      "summary": "Evaluates Grün 1985 / ECSS-E-ST-10-04C interplanetary micrometeoroid flux, ORDEM-class orbital debris spatial density with $SPW F10.7 solar-flux drag scaling, Christiansen Whipple and Cour-Palais ballistic limit equations, and Poisson probability of no penetration along any orbit.",
+      "summary": "Evaluates Gr\u00fcn 1985 / ECSS-E-ST-10-04C interplanetary micrometeoroid flux, ORDEM-class orbital debris spatial density with $SPW F10.7 solar-flux drag scaling, Christiansen Whipple and Cour-Palais ballistic limit equations, and Poisson probability of no penetration along any orbit.",
       "capabilities": [
-        "Grün (1985) / ECSS-E-ST-10-04C interplanetary micrometeoroid flux with Earth gravitational focusing and geometrical shielding across altitude",
+        "Gr\u00fcn (1985) / ECSS-E-ST-10-04C interplanetary micrometeoroid flux with Earth gravitational focusing and geometrical shielding across altitude",
         "Kessler/ORDEM-class LEO/MEO/GEO orbital debris spatial density, inclination-dependent impact velocity, 6-face directional flux and $SPW F10.7 thermospheric drag scaling",
         "Christiansen single-wall Cour-Palais and three-regime dual-wall Whipple ballistic limit critical-diameter equations with eccentric $OMM and sampled $OEM orbit averaging",
         "Poisson probability of no penetration (PNP) mission reliability over typed SDS contracts ($OMM, $OEM, $SPW, MCFG) emitting $SEO flux profiles and SHA-256 verified $PCE reports"
@@ -2132,7 +2132,7 @@
       "tagline": "Primal-dual interior-point NLP, deterministic NSGA-II Pareto and analytic derivative verification",
       "summary": "Solves general bound-, equality- and inequality-constrained nonlinear programs via a sparse primal-dual interior-point method, computes constrained multi-objective Pareto fronts with deterministic NSGA-II, and verifies user-supplied analytic gradients and sparse CSR/COO Jacobians over typed $PCE envelopes.",
       "capabilities": [
-        "Primal-Dual Interior-Point NLP solver (solve_nlp) with sparse symmetric indefinite Bunch-Kaufman LDL^T KKT factorization, Sylvester inertia regularization, Wächter-Biegler filter line search and Mehrotra predictor-corrector / monotone barrier updates (wired to console ANL:GRAPH BUILDER Optimizer Convergence suite, CAP-242)",
+        "Primal-Dual Interior-Point NLP solver (solve_nlp) with sparse symmetric indefinite Bunch-Kaufman LDL^T KKT factorization, Sylvester inertia regularization, W\u00e4chter-Biegler filter line search and Mehrotra predictor-corrector / monotone barrier updates (wired to console ANL:GRAPH BUILDER Optimizer Convergence suite, CAP-242)",
         "Deterministic seeded NSGA-II multi-objective Pareto optimizer (solve_pareto) with Deb constrained domination, crowding distance, bounded SBX/polynomial mutation and exact hypervolume, IGD and spacing metrics",
         "User-supplied analytic gradients, sparse CSR/COO or dense constraint Jacobians, optional Lagrangian Hessians and typed binary expression tapes with central finite-difference, 4th-order Richardson and complex-step derivative checking (check_derivatives)",
         "Typed SDS contracts ($PCE, MCFG) emitting primal/dual KKT solutions, non-dominated Pareto fronts, derivative-audit diagnostics and SHA-256 verified $PCE reports"
@@ -2158,7 +2158,7 @@
       "name": "NOAA cloud profiles",
       "category": "earth-sky",
       "tagline": "See how forecast clouds vary with height",
-      "summary": "Request a regional forecast of cloud liquid water and ice from NOAA’s global GFS model or its higher-resolution HRRR models for Alaska and the contiguous United States. GFS also supplies cloud fraction.",
+      "summary": "Request a regional forecast of cloud liquid water and ice from NOAA\u2019s global GFS model or its higher-resolution HRRR models for Alaska and the contiguous United States. GFS also supplies cloud fraction.",
       "capabilities": [
         "Request one forecast hour and region as $WXF records at 250 m intervals above the WGS84 ellipsoid",
         "Distinguish clear air from missing or terrain-masked values",
@@ -2376,7 +2376,7 @@
       "summary": "Evaluates the Sun, Moon, Earth, Mercury through Neptune, and the Earth-Moon, Pluto system and solar system barycentres. The self-contained WASM module fits within 150 KiB and reads and writes NAIF SPICE Type 2 and Type 9 kernels.",
       "capabilities": [
         "Compact <150 KiB zero-kernel analytic solar-system ephemeris (evaluate_ephemeris): Meeus Ch. 25 Sun with IAU 1976 precession, 60-term ELP-2000/82 Moon and Standish/Schlyter Mercury-Neptune, Earth, EMB and SSB validated against NASA/JPL DE440",
-        "Pluto system barycentre (NAIF 9) from the Standish and Williams 1800–2050 fit, checked against JPL DE440",
+        "Pluto system barycentre (NAIF 9) from the Standish and Williams 1800\u20132050 fit, checked against JPL DE440",
         "Byte-compliant NAIF SPICE DAF/SPK binary kernel writer (write_spk) emitting Type 2 Chebyshev and Type 9 Lagrange (with epoch directory) .bsp segments, DAF summary/name linked records, comment area and FTP integrity string from $OEM or built-in analytic states",
         "NAIF SPICE DAF/SPK Type 2 and Type 9 binary kernel reader and multi-hop segment-chain evaluator (read_spk) validated against JPL DE440 .bsp readback and independent SPK readers",
         "Typed SDS binary contracts ($OEM, $NCD framed .bsp containers, MCFG -> $OEM, $NCD, $PCE) with browser === WasmEdge byte parity"
@@ -2403,7 +2403,7 @@
       "capabilities": [
         "Monostatic radar range equation (pulse compression, coherent/non-coherent integration, unambiguous range/Doppler), exact Swerling 0-4 Marcum-Q/Meyer-Mayer detection probabilities with Albersheim/exact SNR inversion, and Brent root-refined time-varying $ACW detection/SNR constraints (evaluate_monostatic_radar)",
         "Physical target RCS patterns across aspect and wavelength (evaluate_target_rcs): exact Mie conducting sphere, rectangular/circular flat plates, triangular/square trihedral and dihedral corner reflectors, circular cylinder, cone-sphere, 2D bilinear dBsm tables and coherent multi-scatterer composites",
-        "Bistatic radar equation with exact Ovals of Cassini across all three regimes, bistatic Doppler shift, Babinet forward-scatter enhancement and Brent root-refined $ACW access windows (evaluate_bistatic_radar), plus search power-aperture, Cramér-Rao monopulse track accuracy and MFAR search/track timeline resource scheduling (evaluate_multifunction_radar)",
+        "Bistatic radar equation with exact Ovals of Cassini across all three regimes, bistatic Doppler shift, Babinet forward-scatter enhancement and Brent root-refined $ACW access windows (evaluate_bistatic_radar), plus search power-aperture, Cram\u00e9r-Rao monopulse track accuracy and MFAR search/track timeline resource scheduling (evaluate_multifunction_radar)",
         "Stripmap, Spotlight and ScanSAR ground-range/azimuth resolution, NESZ, Gauss-Legendre AASR, spherical-Earth RASR and PRF diamond diagrams emitting $SAR/$PCE (evaluate_sar_performance), plus coherent 2D FFT ISAR, time-domain backprojection Spotlight SAR, aspect-sweep HRRP and STFT micro-Doppler spectrogram synthesis (synthesize_radar_imagery)"
       ],
       "standards": [
@@ -2467,7 +2467,7 @@
       "capabilities": [
         "Exact CODATA 2018 Planck spectral/photon radiance, Stefan-Boltzmann and Wien verification, and Gauss-Legendre multiband FPA radiometry across VIS, NIR, SWIR, MWIR, LWIR and custom $SNR passbands with Airy diffraction, noise budgets, SNR, NEI, NEDT/NETD, limiting magnitude and Neyman-Pearson Pd (evaluate_sensor_radiometry)",
         "Multi-facet target optical and thermal signatures (Lambertian, Lommel-Seeliger, Beckmann specular microfacet, radiative-equilibrium temperature and RK4 eclipse transient cooling) plus optical/thermal models of Sun, Earth, Moon (Diviner LRO + Bowell H-G/Hapke), Mercury, Venus, Mars, Jupiter and Saturn (evaluate_signatures_and_bodies)",
-        "Kasten-Young airmass, Bodhaine Rayleigh optical depth, Ångström aerosol turbidity, H2O/CO2/O3 windows and absorption bands, solar path radiance and thermal emission, multi-layer $WXF clouds and Kirchhoff-exact 7-class ASTER/MODIS reflectance/emissivity with RPV/Walthall BRDFs (evaluate_atmosphere_cloud_surface)",
+        "Kasten-Young airmass, Bodhaine Rayleigh optical depth, \u00c5ngstr\u00f6m aerosol turbidity, H2O/CO2/O3 windows and absorption bands, solar path radiance and thermal emission, multi-layer $WXF clouds and Kirchhoff-exact 7-class ASTER/MODIS reflectance/emissivity with RPV/Walthall BRDFs (evaluate_atmosphere_cloud_surface)",
         "Bessell/Planck O-M stellar irradiance calibrated to Johnson-Cousins V, $STR and Hipparcos star-tracker FOV/sky-grid quaternion attitude availability (evaluate_star_coverage), and 64x64 radiometric 2D FPA scene synthesis with sub-pixel Gaussian/Airy PSF splatting, moving-target smear, seeded shot/read noise and 16-bit $WXF/$EOO/$PCE export (synthesize_sensor_image)"
       ],
       "standards": [
@@ -3164,7 +3164,7 @@
       "summary": "Executes mega-constellation astrodynamics, terrain-masked line of sight, analytical spherical FOV access, >1,024-sensor coverage, coupled ground-segment Pareto co-design and capacity-constrained chain routing in pure C++17 WASM over canonical Space Data Standards ($SIT/$OEM/$OMM/$SNR/$DTT/$ACW/$PCE): generates 5,000+-satellite Walker Delta and Walker Star constellations around Earth, Moon, Mars or custom ellipsoids with pluggable Two-Body, J2 secular and J2+J4 Brouwer propagators plus exact Sun-Synchronous inclination and J2 Repeat-Ground-Track Newton-Raphson solvers; computes pure-WASM 3D $DTT DEM ray-marching terrain-masked access (4-point bicubic Lagrange + golden-section/Brent peak refinement) combined with all 4 analytical spherical FOV shapes (circular cone, rolled rectangular pyramid, convex/concave spherical polygon via Spherical Jordan curve theorem and annular keep-out masks); sweeps 5,040-satellite constellation-scale site and ISL access with exact zero-false-negative latitude-band, orbital-plane and slot-cone culling before Brent <1e-9 s edge refinement; evaluates >1,024-sensor multi-body Fibonacci coverage with exact continuous-time revisit gap and random-arrival response time alongside coupled Walker plus C(M,K) ground-site Pareto co-design; and routes competing multi-commodity flows over time-evolving ISL/SGL graphs with mid-pass relay-failure failover recovery.",
       "capabilities": [
         "Multi-body Walker Delta (360-deg RAAN) and Walker Star (180-deg polar) constellation generator scaling past 5,000+ satellites around Earth, Moon, Mars or custom central bodies with pluggable TWO_BODY, J2_SECULAR and J2_J4_BROUWER propagators, exact Sun-Synchronous inclination solver and J2 Repeat-Ground-Track (RGT) Newton-Raphson solver emitting canonical $OMM and $PCE records (CAP-131) (generate_walker_constellation -> $OMM/$PCE)",
-        "Pure-WASM 3D DEM ray-marching terrain-masked line of sight over canonical $DTT heightmaps (4-point bicubic Lagrange interpolation + golden-section/Brent terrain peak refinement on Earth, Moon, Mars or custom bodies) coupled with all 4 analytical $SNR sensor FOV shapes—circular cone, rolled rectangular pyramid, convex and non-convex spherical polygons via exact Spherical Jordan curve theorem on S^2, and annular/keep-out inner-cone and clock-angle sectors—with Brent <1e-9 s $ACW window refinement (CAP-114, CAP-174) (evaluate_terrain_masked_access -> $ACW/$PCE)",
+        "Pure-WASM 3D DEM ray-marching terrain-masked line of sight over canonical $DTT heightmaps (4-point bicubic Lagrange interpolation + golden-section/Brent terrain peak refinement on Earth, Moon, Mars or custom bodies) coupled with all 4 analytical $SNR sensor FOV shapes\u2014circular cone, rolled rectangular pyramid, convex and non-convex spherical polygons via exact Spherical Jordan curve theorem on S^2, and annular/keep-out inner-cone and clock-angle sectors\u2014with Brent <1e-9 s $ACW window refinement (CAP-114, CAP-174) (evaluate_terrain_masked_access -> $ACW/$PCE)",
         "High-throughput constellation-scale site-to-constellation and inter-satellite access engine verified at 5,040-satellite scale using exact zero-false-negative latitude-band, orbital-plane normal and O(1) in-plane slot-cone temporal culling before Brent <1e-9 s rise/set edge refinement, matching exhaustive brute-force sweeps with zero missed or false windows (CAP-117) (compute_constellation_scale_access -> $ACW/$PCE)",
         "Spatially indexed equal-area Fibonacci multi-body coverage across >1,024 active sensors on Earth, Moon or Mars computing N-fold coverage, exact continuous-time time-averaged revisit gap and random-arrival mean response time T_wait = sum(g_k^2)/(2*T_span), plus coupled Walker constellation and C(M,K) planetary ground-site subset multi-objective Pareto co-design optimization (CAP-123, CAP-132) (evaluate_constellation_scale_coverage_and_codesign -> $PCE)",
         "Dynamic multi-commodity capacity-constrained minimum-latency successive shortest-path routing over time-evolving constellation ISL and SGL graphs enforcing per-link bandwidth and terminal caps with mid-pass relay/link failure injection computing instantaneous failover detour paths, exact latency penalty, switchover bit loss and rerouted throughput recovery, verified byte-identical across Chromium headless shell and WasmEdge (CAP-121) (route_constellation_chains -> $ACW/$PCE)"
@@ -3199,7 +3199,7 @@
       "capabilities": [
         "Two-stage globally convergent multi-platform ground emitter geolocation over $OEM moving collectors, $SIT fixed ground sites and $RFO/$DOA TDOA, FDOA and AOA observations combining exact Chan & Ho (1994) IEEE TSP closed-form 2-stage WLS hyperbolic TDOA initialization (4-collector quadratic and overdetermined), closed-form AOA 3D ray triangulation and 2-level deterministic WGS-84 ellipsoidal coarse search for 2-satellite tandem TDOA+FDOA and mixed collector geometries (CAP-151) (geolocate_ground_emitter -> $GEL/$PCE)",
         "Constrained WGS-84 ellipsoid surface, unconstrained 3D ECEF and receiver clock-bias nuisance iterated Gauss-Newton / Levenberg-Marquardt WLS solver with exact analytical TDOA, FDOA and AOA Jacobians, GCRF/ECEF coordinate handling, full symmetric positive-definite measurement covariance matrix R and robust Huber / leave-one-out IRLS outlier rejection with per-observation residual and disposition tracking (CAP-151) (geolocate_ground_emitter -> $GEL/$PCE)",
-        "Exact Fisher Information Matrix (J = H^T R^-1 H) and Cramér-Rao Lower Bound (CRLB) 3x3 ENU covariance, 95% error ellipse (chi^2_{2,0.95} = 5.9914645471, orientation clockwise from North), exact 128-point spectral-quadrature elliptical CEP50 and CEP95 (cross-checked against Grubbs-Patnaik), GDOP/HDOP/VDOP and chi-square goodness-of-fit diagnostics emitted as canonical $GEL and $PCE records (CAP-151) (geolocate_ground_emitter -> $GEL/$PCE)",
+        "Exact Fisher Information Matrix (J = H^T R^-1 H) and Cram\u00e9r-Rao Lower Bound (CRLB) 3x3 ENU covariance, 95% error ellipse (chi^2_{2,0.95} = 5.9914645471, orientation clockwise from North), exact 128-point spectral-quadrature elliptical CEP50 and CEP95 (cross-checked against Grubbs-Patnaik), GDOP/HDOP/VDOP and chi-square goodness-of-fit diagnostics emitted as canonical $GEL and $PCE records (CAP-151) (geolocate_ground_emitter -> $GEL/$PCE)",
         "Regional WGS-84 CRLB and GDOP sensitivity map evaluator sharing the identical point CRLB core bit-for-bit across configurable lat/lon grids, quantifying CEP50, CEP95, 95% error ellipse axes and orientation, GDOP/HDOP, TDOA-only vs joint TDOA+FDOA fusion gain and hyperbola/isodop crossing angles, verified byte-identical across Chromium headless shell and WasmEdge (CAP-151) (evaluate_geolocation_gdop_grid -> $PCE)"
       ],
       "standards": [
@@ -3328,10 +3328,10 @@
       "tagline": "Shared-tank chemical + electric vs chemical-only 4-phase trade: 1-year F10.7/Ap drag station-keeping, Clohessy-Wiltshire CAM, reserve-constrained minimum-time slot recovery, max remaining-propellant plane change and ANL:DUAL-MODE PROPULSION console card with WebM export",
       "summary": "Compares a dual-mode spacecraft drawing high-thrust chemical and high-Isp electric propulsion from one shared propellant tank against an identical conventional chemical-only baseline across four chained mission phases in pure C++17 WASM over canonical Space Data Standards ($PCE/MCFG): (1) 1-year aerodynamic drag station-keeping under F10.7/Ap space weather using a Vallado Table 8-4 calibrated thermospheric density model across changing wet mass; (2) high-thrust chemical conjunction avoidance maneuver (Clohessy-Wiltshire radial/in-track miss phasing); (3) reserve-constrained minimum-time constellation slot recovery comparing 2-burn impulsive chemical phasing, continuous electric bang-bang / bang-coast-bang phasing and optimal hybrid chemical-kick + electric-trim recovery while preserving a strict propellant reserve floor; and (4) maximum achievable inclination change from remaining propellant comparing impulsive Vallado Eq. 6-26 / Curtis Eq. 6.23 against Edelbaum (1961) / Burt (1967) analytical 2/pi and numerical multi-orbit Gauss Variational Equation (GVE) integration with antinode switching and continuous mass depletion. Carries exact surviving wet mass and global shared-tank mass balance (< 1e-12 kg) across all four phases, drives the ANL:DUAL-MODE PROPULSION console card anchored to live selected SDN spacecraft and $SPW space weather with interactive SVG propellant waterfall and trade charts, and exports synchronized 4D WebM video.",
       "capabilities": [
-        "Phase 1 — 1-year space-weather aerodynamic drag station-keeping (compute_drag_station_keeping -> $PCE): built-in solar-geomagnetic F10.7/Ap exospheric-temperature thermospheric density model calibrated to Vallado 4th Ed. Table 8-4 integrating changing wet mass for periodic impulsive chemical Hohmann reboosts versus continuous low-thrust electric compensation with exact Tsiolkovsky mass conservation",
-        "Phase 2 — High-thrust chemical conjunction avoidance maneuver (CAM): Clohessy-Wiltshire phasing delta-V carrying exact post-Phase-1 surviving wet mass and shared-tank propellant forward for both dual-mode and chemical-only spacecraft",
-        "Phase 3 — Reserve-constrained minimum-time constellation slot recovery (compute_slot_recovery_and_plane_change_limits -> $PCE): enforces a strict post-maneuver propellant reserve floor while comparing 2-burn impulsive chemical phasing, pure continuous electric bang-bang / bang-coast-bang phasing and optimal hybrid chemical-kick plus electric-trim recovery",
-        "Phase 4 — Maximum remaining-propellant inclination change: compares impulsive chemical plane change (Vallado Eq. 6-26 / Curtis Eq. 6.23) against low-thrust electric Edelbaum (1961) / Burt (1967) analytical 2/pi and numerical multi-orbit Gauss Variational Equation (GVE) quadrature with antinode switching and continuous mass depletion",
+        "Phase 1 \u2014 1-year space-weather aerodynamic drag station-keeping (compute_drag_station_keeping -> $PCE): built-in solar-geomagnetic F10.7/Ap exospheric-temperature thermospheric density model calibrated to Vallado 4th Ed. Table 8-4 integrating changing wet mass for periodic impulsive chemical Hohmann reboosts versus continuous low-thrust electric compensation with exact Tsiolkovsky mass conservation",
+        "Phase 2 \u2014 High-thrust chemical conjunction avoidance maneuver (CAM): Clohessy-Wiltshire phasing delta-V carrying exact post-Phase-1 surviving wet mass and shared-tank propellant forward for both dual-mode and chemical-only spacecraft",
+        "Phase 3 \u2014 Reserve-constrained minimum-time constellation slot recovery (compute_slot_recovery_and_plane_change_limits -> $PCE): enforces a strict post-maneuver propellant reserve floor while comparing 2-burn impulsive chemical phasing, pure continuous electric bang-bang / bang-coast-bang phasing and optimal hybrid chemical-kick plus electric-trim recovery",
+        "Phase 4 \u2014 Maximum remaining-propellant inclination change: compares impulsive chemical plane change (Vallado Eq. 6-26 / Curtis Eq. 6.23) against low-thrust electric Edelbaum (1961) / Burt (1967) analytical 2/pi and numerical multi-orbit Gauss Variational Equation (GVE) quadrature with antinode switching and continuous mass depletion",
         "Full 4-phase chained comparison and console visualization (compare_dual_mode_four_phase -> $PCE; wired to ANL:DUAL-MODE PROPULSION, CAP-351 / OEL-120): emits per-phase propellant, delta-V, duration, inclination gain, feasibility, percentage advantages, global tank mass-balance verification (< 1e-12 kg), interactive SVG propellant waterfall and trade charts, synchronized 4D time-series curves and CSP-clean WebM video export"
       ],
       "standards": [
@@ -3484,6 +3484,36 @@
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:798-815; modes/pln/{schema.ts,surface.ts,spaceTasksCard.ts,phasesCard.ts,degradedCard.ts,compareCard.ts,adversaryCard.ts,pathCard.ts,targetsCard.ts,productsCard.ts} (pinned SpaceAware-UI c2857a71, stack #3194/#3200/#3204/#3205/#3206/#3207/#3209/#3210)",
       "plan": "analysis",
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
+    },
+    {
+      "id": "vanishing-star-discovery",
+      "name": "Multi-mission vanishing-star & mid-IR counterpart discovery suite",
+      "category": "earth-sky",
+      "tagline": "Pass-through HST, Spitzer, and JWST archival photometry/cutouts plus optical-fade and dust-shell SED vetting",
+      "summary": "Three isomorphic WASM data proxies and an astrophysical vetting module that query STScI MAST (Hubble Source Catalog v3 and JWST MIRI/NIRCam) and NASA/IPAC IRSA (Spitzer IRAC 3.6/4.5 um mosaics and SEIP sources) by pass-through into canonical SDS $LCV, $STR, $PHB, $CSO, and $SKI records (storing only $DSR source metadata on the node), then screen multi-epoch optical fades while rejecting periodic AGB/Mira pulsators, measure cross-mission infrared difference photometry with PSF neighbor-blending bounds, test sub-arcsecond optical-to-IR centroid offsets, fit Planck dust-shell energy-balance SEDs, and emit policy-compliant $ADF findings directly consumable by analysis/skydex-vetter.",
+      "capabilities": [
+        "Serves STScI MAST Hubble Source Catalog v3 ($LCV, $STR, $PHB) and byte-range calibrated _drc.fits/_drz.fits cutouts ($SKI) by pass-through with CC0 1.0 provenance and $DSR metadata",
+        "Serves NASA/IPAC IRSA Spitzer SEIP/SHA IRAC 3.6 and 4.5 um sources and mosaics ($STR, $PHB, $SKI; CC0 1.0) plus VizieR SPIRITS transient curves ($LCV, $CSO; Unspecified license class)",
+        "Serves STScI MAST JWST MIRI and NIRCam CAOM observations, _cat.ecsv photometry ($LCV, $STR, $PHB), and byte-range _i2d.fits SCI+ERR cutouts ($SKI) by pass-through with CC0 1.0 provenance",
+        "Screens multi-epoch optical light curves for deep persistent fades while rejecting periodic red-giant/Mira pulsators via Lomb-Scargle periodograms, computes IR aperture difference photometry with PSF neighbor-blending bounds, runs tangent-plane WCS affine registration and 2-DoF chi2 centroid-offset tests, fits dust-shell radiative energy-balance SEDs (surviving dust-enshrouded star vs. failed-supernova quiet collapse), and emits $ADF records verified by analysis/skydex-vetter"
+      ],
+      "standards": [
+        "SDS LCV",
+        "SDS STR",
+        "SDS PHB",
+        "SDS CSO",
+        "SDS SKI",
+        "SDS DSR",
+        "SDS QRP",
+        "SDS ADF",
+        "SDS RPT"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://skydex.org/ngc-253-hsc-73317313-fade",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/mast-hst-hsc 0.1.0, data-proxy/irsa-spitzer-irac 0.1.0, data-proxy/mast-jwst-imaging 0.1.0, analysis/vanishing-star-search 0.1.0; flows/mast-hst-hsc-{proxy,probe}, flows/irsa-spitzer-irac-{proxy,probe}, flows/mast-jwst-imaging-{proxy,probe}, flows/vanishing-star-vetting; stack #4104/#4105/#4109; space-data-network-modules PR #678 and #681) passing Chromium and WasmEdge 1/4-thread byte-for-byte parity",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -3521,7 +3551,7 @@
       "url": "https://celestrak.org/NORAD/elements/",
       "data": "OMM element sets for every object in the public catalog. The node keeps every pull, so the lane is also each object's element-set history.",
       "arrival": "sdn-lane",
-      "lane": "OMM.fbs · celestrak-gp",
+      "lane": "OMM.fbs \u00b7 celestrak-gp",
       "via": [
         "data-source/celestrak-request",
         "data-source/celestrak-parser"
@@ -3843,7 +3873,7 @@
       "url": "https://maia.usno.navy.mil/ser7/",
       "data": "Polar motion, UT1 and nutation corrections applied to every frame conversion.",
       "arrival": "sdn-lane",
-      "lane": "EOP.fbs · usno-finals2000a",
+      "lane": "EOP.fbs \u00b7 usno-finals2000a",
       "via": [
         "data-source/eop-request",
         "data-source/eop-parser"
@@ -3864,7 +3894,7 @@
       "url": "https://kp.gfz.de/",
       "data": "Geomagnetic indices and solar flux, measured and forecast, for atmospheric drag.",
       "arrival": "sdn-lane",
-      "lane": "SPW.fbs · gfz-noaa",
+      "lane": "SPW.fbs \u00b7 gfz-noaa",
       "via": [
         "data-source/space-weather"
       ],
@@ -3887,7 +3917,7 @@
       "url": "https://naif.jpl.nasa.gov/naif/data.html",
       "data": "Planetary ephemerides (DE440s), moon ephemerides and body orientation: Sun and Moon for propagation, and every body's position in the solar system view. Mission trajectory kernels for spacecraft at the Moon and in cislunar space: LRO from the PDS archive and Artemis II from NAIF.",
       "arrival": "sdn-lane",
-      "lane": "PNM.fbs · naif / ssb-kernels; OEM.fbs · deep-space-spacecraft / <catalog>",
+      "lane": "PNM.fbs \u00b7 naif / ssb-kernels; OEM.fbs \u00b7 deep-space-spacecraft / <catalog>",
       "via": [
         "data-source/naif-kernels",
         "data-source/deep-space-spacecraft"
@@ -3907,7 +3937,7 @@
       "url": "https://asteroid.lowell.edu/astorb/",
       "data": "Orbits of every numbered asteroid, and the largest tenth the console shows by default.",
       "arrival": "sdn-lane",
-      "lane": "SBD.fbs · lowell-astorb",
+      "lane": "SBD.fbs \u00b7 lowell-astorb",
       "via": [
         "data-source/lowell-astorb"
       ],
@@ -3960,7 +3990,7 @@
       "url": "https://github.com/apace7/local_volume_database",
       "data": "Dwarf galaxies, globular clusters, host galaxies and candidates of the Local Volume, each value with its errors, limits and reference.",
       "arrival": "sdn-lane",
-      "lane": "SSY.fbs · lvdb / comb-all",
+      "lane": "SSY.fbs \u00b7 lvdb / comb-all",
       "via": [
         "data-source/lvdb-source"
       ],
@@ -3978,7 +4008,7 @@
       "url": "https://ssd.jpl.nasa.gov/horizons/",
       "data": "Trajectories of every spacecraft Horizons lists beyond Earth orbit, found by discovery and published by regime: lunar orbit, cislunar space, the Earth-Moon and Sun-Earth Lagrange regions, each planet's orbit and heliocentric space, with a geocentric probe per craft.",
       "arrival": "sdn-lane",
-      "lane": "OEM.fbs · deep-space-spacecraft / <catalog>; EGP.fbs · deep-space-spacecraft / catalogs",
+      "lane": "OEM.fbs \u00b7 deep-space-spacecraft / <catalog>; EGP.fbs \u00b7 deep-space-spacecraft / catalogs",
       "via": [
         "data-source/deep-space-spacecraft"
       ],
@@ -4002,7 +4032,7 @@
       "modules": [
         "solar-system"
       ],
-      "terms": "Mostly public domain; Phobos ESA CC BY-SA 3.0 IGO (share-alike); each product’s credit in the console",
+      "terms": "Mostly public domain; Phobos ESA CC BY-SA 3.0 IGO (share-alike); each product\u2019s credit in the console",
       "licenseClass": "Reproducible"
     },
     {
@@ -4028,7 +4058,7 @@
       "url": "https://zenodo.org/records/10658339",
       "data": "Interstellar dust within 1,250 parsecs, for the Milky Way model seen from outside the solar system.",
       "arrival": "sdn-lane",
-      "lane": "PCE.fbs · edenhofer2024 / local-dust-1250pc",
+      "lane": "PCE.fbs \u00b7 edenhofer2024 / local-dust-1250pc",
       "via": [
         "data-source/dust-map-3d"
       ],
@@ -4060,7 +4090,7 @@
       "url": "https://heasarc.gsfc.nasa.gov/",
       "data": "Stars to magnitude 6.5 first, then the deeper catalog to magnitude 10.",
       "arrival": "sdn-lane",
-      "lane": "STR.fbs, PNM.fbs · orbpro-star-catalog",
+      "lane": "STR.fbs, PNM.fbs \u00b7 orbpro-star-catalog",
       "via": [
         "com.digitalarsenal.flows.star-catalog-ingest"
       ],
@@ -4078,7 +4108,7 @@
       "url": "https://www.eso.org/public/images/eso0932a/",
       "data": "The all-sky Milky Way image behind the star field.",
       "arrival": "sdn-lane",
-      "lane": "PNM.fbs · orbpro-star-catalog / sky-assets",
+      "lane": "PNM.fbs \u00b7 orbpro-star-catalog / sky-assets",
       "via": [
         "com.digitalarsenal.flows.star-catalog-ingest"
       ],
@@ -4131,7 +4161,7 @@
         "imagery-studio",
         "imagery-detection"
       ],
-      "terms": "Esri Master Agreement: tiles stream from Esri, credited “Powered by Esri”, never republished",
+      "terms": "Esri Master Agreement: tiles stream from Esri, credited \u201cPowered by Esri\u201d, never republished",
       "licenseClass": "CiteOnly",
       "termsUrl": "https://developers.arcgis.com/documentation/esri-and-data-attribution/"
     },
@@ -4158,7 +4188,7 @@
       "url": "https://www.earthdata.nasa.gov/gibs",
       "data": "NASA's Earth observation imagery layers with their full time ranges. The layer catalog arrives over SDN; the tiles stream from GIBS.",
       "arrival": "sdn-lane",
-      "lane": "PNM.fbs · nasa-gibs / layer-catalog",
+      "lane": "PNM.fbs \u00b7 nasa-gibs / layer-catalog",
       "via": [
         "data-source/gibs"
       ],
@@ -4175,7 +4205,7 @@
       "url": "https://earth-search.aws.element84.com/v1",
       "data": "Past-7-day Earth-observing optical and SAR scene footprints, capture timestamps, cloud cover, GSD, and direct tile pointers across 12 keyless free providers, ingested directly by data-source/eo-imagery-source into canonical SDS $GDI records.",
       "arrival": "sdn-lane",
-      "lane": "GDI.fbs · eo-imagery-source",
+      "lane": "GDI.fbs \u00b7 eo-imagery-source",
       "via": [
         "data-source/eo-imagery-source"
       ],
@@ -4322,7 +4352,7 @@
       "modules": [
         "data-sources"
       ],
-      "terms": "CC BY 4.0 for data older than one hour; the real-time hour under Google’s experimental terms, used for results only",
+      "terms": "CC BY 4.0 for data older than one hour; the real-time hour under Google\u2019s experimental terms, used for results only",
       "licenseClass": "Reproducible",
       "licenseId": "CC-BY-4.0",
       "termsUrl": "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf"
@@ -4576,7 +4606,7 @@
         "rf-link-analysis",
         "data-sources"
       ],
-      "terms": "Works of the United States Government (17 U.S.C. § 105) — public domain",
+      "terms": "Works of the United States Government (17 U.S.C. \u00a7 105) \u2014 public domain",
       "licenseClass": "Reproducible"
     },
     {
@@ -4586,7 +4616,7 @@
       "url": "https://api.helioviewer.org/",
       "data": "10-band solar imagery including full-disk SDO/GONG plus GOES-19 CCOR-1 and SOHO LASCO C2/C3 coronagraphs ($SDI), C++/WASM PFSS Heliospheric Current Sheet, magnetic neutral lines, polarity markers, coronal holes, active filaments, and limb prominences ($SSF), numbered active regions ($SRO), solar flares ($SFE), and F10.7 / sunspot / multi-agency flare probabilities ($SWS).",
       "arrival": "sdn-lane",
-      "lane": "SDI.fbs · solar-activity / helioviewer; SSF.fbs · solar-synoptic / gong-suvi-swpc; SRO.fbs · solar-synoptic / swpc; SWS.fbs · solar-synoptic / swpc-ccmc",
+      "lane": "SDI.fbs \u00b7 solar-activity / helioviewer; SSF.fbs \u00b7 solar-synoptic / gong-suvi-swpc; SRO.fbs \u00b7 solar-synoptic / swpc; SWS.fbs \u00b7 solar-synoptic / swpc-ccmc",
       "via": [
         "data-source/solar-activity",
         "data-source/solar-synoptic"
@@ -4624,7 +4654,7 @@
       "url": "https://planetarynames.wr.usgs.gov/",
       "data": "Canonical planetary, lunar, terrestrial, atmospheric, and ring major features ($BFT) powering the interactive Major Features atlas layer across all central bodies.",
       "arrival": "sdn-lane",
-      "lane": "BFT.fbs · body-features / iau-usgs-gazetteer",
+      "lane": "BFT.fbs \u00b7 body-features / iau-usgs-gazetteer",
       "via": [
         "data-source/body-features"
       ],
@@ -4641,7 +4671,7 @@
       "url": "https://vantor.com/sitemap.xml",
       "data": "Public Non-Earth Imaging (NEI) spacecraft characterization releases (including Cosmos-2550, PRC Test Spacecraft 3 & 4, and Shiyan-33) used strictly as dimensional and configuration references for clean-room procedural 3D models ($VAM + CC-BY-4.0 .glb); zero source image pixels redistributed.",
       "arrival": "sdn-lane",
-      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "lane": "VAM.fbs \u00b7 nei-model-monitor/releases",
       "via": [
         "data-source/nei-model-monitor"
       ],
@@ -4661,7 +4691,7 @@
       "url": "https://www.heospace.com/sitemap.xml",
       "data": "Public satellite inspection and RPO characterization releases monitored for spacecraft geometry and configuration updates as clean-room SDS $VAM records; zero source pixels redistributed.",
       "arrival": "sdn-lane",
-      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "lane": "VAM.fbs \u00b7 nei-model-monitor/releases",
       "via": [
         "data-source/nei-model-monitor"
       ],
@@ -4680,7 +4710,7 @@
       "url": "https://astroscale.com/sitemap.xml",
       "data": "Public ADRAS-J and active debris inspection mission releases monitored for target geometry and configuration updates as clean-room SDS $VAM records; zero source pixels redistributed.",
       "arrival": "sdn-lane",
-      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "lane": "VAM.fbs \u00b7 nei-model-monitor/releases",
       "via": [
         "data-source/nei-model-monitor"
       ],
@@ -4699,7 +4729,7 @@
       "url": "https://satellogic.com/press-release-sitemap.xml",
       "data": "Public Non-Earth Imaging and RPO press releases monitored for spacecraft characterization updates as clean-room SDS $VAM records; zero source pixels redistributed.",
       "arrival": "sdn-lane",
-      "lane": "VAM.fbs · nei-model-monitor/releases",
+      "lane": "VAM.fbs \u00b7 nei-model-monitor/releases",
       "via": [
         "data-source/nei-model-monitor"
       ],
@@ -4758,7 +4788,7 @@
       "url": "https://kauai.ccmc.gsfc.nasa.gov/DONKI/",
       "data": "Live coronal mass ejection catalog with half-angle, speed, heliographic coordinates, WSA-ENLIL+Cone Earth arrival timestamps and Kp predictions, and SOHO/LASCO coronagraph measurements ($CME).",
       "arrival": "sdn-lane",
-      "lane": "CME.fbs · cme-catalog / donki-cdaw",
+      "lane": "CME.fbs \u00b7 cme-catalog / donki-cdaw",
       "via": [
         "data-source/cme-catalog",
         "flows/cme-catalog"
@@ -4777,7 +4807,7 @@
       "url": "https://services.swpc.noaa.gov/",
       "data": "L1 solar wind/IMF, GOES X-ray/proton/electron flux, NOAA R/S/G scales, 0-72h C/M/X flare and mid/high-latitude geomagnetic storm probabilities, spotless-days streak, Kyoto Dst, GFZ 30-min Hp30/ap30 ($SWS), plus NOAA OVATION Prime 360x181 auroral probability and D-RAP HF absorption frequency grids ($WXF).",
       "arrival": "sdn-lane",
-      "lane": "SWS.fbs · swpc-realtime / live, forecasts; WXF.fbs · swpc-realtime / ovation-aurora, drap-hf",
+      "lane": "SWS.fbs \u00b7 swpc-realtime / live, forecasts; WXF.fbs \u00b7 swpc-realtime / ovation-aurora, drap-hf",
       "via": [
         "data-source/swpc-realtime",
         "flows/swpc-realtime"
@@ -4799,7 +4829,7 @@
       "url": "https://services.swpc.noaa.gov/products/glotec/",
       "data": "Global Total Electron Content (TEC), TEC anomalies, hmF2/NmF2 peak heights, and GNSS L-band amplitude scintillation (S4) observations emitted as canonical SDS $ION records for space-weather visualization and ITU-R P.531 trans-ionospheric RF propagation.",
       "arrival": "sdn-lane",
-      "lane": "ION.fbs · ionosphere / noaa-glotec, cosmic2",
+      "lane": "ION.fbs \u00b7 ionosphere / noaa-glotec, cosmic2",
       "via": [
         "data-source/ionosphere",
         "flows/ionosphere-ingest"
@@ -4820,7 +4850,7 @@
       "url": "https://cneos.jpl.nasa.gov/fireballs/",
       "data": "Global bolide and fireball atmospheric impact events with peak-brightness epoch, geodetic coordinates, altitude, radiated and total impact energy (kt TNT), and pre-impact velocity vector ($FBL).",
       "arrival": "sdn-lane",
-      "lane": "FBL.fbs · cneos-fireballs / cneos",
+      "lane": "FBL.fbs \u00b7 cneos-fireballs / cneos",
       "via": [
         "data-source/fireball-network",
         "flows/fireball-network"
@@ -4840,7 +4870,7 @@
       "url": "https://cneos.jpl.nasa.gov/ca/",
       "data": "Complete Earth and Moon asteroid/comet close-approach tables (1899-2201) with 3-sigma distance and TCA uncertainties ($SCA), full-precision NEO osculating orbits ($SBD), and unconfirmed Scout impact-assessment candidates ($SCA).",
       "arrival": "sdn-lane",
-      "lane": "SCA.fbs · jpl-small-bodies / cad-earth-*, cad-moon, scout-candidates; SBD.fbs · jpl-small-bodies / sbdb-neo-orbits",
+      "lane": "SCA.fbs \u00b7 jpl-small-bodies / cad-earth-*, cad-moon, scout-candidates; SBD.fbs \u00b7 jpl-small-bodies / sbdb-neo-orbits",
       "via": [
         "data-source/jpl-close-approaches",
         "flows/jpl-close-approaches"
@@ -4860,7 +4890,7 @@
       "url": "https://registry.opendata.aws/noaa-goes/",
       "data": "Global 4096x2048 observed cloud cover, brightness, and cloud-top height composites plus 16-day (384 h) wind-advected forecast frames emitted as canonical SDS $WXF band records.",
       "arrival": "sdn-lane",
-      "lane": "WXF.fbs · world-clouds / frames-4k",
+      "lane": "WXF.fbs \u00b7 world-clouds / frames-4k",
       "via": [
         "data-source/imager-observation-source",
         "data-source/imager-observation-parser",
@@ -4880,6 +4910,88 @@
       "licenseClass": "Reproducible",
       "licenseId": "CC-BY-4.0",
       "termsUrl": "https://user.eumetsat.int/resources/user-guides/data-policy"
+    },
+    {
+      "id": "mast-hst-hsc",
+      "name": "STScI MAST Hubble Source Catalog v3 & HST Calibrated Imaging",
+      "provider": "Space Telescope Science Institute (STScI) / NASA / ESA",
+      "url": "https://archive.stsci.edu/hst/hsc/",
+      "data": "Hubble Source Catalog v3 multi-epoch optical photometry, passband metadata, CAOM observation listings, and byte-range calibrated _drc.fits/_drz.fits cutouts.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/mast-hst-hsc/records ($LCV, $STR, $PHB, $SKI); $DSR at /api/v1/source/mast-hst-hsc",
+      "via": [
+        "data-proxy/mast-hst-hsc",
+        "flows/mast-hst-hsc-proxy",
+        "flows/mast-hst-hsc-probe"
+      ],
+      "modules": [
+        "vanishing-star-discovery"
+      ],
+      "terms": "Public domain (CC0 1.0) with standard STScI/MAST acknowledgement carried in $DSR.ATTRIBUTION and record CITATION",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://archive.stsci.edu/publishing/data-use"
+    },
+    {
+      "id": "irsa-spitzer-irac",
+      "name": "NASA/IPAC IRSA Spitzer SEIP & SHA IRAC (3.6 / 4.5 um)",
+      "provider": "NASA/IPAC Infrared Science Archive (IRSA) / Caltech",
+      "url": "https://irsa.ipac.caltech.edu/data/SPITZER/Enhanced/SEIP/",
+      "data": "Spitzer IRAC 3.6 and 4.5 um Enhanced Imaging Products (SEIP) source catalogs and single-visit/combined archival mosaics.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/irsa-spitzer-irac/records ($STR, $PHB, $SKI); $DSR at /api/v1/source/irsa-spitzer-irac",
+      "via": [
+        "data-proxy/irsa-spitzer-irac",
+        "flows/irsa-spitzer-irac-proxy",
+        "flows/irsa-spitzer-irac-probe"
+      ],
+      "modules": [
+        "vanishing-star-discovery"
+      ],
+      "terms": "Public domain (CC0 1.0) with NASA/IPAC IRSA and Spitzer acknowledgements carried in $DSR.ATTRIBUTION and record CITATION",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://irsa.ipac.caltech.edu/data_use_terms.html"
+    },
+    {
+      "id": "vizier-spirits",
+      "name": "SPIRITS Infrared Transient Catalog (VizieR J/ApJ/839/88)",
+      "provider": "CDS VizieR / Kasliwal et al. (2017)",
+      "url": "https://cdsarc.cds.unistra.fr/viz-bin/cat/J/ApJ/839/88",
+      "data": "Spitzer Infrared Intensive Transients Survey (SPIRITS) 3.6 and 4.5 um difference-imaging transient catalog and light curves.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/irsa-spitzer-irac/records ($LCV, $CSO); PROVENANCE.LICENSE_CLASS = Unspecified",
+      "via": [
+        "data-proxy/irsa-spitzer-irac",
+        "flows/irsa-spitzer-irac-proxy"
+      ],
+      "modules": [
+        "vanishing-star-discovery"
+      ],
+      "terms": "VizieR states no explicit redistribution license for the SPIRITS tables; emitted records mark PROVENANCE.LICENSE_CLASS = Unspecified and are not granted for redistribution without permission",
+      "licenseClass": "Unspecified",
+      "termsUrl": "https://cdsarc.cds.unistra.fr/viz-bin/cat/J/ApJ/839/88"
+    },
+    {
+      "id": "mast-jwst-imaging",
+      "name": "STScI MAST JWST MIRI & NIRCam Archival Imaging",
+      "provider": "Space Telescope Science Institute (STScI) / NASA / ESA / CSA",
+      "url": "https://archive.stsci.edu/missions-and-data/jwst",
+      "data": "JWST MIRI and NIRCam CAOM observations, calibrated _cat.ecsv point-source photometry, passband metadata, and byte-range _i2d.fits SCI+ERR cutouts.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/mast-jwst-imaging/records ($LCV, $STR, $PHB, $SKI); $DSR at /api/v1/source/mast-jwst-imaging",
+      "via": [
+        "data-proxy/mast-jwst-imaging",
+        "flows/mast-jwst-imaging-proxy",
+        "flows/mast-jwst-imaging-probe"
+      ],
+      "modules": [
+        "vanishing-star-discovery"
+      ],
+      "terms": "Public domain (CC0 1.0) with standard STScI/MAST JWST acknowledgement carried in $DSR.ATTRIBUTION and record CITATION",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://archive.stsci.edu/publishing/data-use"
     }
   ],
   "bundles": [
@@ -5116,7 +5228,8 @@
         "geospatial-tile-server",
         "emitter-geolocation",
         "aeronautical-catalog",
-        "world-clouds"
+        "world-clouds",
+        "vanishing-star-discovery"
       ],
       "pricing": "request",
       "price": null
@@ -5297,7 +5410,8 @@
         "orbital-wargame-referee",
         "mobile-companion-apps",
         "mission-planning",
-        "world-clouds"
+        "world-clouds",
+        "vanishing-star-discovery"
       ],
       "pricing": "request",
       "price": null
@@ -5485,7 +5599,7 @@
     },
     {
       "key": "scene-builder:satellite-test-flight",
-      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker’s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. Mission Hub (#3038) saves multiple spacecraft on the device with a shared UTC clock, Earth settings and fixed integration step. Users can configure initial conditions, compare simulated orbital and attitude histories, and export selected measurements. Mission Hub also supports shared Earth and lunar gravity models, spacecraft-specific third bodies, magnetic fields, fixed solar activity scenarios and signed planetary ephemerides (#3039). A mission can orbit another body of the solar-system catalog, using that body’s gravitational parameter and reference radius, with the inertial frame, replay view, OEM export and logs centered on it. Mission Hub lists the models that are unavailable about the selected body (#3116). The panel editor shows the visible shape and the perturbation mesh in one pose, each with its own switch (#3114). Each spacecraft has an editable visible shape and materials (#3106). The independent perturbation mesh supplies radiation pressure, drag and lift loads and supports panel pressure playback in Orbit View (#3102). The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
+      "reason": "The satellite builder (#2403, #3034) is an integrated part of Add entity. It combines interactive 3D assembly and surface editing, commercial hardware, visual interface checks, power and thermal studies, file exchange, run data export and simulated flights of one satellite or a Walker constellation. Part cards in the builder and hardware catalog show the manufacturer, published specifications and the maker\u2019s mark when verified. Labels identify 3D previews as representative shapes or dimensional envelopes. Mission Hub (#3038) saves multiple spacecraft on the device with a shared UTC clock, Earth settings and fixed integration step. Users can configure initial conditions, compare simulated orbital and attitude histories, and export selected measurements. Mission Hub also supports shared Earth and lunar gravity models, spacecraft-specific third bodies, magnetic fields, fixed solar activity scenarios and signed planetary ephemerides (#3039). A mission can orbit another body of the solar-system catalog, using that body\u2019s gravitational parameter and reference radius, with the inertial frame, replay view, OEM export and logs centered on it. Mission Hub lists the models that are unavailable about the selected body (#3116). The panel editor shows the visible shape and the perturbation mesh in one pose, each with its own switch (#3114). Each spacecraft has an editable visible shape and materials (#3106). The independent perturbation mesh supplies radiation pressure, drag and lift loads and supports panel pressure playback in Orbit View (#3102). The editor adjusts grid spacing as you zoom (#3061). These controls share the existing console workflow and have no separate entitlement. Image estimates (#2512) support layout only. The civil aerospace browser (#2517) compares reference records independently of flight models. Engineering screening does not establish flight qualification."
     },
     {
       "key": "module:spacecraft-products",
@@ -5646,7 +5760,7 @@
       "name": "Unified Data Library access",
       "plan": "spaceedge",
       "status": "Customer-authorized integration; coverage and delivery tracked below",
-      "summary": "Use the customer’s own UDL account and permissions. Public-source equivalents remain Free."
+      "summary": "Use the customer\u2019s own UDL account and permissions. Public-source equivalents remain Free."
     }
   ]
 }
