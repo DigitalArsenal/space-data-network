@@ -3,6 +3,8 @@ package storage
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
@@ -4218,6 +4220,37 @@ func (s *FlatSQLStore) QueryDirectory(query DirectoryQuery) ([]DirectoryRecord, 
 	}
 
 	return results, nil
+}
+
+// decryptLocalEPMPayload opens the encrypted JSON envelope written to
+// sdn_local_epms by SDN versions before 1.2.36 so OldLocalEPM can take over
+// the node's profile once. Remove with local_epm_takeover.go in the next release.
+func (s *FlatSQLStore) decryptLocalEPMPayload(rawEnvelope string) ([]byte, error) {
+	var envelope struct{ IV, Ciphertext []byte }
+	if err := json.Unmarshal([]byte(rawEnvelope), &envelope); err != nil {
+		return nil, fmt.Errorf("read the profile kept by an older version: %w", err)
+	}
+	candidates, err := s.localEPMKeys()
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range candidates {
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return nil, err
+		}
+		gcm, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		if len(envelope.IV) != gcm.NonceSize() {
+			break
+		}
+		if plaintext, err := gcm.Open(nil, envelope.IV, envelope.Ciphertext, []byte("EPM.fbs")); err == nil {
+			return plaintext, nil
+		}
+	}
+	return nil, errors.New("the profile kept by an older version does not open with this node's keys")
 }
 
 // RebuildIndex scans all schema tables and repopulates sdn_record_index.

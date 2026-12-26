@@ -269,6 +269,24 @@ function packEpm(epm: EPMT): Uint8Array {
 
 const readersGroup = (owner: string): string => `${owner}/epm-readers`;
 
+/** RFC 8785 (JCS) quoted string for the canonical $OGR signing preimage. */
+function jcsQuote(value: string): string {
+  let out = '"';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0x22) out += '\\"';
+    else if (code === 0x5c) out += '\\\\';
+    else if (code === 0x08) out += '\\b';
+    else if (code === 0x09) out += '\\t';
+    else if (code === 0x0a) out += '\\n';
+    else if (code === 0x0c) out += '\\f';
+    else if (code === 0x0d) out += '\\r';
+    else if (code < 0x20) out += `\\u${code.toString(16).padStart(4, '0')}`;
+    else out += value[i];
+  }
+  return `${out}"`;
+}
+
 /** The list of who can read the EPM of a revision, signed. */
 async function packReaders(identity: DerivedIdentity, revision: bigint, readers: EpmReader[]): Promise<Uint8Array> {
   const list = new OGRT();
@@ -279,24 +297,24 @@ async function packReaders(identity: DerivedIdentity, revision: bigint, readers:
   list.CREATED_AT_MS = BigInt(Date.now());
   list.TREEKEM_NODES = readers.map((reader, i) => new OGRTreeNodeT(i, Array.from(reader.key), [], reader.id));
   list.SIGNATURE_ALGORITHM = SIGNING;
-  // The canonical JSON of the record: names in order, defaults left out.
-  const content = JSON.stringify({
-    CREATED_AT_MS: Number(list.CREATED_AT_MS),
-    GROUP_ID: list.GROUP_ID,
-    KIND: 'GROUP_EPOCH',
-    RECORD_ID: list.RECORD_ID,
-    REVISION_SEQ: Number(revision),
-    SIGNATURE_ALGORITHM: SIGNING,
-    ...(readers.length
-      ? {
-          TREEKEM_NODES: readers.map((reader, i) => ({
-            ...(i ? { NODE_INDEX: i } : {}),
-            PUBLIC_KEY: hex(reader.key),
-            RECIPIENT_KEY_ID: reader.id,
-          })),
-        }
-      : {}),
-  });
+  // Canonical RFC 8785 (JCS) projection of the $OGR signing fields: names in order, defaults omitted.
+  const fields = [
+    `"CREATED_AT_MS":${Number(list.CREATED_AT_MS)}`,
+    `"GROUP_ID":${jcsQuote(list.GROUP_ID)}`,
+    `"KIND":"GROUP_EPOCH"`,
+    `"RECORD_ID":${jcsQuote(list.RECORD_ID)}`,
+    `"REVISION_SEQ":${Number(revision)}`,
+    `"SIGNATURE_ALGORITHM":${jcsQuote(SIGNING)}`,
+  ];
+  if (readers.length) {
+    const nodes = readers.map((reader, i) => {
+      const parts = i ? [`"NODE_INDEX":${i}`] : [];
+      parts.push(`"PUBLIC_KEY":${jcsQuote(hex(reader.key))}`, `"RECIPIENT_KEY_ID":${jcsQuote(reader.id)}`);
+      return `{${parts.join(',')}}`;
+    });
+    fields.push(`"TREEKEM_NODES":[${nodes.join(',')}]`);
+  }
+  const content = `{${fields.join(',')}}`;
   list.SIGNATURE = Array.from(await sign(identity.signingKey.privateKey, text.encode(`SDN-OGR-V1\n${content}`)));
   const builder = new flatbuffers.Builder(8 * 1024);
   OGR.finishSizePrefixedOGRBuffer(builder, list.pack(builder));

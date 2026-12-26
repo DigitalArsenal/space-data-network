@@ -1,11 +1,8 @@
 package storage
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -83,31 +80,7 @@ func (s *FlatSQLStore) OldLocalEPM(peerID string) ([]byte, error) {
 	if err != nil || row == "" {
 		return nil, err
 	}
-	var envelope struct{ IV, Ciphertext []byte }
-	if err := json.Unmarshal([]byte(row), &envelope); err != nil {
-		return nil, fmt.Errorf("read the profile kept by an older version: %w", err)
-	}
-	candidates, err := s.localEPMKeys()
-	if err != nil {
-		return nil, err
-	}
-	for _, key := range candidates {
-		block, err := aes.NewCipher(key)
-		if err != nil {
-			return nil, err
-		}
-		gcm, err := cipher.NewGCM(block)
-		if err != nil {
-			return nil, err
-		}
-		if len(envelope.IV) != gcm.NonceSize() {
-			break
-		}
-		if plaintext, err := gcm.Open(nil, envelope.IV, envelope.Ciphertext, []byte("EPM.fbs")); err == nil {
-			return plaintext, nil
-		}
-	}
-	return nil, errors.New("the profile kept by an older version does not open with this node's keys")
+	return s.decryptLocalEPMPayload(row)
 }
 
 // DropOldLocalEPM deletes what OldLocalEPM read, once it is a record.

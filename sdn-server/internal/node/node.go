@@ -5196,11 +5196,7 @@ func (n *Node) publicationKeysFromEPM(id peer.ID) []crypto.PubKey {
 	if err != nil {
 		return nil
 	}
-	encoded, err := json.Marshal(info)
-	if err != nil {
-		return nil
-	}
-	keys, _ := publicKeysFromDirectoryJSON(string(encoded))
+	keys, _ := publicKeysFromDirectoryPayload(info)
 	return keys
 }
 
@@ -5234,26 +5230,34 @@ func publicKeysFromDirectoryJSON(epmJSON string) ([]crypto.PubKey, error) {
 	if err := json.Unmarshal([]byte(epmJSON), &payload); err != nil {
 		return nil, fmt.Errorf("parse EPM directory JSON: %w", err)
 	}
+	return publicKeysFromDirectoryPayload(payload)
+}
+
+func publicKeysFromDirectoryPayload(payload map[string]any) ([]crypto.PubKey, error) {
 	var keys []crypto.PubKey
 	if key, err := decodeSigningPublicKeyHex(firstDirectoryString(payload, "signing_pubkey_hex", "SIGNING_PUBKEY_HEX")); err == nil {
 		keys = append(keys, key)
 	}
-	if entries, ok := firstDirectoryAny(payload, "keys", "KEYS").([]any); ok {
-		for _, entry := range entries {
-			key, ok := entry.(map[string]any)
-			if !ok {
-				continue
-			}
-			keyType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "key_type", "KEY_TYPE")))
-			addressType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "address_type", "ADDRESS_TYPE")))
-			if keyType != "signing" || (addressType != "" && addressType != "ed25519" && addressType != "secp256k1") {
-				continue
-			}
-			pub, err := decodeSigningPublicKeyHex(firstDirectoryString(key, "public_key", "PUBLIC_KEY"))
-			if err != nil {
-				continue
-			}
+	collectKey := func(key map[string]any) {
+		keyType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "key_type", "KEY_TYPE")))
+		addressType := strings.ToLower(strings.TrimSpace(firstDirectoryString(key, "address_type", "ADDRESS_TYPE")))
+		if keyType != "signing" || (addressType != "" && addressType != "ed25519" && addressType != "secp256k1") {
+			return
+		}
+		if pub, err := decodeSigningPublicKeyHex(firstDirectoryString(key, "public_key", "PUBLIC_KEY")); err == nil {
 			keys = append(keys, pub)
+		}
+	}
+	switch entries := firstDirectoryAny(payload, "keys", "KEYS").(type) {
+	case []any:
+		for _, entry := range entries {
+			if key, ok := entry.(map[string]any); ok {
+				collectKey(key)
+			}
+		}
+	case []map[string]any:
+		for _, key := range entries {
+			collectKey(key)
 		}
 	}
 	keys = dedupPublicKeys(keys)
