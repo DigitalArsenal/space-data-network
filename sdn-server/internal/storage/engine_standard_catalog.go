@@ -2331,6 +2331,22 @@ const engineStandardCatalogGraph = `
     TRANSMIT_POWER1_TO2_KW:double;
     RECEIVED_POWER2_TO1_DBM:double;
     STATUS_TIME:string;
+    SERVICE_CLASS:byte;
+    OFFLOAD_SOURCE_NORAD_ID:uint32;
+    RELAY_HOP_COUNT:uint8;
+    ALLOCATED_CAPACITY_BPS:double;
+    SPARE_CAPACITY_BPS:double;
+    PREEMPTION_PRIORITY:uint8;
+    WPT_BEAM_POWER_W:double;
+    WPT_RECOVERED_DC_W:double;
+    WPT_RETRODIRECTIVE_LOCKED:bool;
+    ENTITY_ID1:string;
+    ENTITY_ID2:string;
+    OPTICAL_WAVELENGTH_NM:float;
+    PHOTON_RATE_CPS:double;
+    QBER:float;
+    SECRET_KEY_RATE_BPS:double;
+    OPTICAL_APERTURE_M:float;
   }
   table LMO {
     REQUEST_ID:string;
@@ -2412,6 +2428,10 @@ const engineStandardCatalogGraph = `
     LAUNCH_COUNTRY:string;
     MISSION_NAME:string;
     REMARKS:string;
+    COUNTDOWN_STATE:byte;
+    SCRUB_TIME:string;
+    SCRUB_CAUSE:string;
+    NEW_NET_EPOCH:string;
   }
   table LPF {
     MESSAGE_TYPE:byte;
@@ -3107,6 +3127,12 @@ const engineStandardCatalogGraph = `
     MASS:double;
     PURPOSE:string;
     NOTES:string;
+    INLET_AREA_M2:double;
+    COLLECTION_EFFICIENCY:double;
+    OPERATING_ALTITUDE_MIN_KM:double;
+    OPERATING_ALTITUDE_MAX_KM:double;
+    AMBIENT_PROPELLANT_SPECIES:string;
+    PROPELLANT_HARVESTED:bool;
   }
   table OPM {
     CCSDS_OPM_VERS:string;
@@ -5024,6 +5050,12 @@ const engineStandardCatalogGraph = `
   table VST {
     CAMERA:ubyte;
   }
+  table VWK {
+    SESSION_ID:string;
+    VEHICLE_ID:string;
+    CENTER_NAIF_ID:int32;
+    SEQUENCE:uint64;
+  }
   table WHA {
     ATTESTATION_ID:string;
     SUBJECT_ID:string;
@@ -5519,6 +5551,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"VCM.fbs":  {Table: "VCM", FileID: "$VCM"},
 	"VEP.fbs":  {Table: "VEP", FileID: "$VEP"},
 	"VST.fbs":  {Table: "VST", FileID: "$VST"},
+	"VWK.fbs":  {Table: "VWK", FileID: "$VWK"},
 	"WHA.fbs":  {Table: "WHA", FileID: "$WHA"},
 	"WKS.fbs":  {Table: "WKS", FileID: "$WKS"},
 	"WPN.fbs":  {Table: "WPN", FileID: "$WPN"},

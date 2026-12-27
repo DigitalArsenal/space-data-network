@@ -7,7 +7,10 @@
 // description ($PVD) and one step of it ($PVS) go the same way (stack #4032, wide ordinals 354, 355), and so does a
 // light curve ($LCV, stack #4047, wide ordinal 357). The fields SDS 1.387.0 appends (stack #4106) are kept too: how a
 // picture's capture time was found ($GDI), what a flash was ($FBL), where a picture's pixels lie on the sky and how they
-// become physical values ($SKI), and a rotorcraft's rotor layout, air and hop cycle ($HEL).
+// become physical values ($SKI), and a rotorcraft's rotor layout, air and hop cycle ($HEL). So is what SDS 1.388.0 and
+// 1.389.0 add: the wake a vehicle leaves ($VWK, wide ordinal 359), a planet candidate's transit fit and vetting ($EXO), a
+// galaxy's redshift and the cosmology its distance came from ($SSY), a star's radius and crowding ($STR), the service and
+// wavelength of a link ($LKS), a terrain's surface models ($TRN) and a light curve's relative flux ($LCV).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -100,7 +103,7 @@ check(
 );
 
 const recSchema = readFileSync(path.join(root, "sdn-server/internal/sds/schemas/REC.fbs"), "utf8");
-for (const [code, ordinal] of [["OXC", 352], ["PFT", 353], ["PVD", 354], ["PVS", 355], ["LCV", 357]]) {
+for (const [code, ordinal] of [["OXC", 352], ["PFT", 353], ["PVD", 354], ["PVS", 355], ["LCV", 357], ["VWK", 359]]) {
   check(new RegExp(`\\b${code}\\s*=\\s*${ordinal}\\b`).test(recSchema), `REC.fbs registers $${code} wide ordinal ${ordinal}`);
   const idl = readFileSync(path.join(root, `sdn-server/internal/sds/schemas/${code}.fbs`));
   check(
@@ -156,6 +159,22 @@ const { HELPlanetaryEnvironmentT } = await lib("HEL/HELPlanetaryEnvironment.js")
 const { HELHopDutyCycleT } = await lib("HEL/HELHopDutyCycle.js");
 const { RotorType } = await lib("HEL/RotorType.js");
 const { helPowerKind } = await lib("HEL/helPowerKind.js");
+const { VWK, VWKT } = await lib("VWK/VWK.js");
+const { VWKSegmentT } = await lib("VWK/VWKSegment.js");
+const { PVSVectorT: VwkVectorT } = await lib("VWK/PVSVector.js");
+const { vwkKind } = await lib("VWK/vwkKind.js");
+const { EXO, EXOT } = await lib("EXO/EXO.js");
+const { exoDisposition } = await lib("EXO/exoDisposition.js");
+const { SSY, SSYT } = await lib("SSY/SSY.js");
+const { ssyCosmologyT } = await lib("SSY/ssyCosmology.js");
+const { ssyRedshiftType } = await lib("SSY/ssyRedshiftType.js");
+const { STR, STRT } = await lib("STR/STR.js");
+const { LKS, LKST } = await lib("LKS/LKS.js");
+const { linkServiceClass } = await lib("LKS/linkServiceClass.js");
+const { TRN, TRNT } = await lib("TRN/TRN.js");
+const { TRNMeshAssetT } = await lib("TRN/TRNMeshAsset.js");
+const { TerrainDataSource } = await lib("TRN/TerrainDataSource.js");
+const { TerrainProductKind } = await lib("TRN/TerrainProductKind.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -232,6 +251,7 @@ function buildLcvBytes() {
     ID: "e2e-star", TARGET_KIND: lcvTargetKind.STAR, TARGET_ID: "1",
     SERIES: [Object.assign(new LCVSeriesT(), {
       BAND_ID: "e2e-v", TIME_JD: [2461400.25, 2461401.25], MAG: [12.5, NaN], LIMIT_MAG: [17, 0], DETECTED: [true, false],
+      RELATIVE_FLUX: [1, 0], RELATIVE_FLUX_UNC: [0.001, NaN],
     })],
   });
   const b = new fb.Builder(1024);
@@ -282,6 +302,72 @@ function buildHelBytes() {
   });
   const b = new fb.Builder(1024);
   HEL.finishHELBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildVwkBytes() {
+  const rec = Object.assign(new VWKT(), {
+    SESSION_ID: "e2e-drive", VEHICLE_ID: "e2e-ship", SEQUENCE: 3n,
+    SEGMENTS: [Object.assign(new VWKSegmentT(), {
+      KIND: vwkKind.CLOUD_PUNCH, START_EPOCH_TAI_S: 0, END_EPOCH_TAI_S: 1.5,
+      START_POSITION_FIXED_M: new VwkVectorT(6380000, 0, 0.25), END_POSITION_FIXED_M: new VwkVectorT(6380000, 300, 0.25),
+      SPEED_M_S: 200, DECAY_S: Infinity,
+    })],
+  });
+  const b = new fb.Builder(1024);
+  VWK.finishVWKBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildExoBytes() {
+  const rec = Object.assign(new EXOT(), {
+    PL_NAME: "e2e-candidate", RETRIEVED_AT: "2026-12-26T00:00:00Z", ARCHIVE_STATUS: exoDisposition.FALSE_POSITIVE,
+    TRANSIT_DEPTH_PPM: 10250.5, TRANSIT_DURATION_HR: 2.75, IMPACT_PARAMETER: 0, EPOCH_BJD_TDB: 2461400.25,
+    STELLAR_RADIUS_RSUN: 1.5, FALSE_POSITIVE_SCORE: 0.96875,
+  });
+  const b = new fb.Builder(1024);
+  EXO.finishEXOBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildSsyBytes() {
+  const rec = Object.assign(new SSYT(), {
+    ID: "e2e-galaxy", RETRIEVED_AT: "2026-12-26T00:00:00Z",
+    REDSHIFT_CMB: 0.1595, REDSHIFT_TYPE: ssyRedshiftType.SPECTROSCOPIC, LUMINOSITY_DISTANCE_MPC: 786.5, PECULIAR_VELOCITY_KM_S: 0,
+    LOOKBACK_EPOCH: "2.02 Gyr before present",
+    COSMOLOGY: Object.assign(new ssyCosmologyT(), { NAME: "Planck18", H0_KM_S_MPC: 67.66, OMEGA_M: 0.30966, OMEGA_K: 0 }),
+  });
+  const b = new fb.Builder(1024);
+  SSY.finishSSYBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildStrBytes() {
+  const rec = Object.assign(new STRT(), { ID: "e2e-star", RADIUS_RSUN: 0.1542, CONTAMINATION_RATIO: 0 });
+  const b = new fb.Builder(1024);
+  STR.finishSTRBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildLksBytes() {
+  const rec = Object.assign(new LKST(), {
+    ID: "e2e-link", SERVICE_CLASS: linkServiceClass.BACKHAUL_RELAY, RELAY_HOP_COUNT: 2, SPARE_CAPACITY_BPS: 0,
+    ENTITY_ID2: "e2e-aircraft", OPTICAL_WAVELENGTH_NM: 1550,
+  });
+  const b = new fb.Builder(1024);
+  LKS.finishLKSBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildTrnBytes() {
+  const rec = Object.assign(new TRNT(), {
+    SOURCES: [TerrainDataSource.SATELLITE_MULTI_VIEW_3DSM], PRODUCT_KIND: TerrainProductKind.DSM,
+    MESH_ASSETS: [Object.assign(new TRNMeshAssetT(), {
+      PRODUCT_KIND: TerrainProductKind.TILESET_3D_TILES_1_1, GSD_M: 0.5, CE90_M: 0, GCP_CONSTRAINED: true, TILESET_URI: "ipfs://e2e/tileset.json",
+    })],
+  });
+  const b = new fb.Builder(1024);
+  TRN.finishTRNBuffer(b, rec.pack(b));
   return b.asUint8Array();
 }
 
@@ -459,6 +545,7 @@ try {
   const [curve] = lcv.SERIES;
   assert.deepEqual([lcv.ID, lcv.TARGET_KIND, curve.TIME_JD, curve.DETECTED], ["e2e-star", lcvTargetKind.STAR, [2461400.25, 2461401.25], [true, false]]);
   assert.deepEqual([curve.MAG, curve.LIMIT_MAG], [[12.5, NaN], [17, 0]], "a magnitude that was not given is NaN, a zero stays a zero");
+  assert.deepEqual([curve.RELATIVE_FLUX, curve.RELATIVE_FLUX_UNC], [[1, 0], [0.001, NaN]], "an uncertainty that was not given is NaN, a zero flux stays a zero");
   assert.ok(Number.isNaN(lcv.RA) && curve.FLUX_DENSITY_JY.length === 0, "what the source does not give reads as not given");
 
   const gdi = GDI.getRootAsGDI(new fb.ByteBuffer(await roundTripLane(lane("GDI.fbs"), buildGdiBytes()))).unpack();
@@ -487,8 +574,45 @@ try {
   assert.deepEqual([hop.POWER_SOURCE, hop.ROTOR_COUNT, hop.COAXIAL_PAIRS], [helPowerKind.RTG_BATTERY, 8, -1], "a count that was not given is -1");
   assert.ok(Number.isNaN(air.AMBIENT_TEMP_K) && Number.isNaN(hop.MAX_HOP_RANGE_KM), "what was not given is NaN, never zero");
 
+  const vwk = VWK.getRootAsVWK(new fb.ByteBuffer(await roundTripLane(lane("VWK.fbs"), buildVwkBytes()))).unpack();
+  const [wake] = vwk.SEGMENTS;
+  assert.deepEqual([vwk.SESSION_ID, vwk.VEHICLE_ID, vwk.SEQUENCE], ["e2e-drive", "e2e-ship", 3n]);
+  assert.equal(vwk.CENTER_NAIF_ID, 399, "a center that was not given is the Earth");
+  assert.deepEqual([wake.KIND, wake.START_EPOCH_TAI_S, wake.END_EPOCH_TAI_S, wake.SPEED_M_S, wake.DECAY_S], [vwkKind.CLOUD_PUNCH, 0, 1.5, 200, Infinity]);
+  assert.deepEqual([wake.START_POSITION_FIXED_M.X, wake.END_POSITION_FIXED_M.Y, wake.END_POSITION_FIXED_M.Z, wake.DIRECTION_FIXED], [6380000, 300, 0.25, null]);
+  assert.ok(Number.isNaN(wake.MACH), "a Mach number that was not given is NaN, never zero");
+
+  const exo = EXO.getRootAsEXO(new fb.ByteBuffer(await roundTripLane(lane("EXO.fbs"), buildExoBytes()))).unpack();
+  assert.deepEqual([exo.PL_NAME, exo.ARCHIVE_STATUS, exo.TRANSIT_DEPTH_PPM, exo.TRANSIT_DURATION_HR, exo.EPOCH_BJD_TDB, exo.STELLAR_RADIUS_RSUN, exo.FALSE_POSITIVE_SCORE],
+    ["e2e-candidate", exoDisposition.FALSE_POSITIVE, 10250.5, 2.75, 2461400.25, 1.5, 0.96875]);
+  assert.equal(exo.IMPACT_PARAMETER, 0, "a central transit stays a zero");
+  assert.ok(Number.isNaN(exo.ODD_EVEN_SIGMA), "a vetting test that was not given is NaN, never zero");
+
+  const ssy = SSY.getRootAsSSY(new fb.ByteBuffer(await roundTripLane(lane("SSY.fbs"), buildSsyBytes()))).unpack();
+  const { COSMOLOGY: model } = ssy;
+  assert.deepEqual([ssy.REDSHIFT_CMB, ssy.REDSHIFT_TYPE, ssy.LUMINOSITY_DISTANCE_MPC, ssy.PECULIAR_VELOCITY_KM_S, ssy.LOOKBACK_EPOCH],
+    [0.1595, ssyRedshiftType.SPECTROSCOPIC, 786.5, 0, "2.02 Gyr before present"]);
+  assert.deepEqual([model.NAME, model.H0_KM_S_MPC, model.OMEGA_M, model.OMEGA_K], ["Planck18", 67.66, 0.30966, 0]);
+  assert.ok(Number.isNaN(ssy.REDSHIFT_HELIO) && Number.isNaN(model.OMEGA_R), "a redshift or density that was not given is NaN, never zero");
+
+  const str = STR.getRootAsSTR(new fb.ByteBuffer(await roundTripLane(lane("STR.fbs"), buildStrBytes()))).unpack();
+  assert.deepEqual([str.ID, str.RADIUS_RSUN, str.CONTAMINATION_RATIO], ["e2e-star", 0.1542, 0]);
+  assert.ok(Number.isNaN(str.MASS_MSUN), "a mass that was not given is NaN, never zero");
+
+  const lks = LKS.getRootAsLKS(new fb.ByteBuffer(await roundTripLane(lane("LKS.fbs"), buildLksBytes()))).unpack();
+  assert.deepEqual([lks.SERVICE_CLASS, lks.RELAY_HOP_COUNT, lks.SPARE_CAPACITY_BPS, lks.ENTITY_ID2, lks.OPTICAL_WAVELENGTH_NM],
+    [linkServiceClass.BACKHAUL_RELAY, 2, 0, "e2e-aircraft", 1550]);
+  assert.ok(Number.isNaN(lks.WPT_BEAM_POWER_W) && Number.isNaN(lks.QBER), "a power or error rate that was not given is NaN, never zero");
+
+  const trn = TRN.getRootAsTRN(new fb.ByteBuffer(await roundTripLane(lane("TRN.fbs"), buildTrnBytes()))).unpack();
+  const [mesh] = trn.MESH_ASSETS;
+  assert.deepEqual([trn.SOURCES, trn.PRODUCT_KIND], [[TerrainDataSource.SATELLITE_MULTI_VIEW_3DSM], TerrainProductKind.DSM]);
+  assert.deepEqual([mesh.PRODUCT_KIND, mesh.GSD_M, mesh.CE90_M, mesh.GCP_CONSTRAINED, mesh.TILESET_URI],
+    [TerrainProductKind.TILESET_3D_TILES_1_1, 0.5, 0, true, "ipfs://e2e/tileset.json"]);
+  assert.ok(Number.isNaN(mesh.LE90_M), "an accuracy that was not given is NaN, never zero");
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS, $LCV, $GDI, $FBL, $SKI and $HEL stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS, $LCV, $GDI, $FBL, $SKI, $HEL, $VWK, $EXO, $SSY, $STR, $LKS and $TRN stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);
