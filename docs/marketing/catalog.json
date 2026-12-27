@@ -3543,6 +3543,36 @@
       "learnMore": "https://archive.stsci.edu/missions-and-data/tess",
       "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/mast-tess-lightcurves 0.1.0, analysis/exoplanet-transit-search 0.1.0; flows/mast-tess-lightcurves-{proxy,probe}, flows/tess-transit-vetting; stack #3909/#3910/#3917; space-data-network-modules PR #684 and #686) passing Chromium and WasmEdge 1/4-thread byte-for-byte parity",
       "plan": "free"
+    },
+    {
+      "id": "orbital-photo-forensics",
+      "name": "Archival spaceflight photography geolocation & optical flash correlation suite",
+      "category": "earth-sky",
+      "tagline": "Pass-through NASA astronaut photography, historical flash archives, backward-ephemeris shutter-time solver, and flash correlation",
+      "summary": "An isomorphic WASM data proxy, historical flash catalog ingestor, and orbital-imagery geolocation module that query NASA Images & NASA JSC Gateway to Astronaut Photography ($GDI/$DSR), ingest public historical atmospheric flash catalogs and NASA/JPL CNEOS bolides ($FBL/$PVN), propagate archival trajectories backward/forward under Earth J2 + lunar/solar third-body gravity, jointly fit camera attitude, focal length, Earth limb, landmarks, and solar terminator to reconstruct unlogged shutter timestamps with calibrated uncertainty bounds, detect sequential-frame optical transients, and rank spatiotemporal $FBL correlations.",
+      "capabilities": [
+        "Serves NASA Images & Video Library search results, NASA JSC Gateway to Astronaut Photography scans and keyed API records, and Apollo frame indexes as canonical $GDI/$DSR by pass-through",
+        "Ingests public historical atmospheric flash tables (CiteOnly/open CSV/TSV) and NASA/JPL CNEOS fireballs into canonical $FBL records with $PVN provenance",
+        "Propagates archival cislunar and orbital state vectors backward/forward (1.2 cm 8 h round-trip closure) and jointly solves camera attitude, focal length, and calibrated shutter-epoch uncertainty from Earth limb, landmarks, and solar terminator",
+        "Detects multi-frame optical flash transients with WGS-84 ray-ellipsoid geolocation and ranks spatiotemporal correlations against $FBL catalogs emitting $ADF and $RPT"
+      ],
+      "standards": [
+        "SDS GDI",
+        "SDS FBL",
+        "SDS DSR",
+        "SDS QRP",
+        "SDS PVN",
+        "SDS OPM",
+        "SDS OEM",
+        "SDS ADF",
+        "SDS RPT"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://eol.jsc.nasa.gov/",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/nasa-astronaut-photo 0.1.0, data-source/historical-flash-catalog 0.1.0, analysis/orbital-photo-geolocator 0.1.0; flows/nasa-astronaut-photo-{proxy,probe}, flows/historical-flash-catalog, flows/orbital-photo-forensics; stack #4106/#4108/#4107/#4110; space-data-network-modules PR #687 and #691) passing Chromium and WasmEdge 1/4-thread byte-for-byte parity",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5062,6 +5092,47 @@
       "licenseClass": "Reproducible",
       "licenseId": "CC-BY-4.0",
       "termsUrl": "https://archive.stsci.edu/hlsp/qlp"
+    },
+    {
+      "id": "nasa-astronaut-photo",
+      "name": "NASA JSC Gateway to Astronaut Photography & NASA Images Library",
+      "provider": "NASA Johnson Space Center / Earth Science & Remote Sensing Unit",
+      "url": "https://eol.jsc.nasa.gov/",
+      "data": "Archival human-spaceflight Earth-observation photography (Apollo, Gemini, Skylab, Shuttle, ISS) and frame metadata as $GDI.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/nasa-astronaut-photo/records ($GDI); $DSR at /api/v1/source/nasa-astronaut-photo",
+      "via": [
+        "data-proxy/nasa-astronaut-photo",
+        "flows/nasa-astronaut-photo-proxy",
+        "flows/nasa-astronaut-photo-probe"
+      ],
+      "modules": [
+        "orbital-photo-forensics"
+      ],
+      "terms": "NASA public domain (US Government work, CC0-1.0); JSC PhotosDatabaseAPI requires free email-requested API key while direct image scans and NASA Images API are keyless",
+      "licenseClass": "Reproducible",
+      "licenseId": "CC0-1.0",
+      "termsUrl": "https://eol.jsc.nasa.gov/FAQ/#copyright"
+    },
+    {
+      "id": "historical-flash-catalog",
+      "name": "Historical Atmospheric Optical-Flash & CNEOS Bolide Catalogs",
+      "provider": "NASA/JPL CNEOS & public archival atmospheric flash tables",
+      "url": "https://cneos.jpl.nasa.gov/fireballs/",
+      "data": "Structured historical atmospheric high-energy flash tables (CSV/TSV/HTML) and NASA/JPL CNEOS bolide events as canonical $FBL with $PVN provenance.",
+      "arrival": "sdn-module",
+      "lane": "FBL.fbs ($FBL, $PVN); CiteOnly sources not redistributed",
+      "via": [
+        "data-source/historical-flash-catalog",
+        "flows/historical-flash-catalog"
+      ],
+      "modules": [
+        "orbital-photo-forensics"
+      ],
+      "terms": "Per-source provenance: NASA/JPL CNEOS public domain (CC0-1.0); copyrighted historical compilations marked CiteOnly and not republished",
+      "licenseClass": "CiteOnly",
+      "licenseId": "NOASSERTION",
+      "termsUrl": "https://cneos.jpl.nasa.gov/fireballs/"
     }
   ],
   "bundles": [
@@ -5300,7 +5371,8 @@
         "aeronautical-catalog",
         "world-clouds",
         "vanishing-star-discovery",
-        "tess-exoplanet-discovery"
+        "tess-exoplanet-discovery",
+        "orbital-photo-forensics"
       ],
       "pricing": "request",
       "price": null
@@ -5483,7 +5555,8 @@
         "mission-planning",
         "world-clouds",
         "vanishing-star-discovery",
-        "tess-exoplanet-discovery"
+        "tess-exoplanet-discovery",
+        "orbital-photo-forensics"
       ],
       "pricing": "request",
       "price": null
