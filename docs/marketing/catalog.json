@@ -6129,6 +6129,18 @@
     {
       "key": "module:space-infrastructure",
       "reason": "com.digitalarsenal.data-source.space-infrastructure 0.2.0 records space-surveillance and missile-warning sites and their sensors ($SIT, $SNR) from Wikidata (CC0), Wikipedia (CC BY-SA 4.0) and OpenStreetMap (ODbL), and the UK National Space Operations Centre at RAF High Wycombe as a site and a placeholder organization ($EPM) from GOV.UK (Open Government Licence v3.0) (#2916, space-data-network-modules PR #702); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:geos-fp-aerosol-source",
+      "reason": "com.digitalarsenal.data-source.geos-fp-aerosol-source 0.1.0 ingests NASA GMAO GEOS-FP global atmospheric aerosol optical depths and column mass densities (dust, black carbon, organic carbon, sea salt, sulfate and total AOD) over OPeNDAP DODS2 and byte-range NetCDF-4/HDF5 into canonical $WXF fields with rolling assimilation and 45-day replay flows; NASA GEOS-FP data are US Government public domain (#3913, space-data-network-modules PR #704); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:tempo-emissions",
+      "reason": "com.digitalarsenal.data-source.tempo-emissions 0.1.0 queries NASA Earthdata CMR for TEMPO L2/L3 hourly geostationary trace-gas granules (NO2, O3, HCHO) and parses hierarchical NetCDF-4/HDF5 and DAP2 slices into $ENV trace-gas retrievals with optional Earthdata Login bearer-token authentication; NASA/SAO TEMPO products are US Government public domain (#3479, space-data-network-modules PR #706); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:plume-emissions",
+      "reason": "com.digitalarsenal.analysis.plume-emissions 0.1.0 estimates single-facility trace-gas emission rates (kg/hr) and pre-operational vs active baseline deltas into $ENV point-source emissions via wind-rotated exponentially modified Gaussian (EMG) and cross-sectional flux (CSF) mass-balance inversion over $ENV trace-gas retrievals, $SIT facilities and $WXF wind fields (#3479, space-data-network-modules PR #706); not yet in the live commercial module catalog"
     }
   ],
   "plannedCapabilities": [
