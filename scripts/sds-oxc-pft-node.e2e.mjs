@@ -10,7 +10,10 @@
 // become physical values ($SKI), and a rotorcraft's rotor layout, air and hop cycle ($HEL). So is what SDS 1.388.0 and
 // 1.389.0 add: the wake a vehicle leaves ($VWK, wide ordinal 359), a planet candidate's transit fit and vetting ($EXO), a
 // galaxy's redshift and the cosmology its distance came from ($SSY), a star's radius and crowding ($STR), the service and
-// wavelength of a link ($LKS), a terrain's surface models ($TRN) and a light curve's relative flux ($LCV).
+// wavelength of a link ($LKS), a terrain's surface models ($TRN) and a light curve's relative flux ($LCV). SDS 1.390.0
+// adds a fire that a satellite detected ($FIR, wide ordinal 360) and one spacecraft serving another ($SVC, wide ordinal
+// 361), and appends what joins two habitats on a surface ($DCK), the assessments of an on-orbit event ($OOE), the shape
+// and spin worked out from observations ($SOI) and how a radio signal is built ($RFO).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -103,7 +106,7 @@ check(
 );
 
 const recSchema = readFileSync(path.join(root, "sdn-server/internal/sds/schemas/REC.fbs"), "utf8");
-for (const [code, ordinal] of [["OXC", 352], ["PFT", 353], ["PVD", 354], ["PVS", 355], ["LCV", 357], ["VWK", 359]]) {
+for (const [code, ordinal] of [["OXC", 352], ["PFT", 353], ["PVD", 354], ["PVS", 355], ["LCV", 357], ["VWK", 359], ["FIR", 360], ["SVC", 361]]) {
   check(new RegExp(`\\b${code}\\s*=\\s*${ordinal}\\b`).test(recSchema), `REC.fbs registers $${code} wide ordinal ${ordinal}`);
   const idl = readFileSync(path.join(root, `sdn-server/internal/sds/schemas/${code}.fbs`));
   check(
@@ -175,6 +178,37 @@ const { TRN, TRNT } = await lib("TRN/TRN.js");
 const { TRNMeshAssetT } = await lib("TRN/TRNMeshAsset.js");
 const { TerrainDataSource } = await lib("TRN/TerrainDataSource.js");
 const { TerrainProductKind } = await lib("TRN/TerrainProductKind.js");
+const { FIR, FIRT } = await lib("FIR/FIR.js");
+const { firInstrument } = await lib("FIR/firInstrument.js");
+const { firConfidenceClass } = await lib("FIR/firConfidenceClass.js");
+const { firDayNight } = await lib("FIR/firDayNight.js");
+const { firEventType } = await lib("FIR/firEventType.js");
+const { SVC, SVCT } = await lib("SVC/SVC.js");
+const { svcOperationType } = await lib("SVC/svcOperationType.js");
+const { svcOperationPhase } = await lib("SVC/svcOperationPhase.js");
+const { svcFuelInterfaceType } = await lib("SVC/svcFuelInterfaceType.js");
+const { DCK, DCKT } = await lib("DCK/DCK.js");
+const { dckMode } = await lib("DCK/dckMode.js");
+const { SurfaceMatingInterfaceT } = await lib("DCK/SurfaceMatingInterface.js");
+const { SurfaceMatingStandard } = await lib("DCK/SurfaceMatingStandard.js");
+const { OOE, OOET } = await lib("OOE/OOE.js");
+const { OOEAssessmentT } = await lib("OOE/OOEAssessment.js");
+const { eventCategory } = await lib("OOE/eventCategory.js");
+const { eventResult } = await lib("OOE/eventResult.js");
+const { ooeAttachmentMode } = await lib("OOE/ooeAttachmentMode.js");
+const { ooeAssessmentOutcome } = await lib("OOE/ooeAssessmentOutcome.js");
+const { ooeEvidenceType } = await lib("OOE/ooeEvidenceType.js");
+const { SOI, SOIT } = await lib("SOI/SOI.js");
+const { SOICharacterizationT } = await lib("SOI/SOICharacterization.js");
+const { SOIMaterialEstimateT } = await lib("SOI/SOIMaterialEstimate.js");
+const { SOIVisibilitySignatureT } = await lib("SOI/SOIVisibilitySignature.js");
+const { soiShapeClass } = await lib("SOI/soiShapeClass.js");
+const { soiCharacterizationMethod } = await lib("SOI/soiCharacterizationMethod.js");
+const { RFO, RFOT } = await lib("RFO/RFO.js");
+const { RFOSignalStructureT } = await lib("RFO/RFOSignalStructure.js");
+const { rfoFecType } = await lib("RFO/rfoFecType.js");
+const { rfoContentAssessment } = await lib("RFO/rfoContentAssessment.js");
+const { rfoSiblingComparison } = await lib("RFO/rfoSiblingComparison.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -368,6 +402,94 @@ function buildTrnBytes() {
   });
   const b = new fb.Builder(1024);
   TRN.finishTRNBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+// A NASA FIRMS near-real-time VIIRS row: it states a class of confidence, no percent and no type of event.
+function buildFirBytes() {
+  const rec = Object.assign(new FIRT(), {
+    ID: "e2e-hotspot", PROVIDER: "NASA LANCE FIRMS", SATELLITE: "NOAA-20", INSTRUMENT: firInstrument.VIIRS,
+    ACQ_EPOCH: "2026-12-26T09:42:00Z", RETRIEVED_AT: "2026-12-26T12:00:00Z", LAT_DEG: 6.51234, LON_DEG: 0, FRP_MW: 4.75,
+    BRIGHTNESS_PRIMARY_K: 331.25, BRIGHTNESS_SECONDARY_K: 292.5, CONFIDENCE_CLASS: firConfidenceClass.NOMINAL,
+    DAY_NIGHT: firDayNight.NIGHT, SCAN_KM: 0.5, TRACK_KM: 0.375, PRODUCT_VERSION: "2.0NRT",
+  });
+  const b = new fb.Builder(1024);
+  FIR.finishFIRBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildSvcBytes() {
+  const rec = Object.assign(new SVCT(), {
+    ID: "e2e-berthing", OPERATION_TYPE: svcOperationType.BERTHED_LOGISTICS, PHASE: svcOperationPhase.CAPTURED,
+    SERVICER_OBJECT_ID: "e2e-cargo-ship", CLIENT_OBJECT_ID: "e2e-station", DCK_REF_ID: "e2e-docking", START_EPOCH: "2026-12-26T09:00:00Z",
+    HOST_STATION_ID: "e2e-station", BERTH_PORT_ID: "nadir", PRESSURIZED_VOLUME_M3: 27, CARGO_MASS_KG: 0, CREW_ACCESSIBLE: true,
+  });
+  const b = new fb.Builder(1024);
+  SVC.finishSVCBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildDckBytes() {
+  const rec = Object.assign(new DCKT(), {
+    CASE_ID: "e2e-passageway", CONTACT_MODE: dckMode.UNSPECIFIED,
+    SURFACE_MATING: Object.assign(new SurfaceMatingInterfaceT(), {
+      IS_PRESSURIZED: true, INTERNAL_PRESSURE_KPA: 56.5, DEPLOYED_LENGTH_M: 3.2, CLEAR_DIAMETER_M: 1.1, MAX_SLOPE_DEG: 0,
+      POWER_TRANSFER_KW: 10.5, FLUID_GAS_TRANSFER: true, MATING_STANDARD: SurfaceMatingStandard.LUNAR_COMMON_BERTHING, INTERFACE_NAME: "e2e-tunnel",
+    }),
+  });
+  const b = new fb.Builder(1024);
+  DCK.finishDCKBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildOoeBytes() {
+  const rec = Object.assign(new OOET(), {
+    ID: "e2e-separation", CATEGORY: eventCategory.SEPARATION, RESULT: eventResult.PENDING, EVENT_TIME: "2026-12-26T09:00:00Z",
+    SECONDARY_OBJECT_ID: "e2e-module", ATTACHMENT_MODE: ooeAttachmentMode.FREE, SEPARATION_MECHANISM: "springs", OUT_OF_CONTACT: true,
+    CONFIRMATION_OUTCOME: ooeAssessmentOutcome.CONTRADICTED, OPERATIONAL_CONSTRAINTS: ["solar conjunction"],
+    ASSESSMENTS: [
+      Object.assign(new OOEAssessmentT(), {
+        ASSESSMENT_EPOCH: "2026-12-26T10:00:00Z", SOURCE: "operator", OUTCOME: ooeAssessmentOutcome.INDICATED_SUCCESS,
+        EVIDENCE_TYPE: ooeEvidenceType.DIRECT_TELEMETRY, SUPERSEDED: true,
+      }),
+      Object.assign(new OOEAssessmentT(), {
+        ASSESSMENT_EPOCH: "2026-12-26T18:00:00Z", SOURCE: "operator", OUTCOME: ooeAssessmentOutcome.CONTRADICTED,
+        EVIDENCE_TYPE: ooeEvidenceType.INDIRECT_OBSERVABLE, EVIDENCE_DESCRIPTION: "the attitude did not change",
+      }),
+    ],
+  });
+  const b = new fb.Builder(1024);
+  OOE.finishOOEBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildSoiBytes() {
+  const rec = Object.assign(new SOIT(), {
+    ID: "e2e-characterization",
+    CHARACTERIZATION: Object.assign(new SOICharacterizationT(), {
+      EPOCH: "2026-12-26T09:00:00Z", SOURCE_SOI_IDS: ["e2e-night-1", "e2e-night-2"], SPIN_PERIOD_S: 12.6, SPIN_AXIS_RA_DEG: 0, TUMBLING: true,
+      ATTITUDE_QUAT: [0, 0, 0, 1], SHAPE_CLASS: soiShapeClass.BOX_WING, EST_LENGTH_M: 4.5, METHOD: soiCharacterizationMethod.CONVEX_INVERSION,
+      MATERIALS: [Object.assign(new SOIMaterialEstimateT(), { MATERIAL_CLASS: "SOLAR_CELL", BRDF_MODEL: "COOK_TORRANCE", AREA_FRACTION: 0.625 })],
+      VISIBILITY_SIGNATURES: [Object.assign(new SOIVisibilitySignatureT(), { PHASE_ANGLE_DEG: 0, PREDICTED_VMAG: 11.5, SENSOR_NAME: "e2e-telescope", DETECTABLE: true })],
+    }),
+  });
+  const b = new fb.Builder(1024);
+  SOI.finishSOIBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildRfoBytes() {
+  const rec = Object.assign(new RFOT(), {
+    ID: "e2e-signal", OBSERVER: "e2e-observer", FIRST_OBSERVED: "2026-12-01", LAST_OBSERVED: "2026-12-26",
+    SIBLING_COMPARISON: rfoSiblingComparison.OBJECT_ONLY, SIBLING_GROUP: "e2e-constellation",
+    SIGNAL_STRUCTURE: Object.assign(new RFOSignalStructureT(), {
+      MODULATION_TYPE: "BPSK", DIFFERENTIAL_CODING: true, SYMBOL_RATE_BAUD: 50.5, INTERLEAVER_TYPE: "BLOCK", INTERLEAVER_ROWS: 24, INTERLEAVER_COLS: 16,
+      FEC_TYPE: rfoFecType.CONVOLUTIONAL, FEC_CONSTRAINT_LENGTH: 7, FEC_RATE: "1/2", FEC_GENERATORS: "171,133 octal",
+      SCRAMBLER_PERIOD_BITS: 4294967295, CONTENT_ASSESSMENT: rfoContentAssessment.LIKELY_ENCRYPTED,
+    }),
+  });
+  const b = new fb.Builder(1024);
+  RFO.finishRFOBuffer(b, rec.pack(b));
   return b.asUint8Array();
 }
 
@@ -611,8 +733,61 @@ try {
     [TerrainProductKind.TILESET_3D_TILES_1_1, 0.5, 0, true, "ipfs://e2e/tileset.json"]);
   assert.ok(Number.isNaN(mesh.LE90_M), "an accuracy that was not given is NaN, never zero");
 
+  const fir = FIR.getRootAsFIR(new fb.ByteBuffer(await roundTripLane(lane("FIR.fbs"), buildFirBytes()))).unpack();
+  assert.deepEqual([fir.ID, fir.PROVIDER, fir.SATELLITE, fir.INSTRUMENT, fir.ACQ_EPOCH, fir.PRODUCT_VERSION],
+    ["e2e-hotspot", "NASA LANCE FIRMS", "NOAA-20", firInstrument.VIIRS, "2026-12-26T09:42:00Z", "2.0NRT"]);
+  assert.deepEqual([fir.LAT_DEG, fir.LON_DEG, fir.FRP_MW, fir.BRIGHTNESS_PRIMARY_K, fir.BRIGHTNESS_SECONDARY_K, fir.SCAN_KM, fir.TRACK_KM],
+    [6.51234, 0, 4.75, 331.25, 292.5, 0.5, 0.375], "a pixel on the prime meridian keeps its zero");
+  assert.deepEqual([fir.CONFIDENCE_CLASS, fir.DAY_NIGHT, fir.EVENT_TYPE], [firConfidenceClass.NOMINAL, firDayNight.NIGHT, firEventType.UNKNOWN]);
+  assert.ok(Number.isNaN(fir.CONFIDENCE_PCT), "a percent that the source did not state is NaN, never zero");
+
+  const svc = SVC.getRootAsSVC(new fb.ByteBuffer(await roundTripLane(lane("SVC.fbs"), buildSvcBytes()))).unpack();
+  assert.deepEqual([svc.ID, svc.OPERATION_TYPE, svc.PHASE, svc.SERVICER_OBJECT_ID, svc.CLIENT_OBJECT_ID, svc.DCK_REF_ID],
+    ["e2e-berthing", svcOperationType.BERTHED_LOGISTICS, svcOperationPhase.CAPTURED, "e2e-cargo-ship", "e2e-station", "e2e-docking"]);
+  assert.deepEqual([svc.HOST_STATION_ID, svc.BERTH_PORT_ID, svc.PRESSURIZED_VOLUME_M3, svc.CARGO_MASS_KG, svc.CREW_ACCESSIBLE],
+    ["e2e-station", "nadir", 27, 0, true], "an empty hold stays a zero");
+  assert.ok(Number.isNaN(svc.PROPELLANT_MASS_TRANSFERRED_KG) && Number.isNaN(svc.EXPECTED_LIFE_EXTENSION_YR), "a mass or a life that was not given is NaN, never zero");
+  assert.deepEqual([svc.FUEL_INTERFACE_TYPE, svc.END_EPOCH], [svcFuelInterfaceType.UNKNOWN, null]);
+
+  const dck = DCK.getRootAsDCK(new fb.ByteBuffer(await roundTripLane(lane("DCK.fbs"), buildDckBytes()))).unpack();
+  const { SURFACE_MATING: tunnel } = dck;
+  assert.deepEqual([dck.CASE_ID, dck.CONTACT_MODE], ["e2e-passageway", dckMode.UNSPECIFIED], "an interface alone is not a docking");
+  assert.deepEqual([tunnel.IS_PRESSURIZED, tunnel.INTERNAL_PRESSURE_KPA, tunnel.DEPLOYED_LENGTH_M, tunnel.CLEAR_DIAMETER_M, tunnel.MAX_SLOPE_DEG, tunnel.POWER_TRANSFER_KW],
+    [true, 56.5, 3.2, 1.1, 0, 10.5]);
+  assert.deepEqual([tunnel.FLUID_GAS_TRANSFER, tunnel.THERMAL_LOOP_TRANSFER, tunnel.MATING_STANDARD, tunnel.INTERFACE_NAME],
+    [true, false, SurfaceMatingStandard.LUNAR_COMMON_BERTHING, "e2e-tunnel"]);
+  assert.ok(Number.isNaN(tunnel.STRUCTURAL_LOAD_CAPACITY_N), "a load that was not given is NaN, never zero");
+
+  const ooe = OOE.getRootAsOOE(new fb.ByteBuffer(await roundTripLane(lane("OOE.fbs"), buildOoeBytes()))).unpack();
+  assert.deepEqual([ooe.CATEGORY, ooe.RESULT, ooe.SECONDARY_OBJECT_ID, ooe.ATTACHMENT_MODE, ooe.SEPARATION_MECHANISM, ooe.OUT_OF_CONTACT, ooe.OPERATIONAL_CONSTRAINTS],
+    [eventCategory.SEPARATION, eventResult.PENDING, "e2e-module", ooeAttachmentMode.FREE, "springs", true, ["solar conjunction"]]);
+  assert.equal(ooe.CONFIRMATION_OUTCOME, ooeAssessmentOutcome.CONTRADICTED);
+  assert.deepEqual(ooe.ASSESSMENTS.map((a) => [a.OUTCOME, a.EVIDENCE_TYPE, a.EVIDENCE_DESCRIPTION, a.SUPERSEDED]), [
+    [ooeAssessmentOutcome.INDICATED_SUCCESS, ooeEvidenceType.DIRECT_TELEMETRY, null, true],
+    [ooeAssessmentOutcome.CONTRADICTED, ooeEvidenceType.INDIRECT_OBSERVABLE, "the attitude did not change", false],
+  ], "an assessment that a later one replaced stays, in order");
+
+  const { CHARACTERIZATION: found } = SOI.getRootAsSOI(new fb.ByteBuffer(await roundTripLane(lane("SOI.fbs"), buildSoiBytes()))).unpack();
+  assert.deepEqual([found.SOURCE_SOI_IDS, found.SPIN_PERIOD_S, found.SPIN_AXIS_RA_DEG, found.TUMBLING, found.ATTITUDE_QUAT, found.ATTITUDE_COV],
+    [["e2e-night-1", "e2e-night-2"], 12.6, 0, true, [0, 0, 0, 1], []]);
+  assert.deepEqual([found.SHAPE_CLASS, found.EST_LENGTH_M, found.METHOD], [soiShapeClass.BOX_WING, 4.5, soiCharacterizationMethod.CONVEX_INVERSION]);
+  assert.deepEqual([found.MATERIALS[0].MATERIAL_CLASS, found.MATERIALS[0].BRDF_MODEL, found.MATERIALS[0].AREA_FRACTION], ["SOLAR_CELL", "COOK_TORRANCE", 0.625]);
+  const [seen] = found.VISIBILITY_SIGNATURES;
+  assert.deepEqual([seen.PHASE_ANGLE_DEG, seen.PREDICTED_VMAG, seen.SENSOR_NAME, seen.DETECTABLE], [0, 11.5, "e2e-telescope", true]);
+  assert.ok(Number.isNaN(found.SPIN_AXIS_DEC_DEG) && Number.isNaN(found.EST_WIDTH_M) && Number.isNaN(found.MATERIALS[0].CONFIDENCE), "what was not worked out is NaN, never zero");
+
+  const rfo = RFO.getRootAsRFO(new fb.ByteBuffer(await roundTripLane(lane("RFO.fbs"), buildRfoBytes()))).unpack();
+  const { SIGNAL_STRUCTURE: signal } = rfo;
+  assert.deepEqual([rfo.OBSERVER, rfo.FIRST_OBSERVED, rfo.LAST_OBSERVED, rfo.SIBLING_COMPARISON, rfo.SIBLING_GROUP],
+    ["e2e-observer", "2026-12-01", "2026-12-26", rfoSiblingComparison.OBJECT_ONLY, "e2e-constellation"]);
+  assert.deepEqual([signal.MODULATION_TYPE, signal.DIFFERENTIAL_CODING, signal.SYMBOL_RATE_BAUD, signal.INTERLEAVER_TYPE, signal.INTERLEAVER_ROWS, signal.INTERLEAVER_COLS],
+    ["BPSK", true, 50.5, "BLOCK", 24, 16]);
+  assert.deepEqual([signal.FEC_TYPE, signal.FEC_CONSTRAINT_LENGTH, signal.FEC_RATE, signal.FEC_GENERATORS, signal.SCRAMBLER_PERIOD_BITS, signal.CONTENT_ASSESSMENT],
+    [rfoFecType.CONVOLUTIONAL, 7, "1/2", "171,133 octal", 4294967295, rfoContentAssessment.LIKELY_ENCRYPTED]);
+  assert.ok(Number.isNaN(signal.SERVICE_CYCLE_S) && signal.SYNC_MARKER_SYMBOLS === 0, "a cycle that was not given is NaN, a count that was not given is 0");
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS, $LCV, $GDI, $FBL, $SKI, $HEL, $VWK, $EXO, $SSY, $STR, $LKS and $TRN stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS, $LCV, $GDI, $FBL, $SKI, $HEL, $VWK, $EXO, $SSY, $STR, $LKS, $TRN, $FIR, $SVC, $DCK, $OOE, $SOI and $RFO stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);

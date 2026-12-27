@@ -1701,6 +1701,29 @@ const engineStandardCatalogGraph = `
     APPEND:bool;
     WRITTEN_AT_MS:int64;
   }
+  table FIR {
+    ID:string;
+    PROVIDER:string;
+    SATELLITE:string;
+    INSTRUMENT:byte;
+    ACQ_EPOCH:string;
+    RETRIEVED_AT:string;
+    LAT_DEG:double;
+    LON_DEG:double;
+    FRP_MW:double;
+    BRIGHTNESS_PRIMARY_K:double;
+    BRIGHTNESS_SECONDARY_K:double;
+    CONFIDENCE_CLASS:byte;
+    CONFIDENCE_PCT:float;
+    DAY_NIGHT:byte;
+    SCAN_KM:float;
+    TRACK_KM:float;
+    EVENT_TYPE:byte;
+    PRODUCT_VERSION:string;
+    SOURCE_URL:string;
+    ATTRIBUTION:string;
+    PROVENANCE_ID:string;
+  }
   table FLW {
     EDGE_ID:string;
     FOLLOWER_PUBKEY:string;
@@ -2956,6 +2979,8 @@ const engineStandardCatalogGraph = `
     SLEW_RATE:double;
     PURPOSE:string;
     NOTES:string;
+    PHASED_ARRAY_SUBTYPE:byte;
+    ARRAY_FUNCTION:byte;
   }
   table OOB {
     ID:string;
@@ -3035,6 +3060,12 @@ const engineStandardCatalogGraph = `
     OBJECT_STATUS:string;
     SATELLITE_POSITION:string;
     ON_ORBIT:string;
+    SECONDARY_OBJECT_ID:string;
+    ATTACHMENT_MODE:byte;
+    PLANNED_EPOCH:string;
+    SEPARATION_MECHANISM:string;
+    OUT_OF_CONTACT:bool;
+    CONFIRMATION_OUTCOME:byte;
   }
   table OOI {
     ID:string;
@@ -4696,6 +4727,31 @@ const engineStandardCatalogGraph = `
     URL:string;
     RETRIEVED_UTC:string;
   }
+  table SVC {
+    ID:string;
+    OPERATION_TYPE:byte;
+    PHASE:byte;
+    SERVICER_OBJECT_ID:string;
+    CLIENT_OBJECT_ID:string;
+    ATTACHED_MODULE_ID:string;
+    DCK_REF_ID:string;
+    START_EPOCH:string;
+    END_EPOCH:string;
+    EXPECTED_LIFE_EXTENSION_YR:float;
+    SERVICER_EPM_ID:string;
+    CLIENT_EPM_ID:string;
+    PROPELLANT_TYPE:string;
+    FUEL_INTERFACE_TYPE:byte;
+    FUEL_INTERFACE_VENDOR:string;
+    PROPELLANT_MASS_TRANSFERRED_KG:double;
+    TRANSFER_STATUS:byte;
+    HOST_STATION_ID:string;
+    BERTH_PORT_ID:string;
+    PRESSURIZED_VOLUME_M3:double;
+    CARGO_MASS_KG:double;
+    CREW_ACCESSIBLE:bool;
+    NOTES:string;
+  }
   table SWA {
     PRODUCT_ID:string;
     MESSAGE_CODE:string;
@@ -5307,6 +5363,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"FCS.fbs":  {Table: "FCS", FileID: "$FCS"},
 	"FET.fbs":  {Table: "FET", FileID: "$FET"},
 	"FIL.fbs":  {Table: "FIL", FileID: "$FIL"},
+	"FIR.fbs":  {Table: "FIR", FileID: "$FIR"},
 	"FLW.fbs":  {Table: "FLW", FileID: "$FLW"},
 	"FMB.fbs":  {Table: "FMB", FileID: "$FMB"},
 	"FPC.fbs":  {Table: "FPC", FileID: "$FPC"},
@@ -5517,6 +5574,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"STX.fbs":  {Table: "STX", FileID: "$STX"},
 	"SUB.fbs":  {Table: "SUB", FileID: "$SUB"},
 	"SUE.fbs":  {Table: "SUE", FileID: "$SUE"},
+	"SVC.fbs":  {Table: "SVC", FileID: "$SVC"},
 	"SWA.fbs":  {Table: "SWA", FileID: "$SWA"},
 	"SWR.fbs":  {Table: "SWR", FileID: "$SWR"},
 	"SWS.fbs":  {Table: "SWS", FileID: "$SWS"},
