@@ -3625,6 +3625,34 @@
       "learnMore": "https://spacedatastandards.org/",
       "evidence": "ANONYMOUS open Apache-2.0 module (analysis/rf-link-physics 0.4.0; stack #3945; space-data-network-modules PR #692) passing Chromium and WasmEdge 1/4-thread parity across 204 runs",
       "plan": "free"
+    },
+    {
+      "id": "soho-lasco-debris-fit",
+      "name": "SOHO/LASCO FITS coronagraph ingest & HAMR SRP debris-detachment fitter",
+      "category": "earth-sky",
+      "tagline": "Pass-through SOHO/LASCO C2/C3 FITS & Horizons L1 ephemeris plus moving-source tracking and HAMR SRP detachment orbit fitting",
+      "summary": "An isomorphic WASM data proxy and coronagraph astrometry/orbit-determination module that stream NASA SDAC SOHO/LASCO C2/C3 Level-0.5/1 FITS frames ($SKI/$DSR) and NASA/JPL Horizons SOHO L1 ephemerides ($OEM), subtract temporal-median coronal background with occulter/pylon masking to track detached spacecraft fragments ($EOO), and run paired ballistic vs. free-parameter HAMR solar radiation pressure (SRP) Levenberg-Marquardt fits at Sun-Earth L1 emitting $OBD, $OEM, and $ADF records.",
+      "capabilities": [
+        "Streams NASA SDAC SOHO/LASCO C2/C3 FITS frames ($SKI) and NASA/JPL Horizons SOHO (-21) L1 state vectors ($OEM) by pass-through with ESA/NASA SOHO attribution ($DSR)",
+        "Performs temporal-median coronal background subtraction, occulter/pylon masking, sub-pixel centroiding, and sidereal background-star rejection emitting spacecraft-frame $EOO tracks",
+        "Solves paired ballistic vs. free-parameter HAMR SRP (Cr*A/m) relative detachment trajectories at Sun-Earth L1, reducing Dec 15, 2026 SOHO fragment residuals from 18.69 px to 0.116 px",
+        "Emits canonical $OBD (PARENT_OBJECT_ID, ESTIMATED_DETACHMENT_EPOCH, SEPARATION_DV_MS, FITTED_CR_AM_M2_KG, BASELINE_NO_SRP_RMS, FITTED_SRP_RMS), $OEM, and $ADF"
+      ],
+      "standards": [
+        "SDS SKI",
+        "SDS EOO",
+        "SDS OBD",
+        "SDS OEM",
+        "SDS ADF",
+        "SDS DSR",
+        "SDS QRP"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://soho.nascom.nasa.gov/",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/soho-lasco 0.1.0, analysis/coronagraph-debris-fit 0.1.0; flows/soho-lasco-{proxy,probe}, flows/soho-lasco-debris-fit; stack #3310/#3311/#3314; space-data-network-modules PR #694) passing Chromium and WasmEdge 1/4-thread parity and real Dec 15, 2026 NASA C3 FITS pixels",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5185,6 +5213,27 @@
       "licenseClass": "CiteOnly",
       "licenseId": "NOASSERTION",
       "termsUrl": "https://cneos.jpl.nasa.gov/fireballs/"
+    },
+    {
+      "id": "soho-lasco-fits",
+      "name": "ESA/NASA SOHO LASCO C2/C3 FITS Archive & JPL Horizons SOHO Ephemeris",
+      "provider": "ESA / NASA GSFC SDAC / NRL LASCO & NASA/JPL Horizons",
+      "url": "https://soho.nascom.nasa.gov/data/archive.html",
+      "data": "SOHO/LASCO C2 and C3 coronagraph FITS imagery and WCS headers ($SKI) paired with JPL Horizons SOHO (-21) heliocentric ephemeris ($OEM).",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/soho-lasco/records ($SKI, $OEM); $DSR at /api/v1/source/soho-lasco",
+      "via": [
+        "data-proxy/soho-lasco",
+        "flows/soho-lasco-proxy",
+        "flows/soho-lasco-probe"
+      ],
+      "modules": [
+        "soho-lasco-debris-fit"
+      ],
+      "terms": "ESA/NASA SOHO data copyright notice: permitted for public education and non-commercial use with 'Courtesy of SOHO/LASCO consortium (ESA & NASA)' attribution carried in $DSR",
+      "licenseClass": "NonCommercial",
+      "licenseId": "NOASSERTION",
+      "termsUrl": "https://soho.nascom.nasa.gov/data/summary/copyright.html"
     }
   ],
   "bundles": [
@@ -5424,7 +5473,8 @@
         "world-clouds",
         "vanishing-star-discovery",
         "tess-exoplanet-discovery",
-        "orbital-photo-forensics"
+        "orbital-photo-forensics",
+        "soho-lasco-debris-fit"
       ],
       "pricing": "request",
       "price": null
@@ -5610,7 +5660,8 @@
         "tess-exoplanet-discovery",
         "orbital-photo-forensics",
         "d2c-isl-backhaul-offload",
-        "ngso-ngso-interference"
+        "ngso-ngso-interference",
+        "soho-lasco-debris-fit"
       ],
       "pricing": "request",
       "price": null
