@@ -3573,6 +3573,58 @@
       "learnMore": "https://eol.jsc.nasa.gov/",
       "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/nasa-astronaut-photo 0.1.0, data-source/historical-flash-catalog 0.1.0, analysis/orbital-photo-geolocator 0.1.0; flows/nasa-astronaut-photo-{proxy,probe}, flows/historical-flash-catalog, flows/orbital-photo-forensics; stack #4106/#4108/#4107/#4110; space-data-network-modules PR #687 and #691) passing Chromium and WasmEdge 1/4-thread byte-for-byte parity",
       "plan": "free"
+    },
+    {
+      "id": "d2c-isl-backhaul-offload",
+      "name": "Direct-to-Cell optical-ISL backhaul offloading",
+      "category": "rf-comms",
+      "tagline": "Heterogeneous LEO D2C-to-broadband optical-ISL relay offloading with 3GPP NTN UE demand and broadband protection",
+      "summary": "An isomorphic WASM cross-layer constellation routing suite coupling 3GPP TR 38.811/38.821 NTN cellular UE demand (rf-propagation-network 0.2.0), SDA OCT / CCSDS optical inter-satellite link capacities (optical-laser-link 0.2.0), and residual-capacity broadband-relay offload routing (constellation-scale-ops 0.3.0) over streamed canonical SDS $LKS/$COM/$PCE records with BROADBAND_PROTECTED QoS arbitration.",
+      "capabilities": [
+        "Tags heterogeneous LEO satellites (D2C_ACCESS, BROADBAND_ONLY, HYBRID, OPTICAL_ISL_RELAY_ELIGIBLE) and ground gateways (BROADBAND_GATEWAY, CELLULAR_CORE_GATEWAY, dual-homed)",
+        "Ingests per-satellite 3GPP TR 38.811/38.821 NTN aggregate UE cell demand and SDA OCT / CCSDS optical ISL link capacities as streamed SDS $LKS records",
+        "Routes D2C gateway-backhaul overflow over multi-hop optical ISLs onto neighboring broadband satellites' residual SGL capacity with exact flow conservation and zero broadband degradation",
+        "Computes direct vs. offloaded throughput, bottleneck relief factor, added ISL propagation/hop latency, and per-relay spare capacity utilization"
+      ],
+      "standards": [
+        "SDS LKS",
+        "SDS COM",
+        "SDS OEM",
+        "SDS SIT",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatastandards.org/",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (analysis/constellation-scale-ops 0.3.0, analysis/rf-propagation-network 0.2.0, analysis/optical-laser-link 0.2.0; flows/d2c-isl-backhaul-offload; stack #4169/#4170/#4173; space-data-network-modules PR #693) passing Chromium and WasmEdge 1/4-thread parity across 212 runs",
+      "plan": "free"
+    },
+    {
+      "id": "ngso-ngso-interference",
+      "name": "NGSO-to-NGSO inline RF interference & ITU-R coexistence solver",
+      "category": "rf-comms",
+      "tagline": "Cross-constellation LEO-to-LEO inline interference (I/N, \u0394T/T, EPFD) with avoidance-angle and handover mitigation sweeps",
+      "summary": "Evaluates ITU-R cross-constellation NGSO-to-NGSO inline RF interference between competing LEO shells (e.g., Starlink, OneWeb, Qianfan) for both ground user terminals and LEO satellite receivers using ITU-R S.1428-1 / S.1528-1 radiation envelopes, emitting signed canonical SDS $EPF compliance records (AGGREGATE_I_N, DELTA_T_OVER_T, EPFD_DOWN/UP/INTERSATELLITE) with per-interferer contributors, CCDF exceedance curves, and avoidance-angle, spectral-partition, and look-aside handover mitigation sweeps.",
+      "capabilities": [
+        "Detects collinear and small-angular-separation inline crossings between competing NGSO constellations against ground terminals or LEO satellite receivers",
+        "Computes exact ITU-R S.1428-1 / S.1528-1 off-axis discrimination, linear multi-interferer power summation, I/N, \u0394T/T, and EPFD compliance margins",
+        "Sweeps avoidance-angle exclusion zones, frequency-band partitioning, and look-aside satellite handover to quantify interference mitigation",
+        "Emits signed canonical SDS $EPF compliance verdicts with per-NORAD EPFContributor breakdown and empirical CCDF exceedance distributions"
+      ],
+      "standards": [
+        "SDS EPF",
+        "SDS OEM",
+        "SDS SIT",
+        "SDS RFB",
+        "SDS PAP"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatastandards.org/",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/rf-link-physics 0.4.0; stack #3945; space-data-network-modules PR #692) passing Chromium and WasmEdge 1/4-thread parity across 204 runs",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5556,7 +5608,9 @@
         "world-clouds",
         "vanishing-star-discovery",
         "tess-exoplanet-discovery",
-        "orbital-photo-forensics"
+        "orbital-photo-forensics",
+        "d2c-isl-backhaul-offload",
+        "ngso-ngso-interference"
       ],
       "pricing": "request",
       "price": null
