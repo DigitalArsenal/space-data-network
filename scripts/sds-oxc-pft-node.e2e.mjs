@@ -13,7 +13,10 @@
 // wavelength of a link ($LKS), a terrain's surface models ($TRN) and a light curve's relative flux ($LCV). SDS 1.390.0
 // adds a fire that a satellite detected ($FIR, wide ordinal 360) and one spacecraft serving another ($SVC, wide ordinal
 // 361), and appends what joins two habitats on a surface ($DCK), the assessments of an on-orbit event ($OOE), the shape
-// and spin worked out from observations ($SOI) and how a radio signal is built ($RFO).
+// and spin worked out from observations ($SOI) and how a radio signal is built ($RFO). SDS 1.391.0 adds no standard. It
+// appends whether a detected change is a maneuver or two objects whose catalog numbers were exchanged ($MDE), the optical
+// depth of dust and other aerosols ($WXF), one network's users on another's constellation ($COM), how a stage comes back
+// ($ROC) and a receiver that measures a radio field by a quantum effect ($SEN).
 //
 //   [SDN_NODE_BINARY=<spacedatanetwork>] node scripts/sds-oxc-pft-node.e2e.mjs [work directory]
 import assert from "node:assert/strict";
@@ -209,6 +212,26 @@ const { RFOSignalStructureT } = await lib("RFO/RFOSignalStructure.js");
 const { rfoFecType } = await lib("RFO/rfoFecType.js");
 const { rfoContentAssessment } = await lib("RFO/rfoContentAssessment.js");
 const { rfoSiblingComparison } = await lib("RFO/rfoSiblingComparison.js");
+const { MDE, MDET } = await lib("MDE/MDE.js");
+const { MDEDetectReportT } = await lib("MDE/MDEDetectReport.js");
+const { MDEDetectOptionsT } = await lib("MDE/MDEDetectOptions.js");
+const { MDEObjectDetectionT } = await lib("MDE/MDEObjectDetection.js");
+const { MDEEventT } = await lib("MDE/MDEEvent.js");
+const { mdeDetector } = await lib("MDE/mdeDetector.js");
+const { mdeEventDisposition } = await lib("MDE/mdeEventDisposition.js");
+const { WXF, WXFT } = await lib("WXF/WXF.js");
+const { WXFGridT } = await lib("WXF/WXFGrid.js");
+const { wxfVariable } = await lib("WXF/wxfVariable.js");
+const { wxfLevelKind } = await lib("WXF/wxfLevelKind.js");
+const { COM, COMT } = await lib("COM/COM.js");
+const { ComRoamingOverlayT } = await lib("COM/ComRoamingOverlay.js");
+const { ComNetworkGovernanceTier } = await lib("COM/ComNetworkGovernanceTier.js");
+const { ROC, ROCT } = await lib("ROC/ROC.js");
+const { STAGET } = await lib("ROC/STAGE.js");
+const { StageRecoveryMode } = await lib("ROC/StageRecoveryMode.js");
+const { SEN, SENT } = await lib("SEN/SEN.js");
+const { QuantumRfReceiverSpecT } = await lib("SEN/QuantumRfReceiverSpec.js");
+const { QuantumRfTransducerKind } = await lib("SEN/QuantumRfTransducerKind.js");
 const { QRP, QRPT } = await lib("QRP/QRP.js");
 const { qrpKind } = await lib("QRP/qrpKind.js");
 
@@ -490,6 +513,82 @@ function buildRfoBytes() {
   });
   const b = new fb.Builder(1024);
   RFO.finishRFOBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+// Two objects whose catalog numbers were exchanged: no propulsion gives this change, and the other number is known.
+function buildMdeBytes() {
+  const rec = Object.assign(new MDET(), {
+    DETECT_REPORT: Object.assign(new MDEDetectReportT(), {
+      OPTIONS: Object.assign(new MDEDetectOptionsT(), { MAX_CONTINUOUS_ACCEL_M_S2: 0.001, CROSSTAG_BOUND_MULTIPLIER: 1.5 }),
+      OBJECTS: [Object.assign(new MDEObjectDetectionT(), {
+        OBJECT_KEY: "e2e-object", NORAD_CAT_ID: 99001,
+        EVENTS: [
+          Object.assign(new MDEEventT(), {
+            DETECTOR: mdeDetector.Crossing, TIME_MS: 1798275600000n, DISPOSITION: mdeEventDisposition.SUSPECTED_CATALOG_CROSSTAG,
+            IMPLIED_ACCEL_M_S2: 0.0625, PROPULSION_BOUND_RATIO: 62.5, INTERMEDIATE_EPOCHS: 0, CANDIDATE_SWAP_NORAD_ID: 99002,
+          }),
+          Object.assign(new MDEEventT(), { DETECTOR: mdeDetector.RateChange, TIME_MS: 1798362000000n }),
+        ],
+      })],
+    }),
+  });
+  const b = new fb.Builder(1024);
+  MDE.finishMDEBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildWxfBytes() {
+  const rec = Object.assign(new WXFT(), {
+    FIELD_ID: "e2e-dust", VARIABLE: wxfVariable.DustAerosolOpticalDepth, UNITS: "1", LEVEL_KIND: wxfLevelKind.EntireAtmosphere,
+    CHANNEL_WAVELENGTH_UM: 0.55, GRID: Object.assign(new WXFGridT(), { LAT0: 10, LON0: 0, DLAT: 0.5, DLON: 0.625, NLAT: 2, NLON: 2 }),
+    VALUES: [0, 0.25, 1.5, NaN], MISSING_COUNT: 1,
+  });
+  const b = new fb.Builder(1024);
+  WXF.finishWXFBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildComBytes() {
+  const rec = Object.assign(new COMT(), {
+    SYSTEM_ID: 1,
+    ROAMING_OVERLAY: Object.assign(new ComRoamingOverlayT(), {
+      GOVERNANCE_TIER: ComNetworkGovernanceTier.HYBRID_ROAMING, C2_AUTHORITY_EPM_ID: "e2e-ministry", HOST_CONSTELLATION_ID: "e2e-host",
+      FALLBACK_CONSTELLATION_ID: "e2e-sovereign", SERVICE_PROFILE: "e2e-service", ROAMING_TERMINAL_COUNT: 4294967295,
+      CUTOVER_TARGET_EPOCH: "2028-01-01T00:00:00Z", DISPLACED_LAUNCH_IDS: ["e2e-launch-1", "e2e-launch-2"],
+    }),
+  });
+  const b = new fb.Builder(1024);
+  COM.finishCOMBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildRocBytes() {
+  const rec = Object.assign(new ROCT(), {
+    NAME: "e2e-vehicle",
+    STAGES: [
+      Object.assign(new STAGET(), {
+        STAGE_NUMBER: 1, REUSABLE: true, RECOVERY_MODE: StageRecoveryMode.WINGED_RUNWAY, RATED_REUSE_CYCLES: 100,
+        MANUFACTURER_EPM_ID: "e2e-maker", COMPATIBLE_PARTNER_STAGES: ["e2e-upper-stage"], HYPERSONIC_L_OVER_D: 1.25,
+      }),
+      Object.assign(new STAGET(), { STAGE_NUMBER: 2 }),
+    ],
+  });
+  const b = new fb.Builder(1024);
+  ROC.finishROCBuffer(b, rec.pack(b));
+  return b.asUint8Array();
+}
+
+function buildSenBytes() {
+  const rec = Object.assign(new SENT(), {
+    ID: "e2e-receiver",
+    QUANTUM_RF_RECEIVER: Object.assign(new QuantumRfReceiverSpecT(), {
+      TRANSDUCER_KIND: QuantumRfTransducerKind.RYDBERG_VAPOR_CELL, ATOMIC_SPECIES: "Cs-133", INTERROGATION_METHOD: "SUPERHETERODYNE_OPTICAL",
+      MIN_FREQ_HZ: 0, MAX_FREQ_HZ: 40e9, RF_IMAGING_CAPABLE: true,
+    }),
+  });
+  const b = new fb.Builder(1024);
+  SEN.finishSENBuffer(b, rec.pack(b));
   return b.asUint8Array();
 }
 
@@ -786,8 +885,38 @@ try {
     [rfoFecType.CONVOLUTIONAL, 7, "1/2", "171,133 octal", 4294967295, rfoContentAssessment.LIKELY_ENCRYPTED]);
   assert.ok(Number.isNaN(signal.SERVICE_CYCLE_S) && signal.SYNC_MARKER_SYMBOLS === 0, "a cycle that was not given is NaN, a count that was not given is 0");
 
+  const { DETECT_REPORT: report } = MDE.getRootAsMDE(new fb.ByteBuffer(await roundTripLane(lane("MDE.fbs"), buildMdeBytes()))).unpack();
+  assert.deepEqual([report.OPTIONS.MAX_CONTINUOUS_ACCEL_M_S2, report.OPTIONS.CROSSTAG_BOUND_MULTIPLIER], [0.001, 1.5]);
+  const [crosstag, uncompared] = report.OBJECTS[0].EVENTS;
+  assert.deepEqual([crosstag.DISPOSITION, crosstag.TIME_MS, crosstag.IMPLIED_ACCEL_M_S2, crosstag.PROPULSION_BOUND_RATIO, crosstag.INTERMEDIATE_EPOCHS, crosstag.CANDIDATE_SWAP_NORAD_ID, crosstag.MNV_ID],
+    [mdeEventDisposition.SUSPECTED_CATALOG_CROSSTAG, 1798275600000n, 0.0625, 62.5, 0, 99002, null], "an exchange names the other object and no maneuver");
+  assert.deepEqual([uncompared.DISPOSITION, uncompared.CANDIDATE_SWAP_NORAD_ID], [mdeEventDisposition.UNSPECIFIED, 0]);
+  assert.ok(Number.isNaN(uncompared.IMPLIED_ACCEL_M_S2) && Number.isNaN(uncompared.PROPULSION_BOUND_RATIO), "what was not computed is NaN, never zero");
+
+  const wxf = WXF.getRootAsWXF(new fb.ByteBuffer(await roundTripLane(lane("WXF.fbs"), buildWxfBytes()))).unpack();
+  assert.deepEqual([wxf.FIELD_ID, wxf.VARIABLE, wxf.UNITS, wxf.LEVEL_KIND, wxf.CHANNEL_WAVELENGTH_UM, wxf.GRID.DLON, wxf.MISSING_COUNT],
+    ["e2e-dust", wxfVariable.DustAerosolOpticalDepth, "1", wxfLevelKind.EntireAtmosphere, Math.fround(0.55), 0.625, 1]);
+  assert.deepEqual(wxf.VALUES, [0, 0.25, 1.5, NaN], "air without dust is a zero, a missing cell is NaN");
+
+  const { ROAMING_OVERLAY: roaming } = COM.getRootAsCOM(new fb.ByteBuffer(await roundTripLane(lane("COM.fbs"), buildComBytes()))).unpack();
+  assert.deepEqual([roaming.GOVERNANCE_TIER, roaming.C2_AUTHORITY_EPM_ID, roaming.HOST_CONSTELLATION_ID, roaming.FALLBACK_CONSTELLATION_ID, roaming.SERVICE_PROFILE],
+    [ComNetworkGovernanceTier.HYBRID_ROAMING, "e2e-ministry", "e2e-host", "e2e-sovereign", "e2e-service"]);
+  assert.deepEqual([roaming.ROAMING_TERMINAL_COUNT, roaming.CUTOVER_TARGET_EPOCH, roaming.DISPLACED_LAUNCH_IDS, roaming.THEATER_SCOPE],
+    [4294967295, "2028-01-01T00:00:00Z", ["e2e-launch-1", "e2e-launch-2"], null], "a region that was not given is absent");
+
+  const [winged, unstated] = ROC.getRootAsROC(new fb.ByteBuffer(await roundTripLane(lane("ROC.fbs"), buildRocBytes()))).unpack().STAGES;
+  assert.deepEqual([winged.REUSABLE, winged.RECOVERY_MODE, winged.RATED_REUSE_CYCLES, winged.MANUFACTURER_EPM_ID, winged.COMPATIBLE_PARTNER_STAGES, winged.HYPERSONIC_L_OVER_D],
+    [true, StageRecoveryMode.WINGED_RUNWAY, 100, "e2e-maker", ["e2e-upper-stage"], 1.25]);
+  assert.deepEqual([unstated.REUSABLE, unstated.RECOVERY_MODE, unstated.RATED_REUSE_CYCLES, unstated.MANUFACTURER_EPM_ID], [false, StageRecoveryMode.UNSPECIFIED, 0, null], "a stage that states nothing is not called expendable");
+  assert.ok(Number.isNaN(unstated.HYPERSONIC_L_OVER_D), "a lift over drag that was not given is NaN, never zero");
+
+  const { QUANTUM_RF_RECEIVER: receiver } = SEN.getRootAsSEN(new fb.ByteBuffer(await roundTripLane(lane("SEN.fbs"), buildSenBytes()))).unpack();
+  assert.deepEqual([receiver.TRANSDUCER_KIND, receiver.ATOMIC_SPECIES, receiver.INTERROGATION_METHOD, receiver.MIN_FREQ_HZ, receiver.MAX_FREQ_HZ, receiver.RF_IMAGING_CAPABLE],
+    [QuantumRfTransducerKind.RYDBERG_VAPOR_CELL, "Cs-133", "SUPERHETERODYNE_OPTICAL", 0, 40e9, true], "a receiver that starts at 0 Hz keeps its zero");
+  assert.ok(Number.isNaN(receiver.FIELD_SENSITIVITY_UV_M_RT_HZ), "a sensitivity that was not given is NaN, never zero");
+
   if (failures) throw new Error(`${failures} check(s) failed`);
-  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS, $LCV, $GDI, $FBL, $SKI, $HEL, $VWK, $EXO, $SSY, $STR, $LKS, $TRN, $FIR, $SVC, $DCK, $OOE, $SOI and $RFO stored through the publish lane, signed, and read back byte-for-byte");
+  console.log("OXC-PFT-NODE-E2E PASS: $OXC, $PFT, $LAM, $SCN, $PVD, $PVS, $LCV, $GDI, $FBL, $SKI, $HEL, $VWK, $EXO, $SSY, $STR, $LKS, $TRN, $FIR, $SVC, $DCK, $OOE, $SOI, $RFO, $MDE, $WXF, $COM, $ROC and $SEN stored through the publish lane, signed, and read back byte-for-byte");
 } catch (error) {
   failed = error;
   console.error(`OXC-PFT-NODE-E2E FAIL: ${error.message}`);
