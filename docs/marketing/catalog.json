@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-26",
+  "updated": "2026-12-27",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -274,7 +274,11 @@
         "Side-by-side 4-phase dual-mode shared-tank (chemical + electric) vs chemical-only propulsion comparison over live selected SDN spacecraft, live SDN $SPW space weather and CAM warning parameters (dual-mode-propulsion $PCE) with 1-year drag station-keeping, Clohessy-Wiltshire CAM, reserve-constrained minimum-time slot recovery, maximum remaining-propellant plane change, interactive SVG propellant waterfall and trade charts, figure provenance bar and WebM video export (ANL:DUAL-MODE PROPULSION)",
         "Relative coordinate frame evaluation across RIC Cartesian, Local Vertical Curvilinear (LVC), RIC Cylindrical and RIC Spherical frames with inertial deputy conversion and HCW propagation via rpo-control WASM (ANL:RELATIVE FRAMES)",
         "Root-refined star target visibility ($STR from live SDN SKY2000 catalog or custom star fields with ICRS proper motion) with planetary, solar, lunar and bright-star interference windows via com.orbpro.access WASM (ANL:STAR ACCESS)",
-        "Terrain-following mobile ground vehicle creation with geodesic waypoint routes and live clock playback on native OrbPro VehicleEntity (ANL:GROUND VEHICLE)"
+        "Terrain-following mobile ground vehicle creation with geodesic waypoint routes and live clock playback on native OrbPro VehicleEntity (ANL:GROUND VEHICLE)",
+        "In-plane spacing drift of a constellation or group, in degrees a day, from the states its propagator flies (ANL:PHASE DRIFT)",
+        "Side-by-side cases that run the same analyses with values of their own and add your formulas, reported against a baseline (ANL:STUDY)",
+        "Walker constellation trade study over planes, satellites, altitude, inclination and sensor limits, flown with SGP4 and compared on coverage, gaps and response time (ANL:TRADE STUDY)",
+        "Formation control decided on board, at a relay or on the ground, flown once for each way with link and light delays (ANL:COMMAND PATHS)"
       ],
       "standards": [
         "RIC frame",
@@ -300,7 +304,11 @@
         "ANL:DUAL-MODE PROPULSION",
         "ANL:RELATIVE FRAMES",
         "ANL:STAR ACCESS",
-        "ANL:GROUND VEHICLE"
+        "ANL:GROUND VEHICLE",
+        "ANL:PHASE DRIFT",
+        "ANL:STUDY",
+        "ANL:TRADE STUDY",
+        "ANL:COMMAND PATHS"
       ],
       "learnMore": "https://spaceaware.io",
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:573-585; modes/anl/surface.ts:113-122; modes/anl/ricBox.ts; modes/anl/range.ts; modes/anl/measure.ts; modes/anl/markup.ts; threats/threatScenario.svelte.ts; threats/threatCatalog.ts; P18 (#755) SpaceAware-UI e2a8498 (pinned sdn 69bc0e7): modes/modeCards.ts (ANL:CONSTELLATION HEALTH CAP-297/FF-030, ANL:FLIGHT DYNAMICS OPS CAP-296/FF-120), operations/ConstellationHealthCard.svelte, operations/constellationHealth.svelte.ts, operations/FlightDynamicsOpsCard.svelte, operations/flightDynamicsOps.svelte.ts, operations/opsSdnLanes.ts, operations/opsWasmBridge.ts; P08 (#745) & P25 (#762) SpaceAware-UI d130adb (pinned sdn f77c8c7): modes/modeCards.ts (ANL:CARPET PLOT CAP-251/STK-135, ANL:MISSION SCRIPT CAP-262, ANL:AUTOMATIONS CAP-324/CS-20), studio/CarpetPlotCard.svelte, studio/carpetPlot.svelte.ts, studio/MissionScriptCard.svelte, studio/missionScript.svelte.ts, studio/missionScriptLanguage.ts, studio/AutomationsCard.svelte, studio/automations.svelte.ts, studio/studioWasmBridge.ts; P19 (#756) SpaceAware-UI 129f92e (pinned sdn eeb864d): modes/modeCards.ts (ANL:GRAPH BUILDER CAP-236/241/242, ANL:OUTPUT WORKSPACE CAP-237/238/239/243), workspace/GraphBuilderCard.svelte, workspace/graphBuilder.svelte.ts, workspace/OutputWorkspaceCard.svelte, workspace/outputSync.svelte.ts, workspace/p19WasmBridge.ts, workspace/plotMath.ts, workspace/popoutWindow.ts, workspace/videoRecorder.ts; CAP-351/OEL-120 (#1349) SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): modes/modeCards.ts (ANL:DUAL-MODE PROPULSION CAP-351/OEL-120), propulsion/DualModePropulsionCard.svelte, propulsion/dualModePropulsion.svelte.ts, propulsion/dualModeWasmBridge.ts, propulsion/dualModeVideoExporter.ts",
@@ -521,7 +529,8 @@
         "Propagate ephemeris and show covariance",
         "Access windows and collection plans",
         "Eclipses, apsides and node crossings",
-        "Import ephemeris; export OEM, OMM, CZML or KML"
+        "Import ephemeris; export OEM, OMM, CZML or KML",
+        "Simulated optical or radar picture of a place as a satellite would take it on its next usable pass, with real terrain, look angles and detector noise, and every assumption listed (TRK:SIMULATED PICTURE)"
       ],
       "standards": [
         "CCSDS OEM",
@@ -532,7 +541,8 @@
       "access": "account",
       "delivery": "console",
       "covers": [
-        "TRK"
+        "TRK",
+        "TRK:SIMULATED PICTURE"
       ],
       "learnMore": "https://spaceaware.io",
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:89-237; modes/trk/surface.ts:100-200; modes/trk/overflight/overflight.ts; modes/trk/sarCoverage/sarCoverage.ts; modes/trk/geometry/geometriesCard.ts, collectionGeometry.ts, constraints.ts (GEOMETRIES card, UI 6a4dbbcd); modes/trk/export.ts:4",
@@ -540,7 +550,8 @@
       "freeCapabilities": [
         "Catalog-wide overflight and live-over-region screening across the entire catalog (no account required)",
         "SAR imaging-swath coverage and multi-vendor CCD geometry on published and attached $SNR sensor records (no account required)",
-        "Collection geometry between published sensors and a target"
+        "Collection geometry between published sensors and a target",
+        "Simulated optical or radar picture of a place from a satellite's next usable pass (no account required)"
       ],
       "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data, published results, catalog-wide overflight screening and SAR swath coverage remain in Free."
     },
@@ -671,7 +682,9 @@
         "Conjunction avoidance maneuver (CAM) planning validated end-to-end with post-burn 2D collision probability reduction",
         "GEO north/south station-keeping, reaction-wheel momentum unload, IADC end-of-life disposal, J2/J3/J4 frozen-orbit design, repeat-ground-track drift and post-burn maneuver calibration via analysis/mission-maneuvers and analysis/maneuver-detection WASM (MNV:STATION KEEPING)",
         "3-component impulsive and finite-burn planning across 9 native frames (ICRF, RIC, VNC, VNB, LVLH, UVW, Attitude/AEM, Geodetic, Body-Fixed) with chemical/electric thruster and tank modeling via com.orbpro.ffm and analysis/mission-maneuvers WASM (MNV:GENERAL BURN)",
-        "New orbit shown on the globe and gantt"
+        "New orbit shown on the globe and gantt",
+        "Everywhere a spacecraft can still go on the propellant it has left, by one chemical burn or an electric spiral (MNV:REACH ENVELOPE)",
+        "Low-thrust electric transfers between Earth orbits, such as GTO to GEO, or on to an orbit of the Moon, with the days, propellant and path (MNV:ELECTRIC TRANSFER)"
       ],
       "standards": [
         "SDS MNV",
@@ -683,12 +696,17 @@
         "MNV",
         "MNV:LAMBERT PLANNER",
         "MNV:STATION KEEPING",
-        "MNV:GENERAL BURN"
+        "MNV:GENERAL BURN",
+        "MNV:REACH ENVELOPE",
+        "MNV:ELECTRIC TRANSFER"
       ],
       "learnMore": "https://spaceaware.io",
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/modeCards.ts:293-380; modes/mnv/surface.ts:101-117; engine/applyManeuvers.ts; live modules.pmm maneuver-planner 0.6.1, com.orbpro.lambert-izzo 0.2.0; source upgraded to analysis/lambert-izzo 0.3.0 (modules 13265eb01, PR #261, stack #1920/#1921: multi-revolution short/long branches with safeguarded Halley T_min(M) detection and WASI invoke fix); analysis/maneuver 0.8.0 externally validated end-to-end with analysis/conjunction-assessment 0.20.3 for pre-burn -> CAM -> post-burn 2D Pc across 0.5/1.0/1.5 rev leads in modules fbf18b11d (PR #278, stack #738 / CAP-190; not yet published to live modules.pmm); CAP-081/XG-08 (#718) SpaceAware-UI 1724dec (pinned sdn 4172542, PR #643): modes/modeCards.ts (MNV:LAMBERT PLANNER CAP-081/XG-08), modes/mnv/LambertDragEditor.svelte, modes/mnv/lambertDragController.ts, modes/mnv/MnvPanel.svelte, modes/mnv/surface.ts, store/maneuverPlan.ts",
       "plan": "analysis",
-      "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
+      "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free.",
+      "freeCapabilities": [
+        "Reach envelope and electric transfer (no account required)"
+      ]
     },
     {
       "id": "orbit-change-burn-plan",
@@ -817,18 +835,23 @@
       "capabilities": [
         "Pass scheduling for your ground sites",
         "Ground tracks and footprints",
-        "Band selection per contact"
+        "Band selection per contact",
+        "Optical laser relay chains from the Moon through GEO to the Earth (COM:OPTICAL RELAY)"
       ],
       "standards": [],
       "access": "account",
       "delivery": "console",
       "covers": [
-        "COM"
+        "COM",
+        "COM:OPTICAL RELAY"
       ],
       "learnMore": "https://spaceaware.io",
       "evidence": "sdn-js/spaceaware-ui/src/orbital-console/modes/com/surface.ts:194-230; modes/modeCards.ts:382-436",
       "plan": "analysis",
-      "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free."
+      "planNote": "The plan covers custom sensor or advanced analysis tools. Free-source data and published results remain in Free.",
+      "freeCapabilities": [
+        "Optical laser relay chains from the Moon through GEO to the Earth (no account required)"
+      ]
     },
     {
       "id": "rf-link-analysis",
@@ -3577,7 +3600,7 @@
     {
       "id": "d2c-isl-backhaul-offload",
       "name": "Direct-to-Cell optical-ISL backhaul offloading",
-      "category": "rf-comms",
+      "category": "comms-rf",
       "tagline": "Heterogeneous LEO D2C-to-broadband optical-ISL relay offloading with 3GPP NTN UE demand and broadband protection",
       "summary": "An isomorphic WASM cross-layer constellation routing suite coupling 3GPP TR 38.811/38.821 NTN cellular UE demand (rf-propagation-network 0.2.0), SDA OCT / CCSDS optical inter-satellite link capacities (optical-laser-link 0.2.0), and residual-capacity broadband-relay offload routing (constellation-scale-ops 0.3.0) over streamed canonical SDS $LKS/$COM/$PCE records with BROADBAND_PROTECTED QoS arbitration.",
       "capabilities": [
@@ -3603,7 +3626,7 @@
     {
       "id": "ngso-ngso-interference",
       "name": "NGSO-to-NGSO inline RF interference & ITU-R coexistence solver",
-      "category": "rf-comms",
+      "category": "comms-rf",
       "tagline": "Cross-constellation LEO-to-LEO inline interference (I/N, \u0394T/T, EPFD) with avoidance-angle and handover mitigation sweeps",
       "summary": "Evaluates ITU-R cross-constellation NGSO-to-NGSO inline RF interference between competing LEO shells (e.g., Starlink, OneWeb, Qianfan) for both ground user terminals and LEO satellite receivers using ITU-R S.1428-1 / S.1528-1 radiation envelopes, emitting signed canonical SDS $EPF compliance records (AGGREGATE_I_N, DELTA_T_OVER_T, EPFD_DOWN/UP/INTERSATELLITE) with per-interferer contributors, CCDF exceedance curves, and avoidance-angle, spectral-partition, and look-aside handover mitigation sweeps.",
       "capabilities": [
@@ -3652,6 +3675,91 @@
       "covers": [],
       "learnMore": "https://soho.nascom.nasa.gov/",
       "evidence": "ANONYMOUS open Apache-2.0 modules (data-proxy/soho-lasco 0.1.0, analysis/coronagraph-debris-fit 0.1.0; flows/soho-lasco-{proxy,probe}, flows/soho-lasco-debris-fit; stack #3310/#3311/#3314; space-data-network-modules PR #694) passing Chromium and WasmEdge 1/4-thread parity and real Dec 15, 2026 NASA C3 FITS pixels",
+      "plan": "free"
+    },
+    {
+      "id": "active-nei-radiometry",
+      "name": "Satellite-to-satellite imaging by sunlight or onboard lamp",
+      "category": "sda",
+      "tagline": "Find when one satellite can photograph another, in sunlight or with its own lamp in the Earth's shadow",
+      "summary": "Two WASM modules plan non-Earth imaging at close approaches. One works out what a sensor receives from a target lit by the Sun, by Earthshine or by the observer's own lamp or laser. The other finds the passes: sunlit ones, and, where the lamp gives the signal-to-noise ratio you require, passes in penumbra and umbra too.",
+      "capabilities": [
+        "Two-way lamp or laser return from a diffuse target (1/R^4), added to the passive optical and thermal scene per band ($SNR ACTIVE_ILLUMINATOR to $EOO and $PCE)",
+        "Each result names its light: sunlit, Earthshine, the target's own heat, or the lamp in penumbra or umbra ($EOO ILLUMINATION_REGIME)",
+        "Imaging windows between satellites in sunlight, penumbra and umbra, each edge refined on range, lighting or signal-to-noise ratio ($ACW)",
+        "A score sheet for each window: closest range, sunlit fraction, solar phase angle and the lamp's signal-to-noise ratio ($PCE)"
+      ],
+      "standards": [
+        "SDS SNR",
+        "SDS ACW",
+        "SDS EOO",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (live modules.pmm read 2026-12-27: com.digitalarsenal.analysis.eoir-radiometry 0.1.0, com.orbpro.access 1.19.1). These methods are in analysis/eoir-radiometry 0.2.0 and analysis/access 1.20.0 (stack #3380; space-data-network-modules PR #695), not yet published to live modules.pmm; Chromium and WasmEdge 1/4-thread parity, checked against the closed-form range equation, orbits and shadow cones",
+      "plan": "free"
+    },
+    {
+      "id": "microwave-power-beaming",
+      "name": "Microwave power beaming from orbit: link budget and energy per pass",
+      "category": "comms-rf",
+      "tagline": "What a power beam from orbit leaves at a ground rectenna, and the flux it lays around it",
+      "summary": "Two WASM modules work out space-based solar power and wireless power transfer from orbit to the ground: the power a rectenna recovers at one instant, the energy it recovers over each pass, and the microwave flux on the ground against the safety threshold you state.",
+      "capabilities": [
+        "Beam collection, pointing loss and RF-to-DC conversion at a rectenna, through ITU-R P.676-13 gas and P.838-3 rain, at a fixed range or along an ephemeris ($RFB, $SIT, $OEM to $LKS, $RFL and $PCE)",
+        "Passes above an elevation mask with the recovered direct-current energy of each, in joules and watt-hours ($ACW, $LKS, $PCE)",
+        "Beam spot and flux contours on the ground as WGS 84 rings, with a verdict against the safety threshold ($CVP, $PCE)",
+        "A safety interlock that is on by default: a beam not locked on its pilot signal sends nothing"
+      ],
+      "standards": [
+        "SDS RFB",
+        "SDS SIT",
+        "CCSDS OEM",
+        "SDS LKS",
+        "SDS RFL",
+        "SDS ACW",
+        "SDS CVP",
+        "SDS PCE",
+        "ITU-R P.676",
+        "ITU-R P.838"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (live modules.pmm read 2026-12-27: com.digitalarsenal.analysis.rf-link-physics 0.3.0, com.orbpro.access 1.19.1). These methods are in analysis/rf-link-physics 0.5.0 and analysis/access 1.21.0 (stack #3477; space-data-network-modules PR #696), not yet published to live modules.pmm; Chromium and WasmEdge 1/4-thread parity, both methods checked against a second implementation",
+      "plan": "free"
+    },
+    {
+      "id": "offshore-sea-launch",
+      "name": "Sea launch planning: platform position, payload and closure areas",
+      "category": "space-safety",
+      "tagline": "Place a launch platform at sea, compare it with fixed pads and draw the areas to close",
+      "summary": "Four WASM modules plan a launch from a movable platform at sea: where it can stand for an orbit, what payload it lifts beside fixed pads, and which sea and air areas to close and when. A platform gains payload only over a pad that cannot launch straight into the orbit. This is a planning aid: water depth, ice, territorial waters and islands missing from the land map are not checked.",
+      "capabilities": [
+        "Ranked platform positions that reach the orbit without a dogleg, clear of mapped land and shipping, with the sea route from port and the weather against the platform's limits ($LDM, $QRP)",
+        "The same vehicle flown from the platform and from fixed pads, each at the largest payload that reaches the orbit, with the cost of a dogleg or plane change ($LAM, $QRP)",
+        "Closure areas drawn from the flown ascent for the platform, the corridor, the first stage and the fairing, and the ships whose way enters one while it is closed ($AVL, $QRP)",
+        "Ascents that start where the platform is deployed instead of at a fixed site ($LAM)"
+      ],
+      "standards": [
+        "SDS LAM",
+        "SDS LDM",
+        "SDS SIT",
+        "SDS AVL",
+        "SDS TRK",
+        "SDS WXF",
+        "SDS GJN",
+        "SDS QRP"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/modules.html",
+      "evidence": "ANONYMOUS open Apache-2.0 modules (live modules.pmm read 2026-12-27: com.digitalarsenal.analysis.site-placement 0.1.0, launch-ascent-analysis 0.1.0, com.digitalarsenal.analysis.launch-notices 0.4.0, com.digitalarsenal.analysis.launch-trajectory 0.10.0). These methods are in analysis/site-placement 0.2.0, launch-ascent 0.8.0, launch-notices 0.5.0 and launch-trajectory 0.11.0 (stack #3474; space-data-network-modules PR #698), not yet published to live modules.pmm; Chromium and WasmEdge 1/4-thread parity",
       "plan": "free"
     }
   ],
@@ -5200,7 +5308,7 @@
       "provider": "NASA/JPL CNEOS & public archival atmospheric flash tables",
       "url": "https://cneos.jpl.nasa.gov/fireballs/",
       "data": "Structured historical atmospheric high-energy flash tables (CSV/TSV/HTML) and NASA/JPL CNEOS bolide events as canonical $FBL with $PVN provenance.",
-      "arrival": "sdn-module",
+      "arrival": "node-ingest",
       "lane": "FBL.fbs ($FBL, $PVN); CiteOnly sources not redistributed",
       "via": [
         "data-source/historical-flash-catalog",
@@ -5276,7 +5384,8 @@
         "analyze-toolkit",
         "mission-timeline",
         "data-publishing",
-        "spaceaware-account"
+        "spaceaware-account",
+        "offshore-sea-launch"
       ],
       "pricing": "request",
       "price": null
@@ -5333,7 +5442,8 @@
         "analyze-toolkit",
         "mission-timeline",
         "spaceaware-account",
-        "nei-model-monitor"
+        "nei-model-monitor",
+        "active-nei-radiometry"
       ],
       "pricing": "request",
       "price": null
@@ -5396,7 +5506,8 @@
         "camera-cinematics",
         "mission-timeline",
         "mission-planning",
-        "spaceaware-account"
+        "spaceaware-account",
+        "offshore-sea-launch"
       ],
       "pricing": "request",
       "price": null
@@ -5432,7 +5543,8 @@
         "entity-sensors",
         "globe-environment",
         "spaceaware-account",
-        "dsn-now"
+        "dsn-now",
+        "microwave-power-beaming"
       ],
       "pricing": "request",
       "price": null
@@ -5661,7 +5773,10 @@
         "orbital-photo-forensics",
         "d2c-isl-backhaul-offload",
         "ngso-ngso-interference",
-        "soho-lasco-debris-fit"
+        "soho-lasco-debris-fit",
+        "active-nei-radiometry",
+        "microwave-power-beaming",
+        "offshore-sea-launch"
       ],
       "pricing": "request",
       "price": null
@@ -5788,7 +5903,23 @@
     "MNV:GENERAL BURN",
     "ANL:RELATIVE FRAMES",
     "ANL:STAR ACCESS",
-    "ANL:GROUND VEHICLE"
+    "ANL:GROUND VEHICLE",
+    "TRK:SIMULATED PICTURE",
+    "MNV:REACH ENVELOPE",
+    "MNV:ELECTRIC TRANSFER",
+    "COM:OPTICAL RELAY",
+    "ANL:PHASE DRIFT",
+    "ANL:STUDY",
+    "ANL:TRADE STUDY",
+    "ANL:COMMAND PATHS",
+    "PLN:SPACE TASKS",
+    "PLN:ESSENTIAL BY PHASE",
+    "PLN:DEGRADED OPS",
+    "PLN:COA COMPARE",
+    "PLN:ADVERSARY COVERAGE",
+    "PLN:PATH AVAILABILITY",
+    "PLN:CANDIDATE TARGETS",
+    "PLN:PLAN PRODUCTS"
   ],
   "notListed": [
     {
@@ -5974,6 +6105,30 @@
     {
       "key": "module:piloted-spacecraft",
       "reason": "com.digitalarsenal.basilisk.piloted-spacecraft 0.1.0 flies a spacecraft around a body and from one body to another with Basilisk 2.12.0, compiled unchanged. In: one $PVS record with the pilot's controls, the assist mode, the time step and the states of the bodies. Out: one $PVS record with the state, instruments and warnings, and one $PVD record for each ship: an invented star fighter and the Apollo command and service module. Air, terrain and relativity are not modeled. Basilisk is ISC licensed. Part of the console; not offered on its own."
+    },
+    {
+      "key": "module:upper-air-sounding",
+      "reason": "com.digitalarsenal.data-proxy.upper-air-sounding 0.1.0 gives the wind, temperature and humidity above a launch site level by level, with the vertical wind shear, as $WTH. It reads balloon soundings from NOAA IGRA 2, the University of Wyoming and the Iowa Environmental Mesonet and forecast columns from NOAA GFS as they are asked for, cuts columns from ECMWF and AROME files that the user supplies, and evaluates launch weather criteria ($LDM). NOAA data are public domain, ECMWF open data is CC BY 4.0 and Meteo-France data is under the Licence Ouverte 2.0; the University of Wyoming and the Iowa Environmental Mesonet state no license. Its GFS upper-air fields come with data-source/nwp-field-source 0.7.0 (#3546, space-data-network-modules PR #697); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:launch-plume-visibility",
+      "reason": "com.digitalarsenal.analysis.launch-plume-visibility 0.1.0 forecasts from where a rocket's exhaust can be seen lit by the Sun at twilight: a map, ranked places, and a score for every liftoff time asked for, behind the horizon that terrain gives ($LAM, $CVG). The scores are a convention, the sizes of the exhaust's grains are assumed, and clouds, moonlight and city light are left out (#3376, space-data-network-modules PR #699); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:esa-spice-bepicolombo",
+      "reason": "com.digitalarsenal.data-proxy.esa-spice-bepicolombo 0.1.0 reads BepiColombo's trajectories, attitudes and shape models ($OEM, $AEM, $VAM) for MPO, Mio and MTM from ESA's SPICE archive as they are asked for, and the timeline of the separations at Mercury, MOSIF's included, with every assessment ESA gave ($OOE, $BUS). Mio's trajectory after 2026-12-09 is a prediction. The archive states no license and asks for its credit: ESA SPICE Service, BepiColombo Operational SPICE Kernel Dataset, https://doi.org/10.5270/esa-dwuc9bs (#2827, space-data-network-modules PR #700); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:extragalactic-source",
+      "reason": "com.digitalarsenal.data-source.extragalactic-source 0.1.0 joins Cosmicflows-4, 2MRS, 6dFGS DR3, SDSS DR17 and GLADE+ into one record a galaxy ($SSY) and an octree of sky tiles ($SKT), and turns a Planck 2018 map of the cosmic microwave background into sky tiles and one image ($SKI). The Planck map is CC BY-NC 3.0 IGO: non-commercial use only, with the credit ESA, Planck Collaboration. Cosmicflows-4 is CC BY 4.0 and SDSS DR17 is public domain; 2MRS, 6dFGS and the GLADE+ file state no license, so their redistribution terms are pending (#4211, space-data-network-modules PR #701); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:uk-nspoc-reports",
+      "reason": "com.digitalarsenal.data-proxy.uk-nspoc-reports 0.1.0 reads the monthly reports of the UK National Space Operations Centre from GOV.UK as they are asked for: re-entries, collision risks to UK-licensed satellites and space weather, each value with the words it was read from ($QRP). Contains public sector information licensed under the Open Government Licence v3.0 (#2916, space-data-network-modules PR #702); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:space-infrastructure",
+      "reason": "com.digitalarsenal.data-source.space-infrastructure 0.2.0 records space-surveillance and missile-warning sites and their sensors ($SIT, $SNR) from Wikidata (CC0), Wikipedia (CC BY-SA 4.0) and OpenStreetMap (ODbL), and the UK National Space Operations Centre at RAF High Wycombe as a site and a placeholder organization ($EPM) from GOV.UK (Open Government Licence v3.0) (#2916, space-data-network-modules PR #702); not yet in the live commercial module catalog"
     }
   ],
   "plannedCapabilities": [
