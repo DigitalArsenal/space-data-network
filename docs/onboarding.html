@@ -5,7 +5,7 @@
   <link rel="stylesheet" href="assets/sdn-chrome/sdn-chrome.css">
   <script src="assets/sdn-chrome/sdn-chrome.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Space Data Network downloads and onboarding are coming soon. Sign up for updates or review the IT and security spec sheet.">
+  <meta name="description" content="Publish a ground station or SDR feed to the Space Data Network in 10 minutes: install a node, query live orbits and RF transmitters locally, publish SigMF captures, and build signed WASM protocol decoders.">
   <meta name="theme-color" content="#000000">
   <title>Get started &middot; Space Data Network</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><defs><linearGradient id='t' gradientUnits='userSpaceOnUse' x1='16' y1='29' x2='16' y2='3'><stop offset='0' stop-color='%23f5a524' stop-opacity='0'/><stop offset='.55' stop-color='%23f5a524' stop-opacity='.55'/><stop offset='1' stop-color='%23f5a524'/></linearGradient></defs><circle cx='16' cy='16' r='13' stroke='%23f5f5f7' stroke-width='1.6' opacity='.3'/><path d='M16 29A13 13 0 0 1 16 3' stroke='url(%23t)' stroke-width='2.2' stroke-linecap='round'/><path d='M16 10.2L10.4 20.1H21.6Z' stroke='%23f5f5f7' stroke-width='1.6' stroke-linejoin='round'/><circle cx='16' cy='10.2' r='2.6' fill='%23f5f5f7'/><circle cx='10.4' cy='20.1' r='2.6' fill='%23f5f5f7'/><circle cx='21.6' cy='20.1' r='2.6' fill='%23f5f5f7'/><circle cx='16' cy='3' r='2.5' fill='%23f5a524'/></svg>">
@@ -25,19 +25,32 @@
       --sdn-stack-header-mobile-link-size: 16px;
     }
 
-    .intro { padding: 64px 0 24px; display: grid; gap: 18px; }
+    .intro { padding: 64px 0 28px; display: grid; gap: 18px; }
     .toc { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; counter-reset: toc; }
     .toc a { display: inline-block; text-decoration: none; font-size: 14px; color: var(--text-2); padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: rgba(255,255,255,.03); }
     .toc a:hover { color: var(--text); border-color: var(--border-strong); }
 
-    .step { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.45fr); gap: 36px; align-items: center; padding: 44px 0; border-top: 1px solid var(--border); }
+    .step { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr); gap: 36px; align-items: start; padding: 44px 0; border-top: 1px solid var(--border); }
     .step:first-of-type { border-top: 0; }
     .step-text { display: grid; gap: 12px; align-content: start; }
+    .step-code { display: grid; gap: 12px; align-content: start; min-width: 0; }
+    .step-code .code { margin-top: 0; }
     .step-num { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px; color: #000; background: var(--accent); }
     .step-text p { color: var(--text-2); }
-    .step-text ol { color: var(--text-2); padding-left: 20px; display: grid; gap: 4px; }
-    .step-text b { color: var(--text); font-weight: 600; }
-    .step-text .note { font-size: 14px; color: var(--muted); }
+    .step-text ol, .step-text ul { color: var(--text-2); padding-left: 20px; display: grid; gap: 6px; }
+    .step-text b, .step-text strong { color: var(--text); font-weight: 600; }
+    .step-text a, .checklist a { text-decoration: underline; text-underline-offset: 2px; }
+    .step .note { font-size: 14px; color: var(--muted); text-align: left; margin: 4px 0 0; max-width: none; }
+    .step p code, .step li code, .checklist p code, .checklist li code, .intro code { background: var(--inline-code); padding: 1px 6px; border-radius: 5px; font-size: 0.9em; }
+    :root[data-theme="light"] .code .copy { color: rgba(245, 245, 247, 0.86); background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18); }
+    :root[data-theme="light"] .code .copy:hover { color: #fff; }
+    .checklist-shell { border-color: rgba(245, 165, 36, 0.35); display: grid; gap: 20px; }
+    .checklist-head { display: grid; gap: 8px; }
+    .checklist-head p { color: var(--text-2); max-width: 780px; }
+    .checklist-item { display: grid; gap: 8px; align-content: start; padding: 18px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--wash); }
+    .checklist-item h3 { font-size: 16px; margin: 0; }
+    .checklist-item p { font-size: 14.5px; color: var(--text-2); margin: 0; }
+    .checklist-tag { display: inline-flex; width: fit-content; padding: 3px 9px; border-radius: 999px; font: 600 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border: 1px solid rgba(245, 165, 36, 0.32); }
     .shot { display: block; border-radius: 14px; overflow: hidden; border: 1px solid var(--border-strong); background: #f9fafb; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
     .shot img { width: 100%; height: auto; }
     .shot.narrow { max-width: 560px; justify-self: center; }
@@ -83,18 +96,146 @@
   </header>
 
   <main class="wrap">
-    <section class="intro" id="install" style="text-align:center;justify-items:center">
-      <p class="eyebrow">Coming soon</p>
-      <h1 style="font-size:clamp(34px,5vw,54px)">Sign up for updates</h1>
-      <p class="lede" style="max-width:520px">Downloads are coming soon. Leave your info below and we&rsquo;ll email you when they&rsquo;re ready.</p>
+    <section class="intro" id="install">
+      <p class="eyebrow">10-Minute Quickstart</p>
+      <h1 style="font-size:clamp(34px,5vw,56px)">Publish a Ground Station / SDR Feed in 10 Minutes</h1>
+      <p class="lede">Install a local Space Data Network node, query live orbits (<code>$OMM</code>) and SatNOGS RF transmitters (<code>$RFB</code>) over loopback, publish signed SigMF or <code>b210</code> captures (<code>$SIT</code>, <code>$SNR</code>, <code>$IQC</code>, <code>$RFO</code>), and build sandboxed WebAssembly protocol decoders (<code>$PLG</code>).</p>
+      <ul class="toc" aria-label="Quickstart sections">
+        <li><a href="#install-node">1. Install &amp; identity</a></li>
+        <li><a href="#query-local">2. Query orbits &amp; RF</a></li>
+        <li><a href="#publish-sdr">3. Publish SigMF / SDR</a></li>
+        <li><a href="#wasm-decoder">4. WASM decoder</a></li>
+        <li><a href="#lawful-rf">Lawful RF checklist</a></li>
+        <li><a href="#early-access">Release updates</a></li>
+        <li><a href="#security-review">IT spec sheet</a></li>
+      </ul>
     </section>
 
-    <section class="block" id="early-access" style="padding-top:8px">
+    <section class="step" id="install-node">
+      <div class="step-text">
+        <span class="step-num">1</span>
+        <h2>Install &amp; create your node identity</h2>
+        <p>Install the <code>spacedatanetwork</code> daemon on macOS, Linux, or Windows, confirm the node is running, and run the identity wizard to create your BIP-39/BIP-32 + Ed25519 cryptographic identity and public <code>$EPM</code> listing.</p>
+        <p class="note">Local nodes listen on <code>http://127.0.0.1:7173</code> by default (<code>spacedatanetwork status</code> prints the active admin URL). See <a href="INSTALL.md">INSTALL.md</a> for bare-metal services, Docker, and Linux key password files.</p>
+      </div>
+      <div class="step-code">
+        <div class="code"><span class="label">macOS / Linux</span><button class="copy" type="button">Copy</button><pre><code>curl -fsSL https://spacedatanetwork.org/install.sh | bash
+spacedatanetwork status
+spacedatanetwork identity wizard</code></pre></div>
+        <div class="code"><span class="label">Windows PowerShell</span><button class="copy" type="button">Copy</button><pre><code>irm https://spacedatanetwork.org/install.ps1 | iex
+spacedatanetwork status
+spacedatanetwork identity wizard</code></pre></div>
+      </div>
+    </section>
+
+    <section class="step" id="query-local">
+      <div class="step-text">
+        <span class="step-num">2</span>
+        <h2>Query live orbits &amp; RF transmitters locally</h2>
+        <p>Point dish-tracking scripts, Doppler schedulers, and AI agent tools at your local loopback node (<code>http://127.0.0.1:7173</code>) to read the entire catalog of live <code>$OMM</code> orbits (and <code>$OCM</code> ephemerides) alongside SatNOGS <code>$RFB</code> transmitter tables with zero cloud API rate limits.</p>
+        <p class="note">Public catalog schemas are readable anonymously on loopback. Browse <code>http://127.0.0.1:7173/api/v1/docs</code> on your running node or see <a href="AGENT-API-GUIDE.md">AGENT-API-GUIDE.md</a> for <code>$QRP</code> cursor pagination and FlatBuffer streams.</p>
+      </div>
+      <div class="step-code">
+        <div class="code"><span class="label">Local loopback API &amp; CLI</span><button class="copy" type="button">Copy</button><pre><code># Export live orbital elements from your local store as CSV
+spacedatanetwork search data --schema OMM --format csv
+
+# Fetch live SatNOGS RF transmitters ($RFB) from loopback
+curl http://127.0.0.1:7173/api/v1/data/rfb/bulk
+
+# Fetch live orbits ($OMM) over loopback for pointing &amp; Doppler
+curl http://127.0.0.1:7173/api/v1/data/omm/bulk</code></pre></div>
+      </div>
+    </section>
+
+    <section class="step" id="publish-sdr">
+      <div class="step-text">
+        <span class="step-num">3</span>
+        <h2>Publish your ground station &amp; SigMF / <code>b210</code> passes</h2>
+        <p>Use <code>com.digitalarsenal.data-source.sdr-station-publisher</code> (<code>data-source/sdr-station-publisher</code> in <a href="https://github.com/DigitalArsenal/space-data-network-modules" target="_blank" rel="noopener">space-data-network-modules</a>) to normalize your ground station (<code>$SIT</code>, <code>$SNR</code>) and pass captures (<code>$IQC</code>, <code>$RFO</code>) into canonical FlatBuffer batches published as signed <code>$PNM</code> updates.</p>
+        <p>The publisher is strictly <strong>process-isolated across the SigMF / TOML file boundary</strong>, so GPL-3.0 or vendor SDR capture drivers (such as <code>B210-open-fpga</code>, UHD, RTL-SDR, or SatNOGS) run in separate processes and never link into Apache-2.0 SDN code.</p>
+        <ul>
+          <li><code>--file &lt;capture.sigmf-meta|capture.toml&gt;</code> &mdash; publish a single SigMF or <code>b210-open-fpga</code> TOML capture instead of scanning a directory.</li>
+          <li><code>--watch</code> &mdash; monitor a capture directory and publish each new pass automatically.</li>
+          <li><code>--dry-run</code> &mdash; validate bands, Doppler math, and FlatBuffer output locally without publishing to a node.</li>
+        </ul>
+      </div>
+      <div class="step-code">
+        <div class="code"><span class="label">SigMF / b210 station publisher CLI</span><button class="copy" type="button">Copy</button><pre><code>node data-source/sdr-station-publisher/bin/sdn-publish-sigmf.mjs \
+  --station ./station.json \
+  --dir ./captures \
+  --node http://127.0.0.1:7173 \
+  --session-token "$SDN_SESSION_TOKEN" \
+  --pin-preview</code></pre></div>
+        <p class="note">Pass your node session token via <code>--session-token</code> or <code>SDN_SESSION_TOKEN</code> (see <a href="AGENT-API-GUIDE.md">AGENT-API-GUIDE.md</a> for <code>/api/auth/challenge</code>). Published <code>$SIT</code> stations, <code>$IQC</code> waterfalls, and <code>$RFO</code> Doppler passes also visualize live in SpaceAware.io RF mode.</p>
+      </div>
+    </section>
+
+    <section class="step" id="wasm-decoder">
+      <div class="step-text">
+        <span class="step-num">4</span>
+        <h2>Scaffold, test, sign, and publish a WASM protocol decoder</h2>
+        <p>Generate a custom or agent-authored protocol decoder (<code>$PLG</code>) with <code>space-data-module init --family rf-decoder</code> from the <a href="https://digitalarsenal.github.io/space-data-module-sdk/" target="_blank" rel="noopener">Space Data Module SDK</a>.</p>
+        <p>Decoders compile to one sandboxed WebAssembly binary with <strong>zero ambient I/O capabilities</strong> (<code>capabilities: []</code>) and run identically in WasmEdge on ground nodes and in-browser on <a href="https://spaceaware.io" target="_blank" rel="noopener">spaceaware.io</a>: <code>$IQC</code> &rarr; <code>$RFO</code> one-way Doppler and range-rate, and <code>$TMF</code> CCSDS 132.0-B-2 frames &rarr; unpacked <code>$TMF</code> / <code>$XTC</code>.</p>
+        <p class="note"><code>npm test</code> runs the bundled SigMF and CCSDS fixture harness across browser and native WasmEdge to verify byte-identical outputs. Once signed, publish your decoder open or paid via <code>$STF</code> / <code>$PLG</code>.</p>
+      </div>
+      <div class="step-code">
+        <div class="code"><span class="label">Non-interactive rf-decoder loop</span><button class="copy" type="button">Copy</button><pre><code>npx space-data-module init --family rf-decoder \
+  --name my-sat-decoder --out ./my-sat-decoder --json
+cd ./my-sat-decoder &amp;&amp; npm install
+node build.mjs --unsigned
+npx space-data-module check --manifest plugin-manifest.json \
+  --wasm dist/isomorphic/module.wasm --json
+npx space-data-module sign --wasm dist/isomorphic/module.wasm \
+  --key ./keypair.json --out dist/isomorphic/module.wasm
+npm test</code></pre></div>
+      </div>
+    </section>
+
+    <section class="block checklist" id="lawful-rf" style="padding:36px 0 44px">
+      <div class="card checklist-shell">
+        <div class="checklist-head">
+          <p class="eyebrow" style="margin-bottom:0">Provenance &amp; Spectrum Policy</p>
+          <h2>Lawful RF publishing checklist</h2>
+          <p>Every capture emitted by the ground-station publisher carries explicit provenance and defaults to conservative custody and lawful-band guardrails.</p>
+        </div>
+        <div class="grid grid-3">
+          <div class="checklist-item">
+            <span class="checklist-tag">License fidelity</span>
+            <h3>Per-capture license rides verbatim in <code>$IQC</code></h3>
+            <p>Each capture&rsquo;s license string is preserved verbatim on its <code>$IQC</code> record. When a capture omits a license, the field stays empty (unknown terms) and is never defaulted to public domain.</p>
+          </div>
+          <div class="checklist-item">
+            <span class="checklist-tag">Storage custody</span>
+            <h3><code>UPSTREAM_ONLY</code> raw baseband by default</h3>
+            <p>Multi-GB raw IQ baseband files default to <code>CUSTODY = UPSTREAM_ONLY</code> pointer records so you never flood your node. Use <code>--pin-preview</code> to pin compact waterfall previews to IPFS.</p>
+          </div>
+          <div class="checklist-item">
+            <span class="checklist-tag">Band guardrail</span>
+            <h3>Lawful amateur &amp; public-satellite bands only</h3>
+            <p>Public feeds stay strictly on amateur-sat, NOAA / Meteor / GOES weather, ISS beacons / SSTV, GNSS, space research, and radio astronomy bands. The WASM module&rsquo;s default <code>public_band_policy</code> refuses private cellular, GSM, and subscriber allocations with <code>restricted_spectrum_band</code>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="spaceaware-preview" style="padding-top:12px;padding-bottom:36px">
+      <div class="sa-showcase">
+        <a class="sa-shot" href="https://spaceaware.io" target="_blank" rel="noopener">
+          <img src="img/spaceaware-preview.webp" width="1440" height="810" loading="lazy" alt="Live orbital tracking view on SpaceAware.io">
+        </a>
+        <div class="sa-showcase-bar">
+          <a href="https://spaceaware.io" class="btn btn-primary" target="_blank" rel="noopener">Explore SpaceAware &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="early-access" style="padding-top:12px">
       <div class="epm-signup-shell">
         <div class="card epm-signup-card">
           <div class="epm-signup-head">
             <span class="epm-pill">Coming Soon</span>
-            <h2>Get notified when downloads open</h2>
+            <h2>Get notified when desktop downloads open</h2>
+            <p class="epm-lede">Command-line node installs are live above. Leave your info below for desktop app releases and network updates.</p>
           </div>
           <form class="epm-form" data-epm-signup data-source="spacedatanetwork-onboarding" novalidate>
             <div class="epm-field">
@@ -139,17 +280,6 @@
               <a href="https://spaceaware.io/#/signup">Open standalone signup page</a> &middot; <a href="#security-review">IT spec sheet</a>
             </p>
           </form>
-        </div>
-      </div>
-    </section>
-
-    <section class="block" id="install-node" style="padding-top:12px">
-      <div class="sa-showcase">
-        <a class="sa-shot" href="https://spaceaware.io" target="_blank" rel="noopener">
-          <img src="img/spaceaware-preview.webp" width="1440" height="810" loading="lazy" alt="Live orbital tracking view on SpaceAware.io">
-        </a>
-        <div class="sa-showcase-bar">
-          <a href="https://spaceaware.io" class="btn btn-primary" target="_blank" rel="noopener">Explore SpaceAware &rarr;</a>
         </div>
       </div>
     </section>

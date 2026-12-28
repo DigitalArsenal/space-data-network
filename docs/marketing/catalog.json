@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-28",
   "consoleBuild": "20261013T204527Z",
   "pricing": {
     "status": "owner-directed",
@@ -2427,7 +2427,8 @@
         "Monostatic radar range equation (pulse compression, coherent/non-coherent integration, unambiguous range/Doppler), exact Swerling 0-4 Marcum-Q/Meyer-Mayer detection probabilities with Albersheim/exact SNR inversion, and Brent root-refined time-varying $ACW detection/SNR constraints (evaluate_monostatic_radar)",
         "Physical target RCS patterns across aspect and wavelength (evaluate_target_rcs): exact Mie conducting sphere, rectangular/circular flat plates, triangular/square trihedral and dihedral corner reflectors, circular cylinder, cone-sphere, 2D bilinear dBsm tables and coherent multi-scatterer composites",
         "Bistatic radar equation with exact Ovals of Cassini across all three regimes, bistatic Doppler shift, Babinet forward-scatter enhancement and Brent root-refined $ACW access windows (evaluate_bistatic_radar), plus search power-aperture, Cram\u00e9r-Rao monopulse track accuracy and MFAR search/track timeline resource scheduling (evaluate_multifunction_radar)",
-        "Stripmap, Spotlight and ScanSAR ground-range/azimuth resolution, NESZ, Gauss-Legendre AASR, spherical-Earth RASR and PRF diamond diagrams emitting $SAR/$PCE (evaluate_sar_performance), plus coherent 2D FFT ISAR, time-domain backprojection Spotlight SAR, aspect-sweep HRRP and STFT micro-Doppler spectrogram synthesis (synthesize_radar_imagery)"
+        "Stripmap, Spotlight and ScanSAR ground-range/azimuth resolution, NESZ, Gauss-Legendre AASR, spherical-Earth RASR and PRF diamond diagrams emitting $SAR/$PCE (evaluate_sar_performance), plus coherent 2D FFT ISAR, time-domain backprojection Spotlight SAR, aspect-sweep HRRP and STFT micro-Doppler spectrogram synthesis (synthesize_radar_imagery)",
+        "Passive coherent location (PCL) Cassini-oval coverage, RF-monitor blind-spot contrast and multistatic UAS tracking over published SDN $SEN/$SIT/$RFB/$RDO/$DTT lanes (RF:PASSIVE RADAR (PCL))"
       ],
       "standards": [
         "SDS SIT",
@@ -2439,12 +2440,15 @@
       ],
       "access": "free",
       "delivery": "sdn-module",
-      "covers": [],
+      "covers": [
+        "RF:PASSIVE RADAR (PCL)"
+      ],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/radar-performance 0.1.0, com.digitalarsenal.analysis.radar-performance; modules 99f5b6206, PR #280, stack #748 / CAP-154..160, CAP-163); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/radar-performance 0.1.0 -> 0.2.0, com.digitalarsenal.analysis.radar-performance; modules 99f5b6206, PR #280, stack #748 / CAP-154..160, CAP-163; SpaceAware-UI PR #1192, commit dac9d319, stack #4016 RF:PASSIVE RADAR (PCL)); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "analysis",
       "freeCapabilities": [
-        "Open Apache-2.0 browser-local and node-local monostatic/bistatic radar, physical RCS, MFAR scheduling, SAR performance and ISAR/SAR imagery synthesis"
+        "Open Apache-2.0 browser-local and node-local monostatic/bistatic radar, physical RCS, MFAR scheduling, SAR performance and ISAR/SAR imagery synthesis",
+        "Passive Radar (PCL) Cassini-oval coverage and multistatic UAS tracking (no account required)"
       ],
       "planNote": "The plan covers hosted analysis workflows and compute offload. Open WASM module execution stays free."
     },
@@ -3760,6 +3764,34 @@
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
       "evidence": "ANONYMOUS open Apache-2.0 modules (live modules.pmm read 2026-12-27: com.digitalarsenal.analysis.site-placement 0.1.0, launch-ascent-analysis 0.1.0, com.digitalarsenal.analysis.launch-notices 0.4.0, com.digitalarsenal.analysis.launch-trajectory 0.10.0). These methods are in analysis/site-placement 0.2.0, launch-ascent 0.8.0, launch-notices 0.5.0 and launch-trajectory 0.11.0 (stack #3474; space-data-network-modules PR #698), not yet published to live modules.pmm; Chromium and WasmEdge 1/4-thread parity",
+      "plan": "free"
+    },
+    {
+      "id": "sdr-station-publisher",
+      "name": "Ground-station SigMF / SDR publisher bridge",
+      "category": "network",
+      "tagline": "Publish local SDR captures and station metadata as signed SDS records",
+      "summary": "An isomorphic pure-transform WebAssembly module and thin process-isolated CLI that convert local ground-station definitions and SDR capture sidecars (SigMF .sigmf-meta and b210-open-fpga .toml) into canonical signed SDS $SIT, $SNR, $IQC, and $RFO FlatBuffer batches on your local SDN node, with lawful public/amateur-band guardrails and zero SDR driver linkage.",
+      "capabilities": [
+        "Normalizes ground-station definitions into linked canonical $SIT and $SNR records (build_station)",
+        "Converts standard SigMF (.sigmf-meta) and b210-open-fpga (.toml) capture sidecars into canonical $IQC and exact one-way Doppler $RFO records with SI speed-of-light range-rate math (normalize_capture)",
+        "Process-isolated across file and HTTP boundaries so GPL-3.0 or vendor SDR drivers (B210-open-fpga, UHD, RTL-SDR, SatNOGS, gr-satellites) never link into Apache-2.0 SDN code",
+        "Default lawful public/amateur-band compliance guardrail (public_band_policy = true) refuses private cellular, GSM, UMTS, LTE, PCS, DECT, and AWS subscriber allocations with error code restricted_spectrum_band",
+        "Preserves verbatim SigMF Hz units, DATATYPE, per-capture LICENSE (absent stays unknown), IQCAnnotation.GENERATOR (human vs. AI-agent provenance), UPSTREAM_ONLY default custody, and optional IPFS waterfall preview pinning (--pin-preview)"
+      ],
+      "standards": [
+        "SDS SIT",
+        "SDS SNR",
+        "SDS IQC",
+        "SDS RFO",
+        "SDS PNM",
+        "SigMF 1.0"
+      ],
+      "access": "free",
+      "delivery": "sdn-module",
+      "covers": [],
+      "learnMore": "https://spacedatanetwork.org/onboarding.html",
+      "evidence": "ANONYMOUS open Apache-2.0 module (com.digitalarsenal.data-source.sdr-station-publisher 0.1.0; data-source/sdr-station-publisher; stack #4286; space-data-network-modules PR #716, commit 540bb29), not yet published to live modules.pmm; ML-DSA-65 signed (sdm-dev-test-pqc-2026), zero ambient I/O (capabilities: []), passing Node and native WasmEdge parity and local publish E2E; live RF-mode $IQC/$RFO pass visualization in SpaceAware-UI PR #1197 (#4287)",
       "plan": "free"
     }
   ],
@@ -5544,7 +5576,8 @@
         "globe-environment",
         "spaceaware-account",
         "dsn-now",
-        "microwave-power-beaming"
+        "microwave-power-beaming",
+        "sdr-station-publisher"
       ],
       "pricing": "request",
       "price": null
@@ -5643,7 +5676,8 @@
         "study-review",
         "embed-api",
         "nei-model-monitor",
-        "skydex-discovery"
+        "skydex-discovery",
+        "sdr-station-publisher"
       ],
       "pricing": "request",
       "price": null
@@ -5776,7 +5810,8 @@
         "soho-lasco-debris-fit",
         "active-nei-radiometry",
         "microwave-power-beaming",
-        "offshore-sea-launch"
+        "offshore-sea-launch",
+        "sdr-station-publisher"
       ],
       "pricing": "request",
       "price": null
@@ -5838,6 +5873,7 @@
     "RF:GNSS INTEGRITY",
     "RF:JAM ASSESS",
     "RF:EMITTER LOG",
+    "RF:PASSIVE RADAR (PCL)",
     "CAM:FROM/TO",
     "CAM:VIEW FROM",
     "CAM:PATH",
