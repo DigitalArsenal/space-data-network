@@ -3810,6 +3810,40 @@
       "learnMore": "https://spacedatanetwork.org/onboarding.html",
       "evidence": "ANONYMOUS open Apache-2.0 module (com.digitalarsenal.data-source.sdr-station-publisher 0.1.0; data-source/sdr-station-publisher; stack #4286; space-data-network-modules PR #716, commit 540bb29), not yet published to live modules.pmm; ML-DSA-65 signed (sdm-dev-test-pqc-2026), zero ambient I/O (capabilities: []), passing Node and native WasmEdge parity and local publish E2E; live RF-mode $IQC/$RFO pass visualization in SpaceAware-UI PR #1197 (#4287)",
       "plan": "free"
+    },
+    {
+      "id": "real-hardware-launch-vab",
+      "name": "Real-hardware rocket builder (VAB) and 6-DOF launch flight deck",
+      "category": "flight-dynamics",
+      "tagline": "Assemble real flight hardware in 3D and fly 6-DOF launches from real pads",
+      "summary": "Build modular multi-stage rockets from manufacturer-published real flight hardware parts ($SPC/$ROC/$VAS) inside a dedicated 3D Vehicle Assembly Building, run NASA SP-8007 / MMPDS structural and static-fire bench checks in WASM, roll out to real launch pads ($SIT), and fly full 6-DOF ascents with a WASM-driven Navball, volumetric plumes, manual staging, crew LAS abort, parachutes and reversible pad-blast revert.",
+      "capabilities": [
+        "3D Vehicle Assembly Building (OrbPro AssemblyScene) with 44 real flight hardware parts, 12 real launch vehicles, 13 real launch complexes/pads and 5 reference assemblies (Falcon 9 Block 5 + Crew Dragon, Electron, Vulcan Centaur VC2S, SLS Block 1 + Orion, and Starship/Super Heavy explicitly labeled ASSUMED)",
+        "Opt-in parametric structural tank sizing constrained by NASA SP-8007 shell buckling and MMPDS alloy tables (Al-Li 2195, Al 2219, 304L Stainless, CFRP IM7/8552)",
+        "Live WASM mass, Tsiolkovsky delta-v, liftoff TWR, aerodynamic stability, SP-8007 stress/MoS overlays and in-VAB bench tests (Static Fire, Aero/Spin, Mission Closure)",
+        "Real-time 6-DOF launch ascent runtime (unmodified JSBSim 1.3.3 in WASM, validated against NASA TM-2015-218675 Case 17 to 12.12 m <= 15 m) with hold-down clamps, single-step manual staging, crew LAS abort, two-stage recovery chutes, volumetric plumes and reversible RealityEdge pad blasts on RUD",
+        "One-click Quick Launch from Burn -> Launch (MNV:LAUNCH) and + New -> Rocket & mission builder"
+      ],
+      "standards": [
+        "SDS VAS",
+        "SDS ROC",
+        "SDS SPC",
+        "SDS SIT",
+        "SDS VAM",
+        "SDS PVD",
+        "SDS PVS",
+        "SDS PCE",
+        "SDS FIL",
+        "glTF 2.0"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "MNV:LAUNCH"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "SpaceAware-UI PR #1250 (e4e4d45f), OrbPro PRs #683/#684/#685/#686 (cb029d2d), space-data-network-modules PR #742 (d51cc345: data-source/launch-hardware 0.1.0, analysis/vehicle-compiler 0.1.0, analysis/hardware-model-builder 0.4.0, dynamics/launch-ascent 0.1.0), SDS 1.395.0, SDK 0.25.0 (stack #4425, #4426, #4427, #4428, #4429). Headless Chromium E2E ksp-launch-vab-4428-4429-verify.mjs 16/16 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5411,6 +5445,26 @@
       "licenseClass": "Reproducible",
       "licenseId": "CC-BY-4.0",
       "termsUrl": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "id": "real-launch-hardware-guides",
+      "name": "Launch vehicle user guides, NASA SP-8007 buckling criteria & NASA TM-2015-218675",
+      "provider": "SpaceX, Rocket Lab, ULA, NASA, ArianeGroup, JAXA, Mitsubishi Heavy Industries, Roscosmos & NASA NTRS",
+      "url": "https://ntrs.nasa.gov/",
+      "data": "Published launch-vehicle stages, engines, fairings, capsules, launch complexes/pads ($ROC/$SPC/$SIT/$VAS), NASA SP-8007 cylindrical shell buckling criteria, MMPDS aerospace alloy properties, and NASA TM-2015-218675 6-DOF ascent check-case verification.",
+      "arrival": "built-in",
+      "via": [
+        "data-source/launch-hardware",
+        "analysis/vehicle-compiler",
+        "analysis/hardware-model-builder",
+        "dynamics/launch-ascent"
+      ],
+      "modules": [
+        "real-hardware-launch-vab"
+      ],
+      "terms": "Published public specifications and US Government NASA technical standards (public domain); unpublished estimates explicitly marked ASSUMED",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://ntrs.nasa.gov/"
     }
   ],
   "bundles": [
@@ -5576,7 +5630,8 @@
         "mission-timeline",
         "mission-planning",
         "spaceaware-account",
-        "offshore-sea-launch"
+        "offshore-sea-launch",
+        "real-hardware-launch-vab"
       ],
       "pricing": "request",
       "price": null
@@ -5848,7 +5903,8 @@
         "active-nei-radiometry",
         "microwave-power-beaming",
         "offshore-sea-launch",
-        "sdr-station-publisher"
+        "sdr-station-publisher",
+        "real-hardware-launch-vab"
       ],
       "pricing": "request",
       "price": null
@@ -5993,7 +6049,8 @@
     "PLN:ADVERSARY COVERAGE",
     "PLN:PATH AVAILABILITY",
     "PLN:CANDIDATE TARGETS",
-    "PLN:PLAN PRODUCTS"
+    "PLN:PLAN PRODUCTS",
+    "MNV:LAUNCH"
   ],
   "notListed": [
     {
@@ -6215,6 +6272,18 @@
     {
       "key": "module:plume-emissions",
       "reason": "com.digitalarsenal.analysis.plume-emissions 0.1.0 estimates single-facility trace-gas emission rates (kg/hr) and pre-operational vs active baseline deltas into $ENV point-source emissions via wind-rotated exponentially modified Gaussian (EMG) and cross-sectional flux (CSF) mass-balance inversion over $ENV trace-gas retrievals, $SIT facilities and $WXF wind fields (#3479, space-data-network-modules PR #706); not yet in the live commercial module catalog"
+    },
+    {
+      "key": "module:launch-hardware",
+      "reason": "com.digitalarsenal.data-source.launch-hardware 0.1.0 emits 12 real launch vehicles ($ROC), 44 real flight hardware parts ($SPC), 13 real launch pads ($SIT) and 5 reference assemblies ($VAS) from published manufacturer guides and NASA NTRS; unpublished Starship/Super Heavy figures are explicitly marked ASSUMED and unknown values remain NaN (modules PR #742, stack #4427). Bundled with the console VAB; not sold on its own."
+    },
+    {
+      "key": "module:vehicle-compiler",
+      "reason": "com.digitalarsenal.analysis.vehicle-compiler 0.1.0 compiles any modular $VAS launch vehicle assembly into stage mass, Tsiolkovsky delta-v, liftoff TWR (flagging Stays on the pad when TWR <= 1), aerodynamic static stability, NASA SP-8007 buckling / MMPDS alloy structural margins and in-VAB bench tests (Static Fire, Aero/Spin, Mission Closure) (modules PR #742, stack #4427). Bundled with the console VAB; not sold on its own."
+    },
+    {
+      "key": "module:launch-ascent",
+      "reason": "com.digitalarsenal.dynamics.launch-ascent 0.1.0 flies multi-stage real-hardware rockets in 6-DOF with JSBSim 1.3.3 compiled unchanged into isomorphic WASM (validated on NASA TM-2015-218675 Case 17 to 12.12 m <= 15 m), supporting custom $VAS ASSEMBLY_BYTES, hold-down clamps, manual staging, crew LAS abort, two-stage recovery chutes, breakup events and WASM navball body vectors ($PVS/$PVD) (modules PR #742, stack #4427). JSBSim is LGPL-2.1. Bundled with the console launch flight deck; not sold on its own."
     }
   ],
   "plannedCapabilities": [
