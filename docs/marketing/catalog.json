@@ -2757,7 +2757,8 @@
         "Four-branch stable and unstable invariant manifolds (Wu+, Wu-, Ws+, Ws-) transported along periodic orbits via monodromy Floquet eigenvectors and 6x6 STM propagation with Jacobi conservation, Floquet exponential departure verification, CR3BP time-reversal symmetry verification, lunar/Earth periapsis close-approach extraction and stopping-plane/sphere termination (compute_manifolds_and_sections -> $TBP/$OEM/$PCE)",
         "Arbitrary hyperplane (n_r . r + n_v . v = d) and constant-radius sphere (||r - r_c|| = R_s) Poincare sections with Brent-Newton crossing refinement (|g| < 1e-13) and directional filtering, plus general zero-Delta-V ballistic heteroclinic (L1 <-> L2) and homoclinic (L1 -> L1, L2 -> L2) connection search and 2D Newton section shooting (< 1e-6 m/s) (compute_manifolds_and_sections -> $TBP/$OEM/$PCE)",
         "Multi-body RKF78 CR3BP and Sun-perturbed BCR4BP cislunar orbit determination (iterated Batch-LSQ, Joseph-form EKF and Householder Square-Root Information Filter SRIF) over canonical $TDM Earth DSN 2-way range and Doppler, Earth optical RA/Dec, lunar-surface optical and $OEM cislunar crosslink tracking with 6x6 SPD synodic/ECI covariance and NEES/NIS calibration reporting (estimate_cislunar_orbit -> $TBP/$OEM/$PCE)",
-        "Multi-body CR3BP boundary-value initial orbit determination (Range+Angles and Angles-Only double-r shooting) benchmarked directly against classical two-body Earth-centered Lambert IOD, plus zero-apriori autonomous iod_and_od over canonical SDS binary ports ($TBP, $OEM, $TDM, $PCE, MCFG) with bit-identical Chromium headless shell and WasmEdge parity (estimate_cislunar_orbit)"
+        "Multi-body CR3BP boundary-value initial orbit determination (Range+Angles and Angles-Only double-r shooting) benchmarked directly against classical two-body Earth-centered Lambert IOD, plus zero-apriori autonomous iod_and_od over canonical SDS binary ports ($TBP, $OEM, $TDM, $PCE, MCFG) with bit-identical Chromium headless shell and WasmEdge parity (estimate_cislunar_orbit)",
+        "Nonlinear CR3BP quasi-periodic L1/L2 Lissajous tori via Howell-Pernicka two-level multiple shooting (Jacobi drift ~2.1e-13), paired L1/L2 Halos, L4/L5 short-period continuation kidney-bean family (11 orbits, closure 4.2e-13), 9-day 3:1 resonant 3-lobed Earth-Moon cyclers (orb 9.11 d, ha 347,380 km, closure 2.3e-10), super-synchronous Earth relays, Lunar DROs and full 9-segment 605-satellite cislunar constellation design (design_lunarlink_orbits -> $TBP/$OEM/$PCE)"
       ],
       "standards": [
         "SDS TBP",
@@ -2769,7 +2770,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/cislunar-design-od 0.1.0, com.digitalarsenal.analysis.cislunar-design-od; modules 99fb0a70d, PR #290, stack #750, #757 / CAP-098, CAP-100, CAP-101, CAP-104); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/cislunar-design-od 0.3.0, com.digitalarsenal.analysis.cislunar-design-od; modules af853af8, PR #750, stack #4441, #4440, #3748, #750, #757 / CAP-098, CAP-100, CAP-101, CAP-104); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local cislunar periodic-orbit family continuation, bifurcation detection, 4-branch invariant manifolds, arbitrary Poincare sections, ballistic heteroclinic/homoclinic connections and multi-body CR3BP/BCR4BP IOD and orbit determination"
@@ -2976,13 +2977,15 @@
         "IAU 2015 central-body oblate and triaxial ellipsoid and rotational frame library (Earth WGS-84, Moon IAU/GRAIL, Mars, Mercury, Venus, Jupiter, Saturn, Europa, Titan, Phobos, Ceres and custom triaxial bodies) with exact planetodetic/body-fixed Cartesian round-trip transforms, local ENU frames, body-fixed/inertial rotations, ray-ellipsoid limb occlusion, 360-deg piecewise-linear and periodic cubic-spline terrain horizon masks (CAP-003), and planetary area-target polygon ellipsoidal/Gauss-Bonnet geodesic area, centroid, point-in-polygon testing and equal-area interior grid sampling (CAP-004) (evaluate_body_frame_and_geometry -> $PCE)",
         "Multi-body spacecraft-to-site, spacecraft-to-region and inter-spacecraft access interval finder over $OEM, $SIT and $SNR with Brent-Dekker root-finding (< 1e-9 s) enforcing 360-deg azimuth-dependent terrain masks, area-target visibility, sensor FOV cones, central-body limb occultation, slant-range bounds and solar lighting/eclipse constraints (CAP-118) (evaluate_multibody_sites_and_access -> $ACW/$PCE)",
         "Equal-area Fibonacci, regular lat-lon and polygon-clipped multi-body coverage grid evaluator across any central body's ellipsoid computing area-weighted 1/2/4/N-fold coverage, Brent-refined max/mean/p95 revisit gap and response time, elevation/range statistics, GDOP/PDOP, weighted composite scores and arbitrary safe custom qualitative Figure of Merit (FOM) expression scoring with EXCELLENT/GOOD/MARGINAL/POOR tiers (CAP-128, CAP-124) (evaluate_multibody_coverage_and_fom -> $PCE)",
-        "Time-evolving constellation link graph and multi-hop routing over multi-satellite $OEM trajectories, $SIT ground stations and $SNR RF/optical terminals enforcing ISL/SGL range, central-body limb clearance, cone angles, terrain masks and concurrent terminal caps, emitting per-link Brent-refined $ACW intervals, weighted adjacency matrices (latency, capacity, margin), algebraic connectivity (Fiedler lambda_2), connected components, diameter, average degree and shortest-latency / max-bottleneck-capacity multi-hop Dijkstra paths with temporal handover counts, verified byte-identical across Chromium headless shell and WasmEdge (CAP-120) (compute_constellation_link_graph -> $ACW/$PCE)"
+        "Time-evolving constellation link graph and multi-hop routing over multi-satellite $OEM trajectories, $SIT ground stations and $SNR RF/optical terminals enforcing ISL/SGL range, central-body limb clearance, cone angles, terrain masks and concurrent terminal caps, emitting per-link Brent-refined $ACW intervals, weighted adjacency matrices (latency, capacity, margin), algebraic connectivity (Fiedler lambda_2), connected components, diameter, average degree and shortest-latency / max-bottleneck-capacity multi-hop Dijkstra paths with temporal handover counts, verified byte-identical across Chromium headless shell and WasmEdge (CAP-120) (compute_constellation_link_graph -> $ACW/$PCE)",
+        "Cislunar 605-satellite constellation network evaluation: IAU 2015 Moon + LOLA terrain-masked surface 1/4-fold PNT and exact 4x4 GDOP/PDOP/TDOP (Shackleton Rim, Mare Tranquillitatis, Von Karman Far Side, Aristarchus + 72-pt equal-area lunar grid), 1550 nm Klein-Degnan multi-hop optical backhaul Dijkstra routing to LEO Starlink (1.42 s, 11.7 Gbps), 3.5-day translunar Starship Ka-band DVB-S2X corridor connectivity, and NASA MADCAP-style cislunar conjunction screening vs LRO, KPLO/Danuri and CAPSTONE NRHO (evaluate_lunarlink_network -> $ACW/$ACH/$PCE)"
       ],
       "standards": [
         "SDS SIT",
         "CCSDS OEM",
         "SDS SNR",
         "SDS ACW",
+        "SDS ACH",
         "SDS PCE",
         "IAU 2015"
       ],
@@ -2990,7 +2993,7 @@
       "delivery": "sdn-module",
       "covers": [],
       "learnMore": "https://spacedatanetwork.org/modules.html",
-      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/multibody-access-coverage 0.1.0, com.digitalarsenal.analysis.multibody-access-coverage; modules bf1a975e2, PR #297, stack #711, #709, #706 / CAP-003, CAP-004, CAP-118, CAP-120, CAP-124, CAP-128); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
+      "evidence": "ANONYMOUS open Apache-2.0 module (analysis/multibody-access-coverage 0.5.0, com.digitalarsenal.analysis.multibody-access-coverage; modules af853af8, PR #750, stack #4441, #4440, #2557, #2194, #711, #709, #706 / CAP-003, CAP-004, CAP-118, CAP-120, CAP-124, CAP-128); deployment/license/grant-policy.json explicitly sets policy open (ANONYMOUS); not yet published to live modules.pmm",
       "plan": "analysis",
       "freeCapabilities": [
         "Open Apache-2.0 browser-local and node-local IAU 2015 multi-body ellipsoid and frame transforms, 360-deg planetary ground-site horizon masks, area-target polygon geometry, Brent-refined multi-body $ACW access intervals, multi-body Fibonacci/polygon coverage with custom qualitative FOM expressions, and time-evolving constellation link graph and multi-hop Dijkstra latency routing"
@@ -3843,6 +3846,37 @@
       ],
       "learnMore": "https://spaceaware.io",
       "evidence": "SpaceAware-UI PR #1250 (e4e4d45f), OrbPro PRs #683/#684/#685/#686 (cb029d2d), space-data-network-modules PR #742 (d51cc345: data-source/launch-hardware 0.1.0, analysis/vehicle-compiler 0.1.0, analysis/hardware-model-builder 0.4.0, dynamics/launch-ascent 0.1.0), SDS 1.395.0, SDK 0.25.0 (stack #4425, #4426, #4427, #4428, #4429). Headless Chromium E2E ksp-launch-vab-4428-4429-verify.mjs 16/16 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "lunarlink-cislunar-architecture",
+      "name": "Cislunar 605-satellite constellation & nonlinear CR3BP Lissajous lab (Lunarlink)",
+      "category": "flight-dynamics",
+      "tagline": "Interactive 9-segment cislunar architecture, L1/L2 Lissajous tori, L4/L5 short-period families, 9-day cyclers, lunar PNT/DOP, 1550 nm Starlink optical backhaul & cislunar conjunction screening",
+      "summary": "Explore the 9-segment, 605-satellite cislunar constellation architecture (SpaceX Lunarlink FCC SAT-LOA-20261228-00510) and nonlinear Earth-Moon CR3BP orbit families directly in 3D from Analyze -> Lunarlink (ANL:LUNARLINK) and Analyze -> Three-Body Orbits (ANL:THREE-BODY ORBITS, Lissajous & Families tab). Computes Howell-Pernicka 2-level multiple-shooting L1/L2 Lissajous tori, paired Halos, L4/L5 short-period kidney-bean families, 9-day 3-lobed Earth-Moon cyclers, super-sync relays, Lunar DROs, lunar surface 1/4-fold PNT and GDOP/PDOP/TDOP, 1550 nm Klein-Degnan multi-hop optical backhaul to LEO Starlink, 3.5-day translunar Starship Ka-band corridor connectivity, and NASA MADCAP-style conjunction screening vs LRO, KPLO/Danuri and CAPSTONE NRHO in isomorphic WASM.",
+      "capabilities": [
+        "All 9 cislunar orbital segments up to 605 satellites (lunar shells, 9-day 3-lobed Earth-Moon cyclers, high-inclination near-GSO, super-sync rings, L1/L2 Halo & Lissajous, L4/L5 short-period kidney beans, Lunar DROs) in Earth-Moon rotating synodic 3D",
+        "Interactive L1/L2 nonlinear CR3BP Lissajous torus & paired Halo lab (Jacobi drift ~2.1e-13, patch delta-v ~7.2e-10 m/s, Z-exclusion half-angle check) in both ANL:LUNARLINK and ANL:THREE-BODY ORBITS",
+        "Lunar surface 1/4-fold PNT and 4x4 GDOP/PDOP/TDOP across Shackleton Rim, Mare Tranquillitatis, Von Karman Crater (Far Side: 0% direct Earth -> 100% Lunarlink comms & optical backhaul), Aristarchus Plateau and a 72-point global lunar grid",
+        "Live 3D 1550 nm multi-hop optical backhaul chain to LEO Starlink (shortest-latency Dijkstra, 1.42-1.61 s one-way light time, >10 Gbps trunk), 3.5-day translunar Starship Ka-band corridor and MADCAP-style conjunction screening vs LRO, KPLO/Danuri and CAPSTONE"
+      ],
+      "standards": [
+        "SDS TBP",
+        "CCSDS OEM",
+        "SDS ACW",
+        "SDS ACH",
+        "SDS PCE",
+        "SDS SIT",
+        "IAU 2015"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:LUNARLINK",
+        "ANL:THREE-BODY ORBITS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "SpaceAware-UI PR #1259 (fc35177c), space-data-network-modules PR #750 (af853af8: analysis/cislunar-design-od 0.3.0, analysis/multibody-access-coverage 0.5.0), SDS 1.396.0 (PR #179), SDK 0.26.0 (PR #72) (stack #4440, #4441, #4442). Headless Chromium E2E lunarlink-cislunar-4440-4441-verify.mjs 16/16 PASS.",
       "plan": "free"
     }
   ],
@@ -5465,6 +5499,26 @@
       "terms": "Published public specifications and US Government NASA technical standards (public domain); unpublished estimates explicitly marked ASSUMED",
       "licenseClass": "Reproducible",
       "termsUrl": "https://ntrs.nasa.gov/"
+    },
+    {
+      "id": "spacex-fcc-lunarlink-filing",
+      "name": "SpaceX Lunarlink FCC ICFS Application SAT-LOA-20261228-00510 & NASA/JPL CR3BP / LOLA / MADCAP References",
+      "provider": "FCC ICFS (SpaceX Application SAT-LOA-20261228-00510), NASA/JPL SSD & NASA GSFC LOLA / MADCAP",
+      "url": "https://licensing.fcc.gov/myibfs/",
+      "data": "Public FCC Table A.2.1 cislunar orbital envelopes and per-segment satellite caps (605 max across 9 segments), NASA/JPL Three-Body Periodic Orbit Catalog benchmarks, IAU 2015 Moon rotation and LRO LOLA terrain horizon masks, and LRO / KPLO Danuri / CAPSTONE reference orbits.",
+      "arrival": "built-in",
+      "via": [
+        "analysis/cislunar-design-od",
+        "analysis/multibody-access-coverage"
+      ],
+      "modules": [
+        "lunarlink-cislunar-architecture",
+        "cislunar-design-od",
+        "multibody-access-coverage"
+      ],
+      "terms": "Public FCC ICFS regulatory filing and US Government NASA technical references (public domain); intra-envelope phase spacing and optical link assumptions explicitly disclosed in estimated_inputs",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://licensing.fcc.gov/myibfs/"
     }
   ],
   "bundles": [
@@ -5631,7 +5685,8 @@
         "mission-planning",
         "spaceaware-account",
         "offshore-sea-launch",
-        "real-hardware-launch-vab"
+        "real-hardware-launch-vab",
+        "lunarlink-cislunar-architecture"
       ],
       "pricing": "request",
       "price": null
@@ -5904,7 +5959,8 @@
         "microwave-power-beaming",
         "offshore-sea-launch",
         "sdr-station-publisher",
-        "real-hardware-launch-vab"
+        "real-hardware-launch-vab",
+        "lunarlink-cislunar-architecture"
       ],
       "pricing": "request",
       "price": null
@@ -6050,7 +6106,9 @@
     "PLN:PATH AVAILABILITY",
     "PLN:CANDIDATE TARGETS",
     "PLN:PLAN PRODUCTS",
-    "MNV:LAUNCH"
+    "MNV:LAUNCH",
+    "ANL:THREE-BODY ORBITS",
+    "ANL:LUNARLINK"
   ],
   "notListed": [
     {
