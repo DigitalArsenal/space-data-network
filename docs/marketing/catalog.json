@@ -4382,6 +4382,56 @@
       "learnMore": "https://geoswap.io",
       "evidence": "Open module adapted from GeoSwap v1.0.3 (https://geoswap.io, https://github.com/mtt-w/geoswap, Matt Williams, MIT License): space-data-network-modules PR #779 (foundation/coordinate-converter 0.1.0, 7,880 Chromium/WasmEdge parity runs), space-data-network PR #632 (policy: open), OrbPro PR #706 (78 sealed console modules), SpaceAware-UI PR (stack #4507, 28/28 E2E PASS).",
       "plan": "free"
+    },
+    {
+      "id": "launch-campaigns-fleet-tracker",
+      "name": "Launch campaign timelines, scrub diffs & reusable fleet tracker",
+      "category": "space-safety",
+      "tagline": "Track rocket rollout and cryo tanking campaigns, multi-attempt scrub/reschedule slips, and per-serial reusable booster/ship fleet state transitions",
+      "summary": "Analyze multi-milestone launch campaigns (such as SLS Artemis III short-stack VAB-to-LC-39B rollout & cryo tanking and Ariane 6 VA272 scrub/reschedule slips) and per-serial reusable vehicle fleets inside Track -> Launch Campaigns (TRK:LAUNCH CAMPAIGNS) via data-source/launch-schedule@0.6.0 (evaluate_launch_campaign, parse_launch_status_feed, plan_vehicle_fleet_tracker, parse_vehicle_fleet_snapshot). Renders pads, crawlerways, site moves, Gantt $OOE milestones, and canonical $OOE/$SIT/$PCE exports.",
+      "capabilities": [
+        "Launch-campaign milestone timelines, pad-to-assembly routes, and automated launch status feed scrub/reschedule diffing (launch-schedule@0.6.0)",
+        "Per-serial reusable booster and ship fleet snapshot diffing with site transfers, milestone transitions, and projected turnaround cadence",
+        "3D globe CustomDataSource overlay (sdn-launch-campaigns), Gantt $OOE synchronization, ENTITIES tree toggle, and $OOE/$SIT/$PCE exports"
+      ],
+      "standards": [
+        "SDS OOE",
+        "SDS SIT",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:LAUNCH CAMPAIGNS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #773 & #775 (launch-schedule 0.5.0/0.6.0), SpaceAware-UI PR #1291 (stack #4366, #2788, #4318, #4319). Headless Chromium E2E launch-campaigns-ghg-eoir-e2e.mjs 55/55 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "hyperspectral-ghg-dual-band-eoir",
+      "name": "Hyperspectral CH4/CO2 plume imaging & dual-band EO+SWIR revisit",
+      "category": "earth-sky",
+      "tagline": "Model imaging-spectrometer methane/CO2 detection thresholds, geolocated plume catalogs, and dual-band visible+SWIR smoke-penetrating revisit constellations",
+      "summary": "Evaluate hyperspectral greenhouse-gas (CH4/CO2) swath sensitivity, published plume catalogs, and dual-band panchromatic EO + short-wave infrared (SWIR) revisit performance inside Analyze -> Hyperspectral & SWIR (ANL:HYPERSPECTRAL & SWIR) via analysis/eoir-radiometry@0.6.0 (evaluate_hyperspectral_ghg_swath, parse_ghg_plume_catalog, evaluate_dual_band_eoir_revisit). Computes wind/sun/off-nadir MDL curves, smoke/haze aerosol transmittance (SWIR vs visible), sunlit & dawn/dusk tasking windows, 3D swath and plume overlays in sdn-ghg-eoir, Gantt $OOE bars, and $OOE/$PCE/$PVN exports.",
+      "capabilities": [
+        "Hyperspectral CH4 and CO2 swath coverage, SNR, and wind/sun/roll minimum detection limit curves plus plume catalog ingestion (eoir-radiometry@0.6.0)",
+        "Dual-band visible EO + SWIR constellation revisit, dawn/dusk tasking, GSD, CE90 geolocation, and smoke/haze aerosol transmittance comparison",
+        "3D globe CustomDataSource overlay (sdn-ghg-eoir) with swath footprints, wind-vector plume markers, ENTITIES tree toggle, and $OOE/$PCE/$PVN exports"
+      ],
+      "standards": [
+        "SDS OOE",
+        "SDS PCE",
+        "SDS PVN"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:HYPERSPECTRAL & SWIR"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #775 (eoir-radiometry 0.6.0), SpaceAware-UI PR #1291 (stack #2960, #2875). Headless Chromium E2E launch-campaigns-ghg-eoir-e2e.mjs 55/55 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6067,7 +6117,8 @@
         "data-publishing",
         "spaceaware-account",
         "offshore-sea-launch",
-        "allsky-streaks-triangulation"
+        "allsky-streaks-triangulation",
+        "launch-campaigns-fleet-tracker"
       ],
       "pricing": "request",
       "price": null
@@ -6287,7 +6338,8 @@
         "tess-exoplanet-discovery",
         "orbital-photo-forensics",
         "soho-lasco-debris-fit",
-        "coordinate-converter"
+        "coordinate-converter",
+        "hyperspectral-ghg-dual-band-eoir"
       ],
       "pricing": "request",
       "price": null
@@ -6500,7 +6552,9 @@
         "passive-acoustic-geolocation",
         "air-deployed-profiling-floats",
         "proposed-constellation-filings",
-        "coordinate-converter"
+        "coordinate-converter",
+        "launch-campaigns-fleet-tracker",
+        "hyperspectral-ghg-dual-band-eoir"
       ],
       "pricing": "request",
       "price": null
@@ -6680,7 +6734,9 @@
     "TRK:ACOUSTIC GEOLOCATION",
     "TRK:PROFILING FLOATS",
     "RF:PROPOSED FILINGS",
-    "TRK:COORDINATE CONVERTER"
+    "TRK:COORDINATE CONVERTER",
+    "TRK:LAUNCH CAMPAIGNS",
+    "ANL:HYPERSPECTRAL & SWIR"
   ],
   "notListed": [
     {
