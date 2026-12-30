@@ -4099,6 +4099,56 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #769 (7ee10585: analysis/rpo-history 0.6.0), SpaceAware-UI PR #1274 (stack #4276). Headless Chromium E2E skyscience-mgeo-e2e.mjs 39/39 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "lunar-ltv-traverse",
+      "name": "Lunar South Pole LTV traverse & GNSS-denied vision navigation planner",
+      "category": "flight-dynamics",
+      "tagline": "Plan crewed, teleoperated, and autonomous Lunar Terrain Vehicle sorties across South Pole craters and PSRs with $GVH vehicle states and $PNT camera navigation fixes",
+      "summary": "Plan South Pole Lunar Terrain Vehicle (LTV) traverses inside Analyze -> Lunar Night Survival (ANL:LUNAR NIGHT SURVIVAL, LTV Traverse tab) via analysis/multibody-access-coverage@0.6.0 (plan_lunar_ltv_traverse). Models crewed, teleoperated, and autonomous drive modes, terrain slope/soil terramechanics, hazard reroutes, permanent-shadow (PSR) excursions, Earth DTE and lunar relay visibility, battery energy balance, GNSS-denied optical navigation error ($PNT), and full $GVH vehicle state histories on the Moon.",
+      "capabilities": [
+        "Crewed, teleoperated, and autonomous South Pole LTV sortie simulation over $GVH, $PNT, $OOE, and $PCE (multibody-access-coverage@0.6.0)",
+        "Permanent shadow (PSR) dip budgeting, slope/crater hazard avoidance, DTE/relay link coverage, and GNSS-denied optical 1-sigma navigation accuracy",
+        "3D color-coded lunar traverse, crater/hazard overlays, Speed/Elevation/Slope/SoC/Nav-error charts, and Gantt $OOE timeline"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS GVH",
+        "SDS PNT",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:LUNAR NIGHT SURVIVAL"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "spacedatastandards.org v1.397.0 ($GVH/$PNT, #4469), space-data-network-modules PR #769 (7ee10585: multibody-access-coverage 0.6.0), SpaceAware-UI PR #1275 (stack #4470). Headless Chromium E2E lunar-ltv-base-e2e.mjs 43/43 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "lunar-surface-base",
+      "name": "Lunar surface base mating topology, utility-bus power routing & LID-1 night survival",
+      "category": "flight-dynamics",
+      "tagline": "Evaluate multi-module lunar surface base links, DC utility-bus I2R cable losses, N-1 single-fault survivability, and coupled battery/thermal survival through the 709 h lunar night",
+      "summary": "Design and evaluate multi-module lunar surface bases inside Analyze -> Lunar Night Survival (ANL:LUNAR NIGHT SURVIVAL, Surface Base tab) via analysis/spacecraft-resources@0.6.0 (evaluate_lunar_surface_base). Models terrain-constrained node mating, pressurized crew access, DC utility-bus power/data transfer with exact I2R cable losses, N-1 single-link and single-power-node survivability, and coupled battery/thermostatic survival over the lunar night against standalone survival.",
+      "capabilities": [
+        "Multi-module lunar surface mating topology, terrain slope/reach/step link feasibility, pressurized airlock access, and N-1 survivability analysis (spacecraft-resources@0.6.0)",
+        "DC utility-bus power sharing with exact I2R cable loss budgeting and coupled battery/thermal survival through the 709 h lunar night vs standalone nodes",
+        "3D Moon base node and utility-bus link visualization, interactive node inspection, connected-vs-standalone SoC/temperature charts, and Gantt $OOE alerts"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:LUNAR NIGHT SURVIVAL"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #771 (1e0e5da: spacecraft-resources 0.6.0), SpaceAware-UI PR #1275 (stack #3557). Headless Chromium E2E lunar-ltv-base-e2e.mjs 43/43 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5914,7 +5964,9 @@
         "direct-imaging-coronagraph-flip",
         "retractable-solar-arrays",
         "skyscience-observing-requests",
-        "geo-relocation-planner"
+        "geo-relocation-planner",
+        "lunar-ltv-traverse",
+        "lunar-surface-base"
       ],
       "pricing": "request",
       "price": null
@@ -6198,7 +6250,9 @@
         "alt-pnt-celestial",
         "retractable-solar-arrays",
         "skyscience-observing-requests",
-        "geo-relocation-planner"
+        "geo-relocation-planner",
+        "lunar-ltv-traverse",
+        "lunar-surface-base"
       ],
       "pricing": "request",
       "price": null
