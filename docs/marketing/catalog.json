@@ -4488,6 +4488,59 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #773 (intercept-endgame 0.2.0), SpaceAware-UI PR #1293 (stack #4344). Headless Chromium E2E launch-optimizer-intercept-econ-e2e.mjs 34/34 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "declassified-eo-orbital-anomalies",
+      "name": "Declassified Cold War EO archive & 4-sensor orbital anomalies",
+      "category": "earth-sky",
+      "tagline": "Plan and parse 1960-1984 CORONA, GAMBIT, and HEXAGON footprints alongside multi-sensor frontier orbital anomaly registries",
+      "summary": "Search and inspect historical declassified satellite footprints (CORONA, ARGON, LANYARD, GAMBIT, HEXAGON, 1960-1984) and 4-sensor-fused frontier orbital anomaly registries inside Analyze -> Historical EO & Anomalies (ANL:HISTORICAL EO & ANOMALIES) via data-source/eo-imagery-source@0.4.0 (plan_declassified_imagery, parse_declassified_imagery, plan_orbital_anomalies, parse_orbital_anomalies). Renders footprints and anomaly sectors in CustomDataSource (sdn-eo-anomalies) with canonical $GDI/$GJN/$PVN/$PCE exports.",
+      "capabilities": [
+        "Declassified Cold War spy-satellite archive search planning and footprint parsing across KH-1 through KH-9 programs (eo-imagery-source@0.4.0)",
+        "Four-sensor-fused orbital anomaly registry parsing with audit status, class, and sensor-agreement filtering",
+        "3D globe CustomDataSource overlay (sdn-eo-anomalies), ENTITIES tree toggle, and canonical $GDI/$GJN/$PVN/$PCE exports"
+      ],
+      "standards": [
+        "SDS GDI",
+        "SDS GJN",
+        "SDS PVN",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:HISTORICAL EO & ANOMALIES"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #781 (eo-imagery-source 0.4.0), OrbPro PR #712 (81 sealed console modules), SpaceAware-UI PR #1294 (stack #3553, #3752). Headless Chromium E2E eo-anomalies-lidar-relief-e2e.mjs 55/55 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "subcanopy-lidar-relief-earthworks",
+      "name": "Sub-canopy bare-earth LiDAR DTM relief & earthworks sweep",
+      "category": "earth-sky",
+      "tagline": "Plan IGN LiDAR HD and 3DEP bare-earth DTM tiles, drape RVT Sky-View Factor and SLRM relief in 3D, and sweep sub-canopy earthworks",
+      "summary": "Plan and normalize 0.5 m bare-earth LiDAR digital terrain models (IGN LiDAR HD Lambert-93 EPSG:2154 and USGS 3DEP), compute Relief Visualization Toolbox layers (SVF, SLRM, positive/negative Openness, multi-directional hillshade), and run automated sub-canopy earthworks anomaly sweeps cross-checked against known heritage sites inside Analyze -> Sub-Canopy LiDAR Relief (ANL:SUB-CANOPY LIDAR RELIEF) via analysis/planetary-geomorphology@0.2.0 (plan_lidar_dtm_tiles, normalize_bare_earth_dtm, compute_dtm_relief, sweep_subcanopy_anomalies). Renders terrain-draped relief and candidate polygons in CustomDataSource (sdn-lidar-relief) with $DTT/$PVN/$GJN/$OOE/$PCE exports.",
+      "capabilities": [
+        "IGN LiDAR HD 0.5 m Lambert-93 (EPSG:2154) and USGS 3DEP bare-earth $DTT tile planning and ground-return normalization (planetary-geomorphology@0.2.0)",
+        "WASM Relief Visualization Toolbox (SVF, SLRM, positive/negative Openness, multi-directional hillshade) draped directly onto 3D Earth terrain",
+        "Automated sub-canopy earthworks sweep separating new candidates from known heritage sites in sdn-lidar-relief with $DTT/$PVN/$GJN/$OOE/$PCE exports"
+      ],
+      "standards": [
+        "SDS DTT",
+        "SDS PVN",
+        "SDS GJN",
+        "SDS OOE",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:SUB-CANOPY LIDAR RELIEF"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #781 (planetary-geomorphology 0.2.0), OrbPro PR #712 (81 sealed console modules), SpaceAware-UI PR #1294 (stack #3617, #3618, #3621). Headless Chromium E2E eo-anomalies-lidar-relief-e2e.mjs 55/55 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6397,7 +6450,9 @@
         "orbital-photo-forensics",
         "soho-lasco-debris-fit",
         "coordinate-converter",
-        "hyperspectral-ghg-dual-band-eoir"
+        "hyperspectral-ghg-dual-band-eoir",
+        "declassified-eo-orbital-anomalies",
+        "subcanopy-lidar-relief-earthworks"
       ],
       "pricing": "request",
       "price": null
@@ -6614,7 +6669,9 @@
         "launch-campaigns-fleet-tracker",
         "hyperspectral-ghg-dual-band-eoir",
         "launch-window-optimizer",
-        "intercept-engagement-economics"
+        "intercept-engagement-economics",
+        "declassified-eo-orbital-anomalies",
+        "subcanopy-lidar-relief-earthworks"
       ],
       "pricing": "request",
       "price": null
@@ -6797,7 +6854,9 @@
     "TRK:COORDINATE CONVERTER",
     "TRK:LAUNCH CAMPAIGNS",
     "ANL:HYPERSPECTRAL & SWIR",
-    "TRK:LAUNCH WINDOW"
+    "TRK:LAUNCH WINDOW",
+    "ANL:HISTORICAL EO & ANOMALIES",
+    "ANL:SUB-CANOPY LIDAR RELIEF"
   ],
   "notListed": [
     {
