@@ -4432,6 +4432,62 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #775 (eoir-radiometry 0.6.0), SpaceAware-UI PR #1291 (stack #2960, #2875). Headless Chromium E2E launch-campaigns-ghg-eoir-e2e.mjs 55/55 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "launch-window-optimizer",
+      "name": "Integrated launch-window optimizer & range hazard scoring",
+      "category": "space-safety",
+      "tagline": "Score launch windows against catalog COLA debris, air/marine traffic density, GFS upper-air weather, and auto-generated TFR/maritime hazard zones",
+      "summary": "Optimize rocket launch windows inside Track -> Launch Window (TRK:LAUNCH WINDOW) via analysis/launch-cola@0.4.0 (optimize_launch_window, generate_synthetic_launch_hazards). Combines orbital debris COLA screening, ADS-B/AIS air and marine traffic density, GFS weather constraints, auto-generated stage drop-zone TFR/maritime polygons, and range-violation risk scoring on a 3D globe CustomDataSource (sdn-launch-optimizer) with canonical $TRK/$PCE/$AVL/$ACW/$CQR/$CDM/$WXF/$SIT/$GJN exports.",
+      "capabilities": [
+        "Integrated multi-constraint launch-window ranking combining orbital COLA, air/marine traffic density, and GFS weather scoring (launch-cola@0.4.0)",
+        "Automated stage-impact corridor, NOTAM/TFR, and maritime hazard-area polygon synthesis with range-violation scoring",
+        "3D globe CustomDataSource overlay (sdn-launch-optimizer), ranked window selector, ENTITIES tree toggle, and canonical SDS exports"
+      ],
+      "standards": [
+        "SDS TRK",
+        "SDS PCE",
+        "SDS AVL",
+        "SDS ACW",
+        "SDS CQR",
+        "SDS CDM",
+        "SDS WXF",
+        "SDS SIT",
+        "SDS GJN"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:LAUNCH WINDOW"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #780 (launch-cola 0.4.0), OrbPro PR #712 (81 sealed console modules), SpaceAware-UI PR #1293 (stack #4516). Headless Chromium E2E launch-optimizer-intercept-econ-e2e.mjs 34/34 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "intercept-engagement-economics",
+      "name": "High-speed UAS intercept economics & salvo exchange ratio",
+      "category": "flight-dynamics",
+      "tagline": "Evaluate counter-UAS qualification gating, Bernoulli salvo sizing, current vs NDAA cost-per-kill, and 3D guided intercept trajectories",
+      "summary": "Analyze high-speed jet-drone (500-600 km/h, 600-30,000 ft AGL) intercept engagement economics inside Combat -> Intercept Economics via analysis/intercept-endgame@0.2.0 (evaluate_intercept_economics). Computes kinematic/altitude qualification gating, Bernoulli salvo sizing, cost-per-kill and exchange ratios across raid sizes, and 3D APN engagement domes and intercept trajectories in sdn-intercept-economics with canonical $OOE/$OEM/$PCE exports.",
+      "capabilities": [
+        "Multi-tier interceptor qualification gating, Bernoulli salvo sizing, and current vs NDAA cost-per-kill exchange ratios (intercept-endgame@0.2.0)",
+        "Raid-size and altitude trade curves comparing kinetic, interceptor-UAS, and gun/missile defense tiers",
+        "3D engagement dome and APN intercept trajectories in CustomDataSource (sdn-intercept-economics) with $OOE/$OEM/$PCE exports"
+      ],
+      "standards": [
+        "SDS OOE",
+        "SDS OEM",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "CBT:ENDGAME"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #773 (intercept-endgame 0.2.0), SpaceAware-UI PR #1293 (stack #4344). Headless Chromium E2E launch-optimizer-intercept-econ-e2e.mjs 34/34 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6118,7 +6174,8 @@
         "spaceaware-account",
         "offshore-sea-launch",
         "allsky-streaks-triangulation",
-        "launch-campaigns-fleet-tracker"
+        "launch-campaigns-fleet-tracker",
+        "launch-window-optimizer"
       ],
       "pricing": "request",
       "price": null
@@ -6255,7 +6312,8 @@
         "lunar-surface-base",
         "optical-autonav-small-body",
         "deployable-origami-heatshield",
-        "mobile-booster-catch"
+        "mobile-booster-catch",
+        "intercept-engagement-economics"
       ],
       "pricing": "request",
       "price": null
@@ -6554,7 +6612,9 @@
         "proposed-constellation-filings",
         "coordinate-converter",
         "launch-campaigns-fleet-tracker",
-        "hyperspectral-ghg-dual-band-eoir"
+        "hyperspectral-ghg-dual-band-eoir",
+        "launch-window-optimizer",
+        "intercept-engagement-economics"
       ],
       "pricing": "request",
       "price": null
@@ -6736,7 +6796,8 @@
     "RF:PROPOSED FILINGS",
     "TRK:COORDINATE CONVERTER",
     "TRK:LAUNCH CAMPAIGNS",
-    "ANL:HYPERSPECTRAL & SWIR"
+    "ANL:HYPERSPECTRAL & SWIR",
+    "TRK:LAUNCH WINDOW"
   ],
   "notListed": [
     {
