@@ -4541,6 +4541,78 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #781 (planetary-geomorphology 0.2.0), OrbPro PR #712 (81 sealed console modules), SpaceAware-UI PR #1294 (stack #3617, #3618, #3621). Headless Chromium E2E eo-anomalies-lidar-relief-e2e.mjs 55/55 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "lunar-mission-operations-coordination",
+      "name": "Lunar multi-asset mission operations & plume deconfliction",
+      "category": "flight-dynamics",
+      "tagline": "Schedule 200+ lunar surface crews, rovers, science stations, and LunaNet relays with terrain-masked illumination and plume keep-out deconfliction",
+      "summary": "Coordinate multi-class lunar surface and orbital operations (crewed EVAs, infrastructure, rovers, science instruments, and LunaNet relays) inside Analyze -> Lunar Mission Ops (ANL:LUNAR MISSION OPS) via analysis/operations-scheduling@0.2.0 (coordinate_lunar_mission_ops). Evaluates South Pole terrain-masked illumination, landing-pad plume keep-out zones, relay capacity, and conflict resolution in CustomDataSource (sdn-lunar-mission-ops) with canonical $ACW/$PCE exports.",
+      "capabilities": [
+        "Multi-class lunar surface and orbital task scheduling across 200+ assets with 100% crew priority deconfliction (operations-scheduling@0.2.0)",
+        "Landing-pad plume keep-out sheltering, terrain-masked solar illumination windows, and LunaNet relay capacity budgeting",
+        "3D Moon-centered CustomDataSource overlay (sdn-lunar-mission-ops), ENTITIES tree toggles, and canonical $ACW/$PCE exports"
+      ],
+      "standards": [
+        "SDS ACW",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:LUNAR MISSION OPS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #784 (operations-scheduling 0.2.0), OrbPro PR #715 (84 sealed console modules), SpaceAware-UI PR #1296 (stack #3856). Headless Chromium E2E lunar-ops-multiples-census-e2e.mjs 71/71 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "hierarchical-multiple-star-search",
+      "name": "Hierarchical multiple star systems & hidden-mass screening",
+      "category": "earth-sky",
+      "tagline": "Screen astrometric catalogs for nested 3+3 and triple systems, dynamical-to-luminous mass excess, sky-shuffle false-alarm rates, and WDS baselines",
+      "summary": "Screen multi-star astrometric catalogs for nested hierarchical multiples (3+3 sextuples, 2+2+1, 2+1 triples), flag hidden-companion dynamical-to-luminous mass excess, verify false-alarm rates via sky-shuffle trials, and compare century-scale historical baselines inside Analyze -> Hierarchical Multiples (ANL:HIERARCHICAL MULTIPLES) via analysis/astrophysics-survey@0.2.0 (search_hierarchical_multiples). Renders 3D nested orbital ellipses and an interactive system hierarchy diagram in CustomDataSource (sdn-hierarchical-multiples) with canonical $CSO/$PCE exports.",
+      "capabilities": [
+        "Nested hierarchical multiple-system screening (3+3, 2+2+1, 2+1) with dynamical-vs-luminous mass excess ratios (astrophysics-survey@0.2.0)",
+        "Monte Carlo sky-shuffle false-alarm verification (e.g. 0/1,000 random hits) and historical WDS baseline comparison",
+        "3D nested orbital ellipse overlay (sdn-hierarchical-multiples), SVG hierarchy diagram, and canonical $CSO/$PCE exports"
+      ],
+      "standards": [
+        "SDS CSO",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:HIERARCHICAL MULTIPLES"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #784 (astrophysics-survey 0.2.0), OrbPro PR #715 (84 sealed console modules), SpaceAware-UI PR #1296 (stack #4518). Headless Chromium E2E lunar-ops-multiples-census-e2e.mjs 71/71 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "multisource-object-census-provenance",
+      "name": "Multi-source geospatial object census & SHA-256 provenance",
+      "category": "earth-sky",
+      "tagline": "Fuse optical, thermal, spectral, and shape verifiers to separate real targets from distractors with per-object SHA-256 audit chains",
+      "summary": "Fuse multi-layer optical, spectral (NDWI/NDVI/SWIR), thermal contrast, and shape verifiers to conduct high-precision geospatial object censuses with distractor rejection attribution and cryptographic SHA-256 provenance chains inside Analyze -> Object Census (ANL:OBJECT CENSUS) via analysis/eoir-radiometry@0.7.0 (evaluate_multisource_object_census). Renders AOI bounds, accepted targets, and color-coded rejected look-alikes in CustomDataSource (sdn-object-census) with canonical $GJN/$PCE exports.",
+      "capabilities": [
+        "Multi-layer spectral, thermal, and shape fusion separating accepted targets from distractors by explicit reason code (eoir-radiometry@0.7.0)",
+        "Per-object evidence breakdown and verifiable SHA-256 provenance chain linking every candidate decision",
+        "3D globe CustomDataSource overlay (sdn-object-census) with click-to-inspect evidence and canonical $GJN/$PCE exports"
+      ],
+      "standards": [
+        "SDS GJN",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:OBJECT CENSUS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #784 (eoir-radiometry 0.7.0), OrbPro PR #715 (84 sealed console modules), SpaceAware-UI PR #1296 (stack #4517). Headless Chromium E2E lunar-ops-multiples-census-e2e.mjs 71/71 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6366,7 +6438,8 @@
         "optical-autonav-small-body",
         "deployable-origami-heatshield",
         "mobile-booster-catch",
-        "intercept-engagement-economics"
+        "intercept-engagement-economics",
+        "lunar-mission-operations-coordination"
       ],
       "pricing": "request",
       "price": null
@@ -6452,7 +6525,9 @@
         "coordinate-converter",
         "hyperspectral-ghg-dual-band-eoir",
         "declassified-eo-orbital-anomalies",
-        "subcanopy-lidar-relief-earthworks"
+        "subcanopy-lidar-relief-earthworks",
+        "hierarchical-multiple-star-search",
+        "multisource-object-census-provenance"
       ],
       "pricing": "request",
       "price": null
@@ -6671,7 +6746,10 @@
         "launch-window-optimizer",
         "intercept-engagement-economics",
         "declassified-eo-orbital-anomalies",
-        "subcanopy-lidar-relief-earthworks"
+        "subcanopy-lidar-relief-earthworks",
+        "lunar-mission-operations-coordination",
+        "hierarchical-multiple-star-search",
+        "multisource-object-census-provenance"
       ],
       "pricing": "request",
       "price": null
@@ -6856,7 +6934,10 @@
     "ANL:HYPERSPECTRAL & SWIR",
     "TRK:LAUNCH WINDOW",
     "ANL:HISTORICAL EO & ANOMALIES",
-    "ANL:SUB-CANOPY LIDAR RELIEF"
+    "ANL:SUB-CANOPY LIDAR RELIEF",
+    "ANL:LUNAR MISSION OPS",
+    "ANL:HIERARCHICAL MULTIPLES",
+    "ANL:OBJECT CENSUS"
   ],
   "notListed": [
     {
