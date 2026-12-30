@@ -20,6 +20,10 @@ const maxPublicationEntries = 100000
 const maxPublicationSelectionRecords = 100000
 const maxPublicationRecordBytes = 16 << 20
 
+// MaxPublicationBatches bounds pending batches per retained source and the
+// publisher's in-memory working set across sources.
+const MaxPublicationBatches = 4096
+
 // References contain immutable file offsets; exported payload memory is one record.
 type publicationRefFile struct {
 	Path          string
@@ -77,7 +81,51 @@ func publicationDigestLess(a, b [32]byte) bool {
 	}
 	return false
 }
-func newPublicationReference(file *publicationRefFile, data []byte, offset int64, identity string) publicationRecordRef {
+
+// Admission and recovery grow the same slices, including spare capacity.
+// Only the journal reader needs to hash the payload and record offsets.
+type publicationIndexBuilder struct {
+	*publicationRefFile
+	identityBytes int64
+}
+
+func (f *publicationIndexBuilder) addRecord(schema string, data []byte) (uint32, error) {
+	identity, err := publicationIdentity(schema, data)
+	if err != nil {
+		return 0, err
+	}
+	var index uint32
+	if identity != "" {
+		f.Identities = append(f.Identities, identity)
+		f.identityBytes += int64(len(identity))
+		index = uint32(len(f.Identities))
+	}
+	if schema == "CAT.fbs" {
+		cat, parseErr := parseCAT(data)
+		if parseErr != nil {
+			f.ProductsError = parseErr
+		} else {
+			for i := 0; i < cat.PRODUCTSLength(); i++ {
+				id, err := catalogProductCID(cat, i)
+				if err != nil {
+					f.ProductsError = err
+					continue
+				}
+				c, err := cid.Decode(id)
+				if err != nil || len(c.Hash()) != 34 {
+					f.ProductsError = errors.New("invalid catalog product identifier")
+					continue
+				}
+				var digest [32]byte
+				copy(digest[:], c.Hash()[2:])
+				f.Products = append(f.Products, digest)
+			}
+		}
+	}
+	return index, nil
+}
+
+func newPublicationReference(file *publicationRefFile, data []byte, offset int64, identity uint32) publicationRecordRef {
 	var framed [4]byte
 	binary.LittleEndian.PutUint32(framed[:], uint32(len(data)))
 	h := sha256.New()
@@ -85,10 +133,7 @@ func newPublicationReference(file *publicationRefFile, data []byte, offset int64
 	h.Write(data)
 	r := publicationRecordRef{Digest: sha256.Sum256(data), Offset: offset, Size: uint32(len(data)), file: file}
 	copy(r.FramedDigest[:], h.Sum(nil))
-	if identity != "" {
-		file.Identities = append(file.Identities, identity)
-		r.identity = uint32(len(file.Identities))
-	}
+	r.identity = identity
 	return r
 }
 
@@ -107,18 +152,21 @@ func (r publicationRecordRef) read() ([]byte, error) {
 	}
 	return data, nil
 }
-func (s *FlatSQLStore) publicationReferences(e publicationEntry) ([]publicationRecordRef, error) {
-	path := filepath.Join(s.publicationEntryDir(e.Sequence), "records.sds")
-	f, err := os.Open(path)
+func (s *FlatSQLStore) publicationIndex(e publicationEntry) publicationIndexBuilder {
+	return publicationIndexBuilder{publicationRefFile: &publicationRefFile{Path: filepath.Join(s.publicationEntryDir(e.Sequence), "records.sds"), Tags: e.Tags}}
+}
+
+func (s *FlatSQLStore) loadPublicationReferences(e *publicationEntry) error {
+	metadata := s.publicationIndex(*e)
+	recordLimit, byteLimit := s.publicationRecordLimit(), s.publicationByteLimit()
+	f, err := os.Open(metadata.Path)
 	if err != nil {
-		return nil, publicationReadError(err)
+		return publicationReadError(err)
 	}
 	defer f.Close()
 	h := sha256.New()
 	reader := io.TeeReader(f, h)
 	var refs []publicationRecordRef
-	metadata := &publicationRefFile{Path: path, Tags: e.Tags}
-	var referenceBytes int64
 	offset := int64(0)
 	ordinal := 0
 	for {
@@ -128,59 +176,34 @@ func (s *FlatSQLStore) publicationReferences(e publicationEntry) ([]publicationR
 			break
 		}
 		if err != nil {
-			return nil, publicationReadError(err)
+			return publicationReadError(err)
 		}
 		if size < 8 || size > maxPublicationRecordBytes {
-			return nil, publicationContentError(errors.New("publication frame outside 8 byte to 16 MiB bounds"))
+			return publicationContentError(errors.New("publication frame outside 8 byte to 16 MiB bounds"))
 		}
 		data := make([]byte, 4+int(size))
 		binary.LittleEndian.PutUint32(data, size)
 		if _, err = io.ReadFull(reader, data[4:]); err != nil {
-			return nil, publicationReadError(err)
+			return publicationReadError(err)
 		}
 		if _, refused := e.Refused[ordinal]; !refused {
-			identity, err := publicationIdentity(e.Schema, data[4:])
+			identity, err := metadata.addRecord(e.Schema, data[4:])
 			if err != nil {
-				return nil, publicationContentError(err)
+				return publicationContentError(err)
 			}
-			refs = append(refs, newPublicationReference(metadata, data[4:], offset+4, identity))
-			if e.Schema == "CAT.fbs" {
-				cat, parseErr := parseCAT(data[4:])
-				if parseErr != nil {
-					metadata.ProductsError = parseErr
-				} else {
-					for i := 0; i < cat.PRODUCTSLength(); i++ {
-						id, err := catalogProductCID(cat, i)
-						if err != nil {
-							metadata.ProductsError = err
-							continue
-						}
-						c, err := cid.Decode(id)
-						if err != nil || len(c.Hash()) != 34 {
-							metadata.ProductsError = errors.New("invalid catalog product identifier")
-							continue
-						}
-						var digest [32]byte
-						copy(digest[:], c.Hash()[2:])
-						metadata.Products = append(metadata.Products, digest)
-					}
-				}
-			}
-
-		}
-		if _, refused := e.Refused[ordinal]; !refused {
-			referenceBytes += publicationReferenceBytes(refs[len(refs)-1])
-			if referenceBytes > s.publicationByteLimit() || len(refs) > s.publicationRecordLimit() {
-				return nil, errors.New("publication reference index exceeds capacity")
+			refs = append(refs, newPublicationReference(metadata.publicationRefFile, data[4:], offset+4, identity))
+			if len(refs) > recordLimit || metadata.referenceBytes(len(refs)) > byteLimit {
+				return errors.New("publication reference index exceeds capacity")
 			}
 		}
 		offset += 4 + int64(size)
 		ordinal++
 	}
 	if hex.EncodeToString(h.Sum(nil)) != e.Digest {
-		return nil, publicationContentError(errors.New("publication journal checksum mismatch"))
+		return publicationContentError(errors.New("publication journal checksum mismatch"))
 	}
-	return refs, nil
+	e.Refs, e.ReferenceBytes = refs, metadata.referenceBytes(len(refs))
+	return nil
 }
 
 // Copy index metadata under the lock. All file reads use this pinned view after
@@ -205,23 +228,17 @@ func (s *FlatSQLStore) publicationTagAlreadyRetained(schema, cid string, tags So
 	return s.publicationTags[publicationTagIdentity(schema, cid, tags)] > 0
 }
 
-// 88 bytes for the reference plus conservative tag-index and identity accounting.
-func publicationReferenceBytes(r publicationRecordRef) int64 {
-	return int64(unsafe.Sizeof(r)) + 80 + int64(len(r.Identity()))
-}
 func publicationSourceTagsBytes(t SourceTags) int64 {
 	return int64(unsafe.Sizeof(t)) + int64(len(t.ProviderID)+len(t.SourceName)+len(t.SourceURL)+len(t.BatchID)+len(t.ContentKeyID)+len(t.ProducerPeerID)+len(t.ProducerPublicKey)+len(t.License)+len(t.LicenseURL)+len(t.Citation))
 }
-func publicationReferencesBytes(refs []publicationRecordRef) int64 {
-	var n int64
-	for _, r := range refs {
-		n += publicationReferenceBytes(r)
+func (f *publicationIndexBuilder) referenceBytes(count int) int64 {
+	if count == 0 {
+		return 0
 	}
-	if len(refs) > 0 {
-		f := refs[0].file
-		n += int64(unsafe.Sizeof(*f)+uintptr(cap(f.Identities))*unsafe.Sizeof("")) + int64(len(f.Path)) + publicationSourceTagsBytes(f.Tags) + int64(cap(f.Products))*32
-	}
-	return n
+	// Each record also has a conservative 80-byte tag index allowance.
+	return int64(count)*(int64(unsafe.Sizeof(publicationRecordRef{}))+80) +
+		int64(unsafe.Sizeof(*f.publicationRefFile)+uintptr(cap(f.Identities))*unsafe.Sizeof("")) +
+		f.identityBytes + int64(len(f.Path)) + publicationSourceTagsBytes(f.Tags) + int64(cap(f.Products))*32
 }
 
 func publicationIdentity(schema string, data []byte) (identity string, err error) {

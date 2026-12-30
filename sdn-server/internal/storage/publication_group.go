@@ -33,6 +33,12 @@ type publicationWriteGroup struct {
 // engine outcomes are durable. Sequential calls retain individual acknowledgements.
 func (b format4Backend) groupPublicationPut(op, schema string, records [][]byte, peer string, sig []byte, tags SourceTags, opt f4PutOpt) ([]string, []format4.Outcome, error) {
 	s := b.s
+	// A producer may immediately resubmit an entire refused generation.
+	// Avoid even validating that batch while the journal is draining. The
+	// leader checks again under the write lock for concurrent submissions.
+	if err := s.publicationBackoff(schema, tags); err != nil {
+		return nil, nil, err
+	}
 	// Validate independently so malformed input cannot reject another caller.
 	for _, data := range records {
 		if err := s.validator.Validate(context.Background(), schema, data); err != nil {

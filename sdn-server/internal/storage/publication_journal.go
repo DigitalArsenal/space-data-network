@@ -167,6 +167,7 @@ func (s *FlatSQLStore) ConfigurePublicationSources(sources []PublicationSource) 
 		return err
 	}
 	s.publicationSources = merged
+	clear(s.publicationPressure)
 	s.publishSourceKeys()
 	s.publicationEnabled.Store(true)
 	return nil
@@ -188,35 +189,19 @@ func (b format4Backend) putRetained(op, schema string, records [][]byte, peer st
 	if tags.BatchID == "" {
 		return nil, nil, errors.New("retained publication requires batch id")
 	}
-	if err := s.admitPublicationGeneration(schema, tags, len(records)); err != nil {
+	if err := s.publicationBackoff(schema, tags); err != nil {
 		return nil, nil, err
 	}
-
 	if len(s.publicationEntries) >= maxPublicationEntries {
 		return nil, nil, s.publicationAdmissionError(schema, tags, fmt.Errorf("publication journal entry capacity=%d, use=%d; catalog_object_limit controls reference capacity only", maxPublicationEntries, len(s.publicationEntries)))
 	}
 	pending := s.publicationPendingCounts[publicationSourceKey{schema, tags.ProviderID, tags.SourceName}]
 	indexed := s.publicationRecordCount
-	referenceBytes := s.publicationReferenceCountBytes
-	if pending[tags.BatchID] == 0 && len(pending) >= 4096 {
-		return nil, nil, s.publicationAdmissionError(schema, tags, fmt.Errorf("retained publication backlog capacity=4096 batches, use=%d; catalog_object_limit controls reference capacity only", len(pending)))
+	if pending[tags.BatchID] == 0 && len(pending) >= MaxPublicationBatches {
+		return nil, nil, s.publicationAdmissionError(schema, tags, fmt.Errorf("retained publication backlog capacity=%d batches, use=%d; catalog_object_limit controls reference capacity only", MaxPublicationBatches, len(pending)))
 	}
 	if indexed+len(records) > s.publicationRecordLimit() {
 		return nil, nil, s.publicationAdmissionError(schema, tags, fmt.Errorf("catalog_object_limit reference capacity=%d, retained use=%d, requested=%d", s.publicationRecordLimit(), indexed, len(records)))
-	}
-	for _, data := range records {
-		referenceBytes += 168 + int64(len(recordSupersedeKey(schema, data))) + 16
-		if referenceBytes > s.publicationByteLimit() {
-			if x, ok := s.catalogSource(schema, tags.ProviderID, tags.SourceName); ok {
-				if err := s.abortPublicationGeneration(x); err != nil {
-					return nil, nil, err
-				}
-			}
-			return nil, nil, fmt.Errorf("catalog_object_limit byte capacity=%d, retained use=%d, requested total=%d", s.publicationByteLimit(), s.publicationReferenceCountBytes, referenceBytes)
-		}
-		if len(data) > maxPublicationRecordBytes {
-			return nil, nil, errors.New("publication record exceeds 16 MiB")
-		}
 	}
 	seq := s.publicationHighWater + 1
 	if n := len(s.publicationEntries); n > 0 {
@@ -224,6 +209,28 @@ func (b format4Backend) putRetained(op, schema string, records [][]byte, peer st
 	}
 	sourceSeq := s.nextPublicationSourceSequence(schema, tags.ProviderID, tags.SourceName)
 	e := publicationEntry{Sequence: seq, SourceSequence: sourceSeq, Schema: schema, Tags: tags, Peer: peer, Signature: sig, Identity: opt.identity, OwnTS: opt.ownTS}
+	// The write lock reserves this budget through the engine outcome. Refused
+	// rows can only shrink the file metadata reconstructed from the journal.
+	file := s.publicationIndex(e)
+	limit := s.publicationByteLimit()
+	for _, data := range records {
+		if len(data) > maxPublicationRecordBytes {
+			return nil, nil, errors.New("publication record exceeds 16 MiB")
+		}
+		if _, err := file.addRecord(schema, data); err != nil {
+			return nil, nil, err
+		}
+		if file.referenceBytes(len(records)) > limit {
+			break // Even an empty journal cannot hold this request.
+		}
+	}
+	requestBytes := file.referenceBytes(len(records))
+	if total := s.publicationReferenceCountBytes + requestBytes; total > limit {
+		return nil, nil, s.publicationAdmissionError(schema, tags, fmt.Errorf("catalog_object_limit byte capacity=%d, retained use=%d, requested total=%d", limit, s.publicationReferenceCountBytes, total))
+	}
+	if err := s.admitPublicationGeneration(schema, tags, len(records), requestBytes); err != nil {
+		return nil, nil, err
+	}
 	if err := s.publicationStep("prepare"); err != nil {
 		return nil, nil, err
 	}
@@ -366,13 +373,10 @@ func (s *FlatSQLStore) markPublicationApplied(e publicationEntry) error {
 	if s.publicationHook != nil {
 		s.publicationHook("outcome-persisted")
 	}
-	refs, err := s.publicationReferences(e)
-	if err != nil {
+	if err := s.loadPublicationReferences(&e); err != nil {
 		return err
 	}
-	e.Refs = refs
-	e.ReferenceBytes = publicationReferencesBytes(refs)
-	total, count := e.ReferenceBytes, len(refs)
+	total, count := e.ReferenceBytes, len(e.Refs)
 	for _, old := range s.publicationEntries {
 		if old.Sequence != e.Sequence {
 			total += old.ReferenceBytes
@@ -382,7 +386,7 @@ func (s *FlatSQLStore) markPublicationApplied(e publicationEntry) error {
 	if total > s.publicationByteLimit() || count > s.publicationRecordLimit() {
 		return errors.New("publication recovery exceeds reference index capacity")
 	}
-	if len(refs) == 0 {
+	if len(e.Refs) == 0 {
 		if err := publicationAtomicFile(filepath.Join(s.publicationEntryDir(e.Sequence), "published"), []byte("1\n")); err != nil {
 			return err
 		}
@@ -582,9 +586,8 @@ func (s *FlatSQLStore) recoverPublicationJournal() error {
 			continue
 		}
 		if err == nil {
-			e.Refs, err = s.publicationReferences(e)
+			err = s.loadPublicationReferences(&e)
 			if err == nil {
-				e.ReferenceBytes = publicationReferencesBytes(e.Refs)
 				total := e.ReferenceBytes
 				count := len(e.Refs)
 				for _, old := range s.publicationEntries {
@@ -593,7 +596,7 @@ func (s *FlatSQLStore) recoverPublicationJournal() error {
 				}
 				if total > s.publicationByteLimit() || count > s.publicationRecordLimit() {
 					err = errors.New("publication recovery exceeds reference index capacity")
-					e.Refs = nil
+					e.Refs, e.ReferenceBytes = nil, 0
 				}
 			}
 		} // Applied streams are checked too.
@@ -758,6 +761,24 @@ func publicationAtomicFile(path string, raw []byte) error {
 	return publicationSyncDir(filepath.Dir(path))
 }
 
+// RetainedPublicationBatchOrder looks up a live observation without rebuilding
+// the whole queue. The newest matching journal entry determines its order.
+func (s *FlatSQLStore) RetainedPublicationBatchOrder(schema, provider, source, batch string) uint64 {
+	s.publicationMu.Lock()
+	defer s.publicationMu.Unlock()
+	for i := len(s.publicationEntries) - 1; i >= 0; i-- {
+		e := &s.publicationEntries[i]
+		if e.Schema == schema && e.Tags.ProviderID == provider && e.Tags.SourceName == source && e.Tags.BatchID == batch && s.pendingPublication(e) {
+			return e.Sequence
+		}
+	}
+	return 0
+}
+
+func (s *FlatSQLStore) pendingPublication(e *publicationEntry) bool {
+	return s.publicationGlobalFailure == nil && e.Applied && !e.Published && e.BatchFailure.Attempts < 3 && e.GenerationFailure.Attempts < 3 && s.publicationFailures[publicationSourceKey{e.Schema, e.Tags.ProviderID, e.Tags.SourceName}] == nil
+}
+
 // RetainedPublicationBatches includes superseded and expired batches. Completion
 // is decided by the existing publication series ledger, not by input retention.
 func (s *FlatSQLStore) RetainedPublicationBatches() []PublicationBatch {
@@ -768,7 +789,7 @@ func (s *FlatSQLStore) RetainedPublicationBatches() []PublicationBatch {
 	}
 	byKey := map[string]PublicationBatch{}
 	for _, e := range s.publicationEntries {
-		if !e.Applied || e.Published || e.BatchFailure.Attempts >= 3 || e.GenerationFailure.Attempts >= 3 || s.publicationFailures[publicationSourceKey{e.Schema, e.Tags.ProviderID, e.Tags.SourceName}] != nil {
+		if !s.pendingPublication(&e) {
 			continue
 		}
 		key := e.Schema + "\x00" + e.Tags.ProviderID + "\x00" + e.Tags.SourceName + "\x00" + e.Tags.BatchID

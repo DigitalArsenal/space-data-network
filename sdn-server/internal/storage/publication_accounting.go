@@ -9,11 +9,13 @@ func (s *FlatSQLStore) accountPublicationEntry(e publicationEntry, delta int) {
 		statusEntry.Published = true
 	}
 	s.updatePublicationQuarantine(statusEntry)
+	// Recovery can hold indexed references for an interrupted intent before
+	// its applied marker is durable. Admission must include those bytes too.
+	s.publicationRecordCount += delta * len(e.Refs)
+	s.publicationReferenceCountBytes += int64(delta) * e.ReferenceBytes
 	if !e.Applied {
 		return
 	}
-	s.publicationRecordCount += delta * len(e.Refs)
-	s.publicationReferenceCountBytes += int64(delta) * e.ReferenceBytes
 	for _, r := range e.Refs {
 		s.publicationPayloadCountBytes += int64(delta) * (int64(r.Size) + 4)
 	}

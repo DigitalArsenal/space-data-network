@@ -15,27 +15,29 @@ import (
 // Completion remains in the publication series ledger, after announcement.
 // Keeping source records and their series is required for restart recovery.
 type DatasetPublicationBatchSource interface {
-	AutoPublishBatches(context.Context) ([]IngestedBatch, error)
+	RetryPublicationRecovery()
+	AutoPublishBatches(context.Context) ([]storage.PublicationBatch, error)
+	PublicationBatchOrder(DatasetPublicationRequest) uint64
 }
 
-func (s *ConcreteDatasetPublicationService) AutoPublishBatches(ctx context.Context) ([]IngestedBatch, error) {
+func (s *ConcreteDatasetPublicationService) RetryPublicationRecovery() {
+	s.store.RetryPublicationRecovery()
+}
+
+func (s *ConcreteDatasetPublicationService) AutoPublishBatches(ctx context.Context) ([]storage.PublicationBatch, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	s.store.RetryPublicationRecovery()
 	rows, err := s.store.SourceBatchProgress()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]IngestedBatch, 0, len(rows))
-	for _, row := range s.store.RetainedPublicationBatches() {
-		out = append(out, IngestedBatch{Schema: row.Schema, ProviderID: row.Provider, SourceName: row.Source, BatchID: row.Batch})
-	}
+	out := s.store.RetainedPublicationBatches()
 	for _, row := range rows {
 		if s.store.RetainsPublicationSource(row.SchemaName, row.ProviderID, row.SourceName) {
 			continue
 		}
-		out = append(out, IngestedBatch{Schema: row.SchemaName, ProviderID: row.ProviderID, SourceName: row.SourceName, BatchID: row.BatchID})
+		out = append(out, storage.PublicationBatch{Schema: row.SchemaName, Provider: row.ProviderID, Source: row.SourceName, Batch: row.BatchID})
 	}
 	return out, nil
 }
@@ -83,22 +85,41 @@ func (p *AutoPublisher) wakePublications() {
 	}
 }
 
+// Caller holds p.mu. Report saturation once, leaving overflow in the journal.
+func (p *AutoPublisher) pairedFullLocked() bool {
+	if len(p.pairedPending) < storage.MaxPublicationBatches {
+		return false
+	}
+	if p.backlogError == "" {
+		p.backlogError = fmt.Sprintf("publication backlog reached %d batches; stop ingestion and drain publication", storage.MaxPublicationBatches)
+		log.Error(p.backlogError)
+	}
+	return true
+}
+
 func (p *AutoPublisher) observePairedBatch(rule config.AutoPublishLane, schema, provider, source, batch string, observed bool) {
 	req := DatasetPublicationRequest{Schema: schema, ProviderID: provider, SourceName: source, BatchID: batch, MaxShardBytes: rule.MaxShardBytes}
 	key := autoPublishBatchKey(req)
-	durableOrder := uint64(0)
-	if ordered, ok := p.service.(interface {
-		PublicationBatchOrder(DatasetPublicationRequest) uint64
-	}); ok {
-		durableOrder = ordered.PublicationBatchOrder(req)
+	p.mu.Lock()
+	full := p.pairedPending[key] == nil && p.pairedFullLocked()
+	p.mu.Unlock()
+	if full {
+		return
+	}
+	var order uint64
+	if source, ok := p.service.(DatasetPublicationBatchSource); ok {
+		order = source.PublicationBatchOrder(req)
 	}
 	p.mu.Lock()
+	p.trackPairedLocked(key, rule, req, order, observed)
+	p.mu.Unlock()
+	p.wakePublications()
+}
+
+func (p *AutoPublisher) trackPairedLocked(key string, rule config.AutoPublishLane, req DatasetPublicationRequest, durableOrder uint64, observed bool) {
 	state := p.pairedPending[key]
 	if state == nil {
-		if len(p.pairedPending) >= 4096 {
-			p.backlogError = "publication backlog exceeds 4096 batches; stop ingestion and drain publication"
-			p.mu.Unlock()
-			log.Error("publication backlog exceeds 4096 batches; stop ingestion and drain publication")
+		if p.pairedFullLocked() {
 			return
 		}
 		p.pairedSequence++
@@ -120,9 +141,6 @@ func (p *AutoPublisher) observePairedBatch(rule config.AutoPublishLane, schema, 
 	if observed {
 		state.generation++
 	}
-	p.mu.Unlock()
-	p.queueReadyPairedBatches()
-	p.wakePublications()
 }
 
 func (p *AutoPublisher) recoverPairedBatches(ctx context.Context) {
@@ -142,6 +160,14 @@ func (p *AutoPublisher) recoverPairedBatches(ctx context.Context) {
 		log.Warn("paired auto-publication service has no durable batch source")
 		return
 	}
+	// A full queue still needs acknowledgement and reclamation retries.
+	source.RetryPublicationRecovery()
+	p.mu.Lock()
+	full := p.pairedFullLocked()
+	p.mu.Unlock()
+	if full {
+		return
+	}
 	batches, err := source.AutoPublishBatches(ctx)
 	if err != nil {
 		log.Warnf("recover auto-publication batches: %v", err)
@@ -152,58 +178,82 @@ func (p *AutoPublisher) recoverPairedBatches(ctx context.Context) {
 			return
 		}
 		schema := normalizeAutoPublishSchema(batch.Schema)
-		if batch.ProviderID == "" || batch.SourceName == "" || batch.BatchID == "" || !p.isPairedSource(schema, batch.ProviderID, batch.SourceName) {
+		if batch.Provider == "" || batch.Source == "" || batch.Batch == "" || !p.isPairedSource(schema, batch.Provider, batch.Source) {
 			continue
 		}
-		req := DatasetPublicationRequest{Schema: schema, ProviderID: batch.ProviderID, SourceName: batch.SourceName, BatchID: batch.BatchID}
-		if p.unchangedSinceLastPublication(ctx, req) {
+		rule, _ := p.matchScope(schema, batch.Provider, batch.Source, false)
+		req := DatasetPublicationRequest{Schema: schema, ProviderID: batch.Provider, SourceName: batch.Source, BatchID: batch.Batch, MaxShardBytes: rule.MaxShardBytes}
+		key := autoPublishBatchKey(req)
+		p.mu.Lock()
+		if p.pairedFullLocked() {
+			p.mu.Unlock()
+			return
+		}
+		pending := p.pairedPending[key]
+		if pending != nil && batch.Sequence > pending.order {
+			pending.order = batch.Sequence
+			p.pairedSequence = max(p.pairedSequence, batch.Sequence)
+		}
+		p.mu.Unlock()
+		// Retained rows are pending by construction. The worker verifies the
+		// series and acknowledges its captured cutoff immediately before export.
+		if pending != nil || (batch.Sequence == 0 && p.unchangedSinceLastPublication(ctx, req)) {
 			continue
 		}
-		rule, _ := p.matchScope(schema, batch.ProviderID, batch.SourceName, false)
-		p.observePairedBatch(rule, schema, batch.ProviderID, batch.SourceName, batch.BatchID, false)
+		p.mu.Lock()
+		if p.pairedPending[key] == nil {
+			p.trackPairedLocked(key, rule, req, batch.Sequence, false)
+		}
+		p.mu.Unlock()
 	}
 }
 
-// The channel is bounded. Identities that do not fit remain pending; storage
-// reconstructs them after a process exit even if no observation was delivered.
-func (p *AutoPublisher) queueReadyPairedBatches() {
+// Only the oldest batch of each source can run. Compute readiness and the
+// next wakeup together, once per worker turn. A full channel wakes the worker
+// on dequeue, so it never needs a zero-duration retry timer.
+func (p *AutoPublisher) schedulePublications() (time.Duration, bool) {
+	delay, found := p.sourcePublicationDelay()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, state := range p.orderedPairedLocked() {
-		if !p.firstPairedLocked(state) || state.inFlight || state.queued || p.pairedBatchDueLocked(state).After(p.now()) {
+	if len(p.queue) == cap(p.queue) {
+		return delay, found
+	}
+	heads := make(map[sourcePublicationKey]*pairedBatchPublication)
+	for _, state := range p.pairedPending {
+		req := state.request
+		key := sourcePublicationKey{req.Schema, req.ProviderID, req.SourceName}
+		if head := heads[key]; head == nil || state.order < head.order {
+			heads[key] = state
+		}
+	}
+	now := p.now()
+	var ready []*pairedBatchPublication
+	for _, state := range heads {
+		if state.queued || state.inFlight {
 			continue
 		}
+		d := p.pairedBatchDueLocked(state).Sub(now)
+		if d <= 0 {
+			ready = append(ready, state)
+			continue
+		}
+		if !found || d < delay {
+			delay, found = d, true
+		}
+	}
+	sort.Slice(ready, func(i, j int) bool { return ready[i].order < ready[j].order })
+	for _, state := range ready {
 		select {
 		case p.queue <- state.request:
 			state.queued = true
 		default:
-			return
-		}
-	}
-}
-
-func (p *AutoPublisher) publicationDelay() (time.Duration, bool) {
-	delay, found := p.sourcePublicationDelay()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	now := p.now()
-	for _, state := range p.pairedPending {
-		if state.queued || state.inFlight || !p.firstPairedLocked(state) {
-			continue
-		}
-		d := p.pairedBatchDueLocked(state).Sub(now)
-		if d < 0 {
-			d = 0
-		}
-		if !found || d < delay {
-			delay, found = d, true
+			return delay, found
 		}
 	}
 	return delay, found
 }
 
 func (p *AutoPublisher) publishPairedBatch(ctx context.Context, req DatasetPublicationRequest) bool {
-	defer p.queueReadyPairedBatches()
 	key := autoPublishBatchKey(req)
 	p.mu.Lock()
 	state := p.pairedPending[key]
@@ -287,15 +337,15 @@ func (p *AutoPublisher) publishPairedBatch(ctx context.Context, req DatasetPubli
 		p.lastPublished[pairedClockKey(req)] = p.now()
 		if generation == state.generation {
 			delete(p.pairedPending, key)
-			if len(p.pairedPending) < 4096 {
-				p.backlogError = ""
-			}
 		}
 		if unchanged {
 			p.unchanged++
 		} else {
 			p.published++
 		}
+	}
+	if len(p.pairedPending) < storage.MaxPublicationBatches {
+		p.backlogError = ""
 	}
 	p.mu.Unlock()
 	if err != nil {
@@ -332,14 +382,6 @@ func pairedClockKey(req DatasetPublicationRequest) string {
 func samePairedSource(a, b *pairedBatchPublication) bool {
 	return a.request.Schema == b.request.Schema && a.request.ProviderID == b.request.ProviderID && a.request.SourceName == b.request.SourceName
 }
-func (p *AutoPublisher) orderedPairedLocked() []*pairedBatchPublication {
-	out := make([]*pairedBatchPublication, 0, len(p.pairedPending))
-	for _, s := range p.pairedPending {
-		out = append(out, s)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].order < out[j].order })
-	return out
-}
 func (p *AutoPublisher) firstPairedLocked(state *pairedBatchPublication) bool {
 	for _, other := range p.pairedPending {
 		if samePairedSource(state, other) && other.order < state.order {
@@ -361,12 +403,7 @@ func (s *ConcreteDatasetPublicationService) LastSourcePublication(ctx context.Co
 }
 
 func (s *ConcreteDatasetPublicationService) PublicationBatchOrder(req DatasetPublicationRequest) uint64 {
-	for _, b := range s.store.RetainedPublicationBatches() {
-		if b.Schema == req.Schema && b.Provider == req.ProviderID && b.Source == req.SourceName && b.Batch == req.BatchID {
-			return b.Sequence
-		}
-	}
-	return 0
+	return s.store.RetainedPublicationBatchOrder(req.Schema, req.ProviderID, req.SourceName, req.BatchID)
 }
 
 func (s *ConcreteDatasetPublicationService) PublicationRecoveryStatus() map[string]string {

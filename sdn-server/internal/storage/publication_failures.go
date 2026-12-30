@@ -113,7 +113,7 @@ func (s *FlatSQLStore) RecordPublicationFailure(schema, provider, source, batch 
 	found := false
 	for i, e := range s.publicationEntries {
 		if e.Schema == schema && e.Tags.ProviderID == provider && e.Tags.SourceName == source && e.Tags.BatchID == batch && e.Applied && !e.Discarded {
-			if _, readErr := s.publicationReferences(e); readErr != nil {
+			if readErr := s.loadPublicationReferences(&e); readErr != nil {
 				s.pausePublicationLocked(e, readErr)
 				continue
 			}

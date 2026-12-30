@@ -642,7 +642,8 @@ func validateStorageIngestBounds(schema string, tags storage.SourceTags, sourceP
 // destinations before changing the batch or its source summary.
 func (s *storageCapAdapter) handleIngestWithSource(batch modulert.StorageIngest) (result map[string]any, err error) {
 	defer func() {
-		if err != nil {
+		var pressure *storage.PublicationCapacityError
+		if err != nil && !errors.As(err, &pressure) {
 			log.Warnf("storage.ingest_with_source refused a batch: %s", err)
 		}
 	}()

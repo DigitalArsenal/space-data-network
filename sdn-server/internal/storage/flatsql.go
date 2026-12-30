@@ -171,6 +171,7 @@ type FlatSQLStore struct {
 	publicationGroupMu             sync.Mutex
 	publicationGroups              map[publicationGroupKey]*publicationWriteGroup
 	publicationWriteMu             sync.Mutex
+	publicationPressure            map[publicationSourceKey]*PublicationCapacityError
 	publicationMu                  sync.Mutex
 	publicationSources             []PublicationSource
 	publicationEntries             []publicationEntry

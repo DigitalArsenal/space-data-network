@@ -385,7 +385,9 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 	var incomplete *storage.CatalogGenerationError
 	if err != nil && (!errors.As(err, &incomplete) || cid == "") {
 		status := http.StatusInternalServerError
-		if errors.Is(err, sds.ErrSealedRecord) {
+		if publicationRetryAfter(w, err) {
+			status = http.StatusServiceUnavailable
+		} else if errors.Is(err, sds.ErrSealedRecord) {
 			status = http.StatusBadRequest
 		}
 		writeError(w, status, "failed to store record: "+err.Error())
@@ -424,6 +426,16 @@ func (h *PublishHandler) handlePublish(w http.ResponseWriter, r *http.Request) {
 		h.onPublished(schema, data)
 	}
 	writeJSON(w, http.StatusCreated, response)
+}
+
+func publicationRetryAfter(w http.ResponseWriter, err error) bool {
+	var pressure *storage.PublicationCapacityError
+	if !errors.As(err, &pressure) {
+		return false
+	}
+	seconds := max(1, int((time.Until(pressure.RetryAt)+time.Second-1)/time.Second))
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	return true
 }
 
 func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Request) {
@@ -667,7 +679,15 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 				// A retained source is not split into one journal entry per record:
 				// that turned one failed 33,000-row batch into 46 h of single-record
 				// entries (stack #3253). Every record reports the batch's error.
-				log.Warnf("publish batch %s %s/%s %q (%d records): the batch store failed: %v", groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, len(records), err)
+				// Only ask for a whole-request retry when no other group could
+				// have committed. Storage logs capacity once per cooldown.
+				var pressure *storage.PublicationCapacityError
+				if !errors.As(err, &pressure) {
+					log.Warnf("publish batch %s %s/%s %q (%d records): the batch store failed: %v", groupSchema, tags.ProviderID, tags.SourceName, tags.BatchID, len(records), err)
+				} else if len(groups) == 1 && preStoreFailed == 0 {
+					publicationRetryAfter(w, err)
+					responseStatus = http.StatusServiceUnavailable
+				}
 				batchFailed[groupSchema] = err
 			case err != nil:
 				log.Warnf("publish batch %s (%d records): the batch store failed, storing each record on its own: %v", groupSchema, len(records), err)
@@ -749,7 +769,9 @@ func (h *PublishHandler) handlePublishBatch(w http.ResponseWriter, r *http.Reque
 	if !skipStore && (reconcile == "current" || reconcile == "duplicates") && len(groups) > 0 {
 		if postStoreFailed > 0 {
 			if reconcile == "current" {
-				responseStatus = http.StatusInternalServerError
+				if responseStatus != http.StatusServiceUnavailable {
+					responseStatus = http.StatusInternalServerError
+				}
 				reconcileErr = "batch store had errors; older batches were preserved"
 			}
 		} else {
