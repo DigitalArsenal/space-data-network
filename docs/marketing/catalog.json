@@ -4149,6 +4149,60 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #771 (1e0e5da: spacecraft-resources 0.6.0), SpaceAware-UI PR #1275 (stack #3557). Headless Chromium E2E lunar-ltv-base-e2e.mjs 43/43 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "optical-autonav-small-body",
+      "name": "Onboard optical autonomous navigation at small bodies (Didymos-Dimorphos)",
+      "category": "flight-dynamics",
+      "tagline": "Compare ground-commanded vs full onboard optical autonomous navigation at binary asteroids with 3-sigma covariance, camera frustum, and autonomy gate checks",
+      "summary": "Simulate spacecraft onboard optical autonomous navigation around small bodies inside Analyze -> Phobos MMX (ANL:PHOBOS MMX, Optical Autonav tab) via analysis/small-body-mission@0.2.0 (evaluate_small_body_autonav). Compares Ground-Commanded, Onboard Sequenced, Supervised, and Full Onboard Autonomy across framing-camera resolution, 3-sigma position/velocity covariance, autonomous deflection burns ($MNV), safety gate margin ($GNC), 3D Didymos/Dimorphos camera frustum, and Gantt $OOE milestones.",
+      "capabilities": [
+        "Four-tier autonomy comparison (ground-commanded vs onboard optical autonomy) over $GNC, $MNV, $OEM, $OOE, and $PCE (small-body-mission@0.2.0)",
+        "3D Didymos-Dimorphos binary asteroid scene with optical camera frustum, Hera/Milani/Juventas tracks, and log-scale 3-sigma covariance charts",
+        "Canonical $GNC/$MNV/$OEM exports, Gantt timeline lanes, and Scenario Traceability Module Matrix receipts"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS GNC",
+        "SDS MNV",
+        "CCSDS OEM",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:PHOBOS MMX"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "spacedatastandards.org v1.397.0 ($GNC/$MNV), asset-models PR #550 (esa-hera-afc), space-data-network-modules PR #767 (small-body-mission 0.2.0), SpaceAware-UI PR #1276 (stack #2217). Headless Chromium E2E 54/54 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "allsky-streaks-triangulation",
+      "name": "All-sky optical meteor, bolide & spacecraft reentry streak triangulation",
+      "category": "sda",
+      "tagline": "Triangulate multi-station hemispherical all-sky camera streaks into 3D trajectories, IAU meteor shower associations, and dark-flight meteorite strewn fields",
+      "summary": "Triangulate multi-station all-sky optical camera sightings from Track -> All-Sky Streaks (TRK:ALL-SKY STREAKS) powered by analysis/reentry@0.18.0 (triangulate_allsky_streaks) and data-source/fireball-network@0.2.0 (parse_allsky_streaks). Solves 3D luminous trajectories, convergence angles, IAU MDC meteor shower D_SH criteria, spacecraft reentry classification, and dark-flight meteorite strewn fields (validated on the 2021 Winchcombe fireball) with 3D hemispherical domes, sightline fans, $FBL/$OEM exports, Gantt timeline, and Traceability receipts.",
+      "capabilities": [
+        "Multi-station hemispherical all-sky streak ingest ($EOO/$SEN/$FBL) and 3D plane-intersection / line-of-sight triangulation (reentry@0.18.0, fireball-network@0.2.0)",
+        "IAU MDC meteor shower association (D_SH), LEO spacecraft reentry classification, and wind-drifted dark-flight meteorite strewn-field modeling",
+        "3D camera domes, sightline fans, luminous/dark-flight tracks, across/along-path arcsecond residual charts, $FBL/$OEM exports, and Traceability receipts"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS FBL",
+        "CCSDS OEM",
+        "SDS OOE",
+        "SDS EOO"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:ALL-SKY STREAKS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "asset-models PR #550 (skymapper-skysphere-allsky), space-data-network-modules PR #767 (fireball-network 0.2.0, reentry 0.18.0), SpaceAware-UI PR #1276 (stack #3524). Headless Chromium E2E 54/54 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5833,7 +5887,8 @@
         "mission-timeline",
         "data-publishing",
         "spaceaware-account",
-        "offshore-sea-launch"
+        "offshore-sea-launch",
+        "allsky-streaks-triangulation"
       ],
       "pricing": "request",
       "price": null
@@ -5893,7 +5948,8 @@
         "nei-model-monitor",
         "active-nei-radiometry",
         "startracker-ssa",
-        "geo-relocation-planner"
+        "geo-relocation-planner",
+        "allsky-streaks-triangulation"
       ],
       "pricing": "request",
       "price": null
@@ -5966,7 +6022,8 @@
         "skyscience-observing-requests",
         "geo-relocation-planner",
         "lunar-ltv-traverse",
-        "lunar-surface-base"
+        "lunar-surface-base",
+        "optical-autonav-small-body"
       ],
       "pricing": "request",
       "price": null
@@ -6252,7 +6309,9 @@
         "skyscience-observing-requests",
         "geo-relocation-planner",
         "lunar-ltv-traverse",
-        "lunar-surface-base"
+        "lunar-surface-base",
+        "optical-autonav-small-body",
+        "allsky-streaks-triangulation"
       ],
       "pricing": "request",
       "price": null
@@ -6426,7 +6485,8 @@
     "RF:AMATEUR & SSDV",
     "TRK:STAR-TRACKER SSA",
     "RF:ALT-PNT CELESTIAL",
-    "ANL:RETRACTABLE ARRAYS"
+    "ANL:RETRACTABLE ARRAYS",
+    "TRK:ALL-SKY STREAKS"
   ],
   "notListed": [
     {
