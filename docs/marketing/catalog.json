@@ -4304,6 +4304,58 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #770 (emitter-geolocation 0.2.0), OrbPro PR #700, SpaceAware-UI PR #1282 (stack #2760). Headless Chromium E2E unoosa-acoustic-2273-2760-e2e.mjs 31/31 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "air-deployed-profiling-floats",
+      "name": "Air-deployed ocean profiling floats (ALAMO-class)",
+      "category": "space-safety",
+      "tagline": "Plan hurricane-hunter air-deployed profiling float drops, surface wind drift, battery endurance, Iridium latency, and upper-ocean MLD/SLD/OHC diagnostics",
+      "summary": "Plan and analyze air-deployed MRV ALAMO-class autonomous profiling float missions inside Track -> Profiling Floats (TRK:PROFILING FLOATS) via analysis/mission-scheduler@0.3.0 (plan_profiling_float_campaign). Models hurricane-hunter aircraft drop cones and grids, Ekman/Stokes surface drift during Iridium SBD telemetry windows, battery-limited profile cadence and endurance, and upper-ocean mixed-layer depth (MLD), sonic-layer depth (SLD), and tropical-cyclone ocean heat content (OHC) diagnostics with 3D CustomDataSource globe overlays and depth-profile charts.",
+      "capabilities": [
+        "Aircraft drop-pattern planning across storm cones and hurricane tracks with wind-drift and Iridium telemetry latency modeling (mission-scheduler@0.3.0)",
+        "Profile cadence, dive-depth, and lithium-battery endurance budgets with MLD, SLD, and tropical-cyclone OHC upper-ocean diagnostics",
+        "3D globe CustomDataSource overlay (sdn-profiling-floats) with ENTITIES tree eye toggle, interactive depth-profile chart, and canonical SDS exports"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS OOE",
+        "SDS SIT",
+        "SDS GJN"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:PROFILING FLOATS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #771 (mission-scheduler 0.3.0), OrbPro PR #702, SpaceAware-UI PR #1286 (stack #4452, #4453). Headless Chromium E2E alamo-icfs-4452-4443-e2e.mjs 54/54 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "proposed-constellation-filings",
+      "name": "FCC ICFS proposed satellite & cislunar constellation filings",
+      "category": "sda",
+      "tagline": "Inspect proposed Earth-orbit and Moon-centered FCC ICFS satellite constellation filings with mandatory PROPOSED FILING labeling and shell geometry overlays",
+      "summary": "Inspect proposed FCC ICFS (SAT-LOA / SAT-MOD) orbital and cislunar constellation filings inside RF -> Proposed Filings (RF:PROPOSED FILINGS) via data-source/fcc-constellation-rf@0.2.0 (parse_icfs_filing). Parses proposed orbital shell parameters, inclination/altitude/plane counts, Ka/V/optical RF link filings, and Moon-centered cislunar architectures (such as SpaceX Lunarlink) with mandatory PROPOSED FILING banners, 3D Earth and Moon shell overlays in sdn-proposed-filings, and canonical SDS exports.",
+      "capabilities": [
+        "Ingest and validate FCC ICFS SAT-LOA and SAT-MOD proposed constellation filings for LEO, MEO, GEO, and Moon-centered cislunar shells (fcc-constellation-rf@0.2.0)",
+        "Mandatory PROPOSED FILING separation from active NORAD/CelesTrak catalogs so proposed filings never pollute live operational tracking",
+        "3D Earth- and Moon-centered orbital shell overlays in CustomDataSource (sdn-proposed-filings) with ENTITIES tree toggle and canonical SDS exports"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS RFB",
+        "SDS OMM",
+        "SDS GJN"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "RF:PROPOSED FILINGS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #771 (fcc-constellation-rf 0.2.0), OrbPro PR #702, SpaceAware-UI PR #1286 (stack #4443, #4444). Headless Chromium E2E alamo-icfs-4452-4443-e2e.mjs 54/54 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6418,7 +6470,9 @@
         "deployable-origami-heatshield",
         "mobile-booster-catch",
         "un-registration-status",
-        "passive-acoustic-geolocation"
+        "passive-acoustic-geolocation",
+        "air-deployed-profiling-floats",
+        "proposed-constellation-filings"
       ],
       "pricing": "request",
       "price": null
@@ -6595,7 +6649,9 @@
     "ANL:RETRACTABLE ARRAYS",
     "TRK:ALL-SKY STREAKS",
     "ANL:UN REGISTRATION",
-    "TRK:ACOUSTIC GEOLOCATION"
+    "TRK:ACOUSTIC GEOLOCATION",
+    "TRK:PROFILING FLOATS",
+    "RF:PROPOSED FILINGS"
   ],
   "notListed": [
     {
