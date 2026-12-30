@@ -83,14 +83,16 @@ export interface QrpIndexPage {
 }
 
 export class QrpError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status: qrpStatus,
-    readonly retryAfterMs: number,
-  ) {
+  readonly code: string;
+  readonly status: qrpStatus;
+  readonly retryAfterMs: number;
+
+  constructor(code: string, message: string, status: qrpStatus, retryAfterMs: number) {
     super(message);
     this.name = 'QrpError';
+    this.code = code;
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
