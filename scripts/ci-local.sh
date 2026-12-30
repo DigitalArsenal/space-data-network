@@ -14,6 +14,7 @@
 #   ./scripts/ci-local.sh full       # quick + the embedded dashboard E2E
 #   ./scripts/ci-local.sh preflight  # OSS preflight + gofmt only (no toolchain needed)
 #   ./scripts/ci-local.sh builds     # node + edge-relay builds only
+#   ./scripts/ci-local.sh prewarm-aot # prepare the FlatSQL cache for sdn-js interop
 #   ./scripts/ci-local.sh js         # sdn-js lint, interop E2E, build, browser interop
 #   ./scripts/ci-local.sh dashboard  # embedded dashboard against the built node
 #   ./scripts/ci-local.sh kubo-pin   # the linked Kubo: version and directives only
@@ -671,8 +672,14 @@ prepare_chromium() {
   (cd "$ROOT/sdn-js" && npm_config_cache="$ROOT/.npm-cache" npx --yes playwright "${playwright_install_args[@]}" >/dev/null)
 }
 
+prepare_sdn_js_interop() {
+  # TestRootEPMInteropHost opens a format-5 store. Require its threaded
+  # engine during prewarm, even if the local default is another format.
+  SDN_STORE_FORMAT=5 prepare_go_toolchain
+}
+
 run_sdn_js() {
-  prepare_go_toolchain no-aot
+  prepare_sdn_js_interop
   prepare_sdn_js_deps
 
   local eslint_config=""
@@ -835,6 +842,7 @@ case "$MODE" in
     run_encryption
     ;;
   publication) run_publication ;;
+  prewarm-aot) prepare_sdn_js_interop ;;
   prefix-build) run_prefix_build ;;
   prefix-pack) run_prefix_pack ;;
   prefix-unpack) run_prefix_unpack ;;
@@ -864,7 +872,7 @@ case "$MODE" in
     run_encryption
     ;;
   *)
-    echo -e "${RED}Usage: $0 [quick|full|preflight|builds|js|dashboard|kubo-pin|demo|encryption|publication|runtime|update-channel|prefix-build|prefix-pack|prefix-unpack]${NC}"
+    echo -e "${RED}Usage: $0 [quick|full|preflight|builds|prewarm-aot|js|dashboard|kubo-pin|demo|encryption|publication|runtime|update-channel|prefix-build|prefix-pack|prefix-unpack]${NC}"
     exit 1
     ;;
 esac

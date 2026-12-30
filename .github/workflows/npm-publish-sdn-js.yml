@@ -122,11 +122,35 @@ jobs:
         working-directory: sdn-js
         run: npm ci
 
+      # Hosted runners can have different instruction sets. Give each its
+      # own cache and let prewarm-aot validate the artifacts even on a hit.
+      - name: Identify CPU features for FlatSQL AOT
+        id: aot-cpu
+        if: ${{ steps.published.outputs.already == 'false' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: |
+          echo "flags=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore FlatSQL AOT artifacts
+        if: ${{ steps.published.outputs.already == 'false' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/flatsql-aot
+          key: flatsql-aot-${{ env.WASMEDGE_VERSION }}-linux-amd64-focal-llvm16-${{ steps.aot-cpu.outputs.flags }}-${{ hashFiles('scripts/build-static-wasmedge.sh', 'scripts/wasmedge-static-env.sh', 'sdn-server/internal/flatsqlrt/*.wasm', 'sdn-server/internal/flowrt/flatsql-link-shim.wasm') }}
+
+      - name: Prewarm FlatSQL AOT for sdn-js interop
+        if: ${{ steps.published.outputs.already == 'false' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          WASMEDGE_DIR: ${{ github.workspace }}/.sdn-wasmedge-static/prefix
+          SDN_WASM_REQUIRE_PATCHED: '1'
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/ci-local.sh prewarm-aot
+
       # This workflow publishes on `release: published` and on workflow_dispatch,
       # neither of which is tied to a green CI run on the published commit —
       # prepublishOnly is only `check:versions && build:package`. So the publish
-      # lane verified the package built, never that it worked. ci.yml runs this
-      # same suite with Go + patched WasmEdge so the server-schema and libp2p
+      # lane verified the package built, never that it worked. ci-local.sh js runs
+      # this same suite with Go + patched WasmEdge so the server-schema and libp2p
       # interop suites execute against the real node handler.
       - name: Test
         if: ${{ steps.published.outputs.already == 'false' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
@@ -136,7 +160,6 @@ jobs:
           SDN_WASM_REQUIRE_PATCHED: '1'
           SDN_REQUIRE_GO_INTEROP: '1'
         run: |
-          chmod +x ../scripts/*.sh
           npm run build:core
           node scripts/test-with-standards.mjs
 
