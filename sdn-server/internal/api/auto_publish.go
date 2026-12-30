@@ -301,10 +301,9 @@ func (p *AutoPublisher) run(ctx context.Context) {
 	reconcile := time.NewTicker(30 * time.Second)
 	defer reconcile.Stop()
 	for {
-		p.queueReadyPairedBatches()
 		var timer *time.Timer
 		var timerC <-chan time.Time
-		if delay, pending := p.publicationDelay(); pending {
+		if delay, pending := p.schedulePublications(); pending {
 			timer = time.NewTimer(delay)
 			timerC = timer.C
 		}

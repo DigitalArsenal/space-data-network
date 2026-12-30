@@ -4,7 +4,44 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
+
+// PublicationCapacityError signals temporary backpressure to ingest callers.
+// Never sleep under the write lock. Publishing and reclamation need it to
+// free capacity.
+type PublicationCapacityError struct {
+	cause    error
+	RetryAt  time.Time
+	retained int64
+}
+
+func (e *PublicationCapacityError) Error() string {
+	return fmt.Sprintf("%v; retry after %s", e.cause, e.RetryAt.UTC().Format(time.RFC3339))
+}
+
+func (s *FlatSQLStore) pressureKey(schema string, tags SourceTags) publicationSourceKey {
+	if x, paired := s.catalogSource(schema, tags.ProviderID, tags.SourceName); paired {
+		return publicationSourceKey{x.Schema, x.Provider, x.Source}
+	}
+	return publicationSourceKey{schema, tags.ProviderID, tags.SourceName}
+}
+
+func (s *FlatSQLStore) publicationBackoff(schema string, tags SourceTags) error {
+	s.publicationMu.Lock()
+	defer s.publicationMu.Unlock()
+	if len(s.publicationPressure) == 0 {
+		return nil
+	}
+	key := s.pressureKey(schema, tags)
+	if pressure := s.publicationPressure[key]; pressure != nil {
+		if s.publicationReferenceCountBytes >= pressure.retained && time.Now().Before(pressure.RetryAt) {
+			return pressure
+		}
+		delete(s.publicationPressure, key)
+	}
+	return nil
+}
 
 func publicationGenerationLimit(x PublicationSource) int {
 	n := x.CatalogObjectLimit
@@ -62,7 +99,7 @@ func (s *FlatSQLStore) generationUsage(x PublicationSource) (cutoff uint64, prod
 
 // Admission reserves both halves before the first product. The reservation is
 // reconstructed from durable entries, so restart cannot spend its index space.
-func (s *FlatSQLStore) admitPublicationGeneration(schema string, tags SourceTags, count int) error {
+func (s *FlatSQLStore) admitPublicationGeneration(schema string, tags SourceTags, count int, requestBytes int64) error {
 	x, paired := s.catalogSource(schema, tags.ProviderID, tags.SourceName)
 	if !paired {
 		reserved := 0
@@ -76,7 +113,7 @@ func (s *FlatSQLStore) admitPublicationGeneration(schema string, tags SourceTags
 			}
 		}
 		if s.publicationRecordCount+count+reserved > s.publicationRecordLimit() {
-			return fmt.Errorf("catalog_object_limit reference capacity=%d, retained use=%d, generation reservation=%d, request=%d", s.publicationRecordLimit(), s.publicationRecordCount, reserved, count)
+			return s.publicationAdmissionError(schema, tags, fmt.Errorf("catalog_object_limit reference capacity=%d, retained use=%d, generation reservation=%d, request=%d", s.publicationRecordLimit(), s.publicationRecordCount, reserved, count))
 		}
 		return nil
 	}
@@ -85,14 +122,12 @@ func (s *FlatSQLStore) admitPublicationGeneration(schema string, tags SourceTags
 	if schema == "CAT.fbs" {
 		limit, used = publicationGenerationLimit(x), indexes
 	}
-	refusal := func(reason string) error {
+	if used+count > limit {
 		if err := s.abortPublicationGeneration(x); err != nil {
 			return err
 		}
+		reason := fmt.Sprintf("generation use=%d plus request=%d exceeds allowance", used, count)
 		return fmt.Errorf("catalog_object_limit=%d (generation allowance=%d): %s; retained use=%d references, %d bytes; generation admission canceled", x.CatalogObjectLimit, limit, reason, s.publicationRecordCount, s.publicationReferenceCountBytes)
-	}
-	if used+count > limit {
-		return refusal(fmt.Sprintf("generation use=%d plus request=%d exceeds allowance", used, count))
 	}
 	reserved := 0
 	for _, pair := range s.publicationSources {
@@ -105,10 +140,11 @@ func (s *FlatSQLStore) admitPublicationGeneration(schema string, tags SourceTags
 		}
 	}
 	if s.publicationRecordCount+reserved > s.publicationRecordLimit() {
-		return refusal(fmt.Sprintf("generation reservation=%d exceeds reference capacity=%d", reserved, s.publicationRecordLimit()))
+		return s.publicationAdmissionError(schema, tags, fmt.Errorf("catalog_object_limit generation reservation=%d exceeds reference capacity=%d, retained use=%d", reserved, s.publicationRecordLimit(), s.publicationRecordCount))
 	}
-	if s.publicationReferenceCountBytes+int64(reserved)*256 > s.publicationByteLimit() {
-		return refusal(fmt.Sprintf("generation reservation exceeds byte capacity=%d", s.publicationByteLimit()))
+	// Only future records need an allowance. This write has an exact cost.
+	if s.publicationReferenceCountBytes+requestBytes+int64(reserved-count)*256 > s.publicationByteLimit() {
+		return s.publicationAdmissionError(schema, tags, fmt.Errorf("catalog_object_limit generation reservation exceeds byte capacity=%d, retained use=%d", s.publicationByteLimit(), s.publicationReferenceCountBytes))
 	}
 	return nil
 }
@@ -166,7 +202,15 @@ func (s *FlatSQLStore) publicationAdmissionError(schema string, tags SourceTags,
 			return err
 		}
 	}
-	return cause
+	s.publicationMu.Lock()
+	if s.publicationPressure == nil {
+		s.publicationPressure = make(map[publicationSourceKey]*PublicationCapacityError)
+	}
+	pressure := &PublicationCapacityError{cause: cause, RetryAt: time.Now().Add(30 * time.Second), retained: s.publicationReferenceCountBytes}
+	s.publicationPressure[s.pressureKey(schema, tags)] = pressure
+	s.publicationMu.Unlock()
+	log.Warn(pressure.Error())
+	return pressure
 }
 
 func (s *FlatSQLStore) recoverPublicationGenerationAbort() error {
