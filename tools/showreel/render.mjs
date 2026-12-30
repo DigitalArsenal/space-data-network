@@ -30,7 +30,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
 const FPS = 30;
-const TRACKS = ["orbital-insertion", "covariance", "delta-v"]; // docs/media/audio
+// The style guide's tracks (docs/STYLE-GUIDE.md section 8), in docs/media/audio.
+const TRACKS = ["orbital-insertion", "covariance", "delta-v", "t-minus-0", "cislunar", "lagrange_point", "ferro-et-terra"];
 // No competitor is named in any video (marketing law); matched case-insensitively against everything a reel draws.
 const COMPETITORS = /comspoc|space force|ussf|sgp4|starlink|spacex/i;
 
@@ -207,7 +208,7 @@ async function runVerify(reel, args) {
   if (meta.seconds) check(seconds >= meta.seconds[0] && seconds <= meta.seconds[1], `length ${seconds.toFixed(1)} s is inside ${meta.seconds[0]}-${meta.seconds[1]} s`);
   if (meta.audio) {
     const file = join(repo, "docs", "media", "audio", `${meta.audio.track}.mp3`);
-    check(TRACKS.includes(meta.audio.track) && existsSync(file), `soundtrack ${meta.audio.track} is one of the three tracks and is on disk`);
+    check(TRACKS.includes(meta.audio.track) && existsSync(file), `soundtrack ${meta.audio.track} is one of the style guide's tracks and is on disk`);
     const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { encoding: "utf8" });
     const trackSeconds = Number(probe.stdout);
     check(Number.isFinite(trackSeconds) && meta.audio.start >= 0 && meta.audio.start + seconds <= trackSeconds + 0.05, `soundtrack from ${meta.audio.start} s for ${seconds.toFixed(1)} s fits its ${trackSeconds.toFixed(1)} s`);
