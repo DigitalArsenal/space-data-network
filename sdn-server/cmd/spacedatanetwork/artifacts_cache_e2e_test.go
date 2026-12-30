@@ -353,20 +353,24 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 	weatherKey := bytes.Repeat([]byte{0xcc}, pqcrypto.HybridSeedSize)
 	orionKey := bytes.Repeat([]byte{0xdd}, pqcrypto.HybridSeedSize)
 	aiAssistantKey := bytes.Repeat([]byte{0xee}, pqcrypto.HybridSeedSize)
+	consoleModulesKey := bytes.Repeat([]byte{0xef}, pqcrypto.HybridSeedSize)
 	const openVer = "1.147.0"
 	const weatherVer = "1.0.0"
 	const orionVer = "0.1.0"
 	const aiAssistantVer = "0.1.16"
+	const consoleModulesVer = "0.1.0"
 
 	for name, content := range map[string][]byte{
-		"core.enc":         []byte("encrypted-core-payload"),
-		"core.key":         []byte(base64.RawStdEncoding.EncodeToString(openKey)),
-		"weather.enc":      []byte("encrypted-weather-core-payload"),
-		"weather.key":      []byte(base64.RawStdEncoding.EncodeToString(weatherKey)),
-		"orion.enc":        []byte("encrypted-orion-wx-payload"),
-		"orion.key":        []byte(base64.RawStdEncoding.EncodeToString(orionKey)),
-		"ai-assistant.enc": []byte("encrypted-ai-assistant-payload"),
-		"ai-assistant.key": []byte(base64.RawStdEncoding.EncodeToString(aiAssistantKey)),
+		"core.enc":            []byte("encrypted-core-payload"),
+		"core.key":            []byte(base64.RawStdEncoding.EncodeToString(openKey)),
+		"weather.enc":         []byte("encrypted-weather-core-payload"),
+		"weather.key":         []byte(base64.RawStdEncoding.EncodeToString(weatherKey)),
+		"orion.enc":           []byte("encrypted-orion-wx-payload"),
+		"orion.key":           []byte(base64.RawStdEncoding.EncodeToString(orionKey)),
+		"ai-assistant.enc":    []byte("encrypted-ai-assistant-payload"),
+		"ai-assistant.key":    []byte(base64.RawStdEncoding.EncodeToString(aiAssistantKey)),
+		"console-modules.enc": []byte("encrypted-console-modules-payload"),
+		"console-modules.key": []byte(base64.RawStdEncoding.EncodeToString(consoleModulesKey)),
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), content, 0o600); err != nil {
 			t.Fatal(err)
@@ -398,6 +402,14 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 				Version:       aiAssistantVer,
 				EncryptedPath: "ai-assistant.enc",
 				KeyPath:       "ai-assistant.key",
+				GrantPolicy:   license.GrantPolicyAllowlist,
+				AllowedXpubs:  []string{license.AnyAccountXpub},
+			},
+			{
+				ID:            "com.spaceaware.console-modules",
+				Version:       consoleModulesVer,
+				EncryptedPath: "console-modules.enc",
+				KeyPath:       "console-modules.key",
 				GrantPolicy:   license.GrantPolicyAllowlist,
 				AllowedXpubs:  []string{license.AnyAccountXpub},
 			},
@@ -448,6 +460,26 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 	if !aiDecision.Publish || aiDecision.Policy != license.GrantPolicyAllowlist {
 		t.Fatalf("com.spaceaware.ai-assistant EvaluatePublication = {Publish:%v Policy:%q}, want {Publish:true Policy:%q}",
 			aiDecision.Publish, aiDecision.Policy, license.GrantPolicyAllowlist)
+	}
+	if repoPolicyCfg.AllowsOpenGrantArtifact("com.spaceaware.console-modules") {
+		t.Fatal("deployment/license/grant-policy.json must disable open_grant_artifact for com.spaceaware.console-modules")
+	}
+	if cmResolved := repoPolicyCfg.Resolve("com.spaceaware.console-modules", ""); cmResolved.Policy != license.GrantPolicyAllowlist || cmResolved.Pinned {
+		t.Fatalf("com.spaceaware.console-modules Resolve = %+v, want {Policy:%q Pinned:false}", cmResolved, license.GrantPolicyAllowlist)
+	}
+	cmEmptyDecision := license.EvaluatePublication(&license.PluginAsset{ID: "com.spaceaware.console-modules", Version: consoleModulesVer}, repoPolicyCfg)
+	if cmEmptyDecision.Publish || cmEmptyDecision.Policy != license.GrantPolicyAllowlist {
+		t.Fatalf("com.spaceaware.console-modules empty-allowlist EvaluatePublication = {Publish:%v Policy:%q}, want fail-closed {Publish:false Policy:%q}",
+			cmEmptyDecision.Publish, cmEmptyDecision.Policy, license.GrantPolicyAllowlist)
+	}
+	cmAsset, ok := reg.Get("com.spaceaware.console-modules")
+	if !ok {
+		t.Fatal("com.spaceaware.console-modules missing from registry")
+	}
+	cmDecision := license.EvaluatePublication(cmAsset, reg.GrantPolicyConfig())
+	if !cmDecision.Publish || cmDecision.Policy != license.GrantPolicyAllowlist {
+		t.Fatalf("com.spaceaware.console-modules EvaluatePublication = {Publish:%v Policy:%q}, want {Publish:true Policy:%q}",
+			cmDecision.Publish, cmDecision.Policy, license.GrantPolicyAllowlist)
 	}
 	if !repoPolicyCfg.AllowsOpenGrantArtifact("com.orbpro.wasm-engine") {
 		t.Fatal("deployment/license/grant-policy.json must keep open_grant_artifact enabled for com.orbpro.wasm-engine")
@@ -599,6 +631,20 @@ func TestArtifactsCacheHardeningE2E(t *testing.T) {
 	}
 	if strings.Contains(aiRec.Body.String(), hex.EncodeToString(aiAssistantKey)) {
 		t.Fatal("ai-assistant refusal leaked bundle key material")
+	}
+
+	// Allowlist + open_grant_artifact: false console-modules bundle returns 403 no-store with zero key leakage (#4475/#4476).
+	cmReq := httptest.NewRequest(http.MethodGet, "https://"+peerHost+"/artifacts/open-grant/com.spaceaware.console-modules/"+consoleModulesVer+".bin", nil)
+	cmReq.Host = peerHost
+	cmReq.RemoteAddr = "127.0.0.1:40104"
+	cmReq.Header.Set("CF-Connecting-IP", "203.0.113.5")
+	cmRec := httptest.NewRecorder()
+	handler.ServeHTTP(cmRec, cmReq)
+	if cmRec.Code != http.StatusForbidden || cmRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("console-modules open-grant status=%d cc=%q, want 403 no-store", cmRec.Code, cmRec.Header().Get("Cache-Control"))
+	}
+	if strings.Contains(cmRec.Body.String(), hex.EncodeToString(consoleModulesKey)) {
+		t.Fatal("console-modules refusal leaked bundle key material")
 	}
 
 	// 3. Per-IP rate limiting on /artifacts/<cid>.bin: burst 3 succeeds with 200 immutable

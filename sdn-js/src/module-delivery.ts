@@ -30,6 +30,7 @@ import {
 import { discoverProvider } from './discovery';
 import {
   buildModuleDeliveryRequesterEpm,
+  type ModuleDeliveryDelegationProof,
   type ModuleDeliveryKeyProof,
 } from './module-delivery-epm';
 import {
@@ -106,6 +107,13 @@ export interface RequesterIdentity {
    * allowlisted module requires.
    */
   moduleDeliveryKeyProof?: ModuleDeliveryKeyProof;
+  /**
+   * Optional author-session ML-DSA-65 delegation proof
+   * (`sdn-module-delivery-delegation/1`) chaining a temporary scenario
+   * `signingKey` to the author's wallet-authorized session key carried in
+   * `moduleDeliveryKeyProof`.
+   */
+  moduleDeliveryDelegationProof?: ModuleDeliveryDelegationProof;
 }
 
 export interface ModuleGrantRequestOptions {
@@ -114,6 +122,7 @@ export interface ModuleGrantRequestOptions {
   requesterIdentity:
     | (Pick<DerivedIdentity, 'peerId' | 'xpub' | 'signingKey' | 'encryptionKey'> & {
         moduleDeliveryKeyProof?: ModuleDeliveryKeyProof;
+        moduleDeliveryDelegationProof?: ModuleDeliveryDelegationProof;
       })
     | RequesterIdentity;
   moduleId: string;
@@ -265,6 +274,7 @@ export async function requestModuleGrant(
     ? await buildModuleDeliveryRequesterEpm({
         signingKey: requesterIdentity.signingKey,
         proof: requesterIdentity.moduleDeliveryKeyProof,
+        delegationProof: requesterIdentity.moduleDeliveryDelegationProof,
       })
     : undefined;
   const challengeRequestBytes = encodeChallengeRequest({
@@ -738,6 +748,10 @@ function normalizeRequesterIdentity(
   identity: ModuleGrantRequestOptions['requesterIdentity'],
 ): RequesterIdentity {
   const proof = identity.moduleDeliveryKeyProof;
+  const delegationProof = identity.moduleDeliveryDelegationProof;
+  if (delegationProof && !proof) {
+    throw new Error('moduleDeliveryDelegationProof requires moduleDeliveryKeyProof');
+  }
   // Post-quantum only: a 32-byte ML-DSA-65 seed with its 1952-byte key, and a
   // 96-byte X25519+ML-KEM-768 seed with its 1216-byte key. Ed25519/X25519
   // identities are refused before anything is sent.
@@ -762,6 +776,7 @@ function normalizeRequesterIdentity(
     // With an account key proof the request speaks for that account.
     xpub: proof ? normalizeRequiredString(proof.accountXpub, 'moduleDeliveryKeyProof.accountXpub') : trimOptional(identity.xpub),
     moduleDeliveryKeyProof: proof ? { ...proof } : undefined,
+    moduleDeliveryDelegationProof: delegationProof ? { ...delegationProof } : undefined,
     signingKey: {
       privateKey: cloneBytes(identity.signingKey.privateKey),
       publicKey: cloneBytes(identity.signingKey.publicKey),
