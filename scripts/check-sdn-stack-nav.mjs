@@ -10,6 +10,7 @@ const links = [
   ["module-sdk", "Module SDK", "https://digitalarsenal.github.io/space-data-module-sdk/"],
   ["hd-wallet", "HD Wallet", "https://digitalarsenal.github.io/hd-wallet-wasm/"],
   ["sdn-ap", "SDN-AP", "https://digitalarsenal.github.io/sdn-ap/"],
+  ["incentives", "Incentives", "https://digitalarsenal.github.io/sdn-incentives/"],
 ];
 
 const headerTokens = [
@@ -31,10 +32,10 @@ const WALLET_DIR = "docs/assets/sdn-wallet";
 // requests no other origin for it. The wallet client files are this site's own
 // copies, pinned by digest.
 const approvedRelease = Object.freeze({
-  navVersion: "1.3.0",
-  navScriptUrl: "/assets/vendor/sdn-stack-nav/1.3.0/sdn-stack-nav.2e5d4efc654388c85b79e53b1b148268e4083d9252f2a367ea257ccb50d270cd.js",
-  navScriptIntegrity: "sha384-XohIVyQyKflz7lf3TTrmIrihUTLtUhJaj/tTBlloTUjOItTmdQGLLFOmXWQwuwFg",
-  navStyleUrl: "/assets/vendor/sdn-stack-nav/1.3.0/sdn-stack-nav.36a36359ce18322185e9ff179f88175bab67d5ad84a14d9c08a54f2ff27267e7.css",
+  navVersion: "1.4.0",
+  navScriptUrl: "/assets/vendor/sdn-stack-nav/1.4.0/sdn-stack-nav.86357abe5879903bf4dd2df646c8da75ea0145cbadd7e94f435ddc093069dfa4.js",
+  navScriptIntegrity: "sha384-S5weNtA5seUU5U8ePpteOOBzXFM+s27yMuOycXJUS2+yZQgX3igyXorxkFf5gr5h",
+  navStyleUrl: "/assets/vendor/sdn-stack-nav/1.4.0/sdn-stack-nav.36a36359ce18322185e9ff179f88175bab67d5ad84a14d9c08a54f2ff27267e7.css",
   navStyleIntegrity: "sha384-c4M8Fg+kYaeOYYtJVr7jJsde24IhSWkWaRyAOHEZU9jozhRck089aw+mnHwxymds",
   walletFiles: Object.freeze({
     [`${WALLET_DIR}/sdn-wallet-public-client.css`]: "c3f68d1cfd88478f10d836a5e829d1dfc6a10157972cf0f7d4d319d0636f2cc4",
