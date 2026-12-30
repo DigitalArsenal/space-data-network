@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,12 @@ import (
 // existed included, with no extraction rule added (format 4 refuses a changed
 // epoch rule on a type holding data, C-5).
 //
+// On format 4 that arrival is the record's first. A record a later pull
+// brought again unchanged is still in the window, and a record another lane
+// holds is that lane's too: both stay (stack #3796: in host-01's
+// celestrak-gp, 333 records of the current catalog first arrived more than 7
+// days before).
+//
 // Owner 2026-10-12, the weather node: "we only need to keep a rolling window
 // of 3 days, we should NOT be archiving more than that" - the window itself is
 // the caller's (data-source/record-retention module config, default 72 h).
@@ -26,7 +33,7 @@ type RecordExpiryQuery struct {
 	SourceName  string
 	BeforeUnix  int64         // records that arrived before this (unix seconds) are deleted
 	Batch       int           // index page size (default 500)
-	MaxDeletes  int           // maximum indexed records processed (default 100000)
+	MaxDeletes  int           // maximum records sent for deletion (default 100000); kept ones do not count
 	MaxDuration time.Duration // page-boundary time budget (default and maximum 30s)
 }
 
@@ -38,6 +45,9 @@ type RecordExpiryResult struct {
 	// the engine returns a copy count, not individual CID outcomes.
 	Missing int  `json:"missing"`
 	Capped  bool `json:"capped"` // a work/time budget stopped a nonempty tail
+	// kept counts the records that first arrived before the window and stay:
+	// a later pull or another lane holds them (format 4). For the log line.
+	kept int
 }
 
 // ExpireRecords deletes the lane's records that arrived before q.BeforeUnix,
@@ -64,7 +74,7 @@ func (s *FlatSQLStore) ExpireRecords(q RecordExpiryQuery) (res RecordExpiryResul
 	started := time.Now()
 	log.Infof("Record expiry start schema=%q lane=%q/%q before=%d batch=%d limit=%d budget=%s", q.SchemaName, q.ProviderID, q.SourceName, q.BeforeUnix, q.Batch, q.MaxDeletes, q.MaxDuration)
 	defer func() {
-		log.Infof("Record expiry end schema=%q lane=%q/%q deleted=%d missing=%d capped=%t duration=%s error=%v", q.SchemaName, q.ProviderID, q.SourceName, res.Deleted, res.Missing, res.Capped, time.Since(started), err)
+		log.Infof("Record expiry end schema=%q lane=%q/%q deleted=%d missing=%d kept=%d capped=%t duration=%s error=%v", q.SchemaName, q.ProviderID, q.SourceName, res.Deleted, res.Missing, res.kept, res.Capped, time.Since(started), err)
 		if res.Deleted > 0 {
 			s.noteLaneRecordsRemoved(q.SchemaName, strings.TrimSpace(q.ProviderID), strings.TrimSpace(q.SourceName))
 		}
@@ -80,6 +90,8 @@ func (s *FlatSQLStore) ExpireRecords(q RecordExpiryQuery) (res RecordExpiryResul
 // or recounting the lane per page. A fixed high-water mark excludes arrivals
 // during this pass. Delete owns the partition transactions and index cleanup;
 // retention sends one bounded CID vector, never one transaction per record.
+// Delete removes a CID from every lane and batch of the type, so each page
+// first drops the CIDs that are still held (stillHeld).
 func (b format4Backend) expireRecords(q RecordExpiryQuery, deadline time.Time) (res RecordExpiryResult, err error) {
 	if err := b.s.requireWritable("expire records"); err != nil {
 		return res, err
@@ -106,9 +118,9 @@ func (b format4Backend) expireRecords(q RecordExpiryQuery, deadline time.Time) (
 		return res, nil
 	}
 	query.SeqThrough = head.Through
-	for visited := 0; ; {
+	for sent := 0; ; {
 		// One extra row tells us whether the budget capped a nonempty tail.
-		pageSize := min(q.Batch, q.MaxDeletes-visited)
+		pageSize := min(q.Batch, q.MaxDeletes-sent)
 		query.Limit = int64(pageSize + 1)
 		rows, err := api.Scan(ctx, query)
 		if errors.Is(err, format4.ErrNoType) {
@@ -134,18 +146,46 @@ func (b format4Backend) expireRecords(q RecordExpiryQuery, deadline time.Time) (
 				seen[row.CID] = true
 			}
 		}
-		n, err := api.Delete(ctx, typ, cids)
-		res.Deleted += int(n)
+		held, err := b.stillHeld(q, cids)
 		if err != nil {
-			return res, fmt.Errorf("record expiry delete batch: %w", err)
+			return res, fmt.Errorf("record expiry tags: %w", err)
 		}
-		// The engine counts removed copies, which can exceed the CID count.
-		res.Missing += max(0, len(cids)-int(n))
-		visited += len(page)
+		cids = slices.DeleteFunc(cids, func(c string) bool { return held[c] })
+		res.kept += len(held)
+		if len(cids) > 0 {
+			n, err := api.Delete(ctx, typ, cids)
+			res.Deleted += int(n)
+			if err != nil {
+				return res, fmt.Errorf("record expiry delete batch: %w", err)
+			}
+			// The engine counts removed copies, which can exceed the CID count.
+			res.Missing += max(0, len(cids)-int(n))
+			sent += len(cids)
+		}
 		if len(rows) <= pageSize {
 			return res, nil
 		}
 	}
+}
+
+// stillHeld names the CIDs that may not go although they first arrived before
+// the window: a pull inside the window brought them again, or a lane the query
+// does not name holds them.
+func (b format4Backend) stillHeld(q RecordExpiryQuery, cids []string) (map[string]bool, error) {
+	tags, err := b.f4TagRows(q.SchemaName, cids)
+	if err != nil {
+		return nil, err
+	}
+	provider, source := strings.TrimSpace(q.ProviderID), strings.TrimSpace(q.SourceName)
+	held := map[string]bool{}
+	for c, rows := range tags {
+		if slices.ContainsFunc(rows, func(t format4.TagRow) bool {
+			return t.At >= q.BeforeUnix || (provider != "" && t.Provider != provider) || (source != "" && t.Source != source)
+		}) {
+			held[c] = true
+		}
+	}
+	return held, nil
 }
 
 // expireRecordsIndexed keeps the legacy index and single-record backend path

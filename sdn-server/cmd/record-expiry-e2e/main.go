@@ -86,7 +86,7 @@ func run() error {
 	var probeCIDs []string
 	seed := func(lane string, count int, ts int64) {
 		for offset := 0; offset < count; offset += 500 {
-			b := format4.Batch{Type: "WXF", Peer: "expiry-e2e", Tags: []format4.Tag{{Provider: "weather", Source: lane, Batch: "fixture"}}}
+			b := format4.Batch{Type: "WXF", Peer: "expiry-e2e", At: ts, Tags: []format4.Tag{{Provider: "weather", Source: lane, Batch: "fixture"}}}
 			for i := offset; i < min(offset+500, count); i++ {
 				data := weather(fmt.Sprintf("%s:%d:%d", lane, ts, i), now.Add(-time.Duration(i%96)*time.Hour))
 				c, err := (cid.Prefix{Version: 1, Codec: cid.Raw, MhType: 0x12, MhLength: 32}).Sum(data)
@@ -118,11 +118,38 @@ func run() error {
 	copyCID, err := (cid.Prefix{Version: 1, Codec: cid.Raw, MhType: 0x12, MhLength: 32}).Sum(copyData)
 	check(err)
 	for _, peer := range []string{"first-peer", "second-peer"} {
-		_, err := e.Put(ctx, format4.Batch{Type: "WXF", Peer: peer,
+		_, err := e.Put(ctx, format4.Batch{Type: "WXF", Peer: peer, At: cutoff - 86400,
 			Tags:    []format4.Tag{{Provider: "weather", Source: "copies", Batch: "fixture"}},
 			Records: []format4.In{{CID: copyCID.String(), Plain: copyData, TS: cutoff - 86400}}})
 		check(err)
 	}
+	// A keep-all lane as host-01 holds celestrak-gp (stack #3796): every pull
+	// is a batch, and an element set that did not change is one record tagged
+	// by each pull, whose TS stays its first arrival. "held" is also in
+	// another lane, which this lane's window says nothing about.
+	pull := func(source, batch string, at int64, ids ...string) (cids []string) {
+		b := format4.Batch{Type: "WXF", Peer: "expiry-e2e", At: at, Tags: []format4.Tag{{Provider: "weather", Source: source, Batch: batch}}}
+		for _, id := range ids {
+			data := weather("pull:"+id, now)
+			c, err := (cid.Prefix{Version: 1, Codec: cid.Raw, MhType: 0x12, MhLength: 32}).Sum(data)
+			check(err)
+			b.Records = append(b.Records, format4.In{CID: c.String(), Plain: data, TS: at})
+			cids = append(cids, c.String())
+			if id != "replaced-a" && id != "replaced-b" {
+				kept[c.String()] = data
+			}
+		}
+		out, err := e.Put(ctx, b)
+		check(err)
+		for _, r := range out {
+			require(r.Action != format4.ActRejected, fmt.Sprintf("pull rejected: %+v", r))
+		}
+		return cids
+	}
+	old := cutoff - 86400
+	pull("pulls", "pull-1", old, "unchanged-a", "unchanged-b", "held", "replaced-a", "replaced-b")
+	current := pull("pulls", "pull-2", now.Unix(), "unchanged-a", "unchanged-b", "new")
+	archived := pull("archive", "archive-1", old, "held")
 	check(e.Close(ctx))
 	v, err := sds.NewValidator(nil)
 	check(err)
@@ -169,6 +196,15 @@ func run() error {
 	r, err = s.ExpireRecords(storage.RecordExpiryQuery{SchemaName: "WXF.fbs", SourceName: "copies", BeforeUnix: cutoff, MaxDeletes: 1})
 	check(err)
 	require(r.Deleted == 2 && r.Missing == 0 && !r.Capped, fmt.Sprintf("copy count: %+v", r))
+	// One record a page and two deletes a pass: the unchanged records come
+	// first, so they must not use up the pass.
+	r, err = s.ExpireRecords(storage.RecordExpiryQuery{SchemaName: "WXF.fbs", ProviderID: "weather", SourceName: "pulls", BeforeUnix: cutoff, Batch: 1, MaxDeletes: 2})
+	check(err)
+	for _, c := range append(append([]string(nil), current...), archived...) {
+		_, err := s.GetRawRecord("WXF.fbs", c)
+		require(err == nil, fmt.Sprintf("expiry deleted a record the current pull or another lane holds: %s: %v", c, err))
+	}
+	require(r.Deleted == 2 && r.Missing == 0 && !r.Capped, fmt.Sprintf("keep-all lane: %+v", r))
 	_, err = s.ExpireRecords(storage.RecordExpiryQuery{SchemaName: "WXF.fbs", BeforeUnix: cutoff})
 	require(err != nil, "an unscoped expiry was accepted")
 	check(s.Close())
@@ -177,13 +213,15 @@ func run() error {
 	check(err)
 	count, err := s.Count("WXF.fbs")
 	check(err)
-	require(count == int64(len(kept)), fmt.Sprintf("reopened count=%d want=%d", count, len(kept)))
+	// The count is a record per lane that holds it: "held" is in two.
+	want := int64(len(kept) + 1)
+	require(count == want, fmt.Sprintf("reopened count=%d want=%d", count, want))
 	for c, data := range kept {
 		r, err := s.GetRawRecord("WXF.fbs", c)
 		check(err)
 		require(bytes.Equal(r.Data, data), "survivor bytes changed")
 	}
-	fmt.Printf("PASS: %d expired; %d cutoff/other-lane survivors byte-identical after reopen\n", *n, len(kept))
+	fmt.Printf("PASS: %d expired; %d cutoff/other-lane survivors byte-identical after reopen (current pull and other lanes included)\n", *n, len(kept))
 	check(s.Close())
 	s = nil
 	checkScheduler()
