@@ -1,17 +1,19 @@
 {
   "//": "MODULE-DELIVERY GRANT POLICY — deployed to <plugin-root>/grant-policy.json (host-01: /opt/data/license/plugins/grant-policy.json). Read at boot by internal/license.LoadPluginRegistry; enforced at the admit point in internal/node.planCatalogPublication. See deployment/license/README.md.",
-
   "//paradigm": "OWNER 2026-10-02. A paid module (ENTITLED in the provider's modules.pmm) lives in exactly one of two places: inside the Sandcastle gallery for gallery use (orbpro.edgesource.dev, behind Cloudflare Access; the gallery never asks SDN), or here, protected by key: granted only to a wallet listed in its catalog allowed_xpubs that proves it holds that account key. A paid module is never open on SDN. Free modules and the test fixtures the SDN test page loads are open.",
-
   "//new_modules": "No blanket wildcard: a module published later lands on the fail-closed default until it is entitled (allowed_xpubs) or declared open here.",
-
   "default_policy": "allowlist",
   "enforce_allowlist_only": false,
   "retire_superseded_after_seconds": 7200,
-
   "compute_offload": {
     "policy": "subscription",
-    "required_plans": ["analysis", "ai", "spaceedge", "pro", "enterprise"],
+    "required_plans": [
+      "analysis",
+      "ai",
+      "spaceedge",
+      "pro",
+      "enterprise"
+    ],
     "fallback_signal": "browser-local",
     "denied_modules": [
       "licensing",
@@ -21,22 +23,29 @@
       "com.digitalarsenal.flows.ai-session-collector",
       "com.digitalarsenal.flows.ai-session-backup"
     ],
-    "allowed_hydration_schemas": ["THP.fbs", "CDM.fbs", "SIT.fbs", "SWS.fbs", "RBF.fbs", "RDE.fbs"]
+    "allowed_hydration_schemas": [
+      "THP.fbs",
+      "CDM.fbs",
+      "SIT.fbs",
+      "SWS.fbs",
+      "RBF.fbs",
+      "RDE.fbs"
+    ]
   },
-
   "thp_tiers": {
     "OPEN": "open",
     "COMMERCIAL": "subscription",
     "GOVERNMENT": "allowlist"
   },
-
   "payment_levels": [
     {
       "id": "free",
       "name": "Free",
       "monthly_price_cents": 0,
       "currency": "USD",
-      "processors": ["free"],
+      "processors": [
+        "free"
+      ],
       "modules": [
         "licensing",
         "com.orbpro.wasm-engine",
@@ -57,7 +66,15 @@
         "com.digitalarsenal.files.orbit-products",
         "com.digitalarsenal.analysis.sdn-wargame-referee"
       ],
-      "data_lanes": ["OMM.fbs", "CAT.fbs", "SIT.fbs", "EGP.fbs", "SPW.fbs", "WXF.fbs", "WXA.fbs"],
+      "data_lanes": [
+        "OMM.fbs",
+        "CAT.fbs",
+        "SIT.fbs",
+        "EGP.fbs",
+        "SPW.fbs",
+        "WXF.fbs",
+        "WXA.fbs"
+      ],
       "note": "Signed-out public catalog, open WASM propagators (sgp4, ffm, sdn-ap per 2026-10-24 ruling), 4K weather, HD stars & Milky Way (2026-12-03 ruling), and shared Layer-0 foundation/hostcap hubs."
     },
     {
@@ -66,8 +83,19 @@
       "inherits": "free",
       "monthly_price_cents": 500,
       "currency": "USD",
-      "processors": ["stripe", "paypal", "adyen", "crypto_eth", "crypto_sol", "crypto_btc", "sdn_credits"],
-      "data_lanes": ["GCT.fbs", "WXF.fbs:hd-clouds"],
+      "processors": [
+        "stripe",
+        "paypal",
+        "adyen",
+        "crypto_eth",
+        "crypto_sol",
+        "crypto_btc",
+        "sdn_credits"
+      ],
+      "data_lanes": [
+        "GCT.fbs",
+        "WXF.fbs:hd-clouds"
+      ],
       "storage_quota_bytes": 10737418240,
       "relay_quota_per_min": 600,
       "note": "Adds high-definition volumetric weather cloud data lanes over Free."
@@ -78,7 +106,15 @@
       "inherits": "plus",
       "monthly_price_cents": 2900,
       "currency": "USD",
-      "processors": ["stripe", "paypal", "adyen", "crypto_eth", "crypto_sol", "crypto_btc", "sdn_credits"],
+      "processors": [
+        "stripe",
+        "paypal",
+        "adyen",
+        "crypto_eth",
+        "crypto_sol",
+        "crypto_btc",
+        "sdn_credits"
+      ],
       "modules": [
         "com.orbpro.rf-*",
         "com.orbpro.sensor-coverage",
@@ -87,7 +123,15 @@
         "com.orbpro.constellation-design",
         "com.digitalarsenal.analysis.*"
       ],
-      "data_lanes": ["CDM.fbs", "RFL.fbs", "RFO.fbs", "RFB.fbs", "CVG.fbs", "ACW.fbs", "THP.fbs:COMMERCIAL"],
+      "data_lanes": [
+        "CDM.fbs",
+        "RFL.fbs",
+        "RFO.fbs",
+        "RFB.fbs",
+        "CVG.fbs",
+        "ACW.fbs",
+        "THP.fbs:COMMERCIAL"
+      ],
       "storage_quota_bytes": 107374182400,
       "relay_quota_per_min": 3000,
       "note": "Closed RF suite (18 modules incl. rf-phased-array, rf-nec-mom, rf-antenna-designs, rf-terrain-solver), sensor coverage/shaders, fastest-path, constellation-design, and hosted analysis compute offload."
@@ -98,7 +142,15 @@
       "inherits": "analysis",
       "monthly_price_cents": 7900,
       "currency": "USD",
-      "processors": ["stripe", "paypal", "adyen", "crypto_eth", "crypto_sol", "crypto_btc", "sdn_credits"],
+      "processors": [
+        "stripe",
+        "paypal",
+        "adyen",
+        "crypto_eth",
+        "crypto_sol",
+        "crypto_btc",
+        "sdn_credits"
+      ],
       "modules": [
         "com.spaceaware.ai-assistant*"
       ],
@@ -112,8 +164,14 @@
       "inherits": "ai",
       "monthly_price_cents": 900,
       "currency": "USD",
-      "processors": ["stripe", "paypal", "adyen"],
-      "required_attributes": ["edu_verified"],
+      "processors": [
+        "stripe",
+        "paypal",
+        "adyen"
+      ],
+      "required_attributes": [
+        "edu_verified"
+      ],
       "note": "Full Analysis + AI bundle for verified .edu, ROTC, and service academy accounts (non-commercial)."
     },
     {
@@ -122,136 +180,579 @@
       "inherits": "ai",
       "price_label": "Contact us",
       "currency": "USD",
-      "processors": ["enterprise", "stripe"],
+      "processors": [
+        "enterprise",
+        "stripe"
+      ],
       "modules": [
         "com.digitalarsenal.closed.rpo-engagement-guidance",
         "com.orbpro.spacex-starlink-source",
         "com.digitalarsenal.data-source.ephemeris-auth-*"
       ],
-      "data_lanes": ["THP.fbs:GOVERNMENT"],
+      "data_lanes": [
+        "THP.fbs:GOVERNMENT"
+      ],
       "storage_quota_bytes": 1099511627776,
       "relay_quota_per_min": 60000,
       "seat_limit": 5000,
       "note": "Program-owned network, restricted closed RPO/EW modules, authorized ephemeris connectors, org cluster autosync (#3358), and $OGR TreeKEM hierarchical org groups (#3359)."
     }
   ],
-
   "module_dependencies": {
-    "com.orbpro.rf-antenna-designs": ["com.orbpro.rf-nec-mom"],
-    "com.orbpro.rf-atmospheric-gaseous": ["com.orbpro.rf-link-budget"],
-    "com.orbpro.sensor-coverage": ["sensor-model", "com.orbpro.sensor-shaders"],
-    "com.orbpro.spacex-starlink-source": ["org.digitalarsenal.ephem.starlink-parser", "org.digitalarsenal.ephem.validator"],
-    "com.spaceaware.ai-assistant": ["com.orbpro.rf-link-budget", "com.orbpro.sensor-coverage", "com.orbpro.fastest-path"],
-    "org.digitalarsenal.analysis.starcatalog": ["com.digitalarsenal.data-source.star-catalog"]
+    "com.orbpro.rf-antenna-designs": [
+      "com.orbpro.rf-nec-mom"
+    ],
+    "com.orbpro.rf-atmospheric-gaseous": [
+      "com.orbpro.rf-link-budget"
+    ],
+    "com.orbpro.sensor-coverage": [
+      "sensor-model",
+      "com.orbpro.sensor-shaders"
+    ],
+    "com.orbpro.spacex-starlink-source": [
+      "org.digitalarsenal.ephem.starlink-parser",
+      "org.digitalarsenal.ephem.validator"
+    ],
+    "com.spaceaware.ai-assistant": [
+      "com.orbpro.rf-link-budget",
+      "com.orbpro.sensor-coverage",
+      "com.orbpro.fastest-path"
+    ],
+    "org.digitalarsenal.analysis.starcatalog": [
+      "com.digitalarsenal.data-source.star-catalog"
+    ]
   },
-
   "modules": [
-    { "match": "com.orbpro.rf-*", "policy": "allowlist", "note": "Paid (Analysis). Key-protected: includes com.orbpro.rf-phased-array and all 17 closed RF modules." },
-    { "match": "com.orbpro.spacex-starlink-source", "policy": "allowlist", "note": "Closed module (SpaceEdge): reconciled from anonymous drift (#3359)." },
-    { "match": "com.orbpro.sensor-shaders*", "policy": "allowlist", "note": "Paid, with its GLSL bundle. Key-protected." },
-    { "match": "com.orbpro.fastest-path", "policy": "allowlist", "note": "Paid. Key-protected." },
-    { "match": "com.orbpro.sensor-coverage", "policy": "allowlist", "note": "Paid. Key-protected. Its catalog entry must declare allowlist too: a catalog grant_policy outranks this rule." },
-    { "match": "com.spaceaware.ai-assistant*", "policy": "allowlist", "open_grant_artifact": false, "note": "The console assistant's harness and calling code (stack #1663/#1665/#2283; owner 2026-12-14): encrypted and delivered only through the interactive $LCH/$LPF/$LGR grants system (static /artifacts/open-grant/ disabled). For now any signed-in account proving its account key (catalog allowed_xpubs: [\"*\"]) may request; anonymous/unauthenticated requests are refused." },
-    { "match": "com.spaceaware.console-modules", "policy": "allowlist", "open_grant_artifact": false, "note": "Build-rotated encrypted console modules bundle (vehicles, analysis cards, #4475): requires signed-in account (allowed_xpubs [\"*\"]) or author-delegated shared-scenario lease via interactive $LCH/$LPF/$LGR; static /artifacts/open-grant/ key export disabled." },
-    { "match": "com.digitalarsenal.closed.rpo-engagement-guidance", "policy": "allowlist", "pinned": true, "note": "Restricted closed module (#763, CAP-218/CAP-298 PN & LQDG pursuit-evasion guidance). Paid/key-gated: never open on SDN." },
-    { "match": "com.orbpro.track-codec", "policy": "allowlist", "pinned": true, "note": "Restricted closed module (#1311, closed-modules#83: TRK2 v2 bounded-error ADS-B/AIS track compression & landing-airport assessment over $ETS/$TFN). Paid/key-gated: never open on SDN." },
-
-    { "match": "com.orbpro.ffm", "policy": "open", "note": "Free (owner 2026-10-24: \"It's free, our SDN-AP is going to be open source and free\")." },
-    { "match": "com.spacedatanetwork.sdn-ap-propagator", "policy": "open", "note": "Free (owner 2026-10-24): SDN-AP is open source and free." },
-    { "match": "com.orbpro.viewshed-shader*", "policy": "open", "note": "Free." },
-    { "match": "com.orbpro.access", "policy": "open", "note": "Free." },
-    { "match": "com.orbpro.analysis.orbit-determination", "policy": "open", "note": "Free." },
-    { "match": "com.orbpro.maneuver", "policy": "open", "note": "Free." },
-    { "match": "com.orbpro.sgp4", "policy": "open", "note": "Free." },
-    { "match": "com.orbpro.wasm-engine", "policy": "open", "note": "Free." },
-    { "match": "com.orbpro.weather-core", "policy": "open", "open_grant_artifact": false, "retain_previous_versions": 5, "note": "Free visual weather/cloud core (shaders + cloud WASMs, #1975, #2678): open for signed-out console visitors via interactive $LCH/$LPF/$LGR handshake only (static /artifacts/open-grant/ disabled); retains the last 5 superseded engine builds on disk across ships and daemon restarts so open tabs and previews stay working." },
-    { "match": "com.digitalarsenal.flows.data-retrieval", "policy": "open", "note": "Free." },
-    { "match": "org.spacedata.analysis.conjunction.assessment", "policy": "open", "note": "Free (App 1 conjunction)." },
-    { "match": "com.digitalarsenal.analysis.radiation-belts", "policy": "open", "note": "Open M4 #700 radiation belt flux module." },
-    { "match": "com.digitalarsenal.analysis.radiation-effects", "policy": "open", "note": "Open M4 #702 radiation effects module." },
-    { "match": "com.digitalarsenal.analysis.asat-reach", "policy": "open", "note": "Open M5a direct-ascent ASAT reach and NASA EVOLVE 4.0 SSBM breakup consequence ($SBM/$PCE) analyzer (#738)." },
-    { "match": "com.digitalarsenal.analysis.coplanar-approach", "policy": "open", "note": "Open M5a co-orbital / RPO approach analyzer." },
-    { "match": "com.digitalarsenal.analysis.directed-energy", "policy": "open", "note": "Open M5a optical / laser directed-energy analyzer." },
-    { "match": "com.digitalarsenal.analysis.space-env-threat", "policy": "open", "note": "Open M5a space environment & storm drag analyzer." },
-    { "match": "com.digitalarsenal.analysis.network-resilience", "policy": "open", "note": "Open M5a ground custody & network resilience analyzer." },
-    { "match": "com.digitalarsenal.analysis.threat-matrix", "policy": "open", "note": "Open M5a multi-phenomenology threat matrix aggregator (browser-local free; remote offload gated by compute_offload policy)." },
-    { "match": "com.digitalarsenal.analysis.coa-synthesizer", "policy": "open", "note": "Open M5b defensive COA synthesizer (browser-local free; remote offload gated by compute_offload policy)." },
-    { "match": "com.digitalarsenal.propagator.sgp4-xp", "policy": "open", "note": "Open SGP4-XP propagator." },
-    { "match": "com.digitalarsenal.data-source.skydex-source", "policy": "open", "note": "Open Apache-2.0 Skydex astronomical discovery index source (#1913)." },
-    { "match": "com.digitalarsenal.analysis.skydex-vetter", "policy": "open", "note": "Open Apache-2.0 Skydex discovery vetter and 11-catalog cross-checker (#1913)." },
-    { "match": "com.digitalarsenal.exporter.skydex-publisher", "policy": "open", "note": "Open Apache-2.0 Skydex finding packager and credential-free PR planner (#1913)." },
-    { "match": "com.digitalarsenal.flows.skydex-*", "policy": "open", "note": "Open Skydex ingest, vetting, and PR publishing SDN flows (#1913)." },
-    { "match": "com.digitalarsenal.analysis.spacecraft-resources", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 coupled thermal network ($THM) and scheduled EPS ($PPS) module (#1919)." },
-    { "match": "com.digitalarsenal.actuators.spacecraft-actuators", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 spacecraft actuator allocation and realization ($ACU) module (#1919)." },
-    { "match": "com.digitalarsenal.gnc.adcs-controllers", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 6-DOF closed-loop ADCS & GNC ($GNC) module (#1919)." },
-    { "match": "com.digitalarsenal.basilisk.runtime", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 Basilisk runtime ($GNC/$ACU/$PPS/$XTC) module (#1919)." },
-    { "match": "com.digitalarsenal.analysis.rpo-control", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 closed-loop RPO control, guidance, and station-keeping ($MVW) module (#1920)." },
-    { "match": "com.digitalarsenal.dynamics.contact-mechanics", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 6-DOF cooperative docking and planetary touchdown ($DCK) module (#1920)." },
-    { "match": "com.digitalarsenal.gnc.mission-executive", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 onboard mission executive and safety-gate engine ($GNC) module (#1920)." },
-    { "match": "com.digitalarsenal.analysis.intent-hypothesis", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 Bayesian behavioral intent-hypothesis evaluation ($IHE) module (#1920)." },
-    { "match": "com.digitalarsenal.analysis.access-chains", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 multi-hop relay and sensor-gate access chain ($ACH) module (#1923)." },
-    { "match": "com.digitalarsenal.analysis.mission-scheduler", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 conflict-resolving multi-asset observation/downlink scheduler ($MSC) module (#1923)." },
-    { "match": "com.digitalarsenal.analysis.ground-segment-sim", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 ground-segment operator-knowledge simulator ($GSD) module (#1923)." },
-    { "match": "com.digitalarsenal.analysis.campaign-runner", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 Monte Carlo, sensitivity, and Controller Bench campaign engine ($CMP) module (#1924)." },
-    { "match": "com.digitalarsenal.analysis.study-review", "policy": "open", "note": "Open Apache-2.0 OEL v1.3.0 scientific study record and typed evidence review ($STD) module (#1924)." },
-    { "match": "com.digitalarsenal.analysis.site-placement", "policy": "open", "note": "Open Apache-2.0 P16 ground-terminal and sensor site-placement optimizer ($SIT/$ACW/$SCV/$CVG/$PCE) module (#753)." },
-    { "match": "com.digitalarsenal.analysis.optimal-control", "policy": "open", "note": "Open Apache-2.0 P16 direct collocation optimal-control ($MNV/$OEM/$PCE) module (#753)." },
-    { "match": "com.digitalarsenal.analysis.antenna-optimizer", "policy": "open", "note": "Open Apache-2.0 P16 antenna parameter and phased-array SNR optimizer ($SNR/$RFB/$RFL/$PAP/$PCE) module (#753)." },
-    { "match": "com.digitalarsenal.analysis.laser-clearinghouse", "policy": "open", "note": "Open Apache-2.0 P15 Laser Clearinghouse predictive avoidance and illumination screening ($SIT/$OEM/$OMM/$ACW/$PCE) module (#752)." },
-    { "match": "com.digitalarsenal.analysis.debris-flux", "policy": "open", "note": "Open Apache-2.0 P15 space debris and micrometeoroid flux & shielding risk ($OMM/$OEM/$SPW/$SEO/$PCE) module (#752)." },
-    { "match": "com.digitalarsenal.analysis.optimizer-core", "policy": "open", "note": "Open Apache-2.0 P04 primal-dual IPM-NLP, deterministic NSGA-II Pareto, and analytic-derivative optimizer core ($PCE) module (#741)." },
-    { "match": "com.digitalarsenal.data-proxy.noaa-cloud-profiles", "policy": "allowlist", "note": "Server-side NOAA cloud profile decoder (#2405). The forecast records are public." },
-    { "match": "com.digitalarsenal.flows.noaa-cloud-profiles-proxy", "policy": "allowlist", "note": "Server-side NOAA forecast request flow (#2405). Signed-out requests can read $WXF." },
-    { "match": "com.digitalarsenal.flows.noaa-cloud-profiles-probe", "policy": "allowlist", "note": "Server-side NOAA inventory probe (#2405). Signed-out requests can read $DSR." },
-    { "match": "com.digitalarsenal.data-source.orion-wx-source", "policy": "allowlist", "note": "Server-side ORION-WX 3D volumetric weather source (#1841, #1975): allowlist-only binary delivery; published $WXF outputs remain public and readable signed-out." },
-    { "match": "com.digitalarsenal.data-source.nws-alerts-source", "policy": "allowlist", "note": "Server-side NWS severe weather and flash-flood alerts source (#1841, #1975): allowlist-only binary delivery; published $WXA outputs remain public and readable signed-out." },
-    { "match": "com.digitalarsenal.analysis.weather-voxel-tiler", "policy": "allowlist", "note": "Server-side 3D Tiles 2.0 volumetric weather voxel tiler (#1841, #1975): allowlist-only binary delivery; published 3D Tiles/$PCE/$PNM outputs remain public and readable signed-out." },
-    { "match": "com.digitalarsenal.analysis.flood-surface", "policy": "allowlist", "note": "Server-side Bates et al. (2010) 2D local-inertial 3D flash-flood water surface solver (#1841, #1975): allowlist-only binary delivery; published $WXF/$FIL/$PCE/$PNM outputs remain public and readable signed-out." },
-    { "match": "com.digitalarsenal.flows.orion-wx-ingest", "policy": "allowlist", "note": "Server-side ORION-WX 3D volumetric weather ingest & 3D Tiles 2.0 voxel tiling SDN flow (#1841, #1975): allowlist-only binary delivery; published $WXF/3D Tiles outputs remain public and readable signed-out." },
-    { "match": "com.digitalarsenal.flows.nws-alerts-ingest", "policy": "allowlist", "note": "Server-side NWS severe weather & flash-flood alerts ($WXA) ingest SDN flow (#1841, #1975): allowlist-only binary delivery; published $WXA outputs remain public and readable signed-out." },
-    { "match": "com.digitalarsenal.analysis.geometry-tools", "policy": "open", "note": "Open Apache-2.0 P03 time interval algebra, WGS-84 line-target access, composable vector/TRIAD attitude frames, CSG spatial conditions, and 3D RF SNR/GDOP volumetric grids ($ACW/$GJN/$OEM/$CVG/$PCE) module (#740)." },
-    { "match": "com.digitalarsenal.propagator.semi-analytic", "policy": "open", "note": "Open Apache-2.0 P06 analytic J2/J4 Brouwer-Lyddane and DSST-class MEE semi-analytic propagator with flat-plate SRP, outgassing, and 5-set element conversions ($OMM/$OPM/$OEM/$SPW/$PCE) module (#743)." },
-    { "match": "com.digitalarsenal.ephemeris.analytic-ephemeris", "policy": "open", "note": "Open Apache-2.0 P06 compact Meeus/ELP-2000/Standish analytic solar-system ephemeris and NAIF SPICE DAF/SPK Type 2/9 binary kernel writer and reader ($OEM/$NCD/$PCE) module (#743)." },
-    { "match": "com.digitalarsenal.analysis.radar-performance", "policy": "open", "note": "Open Apache-2.0 P11 monostatic/Swerling 0-4, physical target RCS, bistatic Cassini/Babinet, MFAR resource scheduling, SAR NESZ/RASR/AASR/PRF diamond, and 2D FFT ISAR/Spotlight SAR/HRRP/micro-Doppler imagery ($SIT/$SNR/$OEM/$ACW/$SAR/$PCE) module (#748)." },
-    { "match": "com.digitalarsenal.analysis.intercept-endgame", "policy": "open", "note": "Open Apache-2.0 tactical weapons-quality tracking (3D IMM/EKF with CV/Singer/High-G, Joseph covariance, Mahalanobis gating, JPDA/GNN, WQT gate), 3D guided missile intercept (US76, PPN/TPN/APN/OGL/ZEM, autopilot lag, RIM-66C/AIM-120 presets), and proximity-fuze blast/fragmentation OBB endgame lethality (annular TDD cone + delay, Gurney/Lloyd dynamic fragment belt, slab ray-OBB Nose/Body/Aft/Wings breakdown, Kinney-Graham P_so isobars) ($RDO/$TRK/$OEM/$MSL/$DMG/$PCE) module (#3405)." },
-    { "match": "com.digitalarsenal.analysis.eoir-radiometry", "policy": "open", "note": "Open Apache-2.0 P17 Planck/Stefan-Boltzmann multiband EO/IR FPA radiometry, optical/thermal target and 8-body celestial signatures, Kasten-Young/Bodhaine atmosphere + $WXF clouds + 7-class ASTER/MODIS RPV BRDF, Bessell/Hipparcos star-tracker coverage, and 64x64 FPA scene synthesis ($SNR/$OEM/$SIT/$WXF/$EOO/$STR/$PCE) module (#754)." },
-    { "match": "com.digitalarsenal.analysis.attitude-coverage", "policy": "open", "note": "Open Apache-2.0 P10 canonical $AEM/$APM attitude profiles, body-frame Fibonacci/HEALPix/lat-lon attitude spheres and Sun/Earth/Moon keep-out coverage with optimal mount finder, and exact rigid-body oblate/prolate/triaxial Dzhanibekov, dual-spin gyrostat, viscous nutation damper, and gravity-gradient/magnetic precession dynamics ($OEM/$AEM/$APM/$PCE) module (#747)." },
-    { "match": "com.digitalarsenal.analysis.multi-domain-platforms", "policy": "open", "note": "Open Apache-2.0 P14 multi-domain Space/Air/Sea/Ground physics: US76 0-71 km atmosphere & $WXF wind fields, 6 aircraft templates, turbofan/turbojet/prop/rotorcraft/ramjet/scramjet propulsion & Sutton-Graves heating, Breguet cruise & refueling/drop, flight phases/L1 autopilot/aerobatics, air-launch to LEO + RTB, Karney WGS-84 maritime geodesics & terrain-following ground vehicles ($OEM/$SIT/$WXF/$GJN/$PCE) module (#751)." },
-    { "match": "com.digitalarsenal.analysis.mission-maneuvers", "policy": "open", "note": "Open Apache-2.0 P09 GEO drift/relocation & E-W/N-S station-keeping, multi-rev perturbed Lambert (J2-J4+J22+drag+SRP+Sun/Moon), 3-DOF hyperbolic B-plane targeting, Voyager/Mariner/Galileo MGA & MGA-1DSM deep-space design, blowdown/electric multi-tank propulsion networks, and root-refined segmented mission sequencer ($OPM/$OEM/$MNV/$PCE) module (#746)." },
-    { "match": "com.digitalarsenal.analysis.rf-propagation-network", "policy": "open", "note": "Open Apache-2.0 P12 3D BVH RF ray tracing (SBR/image-method Fresnel ITU-R P.2040-3, Fresnel-Kirchhoff/ITU-R P.526-15 diffraction), mounted antenna image/shadow coupling & Maxwell-reciprocal S-parameters, LCMV/MVDR adaptive beamforming, 3GPP TR 38.901/38.811/TS 38.214 5G/NTN cellular networks, and relativistic/Shapiro deep-space link latency ($OEM/$SIT/$SNR/$RFB/$PAP/$RFL/$PCE) module (#749)." },
-    { "match": "com.digitalarsenal.analysis.scenario-runner", "policy": "open", "note": "Open Apache-2.0 P02 Astrogator/GMAT-class mission sequence interpreter (segments, loops, conditionals, subroutines, nested Target/Vary/Achieve differential corrector, finite burns), live Connect command protocol over $SCN with atomic transactions, and IEEE 1516 HLA / FMI 2.0-3.0 superdense-time external event orchestration ($SCN/$OPM/$OEM/$MNV/$ACW/$PCE) module (#739)." },
-    { "match": "com.digitalarsenal.analysis.ground-ops-forecast", "policy": "open", "note": "Open Apache-2.0 ground-operations link forecasting: ETSI EN 302 307-1/2 DVB-S2/S2X & CCSDS 131.2-B-2 SCCC VCM/ACM MODCOD scheduling, ITU-R P.838/P.618/P.840/P.676 + Marshall-Palmer $WXF weather attenuation, pass & antenna-day expected data volume ($ACI DATA_VOLUME_BITS), per-antenna & fleet Empirical Bayes link calibration, TLE-age elliptical beam-hold probability, Holt-Winters + AR(p) 6x10-min pool demand & Erlang-B/C/Engset contention, delivered-vs-possible CRPS audit, and radiative-transfer rain-discriminating jamming/RFI detection ($SIT/$SNR/$RFB/$OEM/$OMM/$WXF/$RFO/$LKS/$RFL/$ACI/$PCE) module (#826)." },
-    { "match": "com.digitalarsenal.analysis.cislunar-design-od", "policy": "open", "note": "Open Apache-2.0 P13/P20 cislunar periodic-orbit continuation (DRO, L1/L2 Lyapunov, Halo, 9:2 NRHO, Vertical, Axial PAC & NPC with Broucke stability and bifurcation localization), 4-branch stable/unstable invariant manifolds, arbitrary hyperplane/sphere Poincare sections, ballistic heteroclinic & homoclinic connections, and multi-body CR3BP/BCR4BP IOD + Batch-LSQ/EKF/Householder SRIF cislunar orbit determination ($TBP/$OEM/$TDM/$PCE) module (#750, #757)." },
-    { "match": "com.digitalarsenal.files.tactical-feeds", "policy": "open", "note": "Open Apache-2.0 P22 tactical live feeds & interoperability gateway: MIL-STD-6016 Link 16 J-series, NATO AEDP-7/STANAG 4607 GMTI, STANAG 4609/MISB ST 0601 KLV + WGS-84 footprint projection & GSD, NMEA 0183/ITU-R M.1371-5 AIS/NRTI/TENA, bidirectional Cursor on Target XML, Esri GeoEvent EPSG:4326/3857, schema-mapped CSV/TSV & binary HDF5 v0/v2 importer, live track correlation/propagation, stateful geofence/CPA/threshold rule alerts, and self-indexed binary capture/replay archive ($TRK/$OEM/$GDI/$PCE) module (#759)." },
-    { "match": "com.digitalarsenal.analysis.operations-scheduling", "policy": "open", "note": "Open Apache-2.0 P18 operations scheduling & planning: slew/dwell EO-radar-RF sensor tasking & noisy/false-alarm synthesis, hierarchical MOE/MOP utility & exact analytical sensitivity engine, live test-point monitoring & priority replanning, optimal Weighted Interval Scheduling DP & multi-antenna branch-and-bound contact booking, weather-threatened backup-pass swapping with p10 yield & cancel deadlines, counterfactual operations what-if analysis, provenance-gated operator approval queue, and Ford-Fulkerson/Johnson Min-Cost Max-Flow IoT store-and-forward scheduling ($ACI/$ACW/$SIT/$SNR/$OEM/$EOO/$RFO/$PCE) module (#755)." },
-    { "match": "com.digitalarsenal.analysis.mbse-exercise-engine", "policy": "open", "note": "Open Apache-2.0 P25/P08 MBSE, SysML behavior & exercise engine: exercise and training scenario designer (weighted objectives, AT_EPOCH/ON_CONDITION injects, response grading, chronological AAR), mixed-fidelity MBSE System-of-Systems architecture (L0/L1/L2 bindings, typed flow ports, parametric budgets, exact series-parallel & k-out-of-n RBD, SATISFY/VERIFY/DERIVE/REFINE RTM), OMG SysML v1.6 / UML 2.5 composite & orthogonal State Machine RTC and Petri/UML token-flow Activity Diagram executor coupled to scenario clock ODEs, and full-factorial Pareto/minimax-regret behavior trade studies ($SCN/$OEM/$ACW/$PCE) module (#762, #745)." },
-    { "match": "com.digitalarsenal.analysis.rf-link-physics", "policy": "open", "note": "Open Apache-2.0 RF physical-accuracy link physics: ITU-R P.372-16 Sun/Moon/Earth/Galactic/CMB/rain environmental noise temperature & multi-stage Friis G/T cascade, time-varying C/N & special-relativistic Doppler-constrained Brent $ACW access, ITU-R P.526-15/P.452-17/P.1812-6/Longley-Rice ITM irregular terrain diffraction & troposcatter, COST 231 Walfisch-Ikegami & ITU-R P.1411-12 urban multipath, ITU-R S.1503-3 / RR Article 22 EPFD/C/(N+I)/ACIR/IM3 interference, and time-dynamic mechanical gimbal & electronic phased-array steered Planet/MSI radar patterns ($SIT/$SNR/$RFB/$OEM/$ACW/$PAP/$RFL/$PCE) module (#708)." },
-    { "match": "com.digitalarsenal.analysis.space-radiation-dose", "policy": "open", "note": "Open Apache-2.0 space radiation dose, SAA windows, shielding trades & space environment suite: IAGA IGRF-13 (2020.0 n=1..13 + SV 2020-2025) geomagnetic synthesis & McIlwain (B/B0, L) Hilton (1971) field-line tracing, NASA AP-8/AE-8 (MIN/MAX) trapped protons & electrons, JPL-91/ESP SEP, ISO 15390 Badhwar-O'Neill GCR, Silicon NIEL/DDD & Bendel/Weibull SEU, Brent-refined South Atlantic Anomaly $ACW windows, SHIELDOSE-2 / NIST PSTAR & ESTAR multi-material & graded-Z (Al+Ta+Al) shielding trades with NIST XAAMDI bremsstrahlung attenuation, Stefan-Boltzmann thermal equilibrium bounds, and Grun/ORDEM MMOD impact risk ($OEM/$SPW/$ACW/$PCE) module (#700, #702, #704)." },
-    { "match": "com.digitalarsenal.analysis.multibody-access-coverage", "policy": "open", "note": "Open Apache-2.0 multi-body access, coverage, custom FOM & constellation link graph engine: IAU 2015 oblate/triaxial central-body ellipsoid & frame library (Earth, Moon, Mars, planets, moons, custom triaxial), 360-deg planetary ground-site terrain horizon masks, area-target polygon geometry, Brent-refined multi-body $ACW access intervals, multi-body equal-area Fibonacci/lat-lon/polygon coverage grids with custom qualitative FOM expression scoring, and time-evolving constellation link graphs with algebraic connectivity & shortest-latency/max-bottleneck-capacity multi-hop Dijkstra routing ($SIT/$OEM/$SNR/$ACW/$PCE) module (#711, #709, #706)." },
-    { "match": "com.digitalarsenal.analysis.ew-iq-scanning", "policy": "open", "note": "Open Apache-2.0 EW I/Q waterfall & emitter ID, dynamic scanning sensors, calibrated blue-belief uncertainty & CARA multistep Monte Carlo Pc engine: pure-C++17 radix-2 Hann STFT waterfall & Parseval-verified 2D CA-CFAR, channelized DDC PDW extraction (CW/pulsed/LFM/BPSK/QPSK) & ELINT matching, Bayesian/Mahalanobis + Dempster-Shafer multi-intercept EW emitter track classifier with chi2 unknown rejection, 7-mode dynamic scanning sensor kinematics (RASTER/WHISKBROOM/PUSHBROOM/CONICAL/CIRCULAR_SEARCH/HELICAL/STEP_STARE) with az/el/rate/accel limits, CCSDS $AEM quaternions & WGS-84 ray-ellipsoid IFOV ground swath, chronologically split isotropic/RIC/Student-t/Conformal blue-belief uncertainty calibration, and NASA CARA/Alfano/Chan 64x64 Gauss-Legendre + deterministic PCG64 short-encounter MC + Yoshida-6 two-body+J2 nonlinear multistep brute-force MC conjunction Pc ($IQC/$RFO/$TRK/$OEM/$CDM/$SNR/$AEM/$PCE) module (#718, #191)." },
-    { "match": "com.digitalarsenal.files.dis-hla-gateway", "policy": "open", "note": "Open Apache-2.0 bidirectional IEEE 1278.1-2012 DIS v7 and IEEE 1516-2010 / 1516.2 HLA Evolved OMT/RPR-FOM v2.0 interoperability gateway: exact 12-byte DIS header & 31-bit fractional-hour timestamp codec, big-endian Entity State (+ Articulation Parameters), Electromagnetic Emission (EE), Transmitter, Signal, Fire & Detonation PDUs, exact IEEE 1278.1 DRM dead reckoning (Static/FPW/RPW/FVW/RVW with Rodrigues rotation & WGS-84 ECEF/geodetic/Tait-Bryan transforms), IEEE 1516.2 octet-aligned RPR-FOM v2.0 SpatialVariantStruct/EmitterBeam/RadioTransmitter binary codecs, OMT XML parser/generator, HLA Federation Management envelopes, and lossless DIS <-> SDS <-> HLA bridge ($TRK/$OEM/$RFO/$PCE) module (#28)." },
-    { "match": "com.digitalarsenal.analysis.report-parameter-catalog", "policy": "open", "note": "Open Apache-2.0 P19 GMAT/STK-class 380-parameter named parameter & user-defined calculation catalog across 10 astrodynamics/mission families plus general multi-format report designer: deterministic parameter metadata & evaluation over canonical SDS inputs, chained recursive-descent user calculation expressions & time-series reductions (Min/Max/Mean/RMS/Std/Integral/First/Last), SI display unit conversions, boolean row filters, summary statistics footers, and Fixed-Width Columnar Text, RFC 4180 CSV/TSV, Markdown Study Table & bit-exact CRC-32/SHA-256 verified binary SDNR v1 report writer/reader ($OEM/$SIT/$AEM/$RFB/$SPW/$PCE) module (#756)." },
-    { "match": "com.digitalarsenal.files.geospatial-formats", "policy": "open", "note": "Open Apache-2.0 P21 standard geospatial formats binary & XML/GML reader suite: MIL-STD-2500C NITF 2.1 (file/image headers, 60-char IGEOLO 4-corner footprints, uncompressed multi-band pixel stats, RPC00B 20-term cubic forward/Newton-Raphson inverse & USE00A/STDIDC TREs), MIL-PRF-89020B DTED Level 0/1/2 (UHL/DSI/ACC, 16-bit big-endian signed-magnitude elevations, 32-bit unsigned byte-sum checksum & bilinear/bicubic WGS-84 slope/aspect), OGC CityGML 2.0/3.0 LOD1/LOD2 buildings & TINRelief 3D meshes (Newell ear-clipping triangulation, exact footprint area/volume, half-edge watertightness & Karney 6th-order UTM-to-WGS-84/ECEF), and multi-band GeoTIFF (II/MM), ENVI BSQ/BIL/BIP, Esri AAIGrid & PNM rasters ($DTT/$GDI/$PCE) module (#758)." },
-    { "match": "com.digitalarsenal.analysis.optical-laser-link", "policy": "open", "note": "Open Apache-2.0 free-space optical (FSO) & inter-satellite laser link terminal budget engine: SDA OCT v3.1 & CCSDS 141.0-B-1/142.0-B-1 Klein-Degnan truncated Gaussian aperture gain, optical FSPL, relativistic/kinematic $OEM Point-Ahead Angle (2*v_perp/c), Hemmati/Toyoshima static pointing bias & 2-axis Rayleigh/Rician jitter fade, Andrews-Phillips HV_5/7 64-pt Gauss-Legendre turbulence (Fried r_0, isoplanatic angle, Rytov variance, aperture averaging A(D_r), Gamma-Gamma fade margin & Noll AO Strehl), ITU-R P.1814-0/P.1817-1 molecular & Kim/Kruse aerosol + $WXF Beer-Lambert cloud extinction, PIN/APD McIntyre/EDFA/Coherent/SNSPD M-PPM quantum-limit receivers, and batched constellation optical ISL/OGS links with sun-avoidance exclusion, Brent-refined $ACW windows & exact site-diversity availability ($SIT/$SNR/$OEM/$WXF/$RFL/$ACW/$PCE) module (#707)." },
-    { "match": "com.digitalarsenal.analysis.constellation-scale-ops", "policy": "open", "note": "Open Apache-2.0 constellation-scale astrodynamics operations engine: 5,000+-satellite multi-body Walker Delta/Star generator with pluggable Two-Body/J2/J2+J4 Brouwer propagators and exact SSO & J2 RGT solvers, pure-WASM 3D $DTT DEM ray-marching terrain-masked line of sight & 4-shape analytical spherical FOV (circular cone, rolled rectangular pyramid, convex/concave spherical polygon, annular keep-out) with Brent <1e-9 s $ACW refinement, spatially culled 5,040-satellite constellation-scale access, >1,024-sensor multi-body equal-area Fibonacci coverage with exact revisit/response time & coupled Walker+ground-site Pareto co-design, and dynamic multi-commodity capacity-constrained ISL/SGL chain routing with mid-pass relay-failure failover ($SIT/$OEM/$OMM/$SNR/$DTT/$ACW/$PCE) module (#706, #709, #711, #712, #584, #705)." },
-    { "match": "com.digitalarsenal.analysis.emitter-geolocation", "policy": "open", "note": "Open Apache-2.0 multi-platform TDOA/FDOA/AOA ground emitter geolocation engine: Chan & Ho (1994) IEEE TSP closed-form 2-stage WLS hyperbolic TDOA initializer, closed-form AOA 3D ray triangulation & 2-level WGS-84 ellipsoidal coarse search, constrained WGS-84 surface / 3D ECEF / clock-bias nuisance Gauss-Newton & Levenberg-Marquardt WLS with exact analytical TDOA/FDOA/AOA Jacobians and full covariance matrix R, Huber/leave-one-out IRLS outlier rejection, exact Fisher/CRLB ENU covariance, 95% error ellipse & spectral-quadrature elliptical CEP50/CEP95, and regional GDOP/CRLB sensitivity grids ($OEM/$SIT/$RFO/$DOA/$GEL/$PCE) module (#17)." },
-    { "match": "com.digitalarsenal.analysis.spacecraft-pointing-cov", "policy": "open", "note": "Open Apache-2.0 spacecraft engineering model, multi-body payload pointing & all-regime screening covariance engine: component-level mass/CG/Steiner inertia tensor & Jacobi principal axes with BOL-to-EOL propellant depletion, multi-panel geometry with 1-axis Sun-tracking articulated solar wings, exact Sentman/box-wing optical SRP force & torque, directional drag & Stefan-Boltzmann radiative thermal equilibrium; multi-body FIXED/TRACK/SCAN optical/RF boresight pointing on Earth/Moon/Mars/solar-system bodies & deep-space targets with iterative retarded light-time aberration, TRIAD clocking & 2-axis instrument gimbal stop/rate/acceleration enforcement ($AEM/$PCE); and 6-regime (VLEO/LEO/MEO/GEO/HEO/Cislunar) zero-leakage chronological screening covariance calibration with 3-DOF chi-square holdout realism gating & Foster/Alfano 2D Pc re-screening ($OEM/$OMM/$SIT/$SNR/$AEM/$CDM/$PCE) module (#704, #711, #163)." },
-    { "match": "com.digitalarsenal.files.aeronautical-catalog", "policy": "open", "note": "Open Apache-2.0 aeronautical navigation catalog reader: ARINC 424-22 132-byte fixed-width parser (PA airports, PG runways, PI ILS/glideslope, D/DB/PN VHF & NDB navaids, EA/PC waypoints, ER airways, UC/UR controlled & restrictive airspace) and FAA NASR / OurAirports RFC 4180 CSV ingest with Karney 6th-order WGS-84 geodesic runway reciprocal ends, circle/arc densification, spatial radius/bbox facility search, ILS glidepath & obstacle clearance checks, and airport-runway-navaid-airspace cross-index linking ($TFN/$AVL/$SIT/$PCE) module (#35)." },
-    { "match": "com.digitalarsenal.analysis.sda-operations-scoring", "policy": "open", "note": "Open Apache-2.0 SDA live tracking & tasking feeds, closed-loop radar/optical collector scheduling & after-action scoring engine: CCSDS 503.0-B-2 TDM KVN, IAU MPC 80-col, IAU ADES PSV & RFC 4180 CSV ingest into $TDM/$RDO/$EOO/$PCE, monostatic radar SNR & optical twilight/umbra/Moon/Lambertian visibility scheduling maximizing Joseph-form 6x6 EKF info-gain, and deterministic scenario after-action scoring (3D RMSE, 6-DOF NEES, Kuhn-Munkres Hungarian maneuver P/R/F1, RPO/KOZ compliance, multi-COA comparison; 13/13 fresh validation suites, 288 parity cases) ($TDM/$RDO/$EOO/$PCE) module (#718)." },
-    { "match": "com.digitalarsenal.analysis.dual-mode-propulsion", "policy": "open", "note": "Open Apache-2.0 4-phase dual-mode (shared chemical + electric tank) vs chemical-only propulsion mission comparison engine: solar-geomagnetic F10.7/Ap thermospheric density (Vallado Table 8-4) and 1-year aerodynamic drag station-keeping across changing wet mass, Clohessy-Wiltshire high-thrust chemical CAM, reserve-constrained minimum-time slot recovery (2-burn impulsive, electric bang-bang/bang-coast-bang, and optimal hybrid), and maximum remaining-propellant inclination change (Vallado Eq. 6-26 / Curtis Eq. 6.23 impulsive vs Edelbaum 1961 / Burt 1967 analytical 2/pi and multi-orbit Gauss Variational Equation numerical integration) with exact global tank mass balance ($PCE/MCFG) module (#1349)." },
-    { "match": "com.digitalarsenal.data-source.imager-observation-source", "policy": "open", "note": "Open Apache-2.0 geostationary imager observation request planner (GOES-18, GOES-19, Himawari-9) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)." },
-    { "match": "com.digitalarsenal.data-source.imager-observation-parser", "policy": "open", "note": "Open Apache-2.0 geostationary imager NetCDF4/HDF5 world-field parser (GOES-18, GOES-19, Himawari-9) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)." },
-    { "match": "com.digitalarsenal.data-source.meteosat-view-source", "policy": "open", "note": "Open Apache-2.0 EUMETView WMS request planner (Meteosat-12 FCI, Meteosat-9 SEVIRI IODC) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)." },
-    { "match": "com.digitalarsenal.data-source.meteosat-view-parser", "policy": "open", "note": "Open Apache-2.0 EUMETView WMS world-field estimator (Meteosat-12 FCI, Meteosat-9 SEVIRI IODC) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)." },
-    { "match": "com.digitalarsenal.data-source.nwp-field-source", "policy": "open", "note": "Open Apache-2.0 NOAA GFS/GEFS NWP inventory and byte-range planner for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)." },
-    { "match": "com.digitalarsenal.data-source.nwp-grib2-parser", "policy": "open", "note": "Open Apache-2.0 NOAA GFS/GEFS GRIB2 to $WXF parser for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)." },
-    { "match": "com.digitalarsenal.analysis.world-clouds-composite", "policy": "open", "note": "Open Apache-2.0 4K observed 5-satellite global cloud compositor ($WXF; owner 2026-12-10, #2016, #2017)." },
-    { "match": "com.digitalarsenal.analysis.world-clouds-painter", "policy": "open", "note": "Open Apache-2.0 4K 16-day advected world-cloud forecast painter ($WXF; owner 2026-12-10, #2016, #2017)." },
-    { "match": "com.digitalarsenal.flows.world-clouds", "policy": "open", "note": "Open Apache-2.0 end-to-end 4K observed & forecast world-clouds SDN flow publishing WXF.fbs/world-clouds/frames-4k (owner 2026-12-10, #2014, #2017)." },
-
-    { "match": "com.spaceaware.test.add-two", "policy": "open", "note": "Test fixture for the SDN test page." },
-    { "match": "com.digitalarsenal.examples.remote-sdn-live-e2e", "policy": "open", "note": "Test fixture for the SDN test page and the live E2E." },
-
-    { "match": "licensing", "policy": "open", "note": "The licensing client module. Closing it closes the whole delivery lane." }
+    {
+      "match": "com.orbpro.rf-*",
+      "policy": "allowlist",
+      "note": "Paid (Analysis). Key-protected: includes com.orbpro.rf-phased-array and all 17 closed RF modules."
+    },
+    {
+      "match": "com.orbpro.spacex-starlink-source",
+      "policy": "allowlist",
+      "note": "Closed module (SpaceEdge): reconciled from anonymous drift (#3359)."
+    },
+    {
+      "match": "com.orbpro.sensor-shaders*",
+      "policy": "allowlist",
+      "note": "Paid, with its GLSL bundle. Key-protected."
+    },
+    {
+      "match": "com.orbpro.fastest-path",
+      "policy": "allowlist",
+      "note": "Paid. Key-protected."
+    },
+    {
+      "match": "com.orbpro.sensor-coverage",
+      "policy": "allowlist",
+      "note": "Paid. Key-protected. Its catalog entry must declare allowlist too: a catalog grant_policy outranks this rule."
+    },
+    {
+      "match": "com.spaceaware.ai-assistant*",
+      "policy": "allowlist",
+      "open_grant_artifact": false,
+      "note": "The console assistant's harness and calling code (stack #1663/#1665/#2283; owner 2026-12-14): encrypted and delivered only through the interactive $LCH/$LPF/$LGR grants system (static /artifacts/open-grant/ disabled). For now any signed-in account proving its account key (catalog allowed_xpubs: [\"*\"]) may request; anonymous/unauthenticated requests are refused."
+    },
+    {
+      "match": "com.spaceaware.console-modules",
+      "policy": "allowlist",
+      "open_grant_artifact": false,
+      "note": "Build-rotated encrypted console modules bundle (vehicles, analysis cards, #4475): requires signed-in account (allowed_xpubs [\"*\"]) or author-delegated shared-scenario lease via interactive $LCH/$LPF/$LGR; static /artifacts/open-grant/ key export disabled."
+    },
+    {
+      "match": "com.digitalarsenal.closed.rpo-engagement-guidance",
+      "policy": "allowlist",
+      "pinned": true,
+      "note": "Restricted closed module (#763, CAP-218/CAP-298 PN & LQDG pursuit-evasion guidance). Paid/key-gated: never open on SDN."
+    },
+    {
+      "match": "com.orbpro.track-codec",
+      "policy": "allowlist",
+      "pinned": true,
+      "note": "Restricted closed module (#1311, closed-modules#83: TRK2 v2 bounded-error ADS-B/AIS track compression & landing-airport assessment over $ETS/$TFN). Paid/key-gated: never open on SDN."
+    },
+    {
+      "match": "com.orbpro.ffm",
+      "policy": "open",
+      "note": "Free (owner 2026-10-24: \"It's free, our SDN-AP is going to be open source and free\")."
+    },
+    {
+      "match": "com.spacedatanetwork.sdn-ap-propagator",
+      "policy": "open",
+      "note": "Free (owner 2026-10-24): SDN-AP is open source and free."
+    },
+    {
+      "match": "com.orbpro.viewshed-shader*",
+      "policy": "open",
+      "note": "Free."
+    },
+    {
+      "match": "com.orbpro.access",
+      "policy": "open",
+      "note": "Free."
+    },
+    {
+      "match": "com.orbpro.analysis.orbit-determination",
+      "policy": "open",
+      "note": "Free."
+    },
+    {
+      "match": "com.orbpro.maneuver",
+      "policy": "open",
+      "note": "Free."
+    },
+    {
+      "match": "com.orbpro.sgp4",
+      "policy": "open",
+      "note": "Free."
+    },
+    {
+      "match": "com.orbpro.wasm-engine",
+      "policy": "open",
+      "note": "Free."
+    },
+    {
+      "match": "com.orbpro.weather-core",
+      "policy": "open",
+      "open_grant_artifact": false,
+      "retain_previous_versions": 5,
+      "note": "Free visual weather/cloud core (shaders + cloud WASMs, #1975, #2678): open for signed-out console visitors via interactive $LCH/$LPF/$LGR handshake only (static /artifacts/open-grant/ disabled); retains the last 5 superseded engine builds on disk across ships and daemon restarts so open tabs and previews stay working."
+    },
+    {
+      "match": "com.digitalarsenal.flows.data-retrieval",
+      "policy": "open",
+      "note": "Free."
+    },
+    {
+      "match": "org.spacedata.analysis.conjunction.assessment",
+      "policy": "open",
+      "note": "Free (App 1 conjunction)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.radiation-belts",
+      "policy": "open",
+      "note": "Open M4 #700 radiation belt flux module."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.radiation-effects",
+      "policy": "open",
+      "note": "Open M4 #702 radiation effects module."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.asat-reach",
+      "policy": "open",
+      "note": "Open M5a direct-ascent ASAT reach and NASA EVOLVE 4.0 SSBM breakup consequence ($SBM/$PCE) analyzer (#738)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.coplanar-approach",
+      "policy": "open",
+      "note": "Open M5a co-orbital / RPO approach analyzer."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.directed-energy",
+      "policy": "open",
+      "note": "Open M5a optical / laser directed-energy analyzer."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.space-env-threat",
+      "policy": "open",
+      "note": "Open M5a space environment & storm drag analyzer."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.network-resilience",
+      "policy": "open",
+      "note": "Open M5a ground custody & network resilience analyzer."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.threat-matrix",
+      "policy": "open",
+      "note": "Open M5a multi-phenomenology threat matrix aggregator (browser-local free; remote offload gated by compute_offload policy)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.coa-synthesizer",
+      "policy": "open",
+      "note": "Open M5b defensive COA synthesizer (browser-local free; remote offload gated by compute_offload policy)."
+    },
+    {
+      "match": "com.digitalarsenal.propagator.sgp4-xp",
+      "policy": "open",
+      "note": "Open SGP4-XP propagator."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.skydex-source",
+      "policy": "open",
+      "note": "Open Apache-2.0 Skydex astronomical discovery index source (#1913)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.skydex-vetter",
+      "policy": "open",
+      "note": "Open Apache-2.0 Skydex discovery vetter and 11-catalog cross-checker (#1913)."
+    },
+    {
+      "match": "com.digitalarsenal.exporter.skydex-publisher",
+      "policy": "open",
+      "note": "Open Apache-2.0 Skydex finding packager and credential-free PR planner (#1913)."
+    },
+    {
+      "match": "com.digitalarsenal.flows.skydex-*",
+      "policy": "open",
+      "note": "Open Skydex ingest, vetting, and PR publishing SDN flows (#1913)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.spacecraft-resources",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 coupled thermal network ($THM) and scheduled EPS ($PPS) module (#1919)."
+    },
+    {
+      "match": "com.digitalarsenal.actuators.spacecraft-actuators",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 spacecraft actuator allocation and realization ($ACU) module (#1919)."
+    },
+    {
+      "match": "com.digitalarsenal.gnc.adcs-controllers",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 6-DOF closed-loop ADCS & GNC ($GNC) module (#1919)."
+    },
+    {
+      "match": "com.digitalarsenal.basilisk.runtime",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 Basilisk runtime ($GNC/$ACU/$PPS/$XTC) module (#1919)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.rpo-control",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 closed-loop RPO control, guidance, and station-keeping ($MVW) module (#1920)."
+    },
+    {
+      "match": "com.digitalarsenal.dynamics.contact-mechanics",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 6-DOF cooperative docking and planetary touchdown ($DCK) module (#1920)."
+    },
+    {
+      "match": "com.digitalarsenal.gnc.mission-executive",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 onboard mission executive and safety-gate engine ($GNC) module (#1920)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.intent-hypothesis",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 Bayesian behavioral intent-hypothesis evaluation ($IHE) module (#1920)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.access-chains",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 multi-hop relay and sensor-gate access chain ($ACH) module (#1923)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.mission-scheduler",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 conflict-resolving multi-asset observation/downlink scheduler ($MSC) module (#1923)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.ground-segment-sim",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 ground-segment operator-knowledge simulator ($GSD) module (#1923)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.campaign-runner",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 Monte Carlo, sensitivity, and Controller Bench campaign engine ($CMP) module (#1924)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.study-review",
+      "policy": "open",
+      "note": "Open Apache-2.0 OEL v1.3.0 scientific study record and typed evidence review ($STD) module (#1924)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.site-placement",
+      "policy": "open",
+      "note": "Open Apache-2.0 P16 ground-terminal and sensor site-placement optimizer ($SIT/$ACW/$SCV/$CVG/$PCE) module (#753)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.optimal-control",
+      "policy": "open",
+      "note": "Open Apache-2.0 P16 direct collocation optimal-control ($MNV/$OEM/$PCE) module (#753)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.antenna-optimizer",
+      "policy": "open",
+      "note": "Open Apache-2.0 P16 antenna parameter and phased-array SNR optimizer ($SNR/$RFB/$RFL/$PAP/$PCE) module (#753)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.laser-clearinghouse",
+      "policy": "open",
+      "note": "Open Apache-2.0 P15 Laser Clearinghouse predictive avoidance and illumination screening ($SIT/$OEM/$OMM/$ACW/$PCE) module (#752)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.debris-flux",
+      "policy": "open",
+      "note": "Open Apache-2.0 P15 space debris and micrometeoroid flux & shielding risk ($OMM/$OEM/$SPW/$SEO/$PCE) module (#752)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.optimizer-core",
+      "policy": "open",
+      "note": "Open Apache-2.0 P04 primal-dual IPM-NLP, deterministic NSGA-II Pareto, and analytic-derivative optimizer core ($PCE) module (#741)."
+    },
+    {
+      "match": "com.digitalarsenal.data-proxy.noaa-cloud-profiles",
+      "policy": "allowlist",
+      "note": "Server-side NOAA cloud profile decoder (#2405). The forecast records are public."
+    },
+    {
+      "match": "com.digitalarsenal.flows.noaa-cloud-profiles-proxy",
+      "policy": "allowlist",
+      "note": "Server-side NOAA forecast request flow (#2405). Signed-out requests can read $WXF."
+    },
+    {
+      "match": "com.digitalarsenal.flows.noaa-cloud-profiles-probe",
+      "policy": "allowlist",
+      "note": "Server-side NOAA inventory probe (#2405). Signed-out requests can read $DSR."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.orion-wx-source",
+      "policy": "allowlist",
+      "note": "Server-side ORION-WX 3D volumetric weather source (#1841, #1975): allowlist-only binary delivery; published $WXF outputs remain public and readable signed-out."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.nws-alerts-source",
+      "policy": "allowlist",
+      "note": "Server-side NWS severe weather and flash-flood alerts source (#1841, #1975): allowlist-only binary delivery; published $WXA outputs remain public and readable signed-out."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.weather-voxel-tiler",
+      "policy": "allowlist",
+      "note": "Server-side 3D Tiles 2.0 volumetric weather voxel tiler (#1841, #1975): allowlist-only binary delivery; published 3D Tiles/$PCE/$PNM outputs remain public and readable signed-out."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.flood-surface",
+      "policy": "allowlist",
+      "note": "Server-side Bates et al. (2010) 2D local-inertial 3D flash-flood water surface solver (#1841, #1975): allowlist-only binary delivery; published $WXF/$FIL/$PCE/$PNM outputs remain public and readable signed-out."
+    },
+    {
+      "match": "com.digitalarsenal.flows.orion-wx-ingest",
+      "policy": "allowlist",
+      "note": "Server-side ORION-WX 3D volumetric weather ingest & 3D Tiles 2.0 voxel tiling SDN flow (#1841, #1975): allowlist-only binary delivery; published $WXF/3D Tiles outputs remain public and readable signed-out."
+    },
+    {
+      "match": "com.digitalarsenal.flows.nws-alerts-ingest",
+      "policy": "allowlist",
+      "note": "Server-side NWS severe weather & flash-flood alerts ($WXA) ingest SDN flow (#1841, #1975): allowlist-only binary delivery; published $WXA outputs remain public and readable signed-out."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.geometry-tools",
+      "policy": "open",
+      "note": "Open Apache-2.0 P03 time interval algebra, WGS-84 line-target access, composable vector/TRIAD attitude frames, CSG spatial conditions, and 3D RF SNR/GDOP volumetric grids ($ACW/$GJN/$OEM/$CVG/$PCE) module (#740)."
+    },
+    {
+      "match": "com.digitalarsenal.propagator.semi-analytic",
+      "policy": "open",
+      "note": "Open Apache-2.0 P06 analytic J2/J4 Brouwer-Lyddane and DSST-class MEE semi-analytic propagator with flat-plate SRP, outgassing, and 5-set element conversions ($OMM/$OPM/$OEM/$SPW/$PCE) module (#743)."
+    },
+    {
+      "match": "com.digitalarsenal.ephemeris.analytic-ephemeris",
+      "policy": "open",
+      "note": "Open Apache-2.0 P06 compact Meeus/ELP-2000/Standish analytic solar-system ephemeris and NAIF SPICE DAF/SPK Type 2/9 binary kernel writer and reader ($OEM/$NCD/$PCE) module (#743)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.radar-performance",
+      "policy": "open",
+      "note": "Open Apache-2.0 P11 monostatic/Swerling 0-4, physical target RCS, bistatic Cassini/Babinet, MFAR resource scheduling, SAR NESZ/RASR/AASR/PRF diamond, and 2D FFT ISAR/Spotlight SAR/HRRP/micro-Doppler imagery ($SIT/$SNR/$OEM/$ACW/$SAR/$PCE) module (#748)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.intercept-endgame",
+      "policy": "open",
+      "note": "Open Apache-2.0 tactical weapons-quality tracking (3D IMM/EKF with CV/Singer/High-G, Joseph covariance, Mahalanobis gating, JPDA/GNN, WQT gate), 3D guided missile intercept (US76, PPN/TPN/APN/OGL/ZEM, autopilot lag, RIM-66C/AIM-120 presets), and proximity-fuze blast/fragmentation OBB endgame lethality (annular TDD cone + delay, Gurney/Lloyd dynamic fragment belt, slab ray-OBB Nose/Body/Aft/Wings breakdown, Kinney-Graham P_so isobars) ($RDO/$TRK/$OEM/$MSL/$DMG/$PCE) module (#3405)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.eoir-radiometry",
+      "policy": "open",
+      "note": "Open Apache-2.0 P17 Planck/Stefan-Boltzmann multiband EO/IR FPA radiometry, optical/thermal target and 8-body celestial signatures, Kasten-Young/Bodhaine atmosphere + $WXF clouds + 7-class ASTER/MODIS RPV BRDF, Bessell/Hipparcos star-tracker coverage, and 64x64 FPA scene synthesis ($SNR/$OEM/$SIT/$WXF/$EOO/$STR/$PCE) module (#754)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.attitude-coverage",
+      "policy": "open",
+      "note": "Open Apache-2.0 P10 canonical $AEM/$APM attitude profiles, body-frame Fibonacci/HEALPix/lat-lon attitude spheres and Sun/Earth/Moon keep-out coverage with optimal mount finder, and exact rigid-body oblate/prolate/triaxial Dzhanibekov, dual-spin gyrostat, viscous nutation damper, and gravity-gradient/magnetic precession dynamics ($OEM/$AEM/$APM/$PCE) module (#747)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.multi-domain-platforms",
+      "policy": "open",
+      "note": "Open Apache-2.0 P14 multi-domain Space/Air/Sea/Ground physics: US76 0-71 km atmosphere & $WXF wind fields, 6 aircraft templates, turbofan/turbojet/prop/rotorcraft/ramjet/scramjet propulsion & Sutton-Graves heating, Breguet cruise & refueling/drop, flight phases/L1 autopilot/aerobatics, air-launch to LEO + RTB, Karney WGS-84 maritime geodesics & terrain-following ground vehicles ($OEM/$SIT/$WXF/$GJN/$PCE) module (#751)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.mission-maneuvers",
+      "policy": "open",
+      "note": "Open Apache-2.0 P09 GEO drift/relocation & E-W/N-S station-keeping, multi-rev perturbed Lambert (J2-J4+J22+drag+SRP+Sun/Moon), 3-DOF hyperbolic B-plane targeting, Voyager/Mariner/Galileo MGA & MGA-1DSM deep-space design, blowdown/electric multi-tank propulsion networks, and root-refined segmented mission sequencer ($OPM/$OEM/$MNV/$PCE) module (#746)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.rf-propagation-network",
+      "policy": "open",
+      "note": "Open Apache-2.0 P12 3D BVH RF ray tracing (SBR/image-method Fresnel ITU-R P.2040-3, Fresnel-Kirchhoff/ITU-R P.526-15 diffraction), mounted antenna image/shadow coupling & Maxwell-reciprocal S-parameters, LCMV/MVDR adaptive beamforming, 3GPP TR 38.901/38.811/TS 38.214 5G/NTN cellular networks, and relativistic/Shapiro deep-space link latency ($OEM/$SIT/$SNR/$RFB/$PAP/$RFL/$PCE) module (#749)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.scenario-runner",
+      "policy": "open",
+      "note": "Open Apache-2.0 P02 Astrogator/GMAT-class mission sequence interpreter (segments, loops, conditionals, subroutines, nested Target/Vary/Achieve differential corrector, finite burns), live Connect command protocol over $SCN with atomic transactions, and IEEE 1516 HLA / FMI 2.0-3.0 superdense-time external event orchestration ($SCN/$OPM/$OEM/$MNV/$ACW/$PCE) module (#739)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.ground-ops-forecast",
+      "policy": "open",
+      "note": "Open Apache-2.0 ground-operations link forecasting: ETSI EN 302 307-1/2 DVB-S2/S2X & CCSDS 131.2-B-2 SCCC VCM/ACM MODCOD scheduling, ITU-R P.838/P.618/P.840/P.676 + Marshall-Palmer $WXF weather attenuation, pass & antenna-day expected data volume ($ACI DATA_VOLUME_BITS), per-antenna & fleet Empirical Bayes link calibration, TLE-age elliptical beam-hold probability, Holt-Winters + AR(p) 6x10-min pool demand & Erlang-B/C/Engset contention, delivered-vs-possible CRPS audit, and radiative-transfer rain-discriminating jamming/RFI detection ($SIT/$SNR/$RFB/$OEM/$OMM/$WXF/$RFO/$LKS/$RFL/$ACI/$PCE) module (#826)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.cislunar-design-od",
+      "policy": "open",
+      "note": "Open Apache-2.0 P13/P20 cislunar periodic-orbit continuation (DRO, L1/L2 Lyapunov, Halo, 9:2 NRHO, Vertical, Axial PAC & NPC with Broucke stability and bifurcation localization), 4-branch stable/unstable invariant manifolds, arbitrary hyperplane/sphere Poincare sections, ballistic heteroclinic & homoclinic connections, and multi-body CR3BP/BCR4BP IOD + Batch-LSQ/EKF/Householder SRIF cislunar orbit determination ($TBP/$OEM/$TDM/$PCE) module (#750, #757)."
+    },
+    {
+      "match": "com.digitalarsenal.files.tactical-feeds",
+      "policy": "open",
+      "note": "Open Apache-2.0 P22 tactical live feeds & interoperability gateway: MIL-STD-6016 Link 16 J-series, NATO AEDP-7/STANAG 4607 GMTI, STANAG 4609/MISB ST 0601 KLV + WGS-84 footprint projection & GSD, NMEA 0183/ITU-R M.1371-5 AIS/NRTI/TENA, bidirectional Cursor on Target XML, Esri GeoEvent EPSG:4326/3857, schema-mapped CSV/TSV & binary HDF5 v0/v2 importer, live track correlation/propagation, stateful geofence/CPA/threshold rule alerts, and self-indexed binary capture/replay archive ($TRK/$OEM/$GDI/$PCE) module (#759)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.operations-scheduling",
+      "policy": "open",
+      "note": "Open Apache-2.0 P18 operations scheduling & planning: slew/dwell EO-radar-RF sensor tasking & noisy/false-alarm synthesis, hierarchical MOE/MOP utility & exact analytical sensitivity engine, live test-point monitoring & priority replanning, optimal Weighted Interval Scheduling DP & multi-antenna branch-and-bound contact booking, weather-threatened backup-pass swapping with p10 yield & cancel deadlines, counterfactual operations what-if analysis, provenance-gated operator approval queue, and Ford-Fulkerson/Johnson Min-Cost Max-Flow IoT store-and-forward scheduling ($ACI/$ACW/$SIT/$SNR/$OEM/$EOO/$RFO/$PCE) module (#755)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.mbse-exercise-engine",
+      "policy": "open",
+      "note": "Open Apache-2.0 P25/P08 MBSE, SysML behavior & exercise engine: exercise and training scenario designer (weighted objectives, AT_EPOCH/ON_CONDITION injects, response grading, chronological AAR), mixed-fidelity MBSE System-of-Systems architecture (L0/L1/L2 bindings, typed flow ports, parametric budgets, exact series-parallel & k-out-of-n RBD, SATISFY/VERIFY/DERIVE/REFINE RTM), OMG SysML v1.6 / UML 2.5 composite & orthogonal State Machine RTC and Petri/UML token-flow Activity Diagram executor coupled to scenario clock ODEs, and full-factorial Pareto/minimax-regret behavior trade studies ($SCN/$OEM/$ACW/$PCE) module (#762, #745)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.rf-link-physics",
+      "policy": "open",
+      "note": "Open Apache-2.0 RF physical-accuracy link physics: ITU-R P.372-16 Sun/Moon/Earth/Galactic/CMB/rain environmental noise temperature & multi-stage Friis G/T cascade, time-varying C/N & special-relativistic Doppler-constrained Brent $ACW access, ITU-R P.526-15/P.452-17/P.1812-6/Longley-Rice ITM irregular terrain diffraction & troposcatter, COST 231 Walfisch-Ikegami & ITU-R P.1411-12 urban multipath, ITU-R S.1503-3 / RR Article 22 EPFD/C/(N+I)/ACIR/IM3 interference, and time-dynamic mechanical gimbal & electronic phased-array steered Planet/MSI radar patterns ($SIT/$SNR/$RFB/$OEM/$ACW/$PAP/$RFL/$PCE) module (#708)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.space-radiation-dose",
+      "policy": "open",
+      "note": "Open Apache-2.0 space radiation dose, SAA windows, shielding trades & space environment suite: IAGA IGRF-13 (2020.0 n=1..13 + SV 2020-2025) geomagnetic synthesis & McIlwain (B/B0, L) Hilton (1971) field-line tracing, NASA AP-8/AE-8 (MIN/MAX) trapped protons & electrons, JPL-91/ESP SEP, ISO 15390 Badhwar-O'Neill GCR, Silicon NIEL/DDD & Bendel/Weibull SEU, Brent-refined South Atlantic Anomaly $ACW windows, SHIELDOSE-2 / NIST PSTAR & ESTAR multi-material & graded-Z (Al+Ta+Al) shielding trades with NIST XAAMDI bremsstrahlung attenuation, Stefan-Boltzmann thermal equilibrium bounds, and Grun/ORDEM MMOD impact risk ($OEM/$SPW/$ACW/$PCE) module (#700, #702, #704)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.multibody-access-coverage",
+      "policy": "open",
+      "note": "Open Apache-2.0 multi-body access, coverage, custom FOM & constellation link graph engine: IAU 2015 oblate/triaxial central-body ellipsoid & frame library (Earth, Moon, Mars, planets, moons, custom triaxial), 360-deg planetary ground-site terrain horizon masks, area-target polygon geometry, Brent-refined multi-body $ACW access intervals, multi-body equal-area Fibonacci/lat-lon/polygon coverage grids with custom qualitative FOM expression scoring, and time-evolving constellation link graphs with algebraic connectivity & shortest-latency/max-bottleneck-capacity multi-hop Dijkstra routing ($SIT/$OEM/$SNR/$ACW/$PCE) module (#711, #709, #706)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.ew-iq-scanning",
+      "policy": "open",
+      "note": "Open Apache-2.0 EW I/Q waterfall & emitter ID, dynamic scanning sensors, calibrated blue-belief uncertainty & CARA multistep Monte Carlo Pc engine: pure-C++17 radix-2 Hann STFT waterfall & Parseval-verified 2D CA-CFAR, channelized DDC PDW extraction (CW/pulsed/LFM/BPSK/QPSK) & ELINT matching, Bayesian/Mahalanobis + Dempster-Shafer multi-intercept EW emitter track classifier with chi2 unknown rejection, 7-mode dynamic scanning sensor kinematics (RASTER/WHISKBROOM/PUSHBROOM/CONICAL/CIRCULAR_SEARCH/HELICAL/STEP_STARE) with az/el/rate/accel limits, CCSDS $AEM quaternions & WGS-84 ray-ellipsoid IFOV ground swath, chronologically split isotropic/RIC/Student-t/Conformal blue-belief uncertainty calibration, and NASA CARA/Alfano/Chan 64x64 Gauss-Legendre + deterministic PCG64 short-encounter MC + Yoshida-6 two-body+J2 nonlinear multistep brute-force MC conjunction Pc ($IQC/$RFO/$TRK/$OEM/$CDM/$SNR/$AEM/$PCE) module (#718, #191)."
+    },
+    {
+      "match": "com.digitalarsenal.files.dis-hla-gateway",
+      "policy": "open",
+      "note": "Open Apache-2.0 bidirectional IEEE 1278.1-2012 DIS v7 and IEEE 1516-2010 / 1516.2 HLA Evolved OMT/RPR-FOM v2.0 interoperability gateway: exact 12-byte DIS header & 31-bit fractional-hour timestamp codec, big-endian Entity State (+ Articulation Parameters), Electromagnetic Emission (EE), Transmitter, Signal, Fire & Detonation PDUs, exact IEEE 1278.1 DRM dead reckoning (Static/FPW/RPW/FVW/RVW with Rodrigues rotation & WGS-84 ECEF/geodetic/Tait-Bryan transforms), IEEE 1516.2 octet-aligned RPR-FOM v2.0 SpatialVariantStruct/EmitterBeam/RadioTransmitter binary codecs, OMT XML parser/generator, HLA Federation Management envelopes, and lossless DIS <-> SDS <-> HLA bridge ($TRK/$OEM/$RFO/$PCE) module (#28)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.report-parameter-catalog",
+      "policy": "open",
+      "note": "Open Apache-2.0 P19 GMAT/STK-class 380-parameter named parameter & user-defined calculation catalog across 10 astrodynamics/mission families plus general multi-format report designer: deterministic parameter metadata & evaluation over canonical SDS inputs, chained recursive-descent user calculation expressions & time-series reductions (Min/Max/Mean/RMS/Std/Integral/First/Last), SI display unit conversions, boolean row filters, summary statistics footers, and Fixed-Width Columnar Text, RFC 4180 CSV/TSV, Markdown Study Table & bit-exact CRC-32/SHA-256 verified binary SDNR v1 report writer/reader ($OEM/$SIT/$AEM/$RFB/$SPW/$PCE) module (#756)."
+    },
+    {
+      "match": "com.digitalarsenal.files.geospatial-formats",
+      "policy": "open",
+      "note": "Open Apache-2.0 P21 standard geospatial formats binary & XML/GML reader suite: MIL-STD-2500C NITF 2.1 (file/image headers, 60-char IGEOLO 4-corner footprints, uncompressed multi-band pixel stats, RPC00B 20-term cubic forward/Newton-Raphson inverse & USE00A/STDIDC TREs), MIL-PRF-89020B DTED Level 0/1/2 (UHL/DSI/ACC, 16-bit big-endian signed-magnitude elevations, 32-bit unsigned byte-sum checksum & bilinear/bicubic WGS-84 slope/aspect), OGC CityGML 2.0/3.0 LOD1/LOD2 buildings & TINRelief 3D meshes (Newell ear-clipping triangulation, exact footprint area/volume, half-edge watertightness & Karney 6th-order UTM-to-WGS-84/ECEF), and multi-band GeoTIFF (II/MM), ENVI BSQ/BIL/BIP, Esri AAIGrid & PNM rasters ($DTT/$GDI/$PCE) module (#758)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.optical-laser-link",
+      "policy": "open",
+      "note": "Open Apache-2.0 free-space optical (FSO) & inter-satellite laser link terminal budget engine: SDA OCT v3.1 & CCSDS 141.0-B-1/142.0-B-1 Klein-Degnan truncated Gaussian aperture gain, optical FSPL, relativistic/kinematic $OEM Point-Ahead Angle (2*v_perp/c), Hemmati/Toyoshima static pointing bias & 2-axis Rayleigh/Rician jitter fade, Andrews-Phillips HV_5/7 64-pt Gauss-Legendre turbulence (Fried r_0, isoplanatic angle, Rytov variance, aperture averaging A(D_r), Gamma-Gamma fade margin & Noll AO Strehl), ITU-R P.1814-0/P.1817-1 molecular & Kim/Kruse aerosol + $WXF Beer-Lambert cloud extinction, PIN/APD McIntyre/EDFA/Coherent/SNSPD M-PPM quantum-limit receivers, and batched constellation optical ISL/OGS links with sun-avoidance exclusion, Brent-refined $ACW windows & exact site-diversity availability ($SIT/$SNR/$OEM/$WXF/$RFL/$ACW/$PCE) module (#707)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.constellation-scale-ops",
+      "policy": "open",
+      "note": "Open Apache-2.0 constellation-scale astrodynamics operations engine: 5,000+-satellite multi-body Walker Delta/Star generator with pluggable Two-Body/J2/J2+J4 Brouwer propagators and exact SSO & J2 RGT solvers, pure-WASM 3D $DTT DEM ray-marching terrain-masked line of sight & 4-shape analytical spherical FOV (circular cone, rolled rectangular pyramid, convex/concave spherical polygon, annular keep-out) with Brent <1e-9 s $ACW refinement, spatially culled 5,040-satellite constellation-scale access, >1,024-sensor multi-body equal-area Fibonacci coverage with exact revisit/response time & coupled Walker+ground-site Pareto co-design, and dynamic multi-commodity capacity-constrained ISL/SGL chain routing with mid-pass relay-failure failover ($SIT/$OEM/$OMM/$SNR/$DTT/$ACW/$PCE) module (#706, #709, #711, #712, #584, #705)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.emitter-geolocation",
+      "policy": "open",
+      "note": "Open Apache-2.0 multi-platform TDOA/FDOA/AOA ground emitter geolocation engine: Chan & Ho (1994) IEEE TSP closed-form 2-stage WLS hyperbolic TDOA initializer, closed-form AOA 3D ray triangulation & 2-level WGS-84 ellipsoidal coarse search, constrained WGS-84 surface / 3D ECEF / clock-bias nuisance Gauss-Newton & Levenberg-Marquardt WLS with exact analytical TDOA/FDOA/AOA Jacobians and full covariance matrix R, Huber/leave-one-out IRLS outlier rejection, exact Fisher/CRLB ENU covariance, 95% error ellipse & spectral-quadrature elliptical CEP50/CEP95, and regional GDOP/CRLB sensitivity grids ($OEM/$SIT/$RFO/$DOA/$GEL/$PCE) module (#17)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.spacecraft-pointing-cov",
+      "policy": "open",
+      "note": "Open Apache-2.0 spacecraft engineering model, multi-body payload pointing & all-regime screening covariance engine: component-level mass/CG/Steiner inertia tensor & Jacobi principal axes with BOL-to-EOL propellant depletion, multi-panel geometry with 1-axis Sun-tracking articulated solar wings, exact Sentman/box-wing optical SRP force & torque, directional drag & Stefan-Boltzmann radiative thermal equilibrium; multi-body FIXED/TRACK/SCAN optical/RF boresight pointing on Earth/Moon/Mars/solar-system bodies & deep-space targets with iterative retarded light-time aberration, TRIAD clocking & 2-axis instrument gimbal stop/rate/acceleration enforcement ($AEM/$PCE); and 6-regime (VLEO/LEO/MEO/GEO/HEO/Cislunar) zero-leakage chronological screening covariance calibration with 3-DOF chi-square holdout realism gating & Foster/Alfano 2D Pc re-screening ($OEM/$OMM/$SIT/$SNR/$AEM/$CDM/$PCE) module (#704, #711, #163)."
+    },
+    {
+      "match": "com.digitalarsenal.files.aeronautical-catalog",
+      "policy": "open",
+      "note": "Open Apache-2.0 aeronautical navigation catalog reader: ARINC 424-22 132-byte fixed-width parser (PA airports, PG runways, PI ILS/glideslope, D/DB/PN VHF & NDB navaids, EA/PC waypoints, ER airways, UC/UR controlled & restrictive airspace) and FAA NASR / OurAirports RFC 4180 CSV ingest with Karney 6th-order WGS-84 geodesic runway reciprocal ends, circle/arc densification, spatial radius/bbox facility search, ILS glidepath & obstacle clearance checks, and airport-runway-navaid-airspace cross-index linking ($TFN/$AVL/$SIT/$PCE) module (#35)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.sda-operations-scoring",
+      "policy": "open",
+      "note": "Open Apache-2.0 SDA live tracking & tasking feeds, closed-loop radar/optical collector scheduling & after-action scoring engine: CCSDS 503.0-B-2 TDM KVN, IAU MPC 80-col, IAU ADES PSV & RFC 4180 CSV ingest into $TDM/$RDO/$EOO/$PCE, monostatic radar SNR & optical twilight/umbra/Moon/Lambertian visibility scheduling maximizing Joseph-form 6x6 EKF info-gain, and deterministic scenario after-action scoring (3D RMSE, 6-DOF NEES, Kuhn-Munkres Hungarian maneuver P/R/F1, RPO/KOZ compliance, multi-COA comparison; 13/13 fresh validation suites, 288 parity cases) ($TDM/$RDO/$EOO/$PCE) module (#718)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.dual-mode-propulsion",
+      "policy": "open",
+      "note": "Open Apache-2.0 4-phase dual-mode (shared chemical + electric tank) vs chemical-only propulsion mission comparison engine: solar-geomagnetic F10.7/Ap thermospheric density (Vallado Table 8-4) and 1-year aerodynamic drag station-keeping across changing wet mass, Clohessy-Wiltshire high-thrust chemical CAM, reserve-constrained minimum-time slot recovery (2-burn impulsive, electric bang-bang/bang-coast-bang, and optimal hybrid), and maximum remaining-propellant inclination change (Vallado Eq. 6-26 / Curtis Eq. 6.23 impulsive vs Edelbaum 1961 / Burt 1967 analytical 2/pi and multi-orbit Gauss Variational Equation numerical integration) with exact global tank mass balance ($PCE/MCFG) module (#1349)."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.imager-observation-source",
+      "policy": "open",
+      "note": "Open Apache-2.0 geostationary imager observation request planner (GOES-18, GOES-19, Himawari-9) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.imager-observation-parser",
+      "policy": "open",
+      "note": "Open Apache-2.0 geostationary imager NetCDF4/HDF5 world-field parser (GOES-18, GOES-19, Himawari-9) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.meteosat-view-source",
+      "policy": "open",
+      "note": "Open Apache-2.0 EUMETView WMS request planner (Meteosat-12 FCI, Meteosat-9 SEVIRI IODC) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.meteosat-view-parser",
+      "policy": "open",
+      "note": "Open Apache-2.0 EUMETView WMS world-field estimator (Meteosat-12 FCI, Meteosat-9 SEVIRI IODC) for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.nwp-field-source",
+      "policy": "open",
+      "note": "Open Apache-2.0 NOAA GFS/GEFS NWP inventory and byte-range planner for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.data-source.nwp-grib2-parser",
+      "policy": "open",
+      "note": "Open Apache-2.0 NOAA GFS/GEFS GRIB2 to $WXF parser for world-clouds ($WXF; owner 2026-12-10, #2015, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.world-clouds-composite",
+      "policy": "open",
+      "note": "Open Apache-2.0 4K observed 5-satellite global cloud compositor ($WXF; owner 2026-12-10, #2016, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.analysis.world-clouds-painter",
+      "policy": "open",
+      "note": "Open Apache-2.0 4K 16-day advected world-cloud forecast painter ($WXF; owner 2026-12-10, #2016, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.flows.world-clouds",
+      "policy": "open",
+      "note": "Open Apache-2.0 end-to-end 4K observed & forecast world-clouds SDN flow publishing WXF.fbs/world-clouds/frames-4k (owner 2026-12-10, #2014, #2017)."
+    },
+    {
+      "match": "com.digitalarsenal.foundation.coordinate-converter",
+      "policy": "open",
+      "note": "Open MIT-attributed GeoSwap 1.0.3 (https://geoswap.io, Copyright (c) 2026 Matt Williams) universal coordinate parser, 16-format converter, 163-EPSG projector, and batch converter (space-data-network-modules#779, #4507)."
+    },
+    {
+      "match": "com.spaceaware.test.add-two",
+      "policy": "open",
+      "note": "Test fixture for the SDN test page."
+    },
+    {
+      "match": "com.digitalarsenal.examples.remote-sdn-live-e2e",
+      "policy": "open",
+      "note": "Test fixture for the SDN test page and the live E2E."
+    },
+    {
+      "match": "licensing",
+      "policy": "open",
+      "note": "The licensing client module. Closing it closes the whole delivery lane."
+    }
   ]
 }
