@@ -4203,6 +4203,57 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "asset-models PR #550 (skymapper-skysphere-allsky), space-data-network-modules PR #767 (fireball-network 0.2.0, reentry 0.18.0), SpaceAware-UI PR #1276 (stack #3524). Headless Chromium E2E 54/54 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "deployable-origami-heatshield",
+      "name": "Deployable origami heat shield passive deorbit & reentry survivability",
+      "category": "flight-dynamics",
+      "tagline": "Model unfolding origami heat shields across partial, stowed, and full deployment with radiative heating, Allen-Eggers loads, demise altitude, and shuttlecock landing",
+      "summary": "Evaluate deployable origami reentry heat shields inside Analyze -> Reusable Launcher (ANL:REUSABLE LAUNCHER, Origami Shield tab) via analysis/reentry@0.19.0 (evaluate_deployable_heatshield). Models passive atmospheric drag deorbit, Stefan-Boltzmann radiative equilibrium heating, peak deceleration, deployment-fraction trade sweeps, thermal demise vs survival, shuttlecock terminal touchdown speed, 3D color-graded reentry trajectories, and Gantt $OOE events.",
+      "capabilities": [
+        "Passive drag deorbit, Sutton-Graves/Allen-Eggers entry heating & deceleration, radiative equilibrium temperature, and deployment-fraction sweeps (reentry@0.19.0)",
+        "Full, half, stuck-partial demise, and stowed ballistic failure modeling with ablator-equivalent mass and shuttlecock terminal descent",
+        "3D color-graded Earth reentry trajectory, demise/touchdown picking, thermal profile charts, and Gantt $OOE events"
+      ],
+      "standards": [
+        "SDS PCE",
+        "CCSDS OEM",
+        "SDS REM",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:REUSABLE LAUNCHER"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #771 (reentry 0.19.0), SpaceAware-UI PR #1277 (stack #4473). Headless Chromium E2E origami-mobile-catch-e2e.mjs 30/30 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "mobile-booster-catch",
+      "name": "Ground-active mobile booster catch platform & zero-mod LEO payload trade",
+      "category": "flight-dynamics",
+      "tagline": "Simulate closed-loop powered booster descent onto a mobile ground catch platform with cradle cushioning, wind-dispersion sweep, and LEO payload gain vs onboard legs",
+      "summary": "Model ground-active mobile booster recovery inside Analyze -> Reusable Launcher (ANL:REUSABLE LAUNCHER, Mobile Catch tab) via analysis/launch-trajectory@0.14.0 (evaluate_mobile_booster_catch). Evaluates closed-loop 3-DOF booster landing against velocity/accel/pad-radius constrained mobile catch platforms, pneumatic cushioning g-loads, wind-dispersion capture envelopes (142x fixed tower reach), two-stage Tsiolkovsky LEO payload gain from deleting onboard legs, dual 3D $OEM tracks, and Gantt $OOE events.",
+      "capabilities": [
+        "Closed-loop powered booster descent and velocity/accel/pad-constrained mobile platform intercept with cradle cushioning loads (launch-trajectory@0.14.0)",
+        "Wind-envelope capture sweep vs fixed catch towers and two-stage Tsiolkovsky LEO payload gain from zero-modification booster recovery",
+        "Dual 3D WGS-84 $OEM trajectories (booster + mobile catch platform), pad/tower comparison rings, terminal PIP charts, and Gantt $OOE events"
+      ],
+      "standards": [
+        "SDS PCE",
+        "CCSDS OEM",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:REUSABLE LAUNCHER"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #770 (launch-trajectory 0.14.0), SpaceAware-UI PR #1277 (stack #4461). Headless Chromium E2E origami-mobile-catch-e2e.mjs 30/30 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6023,7 +6074,9 @@
         "geo-relocation-planner",
         "lunar-ltv-traverse",
         "lunar-surface-base",
-        "optical-autonav-small-body"
+        "optical-autonav-small-body",
+        "deployable-origami-heatshield",
+        "mobile-booster-catch"
       ],
       "pricing": "request",
       "price": null
@@ -6311,7 +6364,9 @@
         "lunar-ltv-traverse",
         "lunar-surface-base",
         "optical-autonav-small-body",
-        "allsky-streaks-triangulation"
+        "allsky-streaks-triangulation",
+        "deployable-origami-heatshield",
+        "mobile-booster-catch"
       ],
       "pricing": "request",
       "price": null
