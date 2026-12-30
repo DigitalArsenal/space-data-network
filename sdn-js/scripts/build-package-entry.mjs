@@ -47,6 +47,8 @@ const sharedBuildOptions = {
   platform: 'browser',
   target: 'es2022',
   charset: 'ascii',
+  minify: true,
+  legalComments: 'none',
   banner: {
     js: 'var WebSocket = globalThis.WebSocket;',
   },
@@ -361,15 +363,12 @@ async function emitReferencedWasmSidecars(targetDir, entryFile) {
   }
 }
 
-// The bundles are not minified: the browser-import check in
-// src/package-build.test.ts reads guard text (`ENVIRONMENT_IS_NODE`,
-// `url.protocol === "file:"`) and helper names that minification renames.
-// Without minification esbuild keeps some JSDoc comments, and those hold
-// non-ASCII text; `charset: 'ascii'` also leaves regex literals as written.
-// Escape each remaining UTF-16 code unit as `\uXXXX` so every module stays
-// 7-bit ASCII (V8/JSC keep one-byte source strings). `\uXXXX` is inert in a
-// comment and means the same character in a string or in a regex with or
-// without the `u` flag (an escaped surrogate pair is one code point there).
+// Minification strips comments, but `charset: 'ascii'` still leaves non-ASCII
+// characters inside regex literals as written. Escape each remaining UTF-16
+// code unit as `\uXXXX` so every module stays 7-bit ASCII (V8/JSC keep
+// one-byte source strings). `\uXXXX` means the same character in a string or
+// in a regex with or without the `u` flag (an escaped surrogate pair is one
+// code point there).
 async function escapeNonAsciiCodeUnits(file) {
   const code = await fs.readFile(file, 'utf8');
   const ascii = code.replace(/[^\x00-\x7f]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
