@@ -4613,6 +4613,83 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #784 (eoir-radiometry 0.7.0), OrbPro PR #715 (84 sealed console modules), SpaceAware-UI PR #1296 (stack #4517). Headless Chromium E2E lunar-ops-multiples-census-e2e.mjs 71/71 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "optical-track-continuity",
+      "name": "Optical track continuity & step-stare custody",
+      "category": "sda",
+      "tagline": "IMM-EKF and JPDA multi-object EO/IR tracking through crossings and occlusions with MOTA/IDF1 metrics and step-stare gimbal scheduling",
+      "summary": "Evaluate multi-object EO/IR thermal tracking continuity through crossings and occlusions with MOTA, IDF1, and HOTA-proxy metrics, Locked/Coasting/Reacquired timelines, custody-loss alerts, and step-stare gimbal scheduling inside Track -> Optical Track Continuity (TRK:OPTICAL TRACK CONTINUITY) via analysis/association@0.6.0 (evaluate_eoir_target_custody). Renders 3D tracks, camera FOV cones, custody transitions, and handoff alerts in CustomDataSource (sdn-optical-track-continuity) with canonical $TRK/$OOE/$PCE exports.",
+      "capabilities": [
+        "Multi-object thermal EO/IR association through crossings and occlusions with MOTA/IDF1/HOTA-proxy KPIs (association@0.6.0)",
+        "Single-FOV and step-stare gimbal revisit scheduler with coast-budget limits and imminent custody-loss handoff alerts",
+        "3D CustomDataSource overlay (sdn-optical-track-continuity), Gantt $OOE events, and canonical $TRK/$OOE/$PCE exports"
+      ],
+      "standards": [
+        "SDS TRK",
+        "SDS OOE",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:OPTICAL TRACK CONTINUITY"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #785 (association 0.6.0), SpaceAware-UI PR #1297 (stack #3067). Headless Chromium E2E custody-seismic-luncosim-e2e.mjs 83/83 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "seismic-lightning-alerts",
+      "name": "Seismic & lightning hazard feeds (USGS & GOES GLM)",
+      "category": "earth-sky",
+      "tagline": "Plan and ingest USGS GeoJSON/QuakeML earthquakes with Hanks-Kanamori moment/energy/felt radii and GOES GLM lightning flash-density storm cores",
+      "summary": "Plan and parse USGS GeoJSON and QuakeML 1.2 earthquake feeds (computing seismic moment, radiated energy, felt radius, tsunami flags, and recommended camera altitude) alongside NOAA GOES GLM gridded lightning flash density and storm-core polygons inside Track -> Seismic & Lightning (TRK:SEISMIC & LIGHTNING) via data-source/nws-alerts-source@0.3.0 (plan_seismic_and_lightning, parse_usgs_earthquakes, parse_lightning_density). Renders magnitude-scaled epicenter rings, felt-radius halos, and storm-core heatmaps in CustomDataSource (sdn-seismic-lightning) with canonical $GJN/$WXF/$OOE/$PVN/$PCE exports.",
+      "capabilities": [
+        "USGS GeoJSON and QuakeML 1.2 earthquake ingest with Hanks-Kanamori seismic moment, radiated energy, felt radius, and tsunami flagging (nws-alerts-source@0.3.0)",
+        "NOAA GOES GLM flash-density grid parsing, storm-core clustering, and per-event 3D camera zoom targeting",
+        "3D CustomDataSource overlay (sdn-seismic-lightning), Gantt $OOE timeline, and canonical $GJN/$WXF/$OOE/$PVN/$PCE exports"
+      ],
+      "standards": [
+        "SDS GJN",
+        "SDS WXF",
+        "SDS OOE",
+        "SDS PVN",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:SEISMIC & LIGHTNING"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #785 (nws-alerts-source 0.3.0), SpaceAware-UI PR #1297 (stack #4303). Headless Chromium E2E custody-seismic-luncosim-e2e.mjs 83/83 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "lunar-powered-descent",
+      "name": "Lunar powered descent, plume impingement & cargo unload",
+      "category": "earth-sky",
+      "tagline": "Moon-centered powered descent with upper-thruster switchover, Roberts-Metzger plume pressure cut, ZEM/ZEV hazard divert, and surface cargo ops",
+      "summary": "Simulate powered lunar descent to Nobile Crater with main-to-upper thruster switchover, Roberts-Metzger regolith plume pressure reduction, ZEM/ZEV lateral hazard divert, thrust-fault hard-landing detection, tip-over stability margin, and surface cargo hoist/rover/power-station deployment inside Analyze -> Lunar Powered Descent (ANL:LUNAR POWERED DESCENT) via analysis/edl-parachute-recovery@0.3.0 (evaluate_powered_lunar_descent). Renders 3D Moon-centered descent trajectories, switchover markers, plume exclusion rings, and surface unloading in CustomDataSource (sdn-lunar-powered-descent) with canonical $OEM/$OOE/$PCE exports.",
+      "capabilities": [
+        "Powered lunar descent with 69 m upper-thruster switchover achieving >40x (60x) and >500x (830x at 5 m) plume pressure reduction (edl-parachute-recovery@0.3.0)",
+        "ZEM/ZEV lateral hazard divert, engine-fault hard-landing detection, tip-over stability margin, and 27 m hoist / 45 m rover / 10 kW power-station surface ops",
+        "Moon-centered 3D CustomDataSource overlay (sdn-lunar-powered-descent), Gantt $OOE timeline, and canonical $OEM/$OOE/$PCE exports"
+      ],
+      "standards": [
+        "SDS OEM",
+        "SDS OOE",
+        "SDS PCE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:LUNAR POWERED DESCENT"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #785 (edl-parachute-recovery 0.3.0), SpaceAware-UI PR #1297 (stack #4406). Headless Chromium E2E custody-seismic-luncosim-e2e.mjs 83/83 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6361,7 +6438,8 @@
         "active-nei-radiometry",
         "startracker-ssa",
         "geo-relocation-planner",
-        "allsky-streaks-triangulation"
+        "allsky-streaks-triangulation",
+        "optical-track-continuity"
       ],
       "pricing": "request",
       "price": null
@@ -6439,7 +6517,8 @@
         "deployable-origami-heatshield",
         "mobile-booster-catch",
         "intercept-engagement-economics",
-        "lunar-mission-operations-coordination"
+        "lunar-mission-operations-coordination",
+        "lunar-powered-descent"
       ],
       "pricing": "request",
       "price": null
@@ -6527,7 +6606,9 @@
         "declassified-eo-orbital-anomalies",
         "subcanopy-lidar-relief-earthworks",
         "hierarchical-multiple-star-search",
-        "multisource-object-census-provenance"
+        "multisource-object-census-provenance",
+        "optical-track-continuity",
+        "seismic-lightning-alerts"
       ],
       "pricing": "request",
       "price": null
@@ -6749,7 +6830,10 @@
         "subcanopy-lidar-relief-earthworks",
         "lunar-mission-operations-coordination",
         "hierarchical-multiple-star-search",
-        "multisource-object-census-provenance"
+        "multisource-object-census-provenance",
+        "optical-track-continuity",
+        "seismic-lightning-alerts",
+        "lunar-powered-descent"
       ],
       "pricing": "request",
       "price": null
@@ -6937,7 +7021,10 @@
     "ANL:SUB-CANOPY LIDAR RELIEF",
     "ANL:LUNAR MISSION OPS",
     "ANL:HIERARCHICAL MULTIPLES",
-    "ANL:OBJECT CENSUS"
+    "ANL:OBJECT CENSUS",
+    "TRK:OPTICAL TRACK CONTINUITY",
+    "TRK:SEISMIC & LIGHTNING",
+    "ANL:LUNAR POWERED DESCENT"
   ],
   "notListed": [
     {
