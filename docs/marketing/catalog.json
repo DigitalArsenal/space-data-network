@@ -3995,6 +3995,59 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #765 (ae333ab1: analysis/eoir-radiometry 0.5.0), SpaceAware-UI PR #1272 (stack #2577). Headless Chromium E2E startracker-ssa-2577-verify.mjs 50/50 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "alt-pnt-celestial",
+      "name": "Celestial & sky-polarization alternative PNT in GNSS-denied environments",
+      "category": "comms-rf",
+      "tagline": "Model sky-polarization, star, Sun, and Moon heading fixes across twilight, clouds, and RF interference to quantify inertial drift reduction",
+      "summary": "Analyze GNSS-denied celestial and sky-polarization alternative PNT from RF -> Alt-PNT Celestial (RF:ALT-PNT CELESTIAL) backed by analysis/rf-link-physics@0.9.0. Evaluates Rayleigh sky-polarization DoLP, twilight phases, cloud outages, RF interference J/S denied corridors, and coupled INS drift reduction, emitting canonical $PNT (ordinal 365), $OOE, and $PCE records.",
+      "capabilities": [
+        "NOAA/Meeus solar and lunar ephemeris, all 5 twilight phases, and Rayleigh single-scattering sky-polarization DoLP with cloud and aerosol attenuation (rf-link-physics@0.9.0)",
+        "Coupled Groves Ch. 5 inertial-vs-celestial/polarization aided drift propagation across GNSS outages and RF interference J/S corridors",
+        "Canonical $PNT (ordinal 365) navigation-fix stream export, 3D regime-colored flight track, Gantt outage/twilight lanes, and $XRC traceability receipts"
+      ],
+      "standards": [
+        "SDS PNT",
+        "SDS OOE",
+        "SDS PCE",
+        "SDS XRC"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "RF:ALT-PNT CELESTIAL"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "spacedatastandards.org v1.397.0 ($PNT, #4367), space-data-network-modules PR #766 (6381257c: rf-link-physics 0.9.0), SpaceAware-UI PR #1273 (stack #4369). Headless Chromium E2E altpnt-retractable-4369-4459-verify.mjs 50/50 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "retractable-solar-arrays",
+      "name": "Retractable & roll-out solar array drag/SRP, power & cycle-life trade",
+      "category": "flight-dynamics",
+      "tagline": "Compare time-varying eclipse-retracting and maneuver-stowing solar arrays against fixed deployed wings for VLEO drag savings, torque, battery SoC, and cycle life",
+      "summary": "Run retractable and roll-out solar array trade studies from Analyze -> Retractable Arrays (ANL:RETRACTABLE ARRAYS) backed by analysis/spacecraft-resources@0.5.0. Models time-varying array extension across VLEO/LEO drag, SRP, aerodynamic torque, eclipse power balance, maneuver auto-stow, and deploy cycle life against a fixed-deployed baseline, emitting canonical $PPS, $PNL, $OOE, and $PCE records.",
+      "capabilities": [
+        "Time-varying solar-array extension/retraction scheduling in VLEO/LEO drag, SRP, and aerodynamic torque compared against fixed-deployed baseline (spacecraft-resources@0.5.0)",
+        "Coupled eclipse solar generation, battery state-of-charge energy closure (< 1e-6 Wh), auto-stow before maneuvers, and rated deploy-cycle accounting",
+        "Clock-synchronized 3D extending/retracting solar wings on the globe, canonical $PPS/$PNL export, Gantt Retraction/Deployment lanes, and $XRC traceability receipts"
+      ],
+      "standards": [
+        "SDS PPS",
+        "SDS PNL",
+        "SDS OOE",
+        "SDS PCE",
+        "SDS XRC"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:RETRACTABLE ARRAYS"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "spacedatastandards.org v1.397.0 ($PPS/$PNL/$OOE, #4457), space-data-network-modules PR #766 (6381257c: spacecraft-resources 0.5.0), SpaceAware-UI PR #1273 (stack #4459). Headless Chromium E2E altpnt-retractable-4369-4459-verify.mjs 50/50 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5806,7 +5859,8 @@
         "real-hardware-launch-vab",
         "lunarlink-cislunar-architecture",
         "orbital-mass-driver-traceability-share",
-        "direct-imaging-coronagraph-flip"
+        "direct-imaging-coronagraph-flip",
+        "retractable-solar-arrays"
       ],
       "pricing": "request",
       "price": null
@@ -5845,7 +5899,8 @@
         "dsn-now",
         "microwave-power-beaming",
         "sdr-station-publisher",
-        "amateur-rf-oscarwatch"
+        "amateur-rf-oscarwatch",
+        "alt-pnt-celestial"
       ],
       "pricing": "request",
       "price": null
@@ -6085,7 +6140,9 @@
         "orbital-mass-driver-traceability-share",
         "direct-imaging-coronagraph-flip",
         "amateur-rf-oscarwatch",
-        "startracker-ssa"
+        "startracker-ssa",
+        "alt-pnt-celestial",
+        "retractable-solar-arrays"
       ],
       "pricing": "request",
       "price": null
@@ -6257,7 +6314,9 @@
     "ANL:SENTINEL-2 PARALLAX",
     "ANL:REUSABLE LAUNCHER",
     "RF:AMATEUR & SSDV",
-    "TRK:STAR-TRACKER SSA"
+    "TRK:STAR-TRACKER SSA",
+    "RF:ALT-PNT CELESTIAL",
+    "ANL:RETRACTABLE ARRAYS"
   ],
   "notListed": [
     {

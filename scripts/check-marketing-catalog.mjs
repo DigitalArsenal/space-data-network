@@ -24,7 +24,7 @@
 //   node scripts/check-marketing-catalog.mjs [--console <spaceaware-ui dir>]
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -130,9 +130,14 @@ if (!readConsole) {
   // that modeCards.ts imports: it is read from the file that exports it.
   const source = readConsole(`${modesDir}/modeCards.ts`);
   const cardKeys = new Set();
-  const constantLabel = (name) => {
-    const from = [...source.matchAll(/import \{([^}]*)\} from "\.\/([^"]+)"/g)].find((m) => m[1].split(",").some((n) => n.trim() === name));
-    const label = from && readConsole(`${modesDir}/${from[2]}.ts`).match(new RegExp(`export const ${name}[^=]*= "([^"]+)"`))?.[1];
+  const constantLabel = (name, file = `${modesDir}/modeCards.ts`, depth = 0) => {
+    if (depth > 4) fail(`console card label ${name} exceeded import depth`);
+    const text = readConsole(file);
+    const direct = text.match(new RegExp(`export const ${name}[^=]*= "([^"]+)"`))?.[1];
+    if (direct) return direct;
+    const from = [...text.matchAll(/import \{([^}]*)\} from "(\.\.?\/[^"]+)"/g)].find((m) => m[1].split(",").some((n) => n.trim() === name));
+    const nextFile = from && posix.normalize(posix.join(posix.dirname(file), `${from[2]}.ts`));
+    const label = nextFile && constantLabel(name, nextFile, depth + 1);
     if (!label) fail(`console card label ${name} was not found: this check cannot tell which card it is`);
     return label;
   };
