@@ -91,13 +91,28 @@ export type {
   RequesterIdentity,
 } from './module-delivery';
 export {
+  MODULE_DELIVERY_DELEGATION_CHAIN,
+  MODULE_DELIVERY_DELEGATION_STATEMENT_HEADER,
   MODULE_DELIVERY_KEY_MAX_VALIDITY_SECONDS,
   MODULE_DELIVERY_KEY_STATEMENT_HEADER,
+  MODULE_DELIVERY_KEY_STATEMENT_V3_HEADER,
+  MODULE_DELIVERY_SCENARIO_LEASE_MAX_VALIDITY_SECONDS,
+  assertModuleDeliveryDelegationProof,
   assertModuleDeliveryKeyProof,
   buildModuleDeliveryKeyStatement,
   buildModuleDeliveryRequesterEpm,
+  moduleDeliveryDelegationStatement,
+  moduleDeliveryKeyStatementV3,
+  signModuleDeliveryDelegationProof,
 } from './module-delivery-epm';
-export type { ModuleDeliveryKeyProof } from './module-delivery-epm';
+export type {
+  BuildModuleDeliveryRequesterEpmOptions,
+  ModuleDeliveryDelegationProof,
+  ModuleDeliveryDelegationStatementOptions,
+  ModuleDeliveryKeyProof,
+  ModuleDeliveryKeyStatementV3Options,
+  SignModuleDeliveryDelegationProofOptions,
+} from './module-delivery-epm';
 export {
   buildFieldStreamGrantSignaturePayload,
   buildFieldStreamProviderSignaturePayload,
