@@ -3968,6 +3968,33 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "asset-models PR #548/#549 (6ec63ca/2aa154c), space-data-network-modules PR #764 (805a4233: rf-link-physics 0.8.0, satnogs-source 0.4.0), SpaceAware-UI PR #1271 (9eb6d9a, stack #3701, #4450). Headless Chromium E2E amateur-rf-oscarwatch-3701-verify.mjs 56/56 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "startracker-ssa",
+      "name": "Star-Tracker SSA coverage, light-curve shape/spin inversion & own-signature visibility",
+      "category": "sda",
+      "tagline": "Turn existing spacecraft star trackers into an orbital SSA network, invert photometric light curves for spin and material, and quantify own-signature optical detectability",
+      "summary": "Run space-based optical SSA from Track -> Star-Tracker SSA (TRK:STAR-TRACKER SSA) backed by analysis/eoir-radiometry@0.5.0. Simulates multi-head star-tracker crossing detections with trailing loss and Sun/Earth/Moon exclusions, inverts photometric light curves via Lomb-Scargle and PDM periodograms plus BRDF fitting to classify spin, shape, material, and attitude changes, and evaluates own-spacecraft ground and orbital optical custody with edge-on solar-panel feathering trades.",
+      "capabilities": [
+        "Multi-head star-tracker constellation SSA crossing, limiting magnitude, trailing-loss SNR, and Sun/Earth/Moon exclusion simulation emitting $SOI, $EOO, and $OOE (eoir-radiometry@0.5.0)",
+        "Lomb-Scargle + Phase Dispersion Minimization (PDM) periodogram and box-wing BRDF photometric light-curve inversion for spin period, shape/material class, and change detection",
+        "Own-signature optical detectability and glint custody timeline against ground and orbital star-tracker observers with edge-on solar-array feathering vs power trade"
+      ],
+      "standards": [
+        "SDS SOI",
+        "SDS EOO",
+        "SDS OOE",
+        "SDS PCE",
+        "SDS XRC"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:STAR-TRACKER SSA"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #765 (ae333ab1: analysis/eoir-radiometry 0.5.0), SpaceAware-UI PR #1272 (stack #2577). Headless Chromium E2E startracker-ssa-2577-verify.mjs 50/50 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5710,7 +5737,8 @@
         "mission-timeline",
         "spaceaware-account",
         "nei-model-monitor",
-        "active-nei-radiometry"
+        "active-nei-radiometry",
+        "startracker-ssa"
       ],
       "pricing": "request",
       "price": null
@@ -6056,7 +6084,8 @@
         "lunarlink-cislunar-architecture",
         "orbital-mass-driver-traceability-share",
         "direct-imaging-coronagraph-flip",
-        "amateur-rf-oscarwatch"
+        "amateur-rf-oscarwatch",
+        "startracker-ssa"
       ],
       "pricing": "request",
       "price": null
@@ -6227,7 +6256,8 @@
     "ANL:PHOBOS MMX",
     "ANL:SENTINEL-2 PARALLAX",
     "ANL:REUSABLE LAUNCHER",
-    "RF:AMATEUR & SSDV"
+    "RF:AMATEUR & SSDV",
+    "TRK:STAR-TRACKER SSA"
   ],
   "notListed": [
     {
