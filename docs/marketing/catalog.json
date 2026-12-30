@@ -3880,6 +3880,66 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "SpaceAware-UI PR #1259 (fc35177c), space-data-network-modules PR #750 (af853af8: analysis/cislunar-design-od 0.3.0, analysis/multibody-access-coverage 0.5.0), SDS 1.396.0 (PR #179), SDK 0.26.0 (PR #72) (stack #4440, #4441, #4442). Headless Chromium E2E lunarlink-cislunar-4440-4441-verify.mjs 16/16 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "orbital-mass-driver-traceability-share",
+      "name": "Orbital mass driver intercept, EVOLVE 4.0 breakup, atmospheric reentry & universal scenario traceability",
+      "category": "flight-dynamics",
+      "tagline": "Chain 1 km/s ballistic intercept, host recoil, EVOLVE 4.0 fragmentation, atmospheric reentry/demise, universal $XRC traceability matrices, and 7-day expiring SDN share links",
+      "summary": "Simulate a 1 km/s orbital mass driver end to end from Combat -> Mass driver (CBT:MASS DRIVER) chaining four isomorphic WASM modules: fixed/bounded single-impulse J2+drag ballistic intercept, rail kinematics, and Newton-3rd-law host recoil (targeting@0.3.0), native OrbPro EVOLVE 4.0 collision fragmentation and FFM 4D debris cloud ($SBM), breakup count-law and Gabbard spread (asat-reach@0.3.0), and NRLMSISE-00 / Sutton-Graves thermal demise, ground survival, and 3D casualty corridor (reentry@0.17.0). Every scenario carries an auditable Scenario Traceability Module Matrix backed by canonical $XRC receipts and shares via https://sdn.spaceaware.io with a 7-day expiring sdn-module-delivery-key/3 key.",
+      "capabilities": [
+        "1 km/s (fixed or bounded) J2+drag ballistic intercept solver with <1 mm miss, linear-accelerator pulse power/waste heat, and exact momentum-conserving host recoil (targeting@0.3.0)",
+        "Native OrbPro EVOLVE 4.0 collision breakup and FFM 4D debris cloud serialized to canonical SDS $SBM with Gabbard spread summary (asat-reach@0.3.0)",
+        "Full breakup cloud atmospheric reentry partition (immediate, rapid decay, long-lived), free-molecular-capped Sutton-Graves thermal demise vs surviving ground impactors, 3D impact corridor polygon, and casualty area (reentry@0.17.0)",
+        "Universal Scenario Traceability Module Matrix for every card-built, saved, or shared scenario persisted as canonical SDS $XRC execution receipts with $XRC, FB-JSON, and CSV exports",
+        "Designated share server https://sdn.spaceaware.io with 1-week (7-day) expiring sdn-module-delivery-key/3 ($KMF) module grants and AES-256-GCM AAD-authenticated link expiration"
+      ],
+      "standards": [
+        "CCSDS OMM",
+        "CCSDS OEM",
+        "SDS MNV",
+        "SDS OOE",
+        "SDS SBM",
+        "SDS REM",
+        "SDS PCE",
+        "SDS XRC",
+        "SDS SCN",
+        "SDS KMF",
+        "SDS EME"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "CBT:MASS DRIVER"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #761 (b355210f: analysis/targeting 0.3.0, analysis/reentry 0.17.0), OrbPro PR #695 (2b32d078: encrypted com.spaceaware.console-modules bundle), SpaceAware-UI PR #1269 (46b25c83, stack #4467). Headless Chromium E2E mass-driver-traceability-share-4467-verify.mjs 27/27 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "direct-imaging-coronagraph-flip",
+      "name": "Direct imaging coronagraph PSF subtraction (FLIP/KLIP) & MAST archive",
+      "category": "earth-sky",
+      "tagline": "Wavefront-fitted FLIP and KLIP coronagraph PSF subtraction, 5-sigma contrast curves, companion photometry, and MAST archive queries in isomorphic WASM",
+      "summary": "Run optical-model FLIP and Karhunen-Loeve KLIP coronagraph PSF subtraction over multi-roll ADI/RDI cubes inside Analyze -> Wide-Field Observatory (ANL:WIDE-FIELD OBSERVATORY), inspect residual and SNR maps, 5-sigma contrast curves, companion SNR/astrometry, and MAST coronagraph archive queries directly from analysis/survey-observatory@0.2.0.",
+      "capabilities": [
+        "Differentiable optical-model FLIP (Zernike wavefront & jitter fit) alongside KLIP PSF subtraction in isomorphic WASM",
+        "Side-by-side residual and SNR images, 5-sigma contrast gain curves, companion astrometry/photometry ($EXO), and timeline candidate events ($OOE)",
+        "MAST coronagraph archive ADQL query planning and response parsing directly in the console"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS EXO",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:WIDE-FIELD OBSERVATORY"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #755 (5274f78b: analysis/survey-observatory 0.2.0), SpaceAware-UI PR #1263 (883976ee, stack #2779). Headless Chromium E2E coronagraph-flip-e2e.mjs 33/33 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5688,7 +5748,9 @@
         "spaceaware-account",
         "offshore-sea-launch",
         "real-hardware-launch-vab",
-        "lunarlink-cislunar-architecture"
+        "lunarlink-cislunar-architecture",
+        "orbital-mass-driver-traceability-share",
+        "direct-imaging-coronagraph-flip"
       ],
       "pricing": "request",
       "price": null
@@ -5962,7 +6024,9 @@
         "offshore-sea-launch",
         "sdr-station-publisher",
         "real-hardware-launch-vab",
-        "lunarlink-cislunar-architecture"
+        "lunarlink-cislunar-architecture",
+        "orbital-mass-driver-traceability-share",
+        "direct-imaging-coronagraph-flip"
       ],
       "pricing": "request",
       "price": null
@@ -6110,7 +6174,29 @@
     "PLN:PLAN PRODUCTS",
     "MNV:LAUNCH",
     "ANL:THREE-BODY ORBITS",
-    "ANL:LUNARLINK"
+    "ANL:LUNARLINK",
+    "CBT:MASS DRIVER",
+    "ANL:WIDE-FIELD OBSERVATORY",
+    "TRK:SAR FORMATION (INSAR)",
+    "TRK:SAR SPECTRAL",
+    "TRK:OBLIQUE FMV STARE",
+    "TRK:MARITIME WATCH",
+    "MNV:RPO TRAINER",
+    "RF:LEO-TO-LEO INTERFERENCE ($EPF)",
+    "RF:LEO PNT (PULSAR)",
+    "RF:QUANTUM FSO (QKD)",
+    "RF:AIRBORNE MESH (MANET)",
+    "RF:SPOT BEAMS & D2D",
+    "RF:LUNAR POWER BEAMING",
+    "ANL:HEO SLOT ACQUISITION",
+    "ANL:LAUNCH COHORT",
+    "ANL:GEO PAIRING",
+    "ANL:CRYOGENIC DEPOT",
+    "ANL:LUNAR NIGHT SURVIVAL",
+    "ANL:PLANETARY ROTORCRAFT",
+    "ANL:PHOBOS MMX",
+    "ANL:SENTINEL-2 PARALLAX",
+    "ANL:REUSABLE LAUNCHER"
   ],
   "notListed": [
     {
@@ -6344,6 +6430,86 @@
     {
       "key": "module:launch-ascent",
       "reason": "com.digitalarsenal.dynamics.launch-ascent 0.1.0 flies multi-stage real-hardware rockets in 6-DOF with JSBSim 1.3.3 compiled unchanged into isomorphic WASM (validated on NASA TM-2015-218675 Case 17 to 12.12 m <= 15 m), supporting custom $VAS ASSEMBLY_BYTES, hold-down clamps, manual staging, crew LAS abort, two-stage recovery chutes, breakup events and WASM navball body vectors ($PVS/$PVD) (modules PR #742, stack #4427). JSBSim is LGPL-2.1. Bundled with the console launch flight deck; not sold on its own."
+    },
+    {
+      "key": "card:TRK:SAR FORMATION (INSAR)",
+      "reason": "Track -> SAR Formation (InSAR) console card backed by analysis/radar-performance (stack #4339); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:TRK:SAR SPECTRAL",
+      "reason": "Track -> SAR Spectral console card backed by analysis/radar-performance; bundled in SpaceAware console."
+    },
+    {
+      "key": "card:TRK:OBLIQUE FMV STARE",
+      "reason": "Track -> Oblique FMV Stare console card backed by analysis/eoir-radiometry (stack #3496); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:TRK:MARITIME WATCH",
+      "reason": "Track -> Maritime Watch MDA console card backed by analysis/radar-performance & eoir-radiometry; bundled in SpaceAware console."
+    },
+    {
+      "key": "card:MNV:RPO TRAINER",
+      "reason": "Burn -> RPO Trainer interactive multi-burn & ROE guidance console card backed by analysis/rpo-control & analysis/maneuver; bundled in SpaceAware console."
+    },
+    {
+      "key": "card:RF:LEO-TO-LEO INTERFERENCE ($EPF)",
+      "reason": "RF -> LEO-to-LEO Interference ($EPF) console card backed by analysis/rf-link-physics; bundled in SpaceAware console."
+    },
+    {
+      "key": "card:RF:LEO PNT (PULSAR)",
+      "reason": "RF -> LEO PNT (Pulsar) navigation DOP & J/S console card backed by analysis/rf-link-physics (stack #3638); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:RF:QUANTUM FSO (QKD)",
+      "reason": "RF -> Quantum FSO (QKD) optical entanglement & secret-key console card backed by analysis/optical-laser-link (stack #2962); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:RF:AIRBORNE MESH (MANET)",
+      "reason": "RF -> Airborne Mesh (MANET) console card backed by analysis/rf-propagation-network (stack #3338); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:RF:SPOT BEAMS & D2D",
+      "reason": "RF -> Direct-to-Device Spot Beams console card backed by analysis/rf-propagation-network (stack #2957); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:RF:LUNAR POWER BEAMING",
+      "reason": "RF -> Lunar Power Beaming console card backed by analysis/optical-laser-link & rf-link-physics; bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:HEO SLOT ACQUISITION",
+      "reason": "Analyze -> HEO Slot Acquisition console card backed by analysis/intent-hypothesis & maneuver-detection (stack #4227); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:LAUNCH COHORT",
+      "reason": "Analyze -> Launch Cohort console card backed by analysis/intent-hypothesis (stack #3339); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:GEO PAIRING",
+      "reason": "Analyze -> GEO Pairing console card backed by analysis/rpo-history; bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:CRYOGENIC DEPOT",
+      "reason": "Analyze -> Cryogenic Depot propellant boil-off console card backed by analysis/spacecraft-resources (stack #3799); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:LUNAR NIGHT SURVIVAL",
+      "reason": "Analyze -> Lunar Night Survival power & thermal console card backed by analysis/spacecraft-resources; bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:PLANETARY ROTORCRAFT",
+      "reason": "Analyze -> Planetary Rotorcraft flight & recharge console card backed by analysis/planetary-rotorcraft (stack #4091); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:PHOBOS MMX",
+      "reason": "Analyze -> Phobos MMX quasi-satellite orbit & rover console card backed by analysis/small-body-mission (stack #3817); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:SENTINEL-2 PARALLAX",
+      "reason": "Analyze -> Sentinel-2 Parallax height & speed console card backed by analysis/eoir-radiometry & sentinel2-msi-source (stacks #2856, #4237); bundled in SpaceAware console."
+    },
+    {
+      "key": "card:ANL:REUSABLE LAUNCHER",
+      "reason": "Analyze -> Reusable Launcher trade & recovery console card backed by analysis/launch-trajectory; bundled in SpaceAware console."
     }
   ],
   "plannedCapabilities": [
