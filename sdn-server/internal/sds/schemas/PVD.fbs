@@ -1,5 +1,5 @@
-// Hash: c87e35238501db3ee60a08db0dc1ecbf74712c7c36f49042e9c13ebffe7c770e
-// Version: 1.381.1
+// Hash: d6a11613b6d1c62e81aecb98bda047e2696156d0bb92649570ef3b3e22d85e68
+// Version: 1.381.4
 // -----------------------------------END_HEADER
 include "../OPP/main.fbs";
 include "../PVS/main.fbs";
@@ -20,7 +20,17 @@ enum pvdVehicleKind : ubyte {
   UNSPECIFIED,
   AIRCRAFT,
   ROVER,
-  SPACECRAFT
+  SPACECRAFT,
+  /// An armored ground vehicle, such as a tank.
+  ARMORED,
+  /// A suited astronaut or ground crew person (#4193).
+  PERSON,
+  /// An Earth surface road vehicle such as a crew astrovan (#4193).
+  ROAD_VEHICLE,
+  /// A multi-stage orbital or suborbital launch vehicle (#4193, #4426).
+  LAUNCH_VEHICLE,
+  /// An articulated pad tower, catch arm, lift, hatch, or orbital robotic arm (#4193, #4426).
+  MECHANISM
 }
 
 /// Which bodies a vehicle suits. Append new values only; never reorder or reuse
@@ -46,6 +56,17 @@ enum pvdReality : ubyte {
   FICTIONAL
 }
 
+/// What a weapon is. Append new values only; never reorder or reuse existing
+/// values.
+enum pvdWeaponKind : ubyte {
+  UNSPECIFIED,
+  CANNON,
+  AUTOCANNON,
+  MACHINE_GUN,
+  LASER,
+  MISSILE
+}
+
 /// Where the vehicle's figures come from.
 table PVDSource {
   /// The model, report or library, e.g. "JSBSim c172p".
@@ -66,6 +87,34 @@ table PVDWheel {
   RADIUS_M: double = nan;
   /// Of the tyre, m. NaN when the source gives none.
   WIDTH_M: double = nan;
+}
+
+/// One weapon the vehicle carries.
+table PVDWeapon {
+  /// As a menu shows it.
+  NAME: string (required);
+  KIND: pvdWeaponKind = UNSPECIFIED;
+  /// Bore of the barrel, mm.
+  CALIBER_MM: double = nan;
+  /// Speed of the projectile as it leaves the barrel, m/s.
+  MUZZLE_SPEED_M_S: double = nan;
+  /// Rounds per minute.
+  RATE_OF_FIRE_RPM: double = nan;
+  /// From one shot until the next is ready, s.
+  RELOAD_S: double = nan;
+  /// Rounds on board with a full load.
+  AMMO_CAPACITY: int = -1;
+  /// Lowest and highest the barrel points, degrees; positive is up.
+  ELEVATION_MIN_DEG: double = nan;
+  ELEVATION_MAX_DEG: double = nan;
+  /// Fastest the weapon turns to the side, degrees per second.
+  TRAVERSE_RATE_DEG_S: double = nan;
+  /// True when the weapon carries a switchable counter-recoil compensator (e.g. cold-gas thruster).
+  HAS_RECOIL_COMPENSATOR: bool = false;
+  /// Fraction of recoil impulse and trunnion torque neutralized when the compensator is on, 0 to 1.
+  RECOIL_COMPENSATOR_FRACTION: double = nan;
+  /// Exhaust speed of a gas-driven recoil compensator jet, m/s.
+  COMPENSATOR_EXHAUST_SPEED_M_S: double = nan;
 }
 
 /// Piloted Vehicle Description
@@ -133,6 +182,34 @@ table PVD {
   /// One for each wheel, in the order of PVSOutput.WHEELS. Absent or empty when
   /// the module does not know their size.
   WHEELS: [PVDWheel];
+  /// Highest speed in level motion, m/s.
+  TOP_SPEED_M_S: double = nan;
+  /// Rated power of all engines and motors together, W.
+  POWER_W: double = nan;
+  /// Thickness of the armor as the source gives it, mm.
+  ARMOR_MM: double = nan;
+  /// People it takes to operate it.
+  CREW_COUNT: int = -1;
+  /// What moves it over the ground, e.g. "tracked" or "6x6".
+  DRIVE_KIND: string;
+  /// What it is for, as a menu shows it, e.g. "Main battle tank".
+  ROLE: string;
+  /// WEAPON_INDEX of PVSShot and PVSWeaponState counts these from 0.
+  WEAPONS: [PVDWeapon];
+  /// A still picture for a menu, by its $VAM. Absent when there is none yet.
+  PREVIEW_IMAGE: OPPAssetRef;
+  /// Linked $VAS assembly ID for compiled multi-part vehicles.
+  ASSEMBLY_ID: string;
+  /// CIDv1 of the $VAS assembly record driving this vehicle.
+  ASSEMBLY_CID: string;
+  /// CIDv1 of the compiled $ROC rocket configuration record.
+  ROC_CID: string;
+  /// Number of discrete flight stages in the vehicle; -1 when not staged.
+  STAGE_COUNT: int16 = -1;
+  /// Number of deployable parachute stages/canopies; -1 when none.
+  PARACHUTE_COUNT: int16 = -1;
+  /// Principal dry moments of inertia (Ixx, Iyy, Izz) about body origin, kg*m^2.
+  EMPTY_INERTIA_KG_M2: PVSVector;
 }
 
 root_type PVD;

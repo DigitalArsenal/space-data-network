@@ -645,8 +645,231 @@ func (rcv *PVSOutput) MutateCheckpoint(j int, n byte) bool {
 	return rcv.MutateCHECKPOINT(j, n)
 }
 
+func (rcv *PVSOutput) WEAPONS(obj *PVSWeaponState, j int) bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(54))
+	if o != 0 {
+		x := rcv._tab.Vector(o)
+		x += flatbuffers.UOffsetT(j) * 4
+		x = rcv._tab.Indirect(x)
+		if obj == nil {
+			obj = new(PVSWeaponState)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return true
+	}
+	return false
+}
+
+func (rcv *PVSOutput) Weapons(obj *PVSWeaponState, j int) bool {
+	return rcv.WEAPONS(obj, j)
+}
+
+func (rcv *PVSOutput) WEAPONSLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(54))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
+func (rcv *PVSOutput) WeaponsLength() int {
+	return rcv.WEAPONSLength()
+}
+
+/// Every shot fired during this call. Empty is none.
+func (rcv *PVSOutput) SHOTS(obj *PVSShot, j int) bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(56))
+	if o != 0 {
+		x := rcv._tab.Vector(o)
+		x += flatbuffers.UOffsetT(j) * 4
+		x = rcv._tab.Indirect(x)
+		if obj == nil {
+			obj = new(PVSShot)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return true
+	}
+	return false
+}
+
+func (rcv *PVSOutput) Shots(obj *PVSShot, j int) bool {
+	return rcv.SHOTS(obj, j)
+}
+
+func (rcv *PVSOutput) SHOTSLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(56))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
+func (rcv *PVSOutput) ShotsLength() int {
+	return rcv.SHOTSLength()
+}
+
+/// Every shot fired during this call. Empty is none.
+/// Stage, booster, or fairing separations occurring during this step.
+func (rcv *PVSOutput) STAGE_SEPARATION_EVENTS(obj *PVSStageSeparationEvent, j int) bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(58))
+	if o != 0 {
+		x := rcv._tab.Vector(o)
+		x += flatbuffers.UOffsetT(j) * 4
+		x = rcv._tab.Indirect(x)
+		if obj == nil {
+			obj = new(PVSStageSeparationEvent)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return true
+	}
+	return false
+}
+
+func (rcv *PVSOutput) StageSeparationEvents(obj *PVSStageSeparationEvent, j int) bool {
+	return rcv.STAGE_SEPARATION_EVENTS(obj, j)
+}
+
+func (rcv *PVSOutput) STAGE_SEPARATION_EVENTSLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(58))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
+func (rcv *PVSOutput) StageSeparationEventsLength() int {
+	return rcv.STAGE_SEPARATION_EVENTSLength()
+}
+
+/// Stage, booster, or fairing separations occurring during this step.
+/// Lightweight structural/thermal/impact failure triggers feeding $BLT/$DMG.
+func (rcv *PVSOutput) BREAKUP_EVENTS(obj *PVSBreakupEvent, j int) bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(60))
+	if o != 0 {
+		x := rcv._tab.Vector(o)
+		x += flatbuffers.UOffsetT(j) * 4
+		x = rcv._tab.Indirect(x)
+		if obj == nil {
+			obj = new(PVSBreakupEvent)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return true
+	}
+	return false
+}
+
+func (rcv *PVSOutput) BreakupEvents(obj *PVSBreakupEvent, j int) bool {
+	return rcv.BREAKUP_EVENTS(obj, j)
+}
+
+func (rcv *PVSOutput) BREAKUP_EVENTSLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(60))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
+func (rcv *PVSOutput) BreakupEventsLength() int {
+	return rcv.BREAKUP_EVENTSLength()
+}
+
+/// Lightweight structural/thermal/impact failure triggers feeding $BLT/$DMG.
+/// Live parachute canopy states for single-draw ParachuteBatch rendering.
+func (rcv *PVSOutput) PARACHUTE_STATES(obj *PVSParachuteState, j int) bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(62))
+	if o != 0 {
+		x := rcv._tab.Vector(o)
+		x += flatbuffers.UOffsetT(j) * 4
+		x = rcv._tab.Indirect(x)
+		if obj == nil {
+			obj = new(PVSParachuteState)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return true
+	}
+	return false
+}
+
+func (rcv *PVSOutput) ParachuteStates(obj *PVSParachuteState, j int) bool {
+	return rcv.PARACHUTE_STATES(obj, j)
+}
+
+func (rcv *PVSOutput) PARACHUTE_STATESLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(62))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
+func (rcv *PVSOutput) ParachuteStatesLength() int {
+	return rcv.PARACHUTE_STATESLength()
+}
+
+/// Live parachute canopy states for single-draw ParachuteBatch rendering.
+/// Ocean splashdown buoyancy and uprighting state when over water.
+func (rcv *PVSOutput) BUOYANCY_STATE(obj *PVSBuoyancyState) *PVSBuoyancyState {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(64))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(PVSBuoyancyState)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
+func (rcv *PVSOutput) BuoyancyState(obj *PVSBuoyancyState) *PVSBuoyancyState {
+	return rcv.BUOYANCY_STATE(obj)
+}
+
+/// Ocean splashdown buoyancy and uprighting state when over water.
+/// Booster tower catch corridor and capture state.
+func (rcv *PVSOutput) CATCH_STATE(obj *PVSCatchState) *PVSCatchState {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(66))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(PVSCatchState)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
+func (rcv *PVSOutput) CatchState(obj *PVSCatchState) *PVSCatchState {
+	return rcv.CATCH_STATE(obj)
+}
+
+/// Booster tower catch corridor and capture state.
+/// True while pad hold-down clamps mechanically restrain the vehicle.
+func (rcv *PVSOutput) CLAMPS_LOCKED() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(68))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSOutput) ClampsLocked() bool {
+	return rcv.CLAMPS_LOCKED()
+}
+
+/// True while pad hold-down clamps mechanically restrain the vehicle.
+func (rcv *PVSOutput) MutateCLAMPS_LOCKED(n bool) bool {
+	return rcv._tab.MutateBoolSlot(68, n)
+}
+
+func (rcv *PVSOutput) MutateClampsLocked(n bool) bool {
+	return rcv.MutateCLAMPS_LOCKED(n)
+}
+
 func PVSOutputStart(builder *flatbuffers.Builder) {
-	builder.StartObject(25)
+	builder.StartObject(33)
 }
 func PVSOutputAddSIM_TIME_S(builder *flatbuffers.Builder, SIM_TIME_S float64) {
 	builder.PrependFloat64Slot(0, SIM_TIME_S, 0.0)
@@ -827,6 +1050,84 @@ func PVSOutputStartCHECKPOINTVector(builder *flatbuffers.Builder, numElems int) 
 }
 func PVSOutputStartCheckpointVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
 	return PVSOutputStartCHECKPOINTVector(builder, numElems)
+}
+func PVSOutputAddWEAPONS(builder *flatbuffers.Builder, WEAPONS flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(25, flatbuffers.UOffsetT(WEAPONS), 0)
+}
+func PVSOutputAddWeapons(builder *flatbuffers.Builder, WEAPONS flatbuffers.UOffsetT) {
+	PVSOutputAddWEAPONS(builder, WEAPONS)
+}
+func PVSOutputStartWEAPONSVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
+}
+func PVSOutputStartWeaponsVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return PVSOutputStartWEAPONSVector(builder, numElems)
+}
+func PVSOutputAddSHOTS(builder *flatbuffers.Builder, SHOTS flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(26, flatbuffers.UOffsetT(SHOTS), 0)
+}
+func PVSOutputAddShots(builder *flatbuffers.Builder, SHOTS flatbuffers.UOffsetT) {
+	PVSOutputAddSHOTS(builder, SHOTS)
+}
+func PVSOutputStartSHOTSVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
+}
+func PVSOutputStartShotsVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return PVSOutputStartSHOTSVector(builder, numElems)
+}
+func PVSOutputAddSTAGE_SEPARATION_EVENTS(builder *flatbuffers.Builder, STAGE_SEPARATION_EVENTS flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(27, flatbuffers.UOffsetT(STAGE_SEPARATION_EVENTS), 0)
+}
+func PVSOutputAddStageSeparationEvents(builder *flatbuffers.Builder, STAGE_SEPARATION_EVENTS flatbuffers.UOffsetT) {
+	PVSOutputAddSTAGE_SEPARATION_EVENTS(builder, STAGE_SEPARATION_EVENTS)
+}
+func PVSOutputStartSTAGE_SEPARATION_EVENTSVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
+}
+func PVSOutputStartStageSeparationEventsVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return PVSOutputStartSTAGE_SEPARATION_EVENTSVector(builder, numElems)
+}
+func PVSOutputAddBREAKUP_EVENTS(builder *flatbuffers.Builder, BREAKUP_EVENTS flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(28, flatbuffers.UOffsetT(BREAKUP_EVENTS), 0)
+}
+func PVSOutputAddBreakupEvents(builder *flatbuffers.Builder, BREAKUP_EVENTS flatbuffers.UOffsetT) {
+	PVSOutputAddBREAKUP_EVENTS(builder, BREAKUP_EVENTS)
+}
+func PVSOutputStartBREAKUP_EVENTSVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
+}
+func PVSOutputStartBreakupEventsVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return PVSOutputStartBREAKUP_EVENTSVector(builder, numElems)
+}
+func PVSOutputAddPARACHUTE_STATES(builder *flatbuffers.Builder, PARACHUTE_STATES flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(29, flatbuffers.UOffsetT(PARACHUTE_STATES), 0)
+}
+func PVSOutputAddParachuteStates(builder *flatbuffers.Builder, PARACHUTE_STATES flatbuffers.UOffsetT) {
+	PVSOutputAddPARACHUTE_STATES(builder, PARACHUTE_STATES)
+}
+func PVSOutputStartPARACHUTE_STATESVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
+}
+func PVSOutputStartParachuteStatesVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return PVSOutputStartPARACHUTE_STATESVector(builder, numElems)
+}
+func PVSOutputAddBUOYANCY_STATE(builder *flatbuffers.Builder, BUOYANCY_STATE flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(30, flatbuffers.UOffsetT(BUOYANCY_STATE), 0)
+}
+func PVSOutputAddBuoyancyState(builder *flatbuffers.Builder, BUOYANCY_STATE flatbuffers.UOffsetT) {
+	PVSOutputAddBUOYANCY_STATE(builder, BUOYANCY_STATE)
+}
+func PVSOutputAddCATCH_STATE(builder *flatbuffers.Builder, CATCH_STATE flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(31, flatbuffers.UOffsetT(CATCH_STATE), 0)
+}
+func PVSOutputAddCatchState(builder *flatbuffers.Builder, CATCH_STATE flatbuffers.UOffsetT) {
+	PVSOutputAddCATCH_STATE(builder, CATCH_STATE)
+}
+func PVSOutputAddCLAMPS_LOCKED(builder *flatbuffers.Builder, CLAMPS_LOCKED bool) {
+	builder.PrependBoolSlot(32, CLAMPS_LOCKED, false)
+}
+func PVSOutputAddClampsLocked(builder *flatbuffers.Builder, CLAMPS_LOCKED bool) {
+	PVSOutputAddCLAMPS_LOCKED(builder, CLAMPS_LOCKED)
 }
 func PVSOutputEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

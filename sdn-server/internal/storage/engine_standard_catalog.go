@@ -573,6 +573,38 @@ const engineStandardCatalogGraph = `
     SOURCE_DIGEST:string;
     RETRIEVED_AT:string;
   }
+  table BLT {
+    ID:string;
+    NOTIONAL:bool;
+    DETONATION_KIND:byte;
+    EPOCH:string;
+    LATITUDE_DEG:double;
+    LONGITUDE_DEG:double;
+    BURST_HEIGHT_M:double;
+    TERRAIN_ELEVATION_M:double;
+    YIELD_KT:double;
+    TNT_EQUIVALENT_KG:double;
+    FISSION_FRACTION:double;
+    FIREBALL_MAX_RADIUS_M:double;
+    FIREBALL_DURATION_S:double;
+    CLOUD_TOP_ALTITUDE_M:double;
+    CLOUD_BASE_ALTITUDE_M:double;
+    CLOUD_CAP_RADIUS_M:double;
+    CLOUD_STEM_RADIUS_M:double;
+    CLOUD_STABILIZATION_TIME_S:double;
+    SHOCKWAVE_DURATION_S:double;
+    CRATER_RADIUS_M:double;
+    CRATER_DEPTH_M:double;
+    CRATER_LIP_HEIGHT_M:double;
+    EMP_PEAK_FIELD_V_PER_M:double;
+    WIND_SPEED_MPS:double;
+    WIND_BEARING_DEG:double;
+    ORIGINATING_LAM_CID:string;
+    ORIGINATING_MSL_ID:string;
+    TARGET_SITE_ID:string;
+    MODEL_NAME:string;
+    MODEL_VERSION:string;
+  }
   table BMC {
     ID:string;
     TYPE:string;
@@ -2049,6 +2081,14 @@ const engineStandardCatalogGraph = `
     ENGINE_RUNNING:ubyte;
     LIGHTS:ubyte;
     FUEL_LEVEL:float;
+    CENTRAL_BODY:string;
+    REFERENCE_FRAME:string;
+    POWER_SOURCE:byte;
+    BATTERY_SOC:float;
+    CONTROL_MODE:byte;
+    CREW_ONBOARD:uint8;
+    NAV_SOLUTION_SOURCE:byte;
+    DEVELOPMENT_STATUS:byte;
   }
   table HEL {
     POSITION_X:double;
@@ -2686,6 +2726,12 @@ const engineStandardCatalogGraph = `
     FACTION_ID:string;
     TARGET_ENTITY_ID:string;
     ORDER_ID:string;
+    DATALINK_MODE:byte;
+    DATALINK_STATUS:byte;
+    RELAY_ENTITY_ID:string;
+    DATALINK_LATENCY_MS:float;
+    TERMINAL_AIMPOINT_ID:string;
+    SEEKER_FOV_DEG:float;
   }
   table MSR {
     PLAN_ID:string;
@@ -3426,6 +3472,13 @@ const engineStandardCatalogGraph = `
     SIGNATURE_SCOPE:string;
     PUBLISHER_PEER_ID:string;
     EXPIRES_AT_MS:uint64;
+  }
+  table PNT {
+    ID:string;
+    PLATFORM_ID:string;
+    SENSOR_ID:string;
+    EPOCH:string;
+    SOURCE_TYPE:byte;
   }
   table PNV {
     VERIFIER_PEER_ID:string;
@@ -5077,6 +5130,15 @@ const engineStandardCatalogGraph = `
     ENTITY_KIND:string;
     CANONICAL_VARIANT_ID:string;
   }
+  table VAS {
+    ID:string;
+    NAME:string;
+    VERSION:string;
+    ASSEMBLY_KIND:ubyte;
+    DESCRIPTION:string;
+    PRESET_VEHICLE_NAME:string;
+    TARGET_SITE_ID:string;
+  }
   table VCF {
     CARD_ID:string;
     FORM:byte;
@@ -5123,6 +5185,17 @@ const engineStandardCatalogGraph = `
     DESCRIPTION:string;
     OWNER_EPM_CID:string;
     APP_ID:string;
+  }
+  table WLD {
+    ID:string;
+    SCENARIO_ID:string;
+    EPOCH_TAI_S:double;
+    EPOCH_UTC:string;
+    IS_CHECKPOINT:bool;
+    PARENT_WLD_CID:string;
+    LAST_ORDER_SEQUENCE:uint64;
+    LAST_ORDER_CID:string;
+    STATE_HASH_SHA256:string;
   }
   table WPN {
     CALIBER:float;
@@ -5289,6 +5362,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"BAL.fbs":  {Table: "BAL", FileID: "$BAL"},
 	"BEM.fbs":  {Table: "BEM", FileID: "$BEM"},
 	"BFT.fbs":  {Table: "BFT", FileID: "$BFT"},
+	"BLT.fbs":  {Table: "BLT", FileID: "$BLT"},
 	"BMC.fbs":  {Table: "BMC", FileID: "$BMC"},
 	"BOV.fbs":  {Table: "BOV", FileID: "$BOV"},
 	"BPF.fbs":  {Table: "BPF", FileID: "$BPF"},
@@ -5485,6 +5559,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"PMM.fbs":  {Table: "PMM", FileID: "$PMM"},
 	"PNL.fbs":  {Table: "PNL", FileID: "$PNL"},
 	"PNM.fbs":  {Table: "PNM", FileID: "$PNM"},
+	"PNT.fbs":  {Table: "PNT", FileID: "$PNT"},
 	"PNV.fbs":  {Table: "PNV", FileID: "$PNV"},
 	"PPE.fbs":  {Table: "PPE", FileID: "$PPE"},
 	"PPS.fbs":  {Table: "PPS", FileID: "$PPS"},
@@ -5605,6 +5680,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"TXS.fbs":  {Table: "TXS", FileID: "$TXS"},
 	"UST.fbs":  {Table: "UST", FileID: "$UST"},
 	"VAM.fbs":  {Table: "VAM", FileID: "$VAM"},
+	"VAS.fbs":  {Table: "VAS", FileID: "$VAS"},
 	"VCF.fbs":  {Table: "VCF", FileID: "$VCF"},
 	"VCM.fbs":  {Table: "VCM", FileID: "$VCM"},
 	"VEP.fbs":  {Table: "VEP", FileID: "$VEP"},
@@ -5612,6 +5688,7 @@ var engineGeneratedStandardBindings = map[string]engineRoutedSchema{
 	"VWK.fbs":  {Table: "VWK", FileID: "$VWK"},
 	"WHA.fbs":  {Table: "WHA", FileID: "$WHA"},
 	"WKS.fbs":  {Table: "WKS", FileID: "$WKS"},
+	"WLD.fbs":  {Table: "WLD", FileID: "$WLD"},
 	"WPN.fbs":  {Table: "WPN", FileID: "$WPN"},
 	"WRS.fbs":  {Table: "WRS", FileID: "$WRS"},
 	"WSH.fbs":  {Table: "WSH", FileID: "$WSH"},

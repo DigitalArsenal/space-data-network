@@ -87,7 +87,7 @@
     "flatc-wasm": "26.2.1",
     "husky": "^9.1.7",
     "js-yaml": "^4.3.2",
-    "space-data-module-sdk": "0.24.0"
+    "space-data-module-sdk": "0.31.0"
   },
   "overrides": {
     "hd-wallet-wasm": "2.6.1"
