@@ -4254,6 +4254,56 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #770 (launch-trajectory 0.14.0), SpaceAware-UI PR #1277 (stack #4461). Headless Chromium E2E origami-mobile-catch-e2e.mjs 30/30 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "un-registration-status",
+      "name": "UN Registration Convention status & per-state non-reporting timeline",
+      "category": "sda",
+      "tagline": "Join satellite catalogs against the UNOOSA online index to flag unregistered payloads, reporting delays, and per-state non-reporting onset trends",
+      "summary": "Audit catalog satellite registration status inside Analyze -> UN Registration (ANL:UN REGISTRATION) via data-source/catalog-source@0.5.0 (parse_unoosa_registry, join_unoosa_registration). Joins canonical $CAT records against UNOOSA registry exports (JSON/CSV/TSV) with configurable grace lag, debris exemptions, per-state non-reporting timeline charts, step-up onset detection ($OOE), PackedEntityBlock highlighting, and plain-language reporting-lag caveats.",
+      "capabilities": [
+        "Parse UNOOSA Online Index JSON/CSV/TSV exports and join by COSPAR designator into canonical $CAT UN registration fields (catalog-source@0.5.0)",
+        "Per-state non-reporting timeline charts, median reporting delay, step-up onset $OOE detection, and configurable grace-window caveats",
+        "3D globe payload highlighting via PackedEntityBlock and CustomDataSource with click-to-fly flagged object inspection and $CAT/$OOE exports"
+      ],
+      "standards": [
+        "SDS CAT",
+        "SDS PCE",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:UN REGISTRATION"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #768 (catalog-source 0.5.0), OrbPro PR #700, SpaceAware-UI PR #1282 (stack #2273). Headless Chromium E2E unoosa-acoustic-2273-2760-e2e.mjs 31/31 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "passive-acoustic-geolocation",
+      "name": "Passive acoustic C-UAS detection network & gunfire/RAM geolocation",
+      "category": "sda",
+      "tagline": "Model passive acoustic drone detection rings, supersonic N-wave shockwave ranging, mobile UGV sensor nodes, and multi-node TDOA/AOA geolocation",
+      "summary": "Evaluate passive acoustic C-UAS detection networks and impulsive gunfire/RAM event geolocation inside Track -> Acoustic Geolocation (TRK:ACOUSTIC GEOLOCATION) via analysis/emitter-geolocation@0.2.0 (evaluate_passive_acoustic_network). Models ISO 9613-1/2 humid-air acoustic propagation, Group I/II/III UAS range rings vs terrain-masked LOS radar blind zones, mobile UGV sensor nodes, supersonic N-wave single-sensor ranging, wind-adjusted TDOA/AOA WLS with 95% CRLB error ellipses ($GEL), and Gantt $OOE alerts.",
+      "capabilities": [
+        "ISO 9613-1/2 humid-air acoustic attenuation, Group I/II/III UAS detection envelopes, and terrain-masked LOS radar blind-zone comparison (emitter-geolocation@0.2.0)",
+        "Multi-node wind-adjusted TDOA/AOA WLS geolocation with exact CRLB 95% error ellipses, CEP50/CEP95, and supersonic N-wave shockwave-muzzle ranging",
+        "Moving UGV acoustic coverage rings, effector cueing handoff, draped 3D $GEL ellipses, per-node SNR charts, and Gantt $OOE events"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS GEL",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:ACOUSTIC GEOLOCATION"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #770 (emitter-geolocation 0.2.0), OrbPro PR #700, SpaceAware-UI PR #1282 (stack #2760). Headless Chromium E2E unoosa-acoustic-2273-2760-e2e.mjs 31/31 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6366,7 +6416,9 @@
         "optical-autonav-small-body",
         "allsky-streaks-triangulation",
         "deployable-origami-heatshield",
-        "mobile-booster-catch"
+        "mobile-booster-catch",
+        "un-registration-status",
+        "passive-acoustic-geolocation"
       ],
       "pricing": "request",
       "price": null
@@ -6541,7 +6593,9 @@
     "TRK:STAR-TRACKER SSA",
     "RF:ALT-PNT CELESTIAL",
     "ANL:RETRACTABLE ARRAYS",
-    "TRK:ALL-SKY STREAKS"
+    "TRK:ALL-SKY STREAKS",
+    "ANL:UN REGISTRATION",
+    "TRK:ACOUSTIC GEOLOCATION"
   ],
   "notListed": [
     {
