@@ -4356,6 +4356,32 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #771 (fcc-constellation-rf 0.2.0), OrbPro PR #702, SpaceAware-UI PR #1286 (stack #4443, #4444). Headless Chromium E2E alamo-icfs-4452-4443-e2e.mjs 54/54 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "coordinate-converter",
+      "name": "Universal coordinate converter & 163-EPSG national grid engine",
+      "category": "earth-sky",
+      "tagline": "Parse, convert, and project coordinates across 16 formats and 163 EPSG national grids with safe ambiguous axis-order dual readings",
+      "summary": "Convert single coordinates, map links, globe picks, and batch CSV/TSV/GeoJSON files inside Track -> Coordinate Converter (TRK:COORDINATE CONVERTER) via the open Layer-0 WASM module foundation/coordinate-converter@0.1.0 (adapted from GeoSwap v1.0.3, https://geoswap.io, https://github.com/mtt-w/geoswap, Matt Williams, MIT License). Supports all 16 coordinate formats (DD, DDM, DMS, Packed DDM/DMS, UTM/UPS, MGRS, USNG, Maidenhead, Geohash, Plus Code, GARS, GEOREF, ECEF, GeoJSON, WKT), 163 EPSG national/projected coordinate systems (14 projection families matching PROJ 9.7.1 within 5e-5 units), safe dual-reading visualization for ambiguous lat/lon inputs, and canonical SDS $GJN/$CRD/$SIT/$PCE exports.",
+      "capabilities": [
+        "Universal coordinate parser across 16 geospatial formats plus map links and safe ambiguous lat,lon vs lon,lat dual-reading detection (foundation/coordinate-converter@0.1.0, adapted from GeoSwap MIT)",
+        "Forward and inverse projected CRS transformations across 163 EPSG national grids in 14 projection families with automatic in-bounds grid discovery",
+        "Batch Lines/CSV/TSV/GeoJSON converter with 3D CustomDataSource globe plotting (sdn-coordinate-converter), globe click reverse readout, and CSV/$GJN/$CRD/$SIT/$PCE exports"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS GJN",
+        "SDS CRD",
+        "SDS SIT"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "TRK:COORDINATE CONVERTER"
+      ],
+      "learnMore": "https://geoswap.io",
+      "evidence": "Open module adapted from GeoSwap v1.0.3 (https://geoswap.io, https://github.com/mtt-w/geoswap, Matt Williams, MIT License): space-data-network-modules PR #779 (foundation/coordinate-converter 0.1.0, 7,880 Chromium/WasmEdge parity runs), space-data-network PR #632 (policy: open), OrbPro PR #706 (78 sealed console modules), SpaceAware-UI PR (stack #4507, 28/28 E2E PASS).",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -6260,7 +6286,8 @@
         "vanishing-star-discovery",
         "tess-exoplanet-discovery",
         "orbital-photo-forensics",
-        "soho-lasco-debris-fit"
+        "soho-lasco-debris-fit",
+        "coordinate-converter"
       ],
       "pricing": "request",
       "price": null
@@ -6472,7 +6499,8 @@
         "un-registration-status",
         "passive-acoustic-geolocation",
         "air-deployed-profiling-floats",
-        "proposed-constellation-filings"
+        "proposed-constellation-filings",
+        "coordinate-converter"
       ],
       "pricing": "request",
       "price": null
@@ -6651,7 +6679,8 @@
     "ANL:UN REGISTRATION",
     "TRK:ACOUSTIC GEOLOCATION",
     "TRK:PROFILING FLOATS",
-    "RF:PROPOSED FILINGS"
+    "RF:PROPOSED FILINGS",
+    "TRK:COORDINATE CONVERTER"
   ],
   "notListed": [
     {
