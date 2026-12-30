@@ -4,6 +4,7 @@ package REC
 
 import (
 	flatbuffers "github.com/google/flatbuffers/go"
+	"math"
 )
 
 /// The pilot's controls, held over the whole call. The table is sent as a whole:
@@ -458,8 +459,336 @@ func (rcv *PVSControls) MutateTargetNaifId(n int32) bool {
 	return rcv.MutateTARGET_NAIF_ID(n)
 }
 
+/// -1 to 1 of the fastest the turret turns; positive turns it right.
+func (rcv *PVSControls) TURRET_YAW_RATE() float32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(40))
+	if o != 0 {
+		return rcv._tab.GetFloat32(o + rcv._tab.Pos)
+	}
+	return float32(math.NaN())
+}
+
+func (rcv *PVSControls) TurretYawRate() float32 {
+	return rcv.TURRET_YAW_RATE()
+}
+
+/// -1 to 1 of the fastest the turret turns; positive turns it right.
+func (rcv *PVSControls) MutateTURRET_YAW_RATE(n float32) bool {
+	return rcv._tab.MutateFloat32Slot(40, n)
+}
+
+func (rcv *PVSControls) MutateTurretYawRate(n float32) bool {
+	return rcv.MutateTURRET_YAW_RATE(n)
+}
+
+/// -1 to 1 of the fastest the barrel moves; positive raises it.
+func (rcv *PVSControls) TURRET_PITCH_RATE() float32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(42))
+	if o != 0 {
+		return rcv._tab.GetFloat32(o + rcv._tab.Pos)
+	}
+	return float32(math.NaN())
+}
+
+func (rcv *PVSControls) TurretPitchRate() float32 {
+	return rcv.TURRET_PITCH_RATE()
+}
+
+/// -1 to 1 of the fastest the barrel moves; positive raises it.
+func (rcv *PVSControls) MutateTURRET_PITCH_RATE(n float32) bool {
+	return rcv._tab.MutateFloat32Slot(42, n)
+}
+
+func (rcv *PVSControls) MutateTurretPitchRate(n float32) bool {
+	return rcv.MutateTURRET_PITCH_RATE(n)
+}
+
+/// Where to aim, in body axes, rad: the turret from the nose, positive to the
+/// right, and the barrel from level with the vehicle, positive up.
+func (rcv *PVSControls) TURRET_YAW_RAD() float32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(44))
+	if o != 0 {
+		return rcv._tab.GetFloat32(o + rcv._tab.Pos)
+	}
+	return float32(math.NaN())
+}
+
+func (rcv *PVSControls) TurretYawRad() float32 {
+	return rcv.TURRET_YAW_RAD()
+}
+
+/// Where to aim, in body axes, rad: the turret from the nose, positive to the
+/// right, and the barrel from level with the vehicle, positive up.
+func (rcv *PVSControls) MutateTURRET_YAW_RAD(n float32) bool {
+	return rcv._tab.MutateFloat32Slot(44, n)
+}
+
+func (rcv *PVSControls) MutateTurretYawRad(n float32) bool {
+	return rcv.MutateTURRET_YAW_RAD(n)
+}
+
+func (rcv *PVSControls) TURRET_PITCH_RAD() float32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(46))
+	if o != 0 {
+		return rcv._tab.GetFloat32(o + rcv._tab.Pos)
+	}
+	return float32(math.NaN())
+}
+
+func (rcv *PVSControls) TurretPitchRad() float32 {
+	return rcv.TURRET_PITCH_RAD()
+}
+
+func (rcv *PVSControls) MutateTURRET_PITCH_RAD(n float32) bool {
+	return rcv._tab.MutateFloat32Slot(46, n)
+}
+
+func (rcv *PVSControls) MutateTurretPitchRad(n float32) bool {
+	return rcv.MutateTURRET_PITCH_RAD(n)
+}
+
+/// True fires the main weapon, or the secondary one, whenever it is ready.
+func (rcv *PVSControls) FIRE_PRIMARY() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(48))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSControls) FirePrimary() bool {
+	return rcv.FIRE_PRIMARY()
+}
+
+/// True fires the main weapon, or the secondary one, whenever it is ready.
+func (rcv *PVSControls) MutateFIRE_PRIMARY(n bool) bool {
+	return rcv._tab.MutateBoolSlot(48, n)
+}
+
+func (rcv *PVSControls) MutateFirePrimary(n bool) bool {
+	return rcv.MutateFIRE_PRIMARY(n)
+}
+
+func (rcv *PVSControls) FIRE_SECONDARY() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(50))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSControls) FireSecondary() bool {
+	return rcv.FIRE_SECONDARY()
+}
+
+func (rcv *PVSControls) MutateFIRE_SECONDARY(n bool) bool {
+	return rcv._tab.MutateBoolSlot(50, n)
+}
+
+func (rcv *PVSControls) MutateFireSecondary(n bool) bool {
+	return rcv.MutateFIRE_SECONDARY(n)
+}
+
+/// True triggers the next staging event in the compiled assembly.
+func (rcv *PVSControls) STAGE_TRIGGER() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(52))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSControls) StageTrigger() bool {
+	return rcv.STAGE_TRIGGER()
+}
+
+/// True triggers the next staging event in the compiled assembly.
+func (rcv *PVSControls) MutateSTAGE_TRIGGER(n bool) bool {
+	return rcv._tab.MutateBoolSlot(52, n)
+}
+
+func (rcv *PVSControls) MutateStageTrigger(n bool) bool {
+	return rcv.MutateSTAGE_TRIGGER(n)
+}
+
+/// True initiates launch escape / flight abort sequence.
+func (rcv *PVSControls) ABORT_TRIGGER() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(54))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSControls) AbortTrigger() bool {
+	return rcv.ABORT_TRIGGER()
+}
+
+/// True initiates launch escape / flight abort sequence.
+func (rcv *PVSControls) MutateABORT_TRIGGER(n bool) bool {
+	return rcv._tab.MutateBoolSlot(54, n)
+}
+
+func (rcv *PVSControls) MutateAbortTrigger(n bool) bool {
+	return rcv.MutateABORT_TRIGGER(n)
+}
+
+/// True commands release of pad hold-down clamps once thrust permits.
+func (rcv *PVSControls) RELEASE_CLAMPS() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(56))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSControls) ReleaseClamps() bool {
+	return rcv.RELEASE_CLAMPS()
+}
+
+/// True commands release of pad hold-down clamps once thrust permits.
+func (rcv *PVSControls) MutateRELEASE_CLAMPS(n bool) bool {
+	return rcv._tab.MutateBoolSlot(56, n)
+}
+
+func (rcv *PVSControls) MutateReleaseClamps(n bool) bool {
+	return rcv.MutateRELEASE_CLAMPS(n)
+}
+
+/// True commands next parachute stage deployment.
+func (rcv *PVSControls) DEPLOY_CHUTES() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(58))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSControls) DeployChutes() bool {
+	return rcv.DEPLOY_CHUTES()
+}
+
+/// True commands next parachute stage deployment.
+func (rcv *PVSControls) MutateDEPLOY_CHUTES(n bool) bool {
+	return rcv._tab.MutateBoolSlot(58, n)
+}
+
+func (rcv *PVSControls) MutateDeployChutes(n bool) bool {
+	return rcv.MutateDEPLOY_CHUTES(n)
+}
+
+/// True enables reaction control thrusters.
+func (rcv *PVSControls) RCS_ENABLED() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(60))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *PVSControls) RcsEnabled() bool {
+	return rcv.RCS_ENABLED()
+}
+
+/// True enables reaction control thrusters.
+func (rcv *PVSControls) MutateRCS_ENABLED(n bool) bool {
+	return rcv._tab.MutateBoolSlot(60, n)
+}
+
+func (rcv *PVSControls) MutateRcsEnabled(n bool) bool {
+	return rcv.MutateRCS_ENABLED(n)
+}
+
+/// Bitmask of active $VAS flight action groups (bit i = group i).
+func (rcv *PVSControls) ACTION_GROUP_MASK() uint32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(62))
+	if o != 0 {
+		return rcv._tab.GetUint32(o + rcv._tab.Pos)
+	}
+	return 0
+}
+
+func (rcv *PVSControls) ActionGroupMask() uint32 {
+	return rcv.ACTION_GROUP_MASK()
+}
+
+/// Bitmask of active $VAS flight action groups (bit i = group i).
+func (rcv *PVSControls) MutateACTION_GROUP_MASK(n uint32) bool {
+	return rcv._tab.MutateUint32Slot(62, n)
+}
+
+func (rcv *PVSControls) MutateActionGroupMask(n uint32) bool {
+	return rcv.MutateACTION_GROUP_MASK(n)
+}
+
+/// Aerodynamic grid-fin / body-flap control authority gain [0, 1].
+func (rcv *PVSControls) GRID_FIN_GAIN() float32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(64))
+	if o != 0 {
+		return rcv._tab.GetFloat32(o + rcv._tab.Pos)
+	}
+	return float32(math.NaN())
+}
+
+func (rcv *PVSControls) GridFinGain() float32 {
+	return rcv.GRID_FIN_GAIN()
+}
+
+/// Aerodynamic grid-fin / body-flap control authority gain [0, 1].
+func (rcv *PVSControls) MutateGRID_FIN_GAIN(n float32) bool {
+	return rcv._tab.MutateFloat32Slot(64, n)
+}
+
+func (rcv *PVSControls) MutateGridFinGain(n float32) bool {
+	return rcv.MutateGRID_FIN_GAIN(n)
+}
+
+/// When true (default), the primary weapon's recoil compensator fires counter-thrust with each shot.
+func (rcv *PVSControls) RECOIL_COMPENSATOR_PRIMARY() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(66))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return true
+}
+
+func (rcv *PVSControls) RecoilCompensatorPrimary() bool {
+	return rcv.RECOIL_COMPENSATOR_PRIMARY()
+}
+
+/// When true (default), the primary weapon's recoil compensator fires counter-thrust with each shot.
+func (rcv *PVSControls) MutateRECOIL_COMPENSATOR_PRIMARY(n bool) bool {
+	return rcv._tab.MutateBoolSlot(66, n)
+}
+
+func (rcv *PVSControls) MutateRecoilCompensatorPrimary(n bool) bool {
+	return rcv.MutateRECOIL_COMPENSATOR_PRIMARY(n)
+}
+
+/// When true (default), the secondary weapon's recoil compensator fires counter-thrust with each shot.
+func (rcv *PVSControls) RECOIL_COMPENSATOR_SECONDARY() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(68))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return true
+}
+
+func (rcv *PVSControls) RecoilCompensatorSecondary() bool {
+	return rcv.RECOIL_COMPENSATOR_SECONDARY()
+}
+
+/// When true (default), the secondary weapon's recoil compensator fires counter-thrust with each shot.
+func (rcv *PVSControls) MutateRECOIL_COMPENSATOR_SECONDARY(n bool) bool {
+	return rcv._tab.MutateBoolSlot(68, n)
+}
+
+func (rcv *PVSControls) MutateRecoilCompensatorSecondary(n bool) bool {
+	return rcv.MutateRECOIL_COMPENSATOR_SECONDARY(n)
+}
+
 func PVSControlsStart(builder *flatbuffers.Builder) {
-	builder.StartObject(18)
+	builder.StartObject(33)
 }
 func PVSControlsAddPITCH(builder *flatbuffers.Builder, PITCH float32) {
 	builder.PrependFloat32Slot(0, PITCH, 0.0)
@@ -574,6 +903,96 @@ func PVSControlsAddTARGET_NAIF_ID(builder *flatbuffers.Builder, TARGET_NAIF_ID i
 }
 func PVSControlsAddTargetNaifId(builder *flatbuffers.Builder, TARGET_NAIF_ID int32) {
 	PVSControlsAddTARGET_NAIF_ID(builder, TARGET_NAIF_ID)
+}
+func PVSControlsAddTURRET_YAW_RATE(builder *flatbuffers.Builder, TURRET_YAW_RATE float32) {
+	builder.PrependFloat32Slot(18, TURRET_YAW_RATE, float32(math.NaN()))
+}
+func PVSControlsAddTurretYawRate(builder *flatbuffers.Builder, TURRET_YAW_RATE float32) {
+	PVSControlsAddTURRET_YAW_RATE(builder, TURRET_YAW_RATE)
+}
+func PVSControlsAddTURRET_PITCH_RATE(builder *flatbuffers.Builder, TURRET_PITCH_RATE float32) {
+	builder.PrependFloat32Slot(19, TURRET_PITCH_RATE, float32(math.NaN()))
+}
+func PVSControlsAddTurretPitchRate(builder *flatbuffers.Builder, TURRET_PITCH_RATE float32) {
+	PVSControlsAddTURRET_PITCH_RATE(builder, TURRET_PITCH_RATE)
+}
+func PVSControlsAddTURRET_YAW_RAD(builder *flatbuffers.Builder, TURRET_YAW_RAD float32) {
+	builder.PrependFloat32Slot(20, TURRET_YAW_RAD, float32(math.NaN()))
+}
+func PVSControlsAddTurretYawRad(builder *flatbuffers.Builder, TURRET_YAW_RAD float32) {
+	PVSControlsAddTURRET_YAW_RAD(builder, TURRET_YAW_RAD)
+}
+func PVSControlsAddTURRET_PITCH_RAD(builder *flatbuffers.Builder, TURRET_PITCH_RAD float32) {
+	builder.PrependFloat32Slot(21, TURRET_PITCH_RAD, float32(math.NaN()))
+}
+func PVSControlsAddTurretPitchRad(builder *flatbuffers.Builder, TURRET_PITCH_RAD float32) {
+	PVSControlsAddTURRET_PITCH_RAD(builder, TURRET_PITCH_RAD)
+}
+func PVSControlsAddFIRE_PRIMARY(builder *flatbuffers.Builder, FIRE_PRIMARY bool) {
+	builder.PrependBoolSlot(22, FIRE_PRIMARY, false)
+}
+func PVSControlsAddFirePrimary(builder *flatbuffers.Builder, FIRE_PRIMARY bool) {
+	PVSControlsAddFIRE_PRIMARY(builder, FIRE_PRIMARY)
+}
+func PVSControlsAddFIRE_SECONDARY(builder *flatbuffers.Builder, FIRE_SECONDARY bool) {
+	builder.PrependBoolSlot(23, FIRE_SECONDARY, false)
+}
+func PVSControlsAddFireSecondary(builder *flatbuffers.Builder, FIRE_SECONDARY bool) {
+	PVSControlsAddFIRE_SECONDARY(builder, FIRE_SECONDARY)
+}
+func PVSControlsAddSTAGE_TRIGGER(builder *flatbuffers.Builder, STAGE_TRIGGER bool) {
+	builder.PrependBoolSlot(24, STAGE_TRIGGER, false)
+}
+func PVSControlsAddStageTrigger(builder *flatbuffers.Builder, STAGE_TRIGGER bool) {
+	PVSControlsAddSTAGE_TRIGGER(builder, STAGE_TRIGGER)
+}
+func PVSControlsAddABORT_TRIGGER(builder *flatbuffers.Builder, ABORT_TRIGGER bool) {
+	builder.PrependBoolSlot(25, ABORT_TRIGGER, false)
+}
+func PVSControlsAddAbortTrigger(builder *flatbuffers.Builder, ABORT_TRIGGER bool) {
+	PVSControlsAddABORT_TRIGGER(builder, ABORT_TRIGGER)
+}
+func PVSControlsAddRELEASE_CLAMPS(builder *flatbuffers.Builder, RELEASE_CLAMPS bool) {
+	builder.PrependBoolSlot(26, RELEASE_CLAMPS, false)
+}
+func PVSControlsAddReleaseClamps(builder *flatbuffers.Builder, RELEASE_CLAMPS bool) {
+	PVSControlsAddRELEASE_CLAMPS(builder, RELEASE_CLAMPS)
+}
+func PVSControlsAddDEPLOY_CHUTES(builder *flatbuffers.Builder, DEPLOY_CHUTES bool) {
+	builder.PrependBoolSlot(27, DEPLOY_CHUTES, false)
+}
+func PVSControlsAddDeployChutes(builder *flatbuffers.Builder, DEPLOY_CHUTES bool) {
+	PVSControlsAddDEPLOY_CHUTES(builder, DEPLOY_CHUTES)
+}
+func PVSControlsAddRCS_ENABLED(builder *flatbuffers.Builder, RCS_ENABLED bool) {
+	builder.PrependBoolSlot(28, RCS_ENABLED, false)
+}
+func PVSControlsAddRcsEnabled(builder *flatbuffers.Builder, RCS_ENABLED bool) {
+	PVSControlsAddRCS_ENABLED(builder, RCS_ENABLED)
+}
+func PVSControlsAddACTION_GROUP_MASK(builder *flatbuffers.Builder, ACTION_GROUP_MASK uint32) {
+	builder.PrependUint32Slot(29, ACTION_GROUP_MASK, 0)
+}
+func PVSControlsAddActionGroupMask(builder *flatbuffers.Builder, ACTION_GROUP_MASK uint32) {
+	PVSControlsAddACTION_GROUP_MASK(builder, ACTION_GROUP_MASK)
+}
+func PVSControlsAddGRID_FIN_GAIN(builder *flatbuffers.Builder, GRID_FIN_GAIN float32) {
+	builder.PrependFloat32Slot(30, GRID_FIN_GAIN, float32(math.NaN()))
+}
+func PVSControlsAddGridFinGain(builder *flatbuffers.Builder, GRID_FIN_GAIN float32) {
+	PVSControlsAddGRID_FIN_GAIN(builder, GRID_FIN_GAIN)
+}
+func PVSControlsAddRECOIL_COMPENSATOR_PRIMARY(builder *flatbuffers.Builder, RECOIL_COMPENSATOR_PRIMARY bool) {
+	builder.PrependBoolSlot(31, RECOIL_COMPENSATOR_PRIMARY, true)
+}
+func PVSControlsAddRecoilCompensatorPrimary(builder *flatbuffers.Builder, RECOIL_COMPENSATOR_PRIMARY bool) {
+	PVSControlsAddRECOIL_COMPENSATOR_PRIMARY(builder, RECOIL_COMPENSATOR_PRIMARY)
+}
+func PVSControlsAddRECOIL_COMPENSATOR_SECONDARY(builder *flatbuffers.Builder, RECOIL_COMPENSATOR_SECONDARY bool) {
+	builder.PrependBoolSlot(32, RECOIL_COMPENSATOR_SECONDARY, true)
+}
+func PVSControlsAddRecoilCompensatorSecondary(builder *flatbuffers.Builder, RECOIL_COMPENSATOR_SECONDARY bool) {
+	PVSControlsAddRECOIL_COMPENSATOR_SECONDARY(builder, RECOIL_COMPENSATOR_SECONDARY)
 }
 func PVSControlsEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

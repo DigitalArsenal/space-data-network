@@ -15,7 +15,7 @@
   },
   "scripts": {},
   "dependencies": {
-    "space-data-module-sdk": "0.24.0"
+    "space-data-module-sdk": "0.31.0"
   },
   "engines": {
     "node": ">=20.0.0"
