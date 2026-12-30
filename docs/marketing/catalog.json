@@ -3940,6 +3940,34 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "space-data-network-modules PR #755 (5274f78b: analysis/survey-observatory 0.2.0), SpaceAware-UI PR #1263 (883976ee, stack #2779). Headless Chromium E2E coronagraph-flip-e2e.mjs 33/33 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "amateur-rf-oscarwatch",
+      "name": "Amateur satellite ISO linear-transponder Doppler, SSDV image receiver, Settings Profiles & AMSAT catalog",
+      "category": "comms-rf",
+      "tagline": "Track amateur LEO and GEO transponders with relativistic ISO Doppler, decode RS(255,223) SSDV images, sync dual LEO/GEO windows, and resolve AMSAT/OSCAR aliases",
+      "summary": "Operate amateur radio satellite passes from RF -> Amateur & SSDV (RF:AMATEUR & SSDV) powered by analysis/rf-link-physics@0.8.0 and data-source/satnogs-source@0.4.0. Computes paired inverting/non-inverting/FM/GEO transponder ISO Doppler with CAT transceiver schedules (IC-821H, TS-790, IC-9700, FT-847, IC-910H), decodes 256-byte fsphil/ssdv frames with CCSDS Reed-Solomon RS(255,223) FEC into progressive JPEG imagery, manages named workspace Settings Profiles with a CSP-clean BroadcastChannel secondary LEO/GEO window, and resolves AMSAT/OSCAR aliases and orbdata.amsat.org reference feeds.",
+      "capabilities": [
+        "SGP4 + exact relativistic paired uplink/downlink ISO linear-transponder Doppler (inverting, non-inverting, FM, GEO bent-pipe) with CAT transceiver step schedules (rf-link-physics@0.8.0)",
+        "Spec-compliant 256-byte SSDV packet encoder/decoder with CCSDS Reed-Solomon RS(255,223) FEC, KISS/AX.25 unwrapping, missing-packet concealment, and progressive JPEG rendering",
+        "Named workspace Settings Profiles (localStorage + JSON export/import), side-by-side LEO vs GEO comparison, and CSP-clean dual-window BroadcastChannel tracking",
+        "AMSAT orbdata.amsat.org GP/OMM ingest & deduplication (satnogs-source@0.4.0), AMATEUR (AMSAT) catalog group, and 89 backfilled AMSAT/OSCAR aliases in asset-models"
+      ],
+      "standards": [
+        "CCSDS OMM",
+        "SDS PCE",
+        "SDS RFO",
+        "SDS OOE",
+        "SDS XRC"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "RF:AMATEUR & SSDV"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "asset-models PR #548/#549 (6ec63ca/2aa154c), space-data-network-modules PR #764 (805a4233: rf-link-physics 0.8.0, satnogs-source 0.4.0), SpaceAware-UI PR #1271 (9eb6d9a, stack #3701, #4450). Headless Chromium E2E amateur-rf-oscarwatch-3701-verify.mjs 56/56 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5788,7 +5816,8 @@
         "spaceaware-account",
         "dsn-now",
         "microwave-power-beaming",
-        "sdr-station-publisher"
+        "sdr-station-publisher",
+        "amateur-rf-oscarwatch"
       ],
       "pricing": "request",
       "price": null
@@ -6026,7 +6055,8 @@
         "real-hardware-launch-vab",
         "lunarlink-cislunar-architecture",
         "orbital-mass-driver-traceability-share",
-        "direct-imaging-coronagraph-flip"
+        "direct-imaging-coronagraph-flip",
+        "amateur-rf-oscarwatch"
       ],
       "pricing": "request",
       "price": null
@@ -6196,7 +6226,8 @@
     "ANL:PLANETARY ROTORCRAFT",
     "ANL:PHOBOS MMX",
     "ANL:SENTINEL-2 PARALLAX",
-    "ANL:REUSABLE LAUNCHER"
+    "ANL:REUSABLE LAUNCHER",
+    "RF:AMATEUR & SSDV"
   ],
   "notListed": [
     {
