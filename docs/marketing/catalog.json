@@ -4048,6 +4048,57 @@
       "learnMore": "https://spaceaware.io",
       "evidence": "spacedatastandards.org v1.397.0 ($PPS/$PNL/$OOE, #4457), space-data-network-modules PR #766 (6381257c: spacecraft-resources 0.5.0), SpaceAware-UI PR #1273 (stack #4459). Headless Chromium E2E altpnt-retractable-4369-4459-verify.mjs 50/50 PASS.",
       "plan": "free"
+    },
+    {
+      "id": "skyscience-observing-requests",
+      "name": "SkyScience telescope observing request planner & $LCV/$EOO product ingest",
+      "category": "earth-sky",
+      "tagline": "Plan moving-object, variable-star, and transient SkyScience telescope requests and invert returned photometry/astrometry into $LCV light curves and $EOO tracks",
+      "summary": "Plan astronomical observing sequences inside Analyze -> Wide-Field Observatory (ANL:WIDE-FIELD OBSERVATORY, SkyScience tab) via analysis/survey-observatory@0.3.0 (plan_skyscience_request, parse_skyscience_products). Computes topocentric ephemerides, non-sidereal tracking rates, airmass, SNR, night windows ($OOE), and copyable SkyQueue web-form fields, and ingests returned CSV/TSV/ECSV photometry and ADES/MPC 80-column astrometry into canonical $LCV light curves with generalized Lomb-Scargle periodograms and $EOO astrometric tracks.",
+      "capabilities": [
+        "Topocentric moving-object, fixed variable-star, and transient request feasibility, airmass, SNR, Moon/Sun constraints, and SkyQueue form export (survey-observatory@0.3.0)",
+        "Returned photometry (CSV/TSV/ECSV) and astrometry (ADES/MPC 80-column) ingest into canonical $LCV and $EOO records with generalized Lomb-Scargle periodogram and phase-folded light curves",
+        "3D observatory dome and topocentric line-of-sight rendering on sdn-survey-observatory with Gantt $OOE observing windows"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS LCV",
+        "SDS EOO",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:WIDE-FIELD OBSERVATORY"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #768 (5da57cfd: analysis/survey-observatory 0.3.0), SpaceAware-UI PR #1274 (stack #4474). Headless Chromium E2E skyscience-mgeo-e2e.mjs 39/39 PASS.",
+      "plan": "free"
+    },
+    {
+      "id": "geo-relocation-planner",
+      "name": "Maneuverable GEO (MGEO) slot relocation & theater coverage shift planner",
+      "category": "sda",
+      "tagline": "Plan chemical and electric GEO belt slot relocations with two-burn delta-v, propellant, triaxiality drift, trade curves, and before/after theater coverage footprints",
+      "summary": "Plan maneuverable GEO satellite relocations inside Analyze -> GEO Pairing (ANL:GEO PAIRING, Relocation tab) via analysis/rpo-history@0.6.0 (plan_geo_relocation). Computes drift orbits, start/stop $MNV burns, chemical vs high-Isp electric propellant budgets, station-keeping life impact, triaxiality pull, delta-v vs transfer-time trade curves, 3D before/midpoint/after ground visibility footprint polygons, regional theater coverage shifts, and $OOE repositioning events and MGEO milestones.",
+      "capabilities": [
+        "Chemical and electric GEO drift-orbit relocation planning ($MNV start/stop burns, propellant, SK life impact, triaxiality correction, trade curves) via analysis/rpo-history@0.6.0",
+        "Before/midpoint/after 3D visibility footprint polygons and theater coverage shift tables (INDOPACOM, EUCOM, CENTCOM, CONUS, ARCTIC) on sdn-geo-pairing",
+        "Seed relocation directly from any selected catalog GEO satellite with Gantt $OOE repositioning events and optional MGEO program milestones"
+      ],
+      "standards": [
+        "SDS PCE",
+        "SDS MNV",
+        "SDS OOE"
+      ],
+      "access": "free",
+      "delivery": "console",
+      "covers": [
+        "ANL:GEO PAIRING"
+      ],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "space-data-network-modules PR #769 (7ee10585: analysis/rpo-history 0.6.0), SpaceAware-UI PR #1274 (stack #4276). Headless Chromium E2E skyscience-mgeo-e2e.mjs 39/39 PASS.",
+      "plan": "free"
     }
   ],
   "licenseClasses": {
@@ -5791,7 +5842,8 @@
         "spaceaware-account",
         "nei-model-monitor",
         "active-nei-radiometry",
-        "startracker-ssa"
+        "startracker-ssa",
+        "geo-relocation-planner"
       ],
       "pricing": "request",
       "price": null
@@ -5860,7 +5912,9 @@
         "lunarlink-cislunar-architecture",
         "orbital-mass-driver-traceability-share",
         "direct-imaging-coronagraph-flip",
-        "retractable-solar-arrays"
+        "retractable-solar-arrays",
+        "skyscience-observing-requests",
+        "geo-relocation-planner"
       ],
       "pricing": "request",
       "price": null
@@ -6142,7 +6196,9 @@
         "amateur-rf-oscarwatch",
         "startracker-ssa",
         "alt-pnt-celestial",
-        "retractable-solar-arrays"
+        "retractable-solar-arrays",
+        "skyscience-observing-requests",
+        "geo-relocation-planner"
       ],
       "pricing": "request",
       "price": null
