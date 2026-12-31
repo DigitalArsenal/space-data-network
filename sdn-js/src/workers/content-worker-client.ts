@@ -3,7 +3,7 @@
  * first seconds. Noise decryption, the block hashes and the bitswap frames of that held the main thread about 1.5 s,
  * in pieces of up to 43 ms, while the globe was drawing. Once a host has started this worker, `streamCIDFromHelia`
  * reads there, with the same code over the worker's own connection; until it is ready a read runs where it is called.
- * Ten seconds after its last read the worker ends, as V8 keeps what the reads needed for as long as the thread lives (50
+ * Four seconds after its last read the worker ends, as V8 keeps what the reads needed for as long as the thread lives (50
  * to 80 MB, stack #4605). The next read, or the next node made for one, starts it again and waits for it.
  */
 
@@ -36,8 +36,8 @@ type Arrival = { bytes: Uint8Array } | { error: unknown } | 'end';
 
 const ENTRY = "onmessage = ({ data }) => { onmessage = null; import(data.moduleUrl).then((sdn) => sdn.attachContentWorker(self, data), (error) => postMessage({ type: 'failed', message: String(error) })); };";
 
-/** A worker without a read under way ends after this. */
-const IDLE_END_MS = 10_000;
+/** A worker without a read under way ends after this. The reads of a first visit are at most about a second apart. */
+const IDLE_END_MS = 4_000;
 
 /** A read waits this long for the worker to come back; then it runs where it is called. */
 const RETURN_MS = 5_000;
