@@ -42,11 +42,12 @@ const REPEATED_WORK = [
   {
     // A peer id holds its public key, so each reading of an id (a dial, a provider, each block asked of a peer) checked
     // the same secp256k1 key again: square roots in BigInt numbers, about 0.2 MB of garbage. The last keys that passed
-    // the check are kept by their bytes; any other bytes are checked as before.
+    // the check are kept by their bytes; any other bytes are checked as before, and what is not 33 bytes goes there at once.
     file: '@libp2p/crypto/dist/src/keys/secp256k1/utils.js',
     from: ['export function unmarshalSecp256k1PublicKey(bytes) {\n    return new Secp256k1PublicKeyClass(bytes);\n}'],
     to: [`const checkedKeys = new Map();
 export function unmarshalSecp256k1PublicKey(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.length !== 33) return new Secp256k1PublicKeyClass(bytes);
     const id = String.fromCharCode.apply(null, bytes);
     let key = checkedKeys.get(id);
     if (key === undefined) {
