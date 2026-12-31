@@ -3468,6 +3468,35 @@
       "plan": "free"
     },
     {
+      "id": "battle-scenarios",
+      "name": "Multi-domain tactical battle scenarios & RTS minimap ($OPS / $ORD / $SIT / $BLT / $DMG)",
+      "category": "sda",
+      "tagline": "Space vs Space, Ground vs Ground, and Ground vs Space limited engagements with realistic subsystem disablement, destructible functional infrastructure, and friendly-only RTS command",
+      "summary": "Runs deterministic bounded tactical test scenarios in Simulation mode over canonical SDS v1.400.0 $OPS/$ORD/$ADJ/$DMG/$BLT/$SIT/$TRK/$WPN records via the isomorphic analysis/battle-scenario WASM module and OrbPro's BattleSession runtime. Supports Space vs Space, Ground vs Ground, and Ground vs Space arenas with Edgesource Orbital Dynamics tanks, nuclear-capable TELs and orbital cruisers, SHORAD batteries, ground/orbital drones, EVA troopers, realistic functional buildings (mass drivers, solar fields, fission reactors, ISRU plants, radar domes, launch pads) with cascading power-bus dependencies, expandable left-column Tactical Minimap RTS command, and full terrain/building repair on exit.",
+      "capabilities": [
+        "Deterministic wasm32-wasip1-threads battle engine (analysis/battle-scenario 0.1.0) with strict IEEE-754 math, browser === WasmEdge byte-exact parity, and 18 typed canonical SDS v1.400.0 FlatBuffer ports (zero JSON)",
+        "Three standardized bounded engagement arenas (lunar-mass-driver-assault, leo-valkyrie-intercept, shackleton-orbital-defense) with explicit Victory/Defeat/ROE parameters and 3-key nuclear ROE authorization",
+        "Hit-location subsystem disablement (mobility, firepower, sensors, power) and functional destructible infrastructure (mass driver, solar panel field, fission reactor, ISRU plant, radar dome, launch pad) with cascading power-bus outages and reversible blast deformation",
+        "Expandable left-column Tactical Minimap status box with friendly-only click/drag-box RTS selection, Move/Patrol/Hold/Attack/Nuclear orders, direct-control handoff to piloted vehicles, and bidirectional Scenario/Entities sync"
+      ],
+      "standards": [
+        "SDS OPS",
+        "SDS ORD",
+        "SDS ADJ",
+        "SDS DMG",
+        "SDS BLT",
+        "SDS SIT",
+        "SDS TRK",
+        "SDS WPN"
+      ],
+      "access": "account",
+      "delivery": "console",
+      "covers": [],
+      "learnMore": "https://spaceaware.io",
+      "evidence": "Epic DigitalArsenal/spacedatanetwork-stack#4594 (#4595 SDS v1.400.0, #4596 analysis/battle-scenario WASM 0.1.0, #4597 OrbPro BattleSession/BattleBuildings/BattleMap, #4598 SpaceAware-UI BattleMenu/BattleMapBox/BattleObjectivesBox)",
+      "plan": "free"
+    },
+    {
       "id": "mobile-companion-apps",
       "name": "Apple iOS & Android hardware-backed SDN companion apps ($DVA / $COT)",
       "category": "network",
@@ -6788,6 +6817,7 @@
         "dsn-now",
         "p2p-operations",
         "orbital-wargame-referee",
+        "battle-scenarios",
         "mobile-companion-apps",
         "mission-planning",
         "world-clouds",
