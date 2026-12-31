@@ -303,8 +303,10 @@ async function seedProviderAddrs(
   }
 
   const merge = peerStore.merge;
+  // A peer we are connected to is not dialled, so its address need not be written again for every read.
+  const connected = (peerId: unknown) => heliaLibp2p(helia).getConnections(peerId as never).length > 0;
   await Promise.allSettled(
-    providers.map(({ peerId, multiaddr: addr }) =>
+    providers.filter(({ peerId }) => !connected(peerId)).map(({ peerId, multiaddr: addr }) =>
       merge.call(peerStore, peerId, { multiaddrs: [addr] }),
     ),
   );

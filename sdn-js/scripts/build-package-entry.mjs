@@ -35,6 +35,64 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const packageRoot = path.resolve(__dirname, '..');
 
+// Work that libp2p does again for every stream, block and network frame, though the answer cannot have changed (stack
+// #4605). In a first visit's 230 reads (106 MB) it was two thirds of all the objects the content worker made, and V8 kept
+// the room for them: 85 MB. What is computed is the same, byte for byte.
+const REPEATED_WORK = [
+  {
+    // A peer id holds its public key, so each reading of an id (a dial, a provider, each block asked of a peer) checked
+    // the same secp256k1 key again: square roots in BigInt numbers, about 0.2 MB of garbage. The last keys that passed
+    // the check are kept by their bytes; any other bytes are checked as before.
+    file: '@libp2p/crypto/dist/src/keys/secp256k1/utils.js',
+    from: ['export function unmarshalSecp256k1PublicKey(bytes) {\n    return new Secp256k1PublicKeyClass(bytes);\n}'],
+    to: [`const checkedKeys = new Map();
+export function unmarshalSecp256k1PublicKey(bytes) {
+    const id = String.fromCharCode.apply(null, bytes);
+    let key = checkedKeys.get(id);
+    if (key === undefined) {
+        key = new Secp256k1PublicKeyClass(Uint8Array.from(bytes));
+        if (checkedKeys.size === 256) checkedKeys.delete(checkedKeys.keys().next().value);
+        checkedKeys.set(id, key);
+    }
+    return key;
+}`],
+  },
+  {
+    // Bitswap opens a stream for each message, and every stream read, decoded, merged and wrote the peer's whole entry in
+    // the peer store to say once more that the peer speaks this protocol. A connection says it once a minute.
+    file: 'libp2p/dist/src/connection.js',
+    from: [
+      'await this.components.peerStore.merge(this.remotePeer, {\n                protocols: [muxedStream.protocol]\n            });',
+      'await this.components.peerStore.merge(this.remotePeer, {\n                protocols: [muxedStream.protocol]\n            }, {\n                signal\n            });',
+      '    async onIncomingStream(evt) {',
+    ],
+    to: [
+      'await this.peerSpeaks(muxedStream.protocol);',
+      'await this.peerSpeaks(muxedStream.protocol, { signal });',
+      `    #saidAt = new Map();
+    async peerSpeaks(protocol, options) {
+        if (Date.now() - this.#saidAt.get(protocol) < 60_000) return;
+        await this.components.peerStore.merge(this.remotePeer, { protocols: [protocol] }, options);
+        this.#saidAt.set(protocol, Date.now());
+    }
+    async onIncomingStream(evt) {`,
+    ],
+  },
+  {
+    // The length before each encrypted packet, asked again with every network frame: without a view made for two bytes, and
+    // without a new error (with its stack) each time the next packet has not begun, which its reader takes for "wait".
+    file: '@libp2p/noise/dist/src/encoder.js',
+    from: ['export const uint16BEDecode', "throw RangeError('Could not decode int16BE');", 'return data.getUint16(0);'],
+    to: ["const TOO_SHORT = RangeError('Could not decode int16BE');\nexport const uint16BEDecode", 'throw TOO_SHORT;', 'return data.get(0) << 8 | data.get(1);'],
+  },
+  {
+    // The 32-bit FNV-1a hash in plain integers, not in BigInt.
+    file: '@libp2p/utils/dist/src/filters/hashes.js',
+    from: ["import fnv1aHash from '@sindresorhus/fnv1a';\n", 'return Number(fnv1aHash(input, {\n            size: 32\n        }));'],
+    to: ['', 'let hash = 0x811c9dc5;\n        for (let i = 0; i < input.length; i++) hash = Math.imul(hash ^ input[i], 0x01000193);\n        return hash >>> 0;'],
+  },
+];
+
 // The wallet runtime is NEVER bundled (owner ruling 2026-12-20, stack #3255):
 // the stack has one hd-wallet-wasm instance and the host supplies it. Every
 // emitted entry keeps the bare `hd-wallet-wasm` specifier, which the host
@@ -203,6 +261,21 @@ const sharedBuildOptions = {
             };
           },
         );
+      },
+    },
+    {
+      name: 'libp2p-repeated-work',
+      setup(pluginBuild) {
+        for (const { file, from, to } of REPEATED_WORK) {
+          const filter = new RegExp(`node_modules/${file}$`.replace(/[.]/g, '\\.').replaceAll('/', '[\\\\/]'));
+          pluginBuild.onLoad({ filter }, async (args) => {
+            let contents = await fs.readFile(args.path, 'utf8');
+            from.forEach((text, i) => {
+              contents = assertPatched(contents, [text], file).replace(text, () => to[i]);
+            });
+            return { contents, loader: 'js' };
+          });
+        }
       },
     },
     {
