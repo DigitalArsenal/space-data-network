@@ -303,8 +303,10 @@ async function seedProviderAddrs(
   }
 
   const merge = peerStore.merge;
-  // A peer we are connected to is not dialled, so its address need not be written again for every read.
-  const connected = (peerId: unknown) => heliaLibp2p(helia).getConnections(peerId as never).length > 0;
+  // A peer with an open connection is not dialled, so its address need not be written again for every read. One over a
+  // relay with limits is: libp2p still looks for a direct one.
+  const connected = (peerId: unknown) =>
+    heliaLibp2p(helia).getConnections(peerId as never).some(({ status, limits }) => status === 'open' && !limits);
   await Promise.allSettled(
     providers.filter(({ peerId }) => !connected(peerId)).map(({ peerId, multiaddr: addr }) =>
       merge.call(peerStore, peerId, { multiaddrs: [addr] }),
@@ -386,10 +388,11 @@ export async function* streamCIDFromHelia(
   let totalBytes = 0;
   const { providerAddrs = [], maxBytes: _maxBytes, ...catOptions } = options;
   const workerProviders = contentWorkerProviders(helia, options);
-  if (workerProviders.length > 0 && await contentWorkerReads()) {
+  if (workerProviders.length > 0 && await contentWorkerReads(options.signal)) {
     yield* streamFromContentWorker(cid, { signal: options.signal, providerAddrs: workerProviders, maxProviders: options.maxProviders, maxBytes, offset: options.offset, length: options.length });
     return;
   }
+  options.signal?.throwIfAborted();
   if (providerAddrs.length > 0) {
     const providerMultiaddrs = providerAddrs.map((addr) => multiaddr(addr));
     const providerHints = providerHintsFromAddrs(providerMultiaddrs);

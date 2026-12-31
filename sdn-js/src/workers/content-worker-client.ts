@@ -39,6 +39,9 @@ const ENTRY = "onmessage = ({ data }) => { onmessage = null; import(data.moduleU
 /** A worker without a read under way ends after this. */
 const IDLE_END_MS = 10_000;
 
+/** A read waits this long for the worker to come back; then it runs where it is called. */
+const RETURN_MS = 5_000;
+
 /** It has been ready once: from then on reads wait for it to come back. */
 let served = false;
 let started: Promise<boolean> | null = null;
@@ -90,8 +93,25 @@ export function startContentWorker(): Promise<boolean> {
   return started;
 }
 
-/** Whether a read goes to the worker: not while it starts for the first time, and after a pause once it is back. */
-export const contentWorkerReads = async (): Promise<boolean> => ready !== null || (served && await startContentWorker());
+/**
+ * Whether a read goes to the worker: not while it starts for the first time, and after a pause once it is back. A read
+ * that is broken off, or has waited RETURN_MS, waits no longer: the worker's module may never arrive.
+ */
+export async function contentWorkerReads(signal?: AbortSignal): Promise<boolean> {
+  if (ready || !served) return ready !== null;
+  const back = startContentWorker();
+  return new Promise((resolve) => {
+    const settle = (reads: boolean) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', giveUp);
+      resolve(reads);
+    };
+    const giveUp = () => settle(false);
+    const timer = setTimeout(giveUp, RETURN_MS);
+    signal?.addEventListener('abort', giveUp);
+    void back.then(settle);
+  });
+}
 
 /** A node is made, so reads follow: bring a worker that has ended back meanwhile. */
 export function wakeContentWorker(): void {
