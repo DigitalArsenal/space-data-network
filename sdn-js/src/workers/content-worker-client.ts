@@ -56,7 +56,11 @@ let lastId = 0;
 let reads = 0;
 const readers = new Map<number, (arrival: Arrival) => void>();
 
-/** Start the worker. Resolves true when it reads, false when it could not start (reads then stay here for good). */
+/**
+ * Start the worker. Resolves true when it reads, false when it could not start. Reads then stay here for good if it never
+ * started, or broke while it was reading; if it only failed to come back (each start asks the network for the module), the
+ * next read tries again.
+ */
 export function startContentWorker(): Promise<boolean> {
   started ??= new Promise<boolean>((resolve) => {
     const entry = URL.createObjectURL(new Blob([ENTRY], { type: 'text/javascript' }));
@@ -64,8 +68,8 @@ export function startContentWorker(): Promise<boolean> {
     const lost = (message: string) => {
       console.warn(`[sdn-js] the content worker stopped: ${message}`);
       clearTimeout(idleTimer);
+      started = served && !ready ? null : Promise.resolve(false);
       ready = null;
-      started = Promise.resolve(false);
       worker.terminate();
       for (const arrive of [...readers.values()]) arrive({ error: new Error(`The content worker stopped: ${message}`) });
       resolve(false);
