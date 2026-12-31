@@ -36,7 +36,7 @@ type Arrival = { bytes: Uint8Array } | { error: unknown } | 'end';
 
 const ENTRY = "onmessage = ({ data }) => { onmessage = null; import(data.moduleUrl).then((sdn) => sdn.attachContentWorker(self, data), (error) => postMessage({ type: 'failed', message: String(error) })); };";
 
-/** A worker without a read under way ends after this. The reads of a first visit are at most about a second apart. */
+/** A worker without a read under way ends after this. The reads of a first visit are at most about three seconds apart. */
 const IDLE_END_MS = 4_000;
 
 /** A read waits this long for the worker to come back; then it runs where it is called. */
