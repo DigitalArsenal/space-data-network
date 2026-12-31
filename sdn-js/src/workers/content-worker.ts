@@ -16,25 +16,8 @@ interface Read {
   resume: () => void;
 }
 
-/**
- * V8 keeps the room that garbage took, here 30 MB and more, and never cleans up when asked. But before it refuses a
- * buffer, and Chrome can make none of 24 GB, it throws away all that it can: 10 to 40 ms (stack #4605). Other
- * browsers just refuse.
- */
-function giveBackHeap(): ArrayBuffer | undefined {
-  try {
-    return new ArrayBuffer(24 * 1024 ** 3);
-  } catch {
-    return undefined;
-  }
-}
-
-/** After a read the heap is given back so much later, once for all reads that ended until then. */
-const HEAP_REST_MS = 500;
-
 export async function attachContentWorker(port: ContentPort, config: { walletRuntimeUrl: string }): Promise<void> {
   const reads = new Map<number, Read>();
-  let rest: ReturnType<typeof setTimeout> | undefined;
   try {
     configureHDWalletRuntime({ url: config.walletRuntimeUrl });
     // It dials nobody by itself: every read names its providers.
@@ -68,10 +51,6 @@ export async function attachContentWorker(port: ContentPort, config: { walletRun
       } finally {
         reads.delete(id);
         if (!reads.size) await forgetBlocks();
-        rest ??= setTimeout(() => {
-          rest = undefined;
-          giveBackHeap();
-        }, HEAP_REST_MS);
       }
     };
 
