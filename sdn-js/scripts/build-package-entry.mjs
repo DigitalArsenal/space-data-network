@@ -40,7 +40,7 @@ const packageRoot = path.resolve(__dirname, '..');
 // the room for them: 85 MB. What is computed is the same, byte for byte.
 // Every stream, session and read gets a logger of its own, three `debug` functions with their settings, and logging is
 // off unless somebody turns it on (`enable`): a sixth of the objects that outlived their first collection. So a `debug`
-// function is made with the first message that is logged. Nothing reads the settings of a logger.
+// function is made with the first message that is logged. Only noise reads a setting of a logger: see below.
 const LOGGER = {
   from: ['export function logger(name, options) {', 'return Object.assign(debug(name, options), {\n        error: debug(`${name}:error`, options),', 'let trace = createDisabledLogger(`${name}:trace`);'],
   to: [
@@ -57,6 +57,12 @@ export function logger(name, options) {`,
 const REPEATED_WORK = [
   { file: '@libp2p/logger/dist/src/index.js', ...LOGGER },
   { file: 'birnam/dist/src/index.js', ...LOGGER },
+  {
+    // With DUMP_SESSION_KEYS set, in Node, noise logs its keys if the logger is `enabled`: the logger asks that itself.
+    file: '@libp2p/noise/dist/src/logger.js',
+    from: Array(5).fill('!keyLogger.enabled || '),
+    to: Array(5).fill(''),
+  },
   {
     // A peer id holds its public key, so each reading of an id (a dial, a provider, each block asked of a peer) checked
     // the same secp256k1 key again: square roots in BigInt numbers, about 0.2 MB of garbage. The last keys that passed
