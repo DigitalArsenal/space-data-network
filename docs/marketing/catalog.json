@@ -1032,6 +1032,7 @@
         "19 bodies with surface imagery, each one click from becoming the centered globe",
         "Interactive Atlas Layer (Major Features) for every central body: hybrid imagery and pickable, zoomable feature entities",
         "Multi-band Solar Synoptic Map (SDO AIA 171/193/211/304, HMI continuum & magnetogram, NSO/GONG H-alpha & PFSS HCS/PIL/coronal holes, GOES-19 SUVI filaments & prominences, SWPC active regions & CCMC multi-agency flare probabilities)",
+        "3D Heliospheric Solar Wind & CME Coronal Shockwave cut-planes in Customize -> Sun -> OVERLAYS (analysis/heliosphere-wind@0.1.0 HUXt 1D-radial upwind + 3D Cone DBM shock solver over live pass-through NASA CCMC DONKI $CME and NOAA SWPC WSA-ENLIL $SWS via /api/v1/source/solar-wind-cme/records, rendered natively by Cesium.HeliosphereWindPrimitive on an ecliptic disk and orthogonal vertical meridional slice with Ram Pressure, Radial Speed, and Density colormaps)",
         "Live SDN space-weather and small-body analysis cards in the SOL mode: NOAA OVATION Prime aurora & D-RAP HF blackout grids (SOL:AURORA & HF), 10-band solar disk & GOES-19 CCOR-1 / SOHO LASCO coronagraphs with DONKI WSA-ENLIL CME arrivals (SOL:CME & CORONA), SOHO LASCO coronagraph flake/transient inspection (SOL:SOHO FLAKE), 29+ live space-weather series including Kyoto Dst, NOAA R/S/G scales, GFZ Hp30/ap30, TCI, Planetary Drag Barometer and CRASH Clock (SOL:SPACEWX SUITE), and NASA/JPL CNEOS atmospheric fireballs & Earth/Moon/Scout NEO close approaches (SOL:FIREBALLS & NEOS)",
         "Orbits for every body, a body card, and Return to Earth",
         "Zoom from the ground to 1e22 m and back from any view",
@@ -1066,7 +1067,7 @@
         "SOL:FIREBALLS & NEOS"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "Landed 2026-10-15 (multi-body rounds 3-4): OrbPro scene.bodies/setCentralBody (OrbPro eff2b00a9b), modules propagator/solar-system-bodies, data-source/lowell-astorb, naif-kernels, body-imagery, keplerian-reference 1.8.2 (modules d8b7fb1d), console SOLAR SYSTEM search group, Center chip and settings (SpaceAware-UI 608ed18, landed in dae4edd); clean-build checks 2026-10-15: nav 19/19 clicks centered with imagery, 1e22 m and back from pitch -0.15/-0.6/-1.2/+0.3, ACC drawn 0.056 arcsec, D9 cutoff, phone. Not on spaceaware.io until the console is republished (publish hold 2026-10-15); data-proxy/lasco 0.1.0 (com.digitalarsenal.data-proxy.lasco, modules 173925e, PR #508, stack #3410: pointer-only SOHO LASCO C2/C3 coronagraph $SDI pass-through at /api/v1/source/lasco/records via Helioviewer API v2 + NASA/GSFC SO_OR_PRE GCRF observer state with verbatim FITS WCS, IMAGE_URL and SHA-256 IMAGE_DIGEST, zero image bytes stored on SDN; WCS Sun center within 0.0035 px C2 / 0.00074 px C3 of JPL Horizons sun-earth-l1; ML-DSA-65 signed, browser === WasmEdge; not yet mounted on sdn.spaceaware.io or published to live modules.pmm).",
+      "evidence": "Landed 2026-10-15 (multi-body rounds 3-4): OrbPro scene.bodies/setCentralBody (OrbPro eff2b00a9b), modules propagator/solar-system-bodies, data-source/lowell-astorb, naif-kernels, body-imagery, keplerian-reference 1.8.2 (modules d8b7fb1d), console SOLAR SYSTEM search group, Center chip and settings (SpaceAware-UI 608ed18, landed in dae4edd); clean-build checks 2026-10-15: nav 19/19 clicks centered with imagery, 1e22 m and back from pitch -0.15/-0.6/-1.2/+0.3, ACC drawn 0.056 arcsec, D9 cutoff, phone. Not on spaceaware.io until the console is republished (publish hold 2026-10-15); data-proxy/lasco 0.1.0 (com.digitalarsenal.data-proxy.lasco, modules 173925e, PR #508, stack #3410: pointer-only SOHO LASCO C2/C3 coronagraph $SDI pass-through at /api/v1/source/lasco/records via Helioviewer API v2 + NASA/GSFC SO_OR_PRE GCRF observer state with verbatim FITS WCS, IMAGE_URL and SHA-256 IMAGE_DIGEST, zero image bytes stored on SDN; WCS Sun center within 0.0035 px C2 / 0.00074 px C3 of JPL Horizons sun-earth-l1; ML-DSA-65 signed, browser === WasmEdge; not yet mounted on sdn.spaceaware.io or published to live modules.pmm); data-proxy/solar-wind-cme 0.1.0 and analysis/heliosphere-wind 0.1.0 (modules 62acd3f, PR #805, stack #4645; OrbPro e91d753d, PR #755: native Cesium.HeliosphereWindPrimitive & heliosphere-wind Sandcastle gallery demo; sdn.spaceaware.io live pass-through /api/v1/source/solar-wind-cme/records serving signed $CME and $SWS; HUXt Parker spiral 41.0 deg vs 41.9 deg, 350->402.49 km/s vs 402.5 km/s, Vrsnak DBM 1000 km/s CME 51.3 h vs 52.4 h, browser === WasmEdge 1T & 4T byte-identical; 100k-object Sun-centered 304-329 fps / Earth-centered 260-276 fps).",
       "plan": "free"
     },
     {
@@ -5753,6 +5754,26 @@
       "terms": "CC BY 4.0 via Open-Meteo free endpoint (non-commercial use); NOAA NCEP model outputs are public domain",
       "licenseClass": "NonCommercial",
       "termsUrl": "https://open-meteo.com/en/terms"
+    },
+    {
+      "id": "solar-wind-cme",
+      "name": "NASA CCMC DONKI CME catalog & NOAA SWPC WSA-ENLIL 7-day solar wind series",
+      "provider": "NASA Community Coordinated Modeling Center (CCMC DONKI) & NOAA Space Weather Prediction Center (SWPC)",
+      "url": "https://ccmc.gsfc.nasa.gov/tools/DONKI/",
+      "data": "Trailing 14-day coronal mass ejection catalog with cone analyses and WSA-ENLIL+Cone arrivals ($CME) plus 7-day 1 AU solar wind speed, density, temperature, IMF, and flow pressure time series ($SWS), served live by pass-through (zero upstream records stored on SDN).",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/solar-wind-cme/records ($CME, $SWS); $DSR at /api/v1/source/solar-wind-cme",
+      "via": [
+        "data-proxy/solar-wind-cme",
+        "flows/solar-wind-cme-proxy",
+        "flows/solar-wind-cme-probe"
+      ],
+      "modules": [
+        "solar-system"
+      ],
+      "terms": "US Government works, public domain (17 U.S.C. 105)",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.law.cornell.edu/uscode/text/17/105"
     },
     {
       "id": "european-north-atlantic-navwarn",
