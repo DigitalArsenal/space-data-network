@@ -38,7 +38,25 @@ const packageRoot = path.resolve(__dirname, '..');
 // Work that libp2p does again for every stream, block and network frame, though the answer cannot have changed (stack
 // #4605). In a first visit's 230 reads (106 MB) it was two thirds of all the objects the content worker made, and V8 kept
 // the room for them: 85 MB. What is computed is the same, byte for byte.
+// Every stream, session and read gets a logger of its own, three `debug` functions with their settings, and logging is
+// off unless somebody turns it on (`enable`): a sixth of the objects that outlived their first collection. So a `debug`
+// function is made with the first message that is logged. Nothing reads the settings of a logger.
+const LOGGER = {
+  from: ['export function logger(name, options) {', 'return Object.assign(debug(name, options), {\n        error: debug(`${name}:error`, options),', 'let trace = createDisabledLogger(`${name}:trace`);'],
+  to: [
+    `const onceOn = (name, options) => {
+    let log;
+    return (...args) => { if (debug.names.length) (log ??= debug(name, options))(...args); };
+};
+const noTrace = createDisabledLogger('trace');
+export function logger(name, options) {`,
+    'return Object.assign(onceOn(name, options), {\n        error: onceOn(`${name}:error`, options),',
+    'let trace = noTrace;',
+  ],
+};
 const REPEATED_WORK = [
+  { file: '@libp2p/logger/dist/src/index.js', ...LOGGER },
+  { file: 'birnam/dist/src/index.js', ...LOGGER },
   {
     // A peer id holds its public key, so each reading of an id (a dial, a provider, each block asked of a peer) checked
     // the same secp256k1 key again: square roots in BigInt numbers, about 0.2 MB of garbage. The last keys that passed

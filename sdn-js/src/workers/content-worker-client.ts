@@ -3,8 +3,8 @@
  * first seconds. Noise decryption, the block hashes and the bitswap frames of that held the main thread about 1.5 s,
  * in pieces of up to 43 ms, while the globe was drawing. Once a host has started this worker, `streamCIDFromHelia`
  * reads there, with the same code over the worker's own connection; until it is ready a read runs where it is called.
- * Four seconds after its last read the worker ends, as V8 keeps what the reads needed for as long as the thread lives (50
- * to 80 MB, stack #4605). The next read, or the next node made for one, starts it again and waits for it.
+ * Soon after its last read the worker ends, as V8 keeps what the reads needed for as long as the thread lives (50 to 80 MB,
+ * stack #4605). The next read, or the next node made for one, starts it again and waits for it.
  */
 
 /** Chunks on their way to a reader that has not taken them yet, at most: about 16 MB. */
@@ -36,8 +36,12 @@ type Arrival = { bytes: Uint8Array } | { error: unknown } | 'end';
 
 const ENTRY = "onmessage = ({ data }) => { onmessage = null; import(data.moduleUrl).then((sdn) => sdn.attachContentWorker(self, data), (error) => postMessage({ type: 'failed', message: String(error) })); };";
 
-/** A worker without a read under way ends after this. The reads of a first visit are at most about a second apart. */
-const IDLE_END_MS = 4_000;
+/** A worker without a read under way ends after this. The first reads of a visit are at most about two seconds apart. */
+const IDLE_END_MS = 2_500;
+
+/** And one that has served this many, after this: it holds the most by then. */
+const MANY_READS = 100;
+const MANY_READS_IDLE_END_MS = 1_000;
 
 /** A read waits this long for the worker to come back; then it runs where it is called. */
 const RETURN_MS = 5_000;
@@ -48,6 +52,8 @@ let started: Promise<boolean> | null = null;
 let ready: Worker | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let lastId = 0;
+/** What the present worker has been asked for. */
+let reads = 0;
 const readers = new Map<number, (arrival: Arrival) => void>();
 
 /** Start the worker. Resolves true when it reads, false when it could not start (reads then stay here for good). */
@@ -124,7 +130,8 @@ function endWhenIdle(): void {
     ready?.terminate();
     ready = null;
     started = null;
-  }, IDLE_END_MS);
+    reads = 0;
+  }, reads < MANY_READS ? IDLE_END_MS : MANY_READS_IDLE_END_MS);
 }
 
 /** One object's bytes, read by the worker. Early return and abort end the read there too. */
@@ -136,6 +143,7 @@ export async function* streamFromContentWorker(
   if (!worker) throw new Error('The content worker is not ready.');
   signal?.throwIfAborted();
   const id = ++lastId;
+  reads += 1;
   const arrived: Arrival[] = [];
   let wake: () => void = () => undefined;
   const arrive = (arrival: Arrival) => {
