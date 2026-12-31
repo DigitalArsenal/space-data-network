@@ -62,7 +62,7 @@ import { getBootstrapRelays } from './edge-discovery';
 import { resolveConnectionMonitorInit } from './connection-monitor-policy';
 import { initHDWallet } from './crypto/hd-wallet';
 import type { DerivedIdentity } from './crypto/types';
-import { contentWorkerReady, streamFromContentWorker } from './workers/content-worker-client';
+import { contentWorkerReads, streamFromContentWorker, wakeContentWorker } from './workers/content-worker-client';
 
 const BOOTSTRAP_DIAL_TIMEOUT_MS = 3_000;
 
@@ -357,10 +357,10 @@ const plainNodes = new WeakSet<Helia>();
 
 /**
  * The providers the content worker reads this from: the ones named, else the peers this node is connected to. None
- * when the read stays here: no worker yet, a node of its own kind, or options a worker cannot be handed.
+ * when the read stays here: a node of its own kind, or options a worker cannot be handed.
  */
 function contentWorkerProviders(helia: Helia, options: FetchCIDBytesFromHeliaOptions): string[] {
-  if (!contentWorkerReady() || !plainNodes.has(helia) || options.providers?.length || options.onProgress) return [];
+  if (!plainNodes.has(helia) || options.providers?.length || options.onProgress) return [];
   if (options.providerAddrs?.length) return options.providerAddrs;
   return heliaLibp2p(helia).getConnections().map(({ remoteAddr, remotePeer }) => {
     const addr = remoteAddr.toString();
@@ -386,7 +386,7 @@ export async function* streamCIDFromHelia(
   let totalBytes = 0;
   const { providerAddrs = [], maxBytes: _maxBytes, ...catOptions } = options;
   const workerProviders = contentWorkerProviders(helia, options);
-  if (workerProviders.length > 0) {
+  if (workerProviders.length > 0 && await contentWorkerReads()) {
     yield* streamFromContentWorker(cid, { signal: options.signal, providerAddrs: workerProviders, maxProviders: options.maxProviders, maxBytes, offset: options.offset, length: options.length });
     return;
   }
@@ -531,9 +531,11 @@ export async function createHeliaSDNNode(config: SDNConfig = {}): Promise<HeliaS
     );
   }
 
+  const plain = !config.identity && !config.allowPrivateAddressDial && !ipfsTrustlessGateways.length;
+  if (plain) wakeContentWorker();
   const libp2p = await createLibp2p(libp2pOpts);
   const helia = await createHeliaFromLibp2p(libp2p, { ipfsTrustlessGateways });
-  if (!config.identity && !config.allowPrivateAddressDial && !ipfsTrustlessGateways.length) plainNodes.add(helia);
+  if (plain) plainNodes.add(helia);
   await dialBootstrapAddrs(heliaLibp2p(helia), bootstrapList);
 
   return {
