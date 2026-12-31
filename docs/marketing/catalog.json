@@ -4466,12 +4466,13 @@
       "id": "launch-window-optimizer",
       "name": "Integrated launch-window optimizer & range hazard scoring",
       "category": "space-safety",
-      "tagline": "Score launch windows against catalog COLA debris, air/marine traffic density, GFS upper-air weather, and auto-generated TFR/maritime hazard zones",
-      "summary": "Optimize rocket launch windows inside Track -> Launch Window (TRK:LAUNCH WINDOW) via analysis/launch-cola@0.4.0 (optimize_launch_window, generate_synthetic_launch_hazards). Combines orbital debris COLA screening, ADS-B/AIS air and marine traffic density, GFS weather constraints, auto-generated stage drop-zone TFR/maritime polygons, and range-violation risk scoring on a 3D globe CustomDataSource (sdn-launch-optimizer) with canonical $TRK/$PCE/$AVL/$ACW/$CQR/$CDM/$WXF/$SIT/$GJN exports.",
+      "tagline": "Score 10-day launch windows against historical airline climatology, future weather and wave forecasts, live notices, and accurate-catalog Launch CA",
+      "summary": "Optimize rocket launch windows inside Launch Mode (Optimal Window on LAUNCH EVENTS / LAUNCH COLA) and Track -> Launch Window (TRK:LAUNCH WINDOW) via analysis/launch-cola@0.5.0 (optimize_launch_window, generate_synthetic_launch_hazards, screen_launch_window). Combines 12-month U.S. DOT BTS 168-hour historical airline traffic climatology ($PCE), 10-day NOAA GFS pad/upper-air and GFS-Wave marine recovery forecasts ($WXF via /api/v1/source/launch-weather/records), live $AVL airspace/maritime notices or wind-drifted ballistic 3-sigma corridors, closure-integrated Poisson range-violation risk, and accurate SDN-AP catalog Launch CA with calibrated covariances and Foster 2D Pc on a 3D globe CustomDataSource (sdn-launch-optimizer) with canonical $TRK/$PCE/$AVL/$ACW/$CQR/$CDM/$WXF/$SIT/$GJN exports.",
       "capabilities": [
-        "Integrated multi-constraint launch-window ranking combining orbital COLA, air/marine traffic density, and GFS weather scoring (launch-cola@0.4.0)",
-        "Automated stage-impact corridor, NOTAM/TFR, and maritime hazard-area polygon synthesis with range-violation scoring",
-        "3D globe CustomDataSource overlay (sdn-launch-optimizer), ranked window selector, ENTITIES tree toggle, and canonical SDS exports"
+        "Dual-horizon (24-72h high-confidence and 3-10d extended) launch-window ranking combining 168h historical airline traffic climatology, 10-day pad/upper-air/marine weather forecasts, and orbital COLA (launch-cola@0.5.0)",
+        "Closure-integrated Poisson range-violation probability with 75-min vs 12-h closure sensitivity and upper-level wind-drifted ballistic AHA/SHA debris polygons",
+        "Accurate SDN-AP catalog Launch CA with calibrated object and ascent covariances, Foster 2D Pc (gated on covariance realism), and orbital shell density screening",
+        "Launch Mode integration (Optimal Window action seeding from active scheduled launch), 10-day multi-series chart, 3D globe CustomDataSource playback, ENTITIES toggles, and canonical SDS exports"
       ],
       "standards": [
         "SDS TRK",
@@ -4490,7 +4491,7 @@
         "TRK:LAUNCH WINDOW"
       ],
       "learnMore": "https://spaceaware.io",
-      "evidence": "space-data-network-modules PR #780 (launch-cola 0.4.0), OrbPro PR #712 (81 sealed console modules), SpaceAware-UI PR #1293 (stack #4516). Headless Chromium E2E launch-optimizer-intercept-econ-e2e.mjs 34/34 PASS.",
+      "evidence": "space-data-network-modules PR #801 (data-proxy/launch-weather 0.1.0, analysis/launch-cola 0.5.0), spacedatanetwork-stack PR #4621 (BTS 168h climatology publisher & host-01 launch-weather proxy), SpaceAware-UI PR #1311 (stack #4615). Headless Chromium E2E launch-window-optimizer-4615-verify.mjs 22/22 PASS and launch-optimizer-intercept-econ-e2e.mjs 34/34 PASS.",
       "plan": "free"
     },
     {
@@ -5714,6 +5715,44 @@
       "terms": "US Government work, public domain (17 U.S.C. 105); credited to the U.S. Coast Guard Navigation Center",
       "licenseClass": "Reproducible",
       "termsUrl": "https://www.law.cornell.edu/uscode/text/17/105"
+    },
+    {
+      "id": "bts-airline-climatology",
+      "name": "U.S. DOT BTS historical commercial airline traffic climatology (168-hour)",
+      "provider": "U.S. Department of Transportation Bureau of Transportation Statistics (BTS) & OurAirports",
+      "url": "https://www.transtats.bts.gov/",
+      "data": "12 months of flown U.S. commercial airline flights (6,918,551 flights, 2025-11 through 2026-10) binned into 168 hour-of-week spatial occupancy cells ($PCE, 0.5° US launch corridors and 2° CONUS) with busiest crossing route rankings.",
+      "arrival": "sdn-lane",
+      "lane": "PCE.fbs · bts-dot / airline-traffic-climatology-168h",
+      "via": [
+        "deployment/launch-traffic-climatology/build-climatology.mjs"
+      ],
+      "modules": [
+        "launch-window-optimizer"
+      ],
+      "terms": "US Government work & OurAirports public domain; US domestic carriers only",
+      "licenseClass": "Reproducible",
+      "termsUrl": "https://www.transtats.bts.gov/"
+    },
+    {
+      "id": "launch-weather",
+      "name": "Launch pad upper-air and marine recovery weather forecast (NOAA GFS & GFS-Wave)",
+      "provider": "NOAA NCEP GFS 0.25° & GFS-Wave via Open-Meteo",
+      "url": "https://open-meteo.com/",
+      "data": "10-day hourly launch-pad forecasts (10 m wind & gusts, 250/300 hPa upper-level winds, CAPE, cloud cover, precipitation, 2 m temperature) and downrange marine recovery significant wave height, period, and direction as signed $WXF records (pass-through; zero upstream records stored on SDN).",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/launch-weather/records ($WXF); $DSR at /api/v1/source/launch-weather",
+      "via": [
+        "data-proxy/launch-weather",
+        "flows/launch-weather-proxy",
+        "flows/launch-weather-probe"
+      ],
+      "modules": [
+        "launch-window-optimizer"
+      ],
+      "terms": "CC BY 4.0 via Open-Meteo free endpoint (non-commercial use); NOAA NCEP model outputs are public domain",
+      "licenseClass": "NonCommercial",
+      "termsUrl": "https://open-meteo.com/en/terms"
     },
     {
       "id": "european-north-atlantic-navwarn",
