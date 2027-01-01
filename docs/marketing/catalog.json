@@ -7444,6 +7444,10 @@
     {
       "key": "module:orbit-arc-planner",
       "reason": "Internal SDN-AP daily producer SDK module (com.digitalarsenal.analysis.orbit-arc-planner, #4685) planning GP/operator fit arcs, whole-second filtering, and burn detection; not sold as a separate add-on"
+    },
+    {
+      "key": "module:station-keeping-model",
+      "reason": "Internal SDN-AP daily producer SDK module (com.digitalarsenal.analysis.station-keeping-model, #4694) compressing per-satellite maneuver and station-keeping histories into $MDE/$MNV records; not sold as a separate add-on"
     }
   ],
   "plannedCapabilities": [
