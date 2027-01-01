@@ -7428,6 +7428,22 @@
     {
       "key": "card:ANL:REUSABLE LAUNCHER",
       "reason": "Analyze -> Reusable Launcher trade & recovery console card backed by analysis/launch-trajectory; bundled in SpaceAware console."
+    },
+    {
+      "key": "module:orbit-covariance",
+      "reason": "Internal SDN-AP daily producer SDK module (com.digitalarsenal.analysis.orbit-covariance, #4685) computing measured orbit covariances and SpaceX 21-value covariance bounds; not sold as a separate add-on"
+    },
+    {
+      "key": "module:thermospheric-drag",
+      "reason": "Internal SDN-AP daily producer SDK module (com.digitalarsenal.analysis.thermospheric-drag, #4685) estimating shared low-LEO debris drag and $DCL log-density nodes; not sold as a separate add-on"
+    },
+    {
+      "key": "module:strong-drag-horizon",
+      "reason": "Internal SDN-AP daily producer SDK module (com.digitalarsenal.analysis.strong-drag-horizon, #4685) predicting <400 km strong-drag numerical lane record horizons; not sold as a separate add-on"
+    },
+    {
+      "key": "module:orbit-arc-planner",
+      "reason": "Internal SDN-AP daily producer SDK module (com.digitalarsenal.analysis.orbit-arc-planner, #4685) planning GP/operator fit arcs, whole-second filtering, and burn detection; not sold as a separate add-on"
     }
   ],
   "plannedCapabilities": [
