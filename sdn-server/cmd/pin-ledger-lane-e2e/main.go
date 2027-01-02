@@ -95,6 +95,7 @@ func run() (err error) {
 	others := flag.Int("others", 40000, "verified pins of the node's other lanes")
 	announced := flag.Int("announced", 40000, "publications the lane has made: each leaves one verified PNM pin")
 	retired := flag.Int("retired", 120000, "retired pins of the lane itself")
+	lookup := flag.Duration("lookup", 20*time.Millisecond, "the longest one lookup of a single content address may hold the engine")
 	budget := flag.Duration("budget", 500*time.Millisecond, "the longest one statement of the pass may hold the engine")
 	flag.Parse()
 
@@ -114,12 +115,16 @@ func run() (err error) {
 
 	rt, _ := s.EngineRuntime()
 	var mu sync.Mutex
-	var longest flatsqlrt.QuerySample
+	var longest, byCID flatsqlrt.QuerySample
 	rt.SetQueryObserver(func(sample flatsqlrt.QuerySample) {
 		mu.Lock()
 		defer mu.Unlock()
 		if sample.Held > longest.Held {
 			longest = sample
+		}
+		// A lookup of one content address that walks every verified pin (stack #4756).
+		if sample.Held > byCID.Held && strings.Contains(strings.Join(strings.Fields(sample.SQL), " "), "FROM sdn_pin_ledger WHERE cid = ?") {
+			byCID = sample
 		}
 	})
 	began = time.Now()
@@ -132,6 +137,7 @@ func run() (err error) {
 	defer mu.Unlock()
 	fmt.Printf("retention plan in %s; the longest statement held the engine %s: %.60s\n",
 		took.Round(time.Microsecond), longest.Held.Round(time.Microsecond), strings.Join(strings.Fields(longest.SQL), " "))
+	fmt.Printf("the longest lookup by content address held the engine %s\n", byCID.Held.Round(time.Microsecond))
 	released := make([]string, 0, len(plan.Unpin))
 	for _, entry := range plan.Unpin {
 		released = append(released, entry.CID)
@@ -141,6 +147,8 @@ func run() (err error) {
 	require(strings.Join(released, " ") == strings.Join(oldest, " "), "the pass releases %v, want the oldest publication's %v", released, oldest)
 	require(longest.Held > 0, "no statement was observed")
 	require(longest.Held <= *budget, "one statement held the engine %s, more than %s", longest.Held, *budget)
+	require(byCID.Held > 0, "no lookup by content address was observed")
+	require(byCID.Held <= *lookup, "one lookup by content address held the engine %s, more than %s", byCID.Held, *lookup)
 	return nil
 }
 
