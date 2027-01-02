@@ -5776,6 +5776,27 @@
       "termsUrl": "https://www.law.cornell.edu/uscode/text/17/105"
     },
     {
+      "id": "leosatdata",
+      "name": "LEOSatData amateur ground-station observations",
+      "provider": "LEOSatData, with observations by r2cloud ground stations",
+      "url": "https://leosatdata.com/",
+      "data": "Passes of low satellites that amateur ground stations recorded: time, place, receiver frequency, decoded packets and the newest decoded beacon ($RFO), the stations ($SIT) and the CelesTrak element sets they tracked with ($OMM), read from the source on request and not stored on SDN.",
+      "arrival": "sdn-proxy",
+      "lane": "/api/v1/source/leosatdata/records ($RFO, $SIT, $OMM); $DSR at /api/v1/source/leosatdata",
+      "via": [
+        "data-proxy/leosatdata",
+        "flows/leosatdata-proxy",
+        "flows/leosatdata-probe"
+      ],
+      "modules": [
+        "data-sources"
+      ],
+      "terms": "CC BY-SA 4.0",
+      "licenseClass": "ShareAlike",
+      "licenseId": "CC-BY-SA-4.0",
+      "termsUrl": "https://leosatdata.com/api"
+    },
+    {
       "id": "european-north-atlantic-navwarn",
       "name": "European & North Atlantic navigational warnings (NAVAREA I/III/XIX, S-124, NAVTEX)",
       "provider": "UKHO (NAVAREA I), Spanish Navy IHM (NAVAREA III), Kystverket (NAVAREA XIX), Canadian Coast Guard, Danish Maritime Authority (Niord), IHPT (S-124), SHOM, Traficom & Icelandic Coast Guard",
