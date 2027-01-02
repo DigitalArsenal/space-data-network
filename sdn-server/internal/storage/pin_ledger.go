@@ -240,7 +240,13 @@ func pinLedgerWhere(query PinLedgerQuery) (string, []interface{}) {
 	add("batch_id", query.BatchID)
 	add("query_profile", query.QueryProfile)
 	add("role", query.Role)
-	add("verification_state", query.VerificationState)
+	if query.CID != "" {
+		// The primary key starts with the cid. The unary plus keeps the planner from taking the index on
+		// (verification_state, updated_at) instead, for its order: it walks every verified row to find one (stack #4756).
+		add("+verification_state", query.VerificationState)
+	} else {
+		add("verification_state", query.VerificationState)
+	}
 	if len(query.Roles) > 0 {
 		where = append(where, "role IN (?"+strings.Repeat(", ?", len(query.Roles)-1)+")")
 		for _, role := range query.Roles {
